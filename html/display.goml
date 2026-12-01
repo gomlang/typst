@@ -9,13 +9,15 @@ fn with_display(n: Node, value: string) -> Node {
     if let Some(svg) = n.frame {
         let end = svg.find(">").unwrap_or(svg.len());
         let head = svg.byte_slice(0, end);
-        let mark = " display: block;";
-        let prefix = head.replace(mark, "");
-        let root = if value == "block" && prefix.ends_with("\"") {
-            prefix.byte_slice(0, prefix.len() - 1) + mark + "\""
-        } else {
-            prefix
-        };
+        let marker = " style=\"";
+        let Some(at) = head.find(marker) else {return n};
+        let start = at + marker.byte_len();
+        let rest = head.byte_slice(start, head.byte_len());
+        let finish = start + rest.find("\"").unwrap_or(rest.byte_len());
+        let original = head.byte_slice(start,finish);
+        let size = std::text::trim_chars(original.replace(" display: block", ""), "; ");
+        let css = size + if value == "" {";"} else {"; display: " + value};
+        let root = head.byte_slice(0,start) + css + head.byte_slice(finish,head.byte_len());
         return Node { frame: Some(root + svg.byte_slice(end, svg.len())), display: value, ..n }
     }
     let attrs = Vec::new();

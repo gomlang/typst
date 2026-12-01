@@ -8,9 +8,18 @@ use module::values::{Entry};
 // attribute error, using its argument span when the call spells it directly.
 fn native_call_error(node: Node, name: string, named: Vec[Entry], message: string) -> Error {
     let fallback = error(node, message);
-    if !name.starts_with("html.") || name == "html.elem" || name == "html.frame" || named.is_empty() {
+    if !name.starts_with("html.") {return fallback}
+    if name == "html.elem" {
+        if message.contains("tag name") || message.contains("custom element") {
+            return error(positional_site(node,0),message)
+        }
         return fallback
     }
+    if name == "html.frame" {return fallback}
+    if message == "unexpected argument" || ((name=="html.style" || name=="html.script") && message=="expected string, found content") {
+        return error(positional_site(node,0),message)
+    }
+    if named.is_empty() {return fallback}
     let failures = library::html_attribute_errors(name.byte_slice(5, name.len()), named);
     if failures.is_empty() || failures[0].1 != message {
         return fallback
@@ -31,6 +40,12 @@ fn native_call_error(node: Node, name: string, named: Vec[Entry], message: strin
         let span = if spans.len() == named.len() { spans[index] } else { node };
         if index == failures[0].0 {
             result = error(span, text);
+            if text == "array item may not contain a space" {
+                result = result.with_hint("the array attribute will be encoded as a space-separated string");
+            } else if named[index].key == "sizes" && text == "expected length, found string" {
+                result = result.with_hint("CSS lengths that are not expressible as Typst lengths are not yet supported")
+                    .with_hint("you can use `html.elem` to create a raw attribute");
+            }
         } else {
             result.secondary.push(Diagnostic { start: span.start, end: span.end, message: text });
         }

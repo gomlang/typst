@@ -60,7 +60,7 @@ fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
         return Err("content does not fit inside a single HTML frame")
     }
     let id = anchor_for(c, ctx.locations);
-    let size = property(c, "text.size", "11pt");
+    let size = ctx.text_size;
     let em = if size.ends_with("pt") {
         num::parse_float64_structured(size.byte_slice(0, size.len() - 2)).unwrap_or(11.0)
     } else {

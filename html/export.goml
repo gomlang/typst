@@ -4,6 +4,7 @@ use ecosystem::typst::document;
 use std::num;
 
 struct Context {
+    text_size: string,
     serial: Ref[isize],
     notes: Notes,
     locations: Locations,
@@ -132,6 +133,7 @@ fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), str
 }
 
 fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    let ctx = Context {text_size:property(c,"text.size",ctx.text_size),..ctx};
     if c.kind == "text" && c.children.len() > 0 {
         return convert_children(c, out, ctx)
     }
@@ -248,6 +250,7 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
     let ctx = Context {
         locations,
         serial: Ref::new(0),
+        text_size: property(doc.body,"text.size","11pt"),
         notes: collect_notes(doc.body, locations)?,
         quote_depth: 0,
     };
