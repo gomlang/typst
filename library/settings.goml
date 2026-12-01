@@ -1,5 +1,6 @@
 package library;
 
+use ecosystem::unicode_text;
 use module::numbering;
 use module::values;
 use module::values::{Value, Entry};
@@ -19,72 +20,89 @@ fn ascii_letters(s: string) -> bool {
     true
 }
 
-fn tag_name(s: string) -> Result[(), string] {
+fn tag_name(s: string, hints: Vec[string]) -> Result[(), string] {
     for i in 0..s.byte_len() {
         let c = s.byte_get(i);
         if c < 32 || c > 126 {
+            for cluster in unicode_text::graphemes(s) {
+                if i >= cluster.start && i < cluster.end {
+                    hints.push("found invalid cluster `" + values::repr(Value::Str(cluster.text)) + "`");
+                    break;
+                }
+            }
             return Err("tag may contain only printable ASCII characters")
         }
     }
     if s.byte_len() == 0 || s.byte_len() > 4 {
+        hints.push(f"found {s.byte_len()} characters");
         return Err("tag must be one to four characters in length")
     }
     let mut pad = false;
     for i in 0..s.byte_len() {
-        let c = s.byte_get(i);
-        if c == 32 {
-            pad = true;
-        } else if pad {
+        let space = s.byte_get(i) == 32;
+        if (pad && !space) || (space && i == 0) {
             return Err("spaces may only appear as padding following a tag")
         }
+        pad = space;
     }
     Ok(())
 }
 
-fn font_tags(v: Value, variations: bool) -> Result[(), string] {
+fn feature_value(value: Value, variations: bool) -> Result[(), string] {
+    match value {
+        Value::Float(_) if variations => Ok(()),
+        Value::Int(n) if !variations && n < 0 => Err("number must be at least zero"),
+        Value::Int(n) if !variations && n > 4294967295 => Err("number too large"),
+        Value::Int(_) => Ok(()),
+        _ => Err(expected(if variations { "float" } else { "integer" }, value)),
+    }
+}
+
+fn font_tags(v: Value, variations: bool, hints: Vec[string]) -> Result[(), string] {
     match v {
         Value::Array(items) if !variations => {
-            for item in items {
-                let Value::Str(s) = item else {
-                    return Err(expected("string", item))
+            for i in 0..items.len() {
+                let item = items[i];
+                let result = match item {
+                    Value::Str(tag) => tag_name(tag, hints),
+                    _ => Err(expected("string", item)),
                 };
-                tag_name(s)?;
-            }
-        },
-        Value::Dict(fields) => {
-            for field in fields {
-                tag_name(field.key)?;
-                let valid = match field.value {
-                    Value::Float(_) => variations,
-                    Value::Int(_) => true,
-                    _ => false,
-                };
-                if !valid {
-                    return Err(
-                        expected(
-                            if variations {
-                                "float"
-                            } else {
-                                "integer"
-                            },
-                            field.value,
-                        ),
-                    )
+                if let Err(msg) = result {
+                    hints.push(f"occurred in tag at index {i} (`{values::repr(item)}`)");
+                    let custom = match item { Value::Str(tag) => tag.contains("="), _ => true };
+                    if custom {
+                        hints.push("to set features with custom values, consider supplying a dictionary");
+                    }
+                    return Err(msg)
                 }
             }
         },
-        _ => return Err(
-            expected(
-                if variations {
-                    "dictionary"
-                } else {
-                    "array or dictionary"
-                },
-                v,
-            ),
-        ),
+        Value::Dict(fields) => {
+            for i in 0..fields.len() {
+                let field = fields[i];
+                let result = match tag_name(field.key, hints) {
+                    Ok(_) => feature_value(field.value, variations),
+                    Err(msg) => Err(msg),
+                };
+                if let Err(msg) = result {
+                    hints.push(f"occurred in tag at index {i} (`{values::repr(Value::Str(field.key))}`)");
+                    return Err(msg)
+                }
+            }
+        },
+        _ => return Err(expected(if variations { "dictionary" } else { "array or dictionary" }, v)),
     }
     Ok(())
+}
+
+pub fn setting_hints(name: string, field: Entry, message: string) -> Vec[string] {
+    let hints = Vec::new();
+    if name == "text" && (field.key == "features" || field.key == "variations") {
+        let _ = font_tags(field.value, field.key == "variations", hints);
+    } else if message == "expected length, found integer" {
+        hints.push("a length needs a unit - did you mean " + values::repr(field.value) + "pt?");
+    }
+    hints
 }
 
 fn font_families(v: Value) -> Result[(), string] {
@@ -160,7 +178,7 @@ fn text_setting(k: string, v: Value) -> Result[(), string] {
         return font_families(v)
     }
     if k == "features" || k == "variations" {
-        return font_tags(v, k == "variations")
+        return font_tags(v, k == "variations", Vec::new())
     }
     if k == "dir" {
         if let Value::Direction(d) = v {

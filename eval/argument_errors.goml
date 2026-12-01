@@ -47,7 +47,7 @@ impl Vm {
             for field in args.named {
                 if let Err(reason) = library::validate_setting(name, field.key, field.value) {
                     if reason == msg {
-                        return error(self.named_site(node, field.key), msg)
+                        return setting_error(self.named_site(node, field.key), name, field, msg)
                     }
                 }
             }
@@ -194,4 +194,11 @@ fn datetime_hint(named: Vec[Entry], kind: string, keys: string) -> string {
         "arguments"
     };
     f"add the {names} {noun} to get a valid {kind}"
+}
+
+
+pub fn setting_error(site: Node, target: string, field: Entry, message: string) -> Error {
+    let err = error(site, message);
+    for hint in library::setting_hints(target, field, message) { err.with_hint(hint); }
+    err
 }

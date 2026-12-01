@@ -90,7 +90,7 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     eval::Error,
 ] {
     library::validate_setting(target, field.key, field.value).map_err(
-        |msg| eval::diagnostic(at.start, at.end, msg),
+        |msg| eval::setting_error(at, target, field, msg),
     )?;
     if target.starts_with("math.") {
         library::check_math_setting(target, field.key, field.value).map_err(
