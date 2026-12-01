@@ -1,0 +1,111 @@
+package layout;
+
+struct RowPiece {
+    cells: Vec[LaidCell],
+    height: f64,
+}
+
+fn row_piece(cells: Vec[LaidCell], leading: f64) -> RowPiece {
+    let mut height = 0.0;
+    let out = Vec::new();
+    for cell in cells {
+        let mut natural = cell.prepared.inset.top + cell.prepared.inset.bottom;
+        for i in 0..cell.lines.len() {
+            if i > 0 { natural += leading; }
+            natural += cell.lines[i].ascent + cell.lines[i].descent;
+        }
+        height = max_length(height, natural);
+        out.push(LaidCell { natural, ..cell });
+    }
+    RowPiece { cells: out, height }
+}
+
+// Each column starts its own line sequence in the next region. Keep the
+// original track widths and cell insets on every fragment.
+fn split_row(row: RowPiece, space: f64, leading: f64) -> Option[(RowPiece, RowPiece)] {
+    let head = Vec::new();
+    let tail = Vec::new();
+    let mut progress = false;
+    let mut remaining = false;
+    for cell in row.cells {
+        let inset = cell.prepared.inset;
+        let mut height = inset.top + inset.bottom;
+        let before = Vec::new();
+        let after = Vec::new();
+        for i in 0..cell.lines.len() {
+            let line = cell.lines[i];
+            height += line.ascent + line.descent;
+            if i > 0 { height += leading; }
+            if height <= space {
+                before.push(line);
+                progress = true;
+            } else {
+                after.push(line);
+                remaining = true;
+            }
+        }
+        head.push(LaidCell { lines: before, ..cell });
+        tail.push(LaidCell { lines: after, ..cell });
+    }
+    if !progress || !remaining { return None }
+    Some((row_piece(head, leading), row_piece(tail, leading)))
+}
+
+fn breakable_row(cells: Vec[LaidCell], row: isize) -> bool {
+    let mut multiple = false;
+    for entry in cells {
+        let cell = entry.prepared.cell;
+        if row < cell.row || row >= cell.row + cell.rows { continue; }
+        if cell.rows != 1 || cell.group != 0 || property(cell.node, "breakable", "true") == "false" {
+            return false
+        }
+        if entry.lines.len() > 1 { multiple = true; }
+    }
+    multiple
+}
+
+fn draw_row_pieces(
+    flow: Flow,
+    row: isize,
+    laid: Vec[LaidCell],
+    heights: Vec[f64],
+    leading: f64,
+    gap: f64,
+    reserve: f64,
+    draw: (isize, f64, bool, Vec[LaidCell], Vec[f64]) -> (),
+    next_region: (isize, bool) -> (),
+    drawn: bool,
+) {
+    let cells = Vec::new();
+    for entry in laid {
+        if entry.prepared.cell.row == row { cells.push(entry); }
+    }
+    let mut piece = row_piece(cells, leading);
+    let mut top = gap;
+    let mut fresh = false;
+    while true {
+        let available = flow.room() - reserve - (if flow.used.get() { top } else { 0.0 });
+        if piece.height > available {
+            if let Some((front, rest)) = split_row(piece, available, leading) {
+                let sizes = heights.copy();
+                sizes[row] = front.height;
+                draw(row, top, false, front.cells, sizes);
+                next_region(row, true);
+                piece = rest;
+                top = 0.0;
+                fresh = true;
+                continue;
+            }
+            if !fresh && flow.used.get() {
+                next_region(row, drawn);
+                top = 0.0;
+                fresh = true;
+                continue;
+            }
+        }
+        let sizes = heights.copy();
+        sizes[row] = piece.height;
+        draw(row, top, false, piece.cells, sizes);
+        break;
+    }
+}

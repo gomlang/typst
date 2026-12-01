@@ -98,3 +98,28 @@ fn grid_checks_lines_and_empty_footer_rows() {
     let bad=document::content("grid","",Vec::from_array([footer,cell("A")]),0,0);
     testing::assert_eq(match resolve_grid_checked(bad) {Err(e)=>e,Ok(_)=>""},"footer must end at the last row");
 }
+
+#[test]
+fn split_auto_table_rows_at_cell_line_boundaries() {
+    let lines=Vec::new();
+    for i in 0..5 {
+        if i>0 {lines.push(leaf("linebreak",""));}
+        lines.push(leaf("text",i.to_string()));
+    }
+    let tall=document::content("table.cell","",lines,0,1);
+    let grid=document::content("table","",Vec::from_array([cell("before"),tall,cell("after")]),0,1);
+    grid.attrs.set("inset","0pt");
+    let pages=paginate(body(Vec::from_array([grid]),"100pt","50pt"));
+    testing::assert_eq(pages.len(),2);
+    testing::assert_eq(pages[0].runs[1].text,"0");
+    testing::assert_eq(pages[1].runs[pages[1].runs.len()-1].text,"after");
+}
+
+#[test]
+fn fractional_row_tracks_share_remaining_region_height() {
+    let grid=document::content("grid","",Vec::from_array([cell("A"),cell("B"),cell("C")]),0,1);
+    grid.attrs.set("rows","(1fr, 20pt, 2fr)");
+    let page=paginate(body(Vec::from_array([grid]),"100pt","86pt"))[0];
+    testing::assert_eq(page.runs[1].y-page.runs[0].y,20.0);
+    testing::assert_eq(page.runs[2].y-page.runs[1].y,20.0);
+}
