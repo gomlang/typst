@@ -6,6 +6,7 @@ pub struct Node {
     frame: Option[string],
     display: string,
     operator_kind: string,
+    limits: string,
     stretch_size: string,
     flatten_math: bool,
     source_space: bool,
@@ -20,6 +21,7 @@ pub struct Node {
 pub fn element(tag: string) -> Node {
     Node {
         operator_kind: "",
+        limits: "",
         stretch_size: "",
         flatten_math: false,
         source_space: false,
@@ -37,6 +39,7 @@ pub fn element(tag: string) -> Node {
 pub fn characters(value: string) -> Node {
     Node {
         operator_kind: "",
+        limits: "",
         stretch_size: "",
         flatten_math: false,
         source_space: false,
@@ -59,10 +62,15 @@ fn valid_char(c: char) -> bool {
     !(n >= 127 && n <= 159 || n >= 0xfdd0 && n <= 0xfdef || (n & 0xfffe) == 0xfffe)
 }
 
+fn unencodable(c: char) -> string {
+    let hex = std::num::format_int(c.to_u32().to_i64(), 16).unwrap_or("");
+    "the character `\"\\u{" + hex + "}\"` cannot be encoded in HTML"
+}
+
 fn write_text(out: text::StringBuilder, value: string, attribute: bool) -> Result[(), string] {
     for c in value.chars() {
         if !valid_char(c) {
-            return Err("the character `" + c.to_string() + "` cannot be encoded in HTML")
+            return Err(unencodable(c))
         }
         if c == '&' {
             out.write_string("&amp;");
@@ -181,7 +189,7 @@ fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -
     }
     for c in value.chars() {
         if !valid_char(c) {
-            return Err("the character `" + c.to_string() + "` cannot be encoded in HTML")
+            return Err(unencodable(c))
         }
     }
     if forbidden_closer(value, node.tag) {

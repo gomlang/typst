@@ -38,9 +38,9 @@ fn math_auto_italic(value: string) -> bool {
         return false
     }
     let c = value.get(0);
-    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-        || c >= 'Α' && c <= 'Ρ' || c >= 'Σ' && c <= 'Ω'
-        || c >= 'α' && c <= 'ω' || "ıȷϴ∇∂ϵϑϰϕϱϖ".contains(value)
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 'Α' && c <= 'Ρ' || c >= 'Σ' && c <= 'Ω'
+        || c >= 'α' && c <= 'ω'
+        || "ıȷϴ∇∂ϵϑϰϕϱϖ".contains(value)
 }
 
 fn symbol_node(style: MathStyle, value: string) -> Node {
@@ -58,10 +58,7 @@ fn symbol_node(style: MathStyle, value: string) -> Node {
     }
     let name = math::symbol(value);
     let ch = name.decode_at(0).unwrap_or((' ', 1)).0;
-    let cls = math::class(ch);
-    if name == "/" {
-        return token("mi", name)
-    }
+    let cls = math::default_class(ch);
     if name != "!"
         && (unicode::is_letter(ch) || cls == "a" || cls == "n" || cls == "g" || cls == "x"
             || cls == "s") {
@@ -276,6 +273,7 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
     let mut sub: Option[Node] = None;
     let mut sup: Option[Node] = None;
     let mut next = "";
+    let mut primed = false;
     for i in 1..node.children.len() {
         let n = node.children[i];
         if n.kind == "Hat" || n.kind == "Underscore" {
@@ -286,6 +284,7 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
             continue
         }
         if n.kind == "MathPrimes" {
+            primed = next == "";
             sup = Some(primes(n.end - n.start));
         } else if next == "Underscore" {
             sub = Some(math_node(MathStyle { cramped: true, ..script_style(style) }, src, n));
@@ -300,7 +299,11 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
         }
     }
     let base_text = src.byte_slice(node.children[0].start, node.children[0].end);
-    scripted(base, sub, sup, uses_limits(base, base_text, style.level == 0))
+    let center = uses_limits(base, base_text, style.level == 0);
+    if center && primed {
+        return scripted(scripted(base, None, sup, false), sub, None, true)
+    }
+    scripted(base, sub, sup, center)
 }
 
 fn horizontal_fraction(top: Node, bottom: Node) -> Node {
@@ -377,7 +380,7 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                 wrapped_node("msqrt", first)
             }
         },
-        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "limits" | "scripts" | "cancel" | "lr" | "underline" | "overline" => first,
+        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "cancel" | "lr" | "underline" | "overline" => first,
         "binom" if args.len() >= 2 => {
             let numerator = Vec::from_array([first]);
             operator_spacing(numerator, style.level, false);
@@ -395,7 +398,9 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             fence("(", Vec::from_array([result]), ")")
         },
         "frac" | "root" if args.len() == 2 => {
-            if name == "frac" && std::text::trim_chars(named.get("style").unwrap_or("vertical"), "#\"") == "horizontal" {
+            if name == "frac"
+                && std::text::trim_chars(named.get("style").unwrap_or("vertical"), "#\"")
+                    == "horizontal" {
                 return horizontal_fraction(first, args[1])
             }
             let is_root = name == "root";
@@ -458,10 +463,30 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                 Node { operator_kind: kind, ..core }
             }
         },
-        "op" => if first.tag == "mtext" || first.tag == "mi" {
-            token("mo", first.children[0].value)
-        } else {
-            first
+        "limits" => Node {
+            limits: if named.get("inline").unwrap_or("true").contains("false") {
+                "display"
+            } else {
+                "always"
+            },
+            ..first,
+        },
+        "scripts" => Node { limits: "never", ..first },
+        "op" => {
+            let core = if first.tag == "mtext" || first.tag == "mi" || first.tag == "mo" {
+                token("mo", first.children[0].value)
+            } else {
+                first
+            };
+            Node {
+                operator_kind: "text-op",
+                limits: if named.get("limits").unwrap_or("false").contains("true") {
+                    "display"
+                } else {
+                    "never"
+                },
+                ..core,
+            }
         },
         "norm" => fence("‖", args, "‖"),
         "abs" => fence("|", args, "|"),
@@ -522,13 +547,24 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
         ),
         "MathFrac" => {
             let horizontal = style.settings.get("math.frac.style").unwrap_or("") == "horizontal";
-            let inner = MathStyle { level: if style.level < 3 {style.level + 1} else {3}, ..style };
+            let inner = MathStyle {
+                level: if style.level < 3 {
+                    style.level + 1
+                } else {
+                    3
+                },
+                ..style,
+            };
             let result = element("mfrac");
             for c in n.children {
                 if !skip_math(c.kind) {
-                    let arg_style = if horizontal {style} else if result.children.len() == 1 {
+                    let arg_style = if horizontal {
+                        style
+                    } else if result.children.len() == 1 {
                         MathStyle { cramped: true, ..inner }
-                    } else {inner};
+                    } else {
+                        inner
+                    };
                     let mut arg = math_node(arg_style, src, c);
                     if horizontal && c.kind == "Math" && c.children.len() > 1
                         && c.children[0].kind == "LeftParen" {
@@ -566,19 +602,7 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
         "MathPrimes" => primes(raw.len()),
         "MathAttach" => attach(style, src, n),
         "MathCall" => math_call(style, src, n),
-        "Str" => token(
-            "mtext",
-            math::styled(
-                raw.byte_slice(1, raw.len() - 1),
-                style.variant,
-                style.bold,
-                if style.posture == "auto" {
-                    "upright"
-                } else {
-                    style.posture
-                },
-            ),
-        ),
+        "Str" => math_text(style, raw),
         "Escape" => symbol_node(style, math_escape(raw)),
         _ => match raw {
             "dif" => token("mo", "d"),
@@ -610,7 +634,9 @@ fn styled_equation(source: string, block: bool, settings: HashMap[string, string
         },
     };
     let tree = parser::parse_math(source);
-    Node { children: math_children(style, source, tree), ..element("math") }
+    let root = Node { children: math_children(style, source, tree), ..element("math") };
+    protect_math_text(root);
+    root
 }
 
 fn has_math(node: Node) -> bool {

@@ -80,7 +80,7 @@ fn number_unit(text: string) -> Result[Value, string] {
     values::numeric(decimal(text.byte_slice(0, i))?, text.byte_slice(i, text.byte_len()))
 }
 
-fn unquote(text: string) -> string {
+pub fn unquote(text: string) -> string {
     let end = text.byte_len() - 1;
     let mut i = 1;
     let mut start = i;

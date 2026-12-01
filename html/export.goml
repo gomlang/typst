@@ -72,7 +72,8 @@ fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Resul
             let target = c.children[i];
             let id = anchor_for(child, ctx.locations);
             if id != "" && target.start == child.start && target.end == child.end
-                && target.kind != "context.anchor" && anchor_for(target, ctx.locations) == "" {
+                && target.kind != "context.anchor"
+                && anchor_for(target, ctx.locations) == "" {
                 append_with_anchor(target, out, ctx, id)?;
                 i += 1;
                 continue
@@ -250,6 +251,15 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
         notes: collect_notes(doc.body, locations)?,
         quote_depth: 0,
     };
+    if property(doc.body, "__unstable", "false") == "true" {
+        for (key, _) in locations.targets.entries() {
+            if key.starts_with("point.")
+                && (!locations.ids.contains(key)
+                    || !doc.body.attrs.contains("__prior-link." + key.byte_slice(6, key.len()))) {
+                return Err("failed to determine link anchor")
+            }
+        }
+    }
     let mut body = element("body");
     convert_children(doc.body, body.children, ctx)?;
     for child in body.children {
@@ -260,7 +270,7 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
                 )
             }
             if body.children.len() != 1 {
-                return Err("`" + child.tag + "` element must be the only element in the document")
+                return Err("`<" + child.tag + ">` element must be the only element in the document")
             }
             if child.tag == "html" {
                 if has_math(child) {

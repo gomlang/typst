@@ -1,0 +1,60 @@
+package html;
+
+use module::eval;
+use module::math;
+
+fn math_number(text: string) -> bool {
+    let mut digit = false;
+    let mut decimal = false;
+    for c in text.chars() {
+        if c >= '0' && c <= '9' {
+            digit = true;
+        } else if c == '.' && !decimal {
+            decimal = true;
+        } else {
+            return false
+        }
+    }
+    digit
+}
+
+fn math_line(style: MathStyle, text: string) -> Node {
+    let tag = if math_number(text) {
+        "mn"
+    } else {
+        "mtext"
+    };
+    let posture = if style.posture == "auto" {
+        "upright"
+    } else {
+        style.posture
+    };
+    token(tag, math::styled(text, style.variant, style.bold, posture))
+}
+
+fn math_text(style: MathStyle, raw: string) -> Node {
+    let text = eval::unquote(raw).replace("\r\n", "\n").replace("\r", "\n");
+    let lines = text.split("\n");
+    if lines.len() > 0 && lines[lines.len() - 1] == "" {
+        let _ = lines.pop();
+    }
+    if lines.len() == 1 {
+        return math_line(style, lines[0])
+    }
+    let table = element("mtable");
+    table.attrs.push(("class", "multiline-equation"));
+    for line in lines {
+        table.children.push(wrapped_node("mtr", wrapped_node("mtd", math_line(style, line))));
+    }
+    table
+}
+
+fn protect_math_text(node: Node) {
+    if node.tag == "mtext" {
+        preserve_whitespace(node);
+    } else {
+        for child in node.children {
+            protect_math_text(child);
+        }
+    }
+}

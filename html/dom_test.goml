@@ -24,7 +24,10 @@ fn html_raw_and_void() {
     script.children.push(characters("riPt >';"));
     testing::assert(encode(script, false).is_err());
     let style = wrapped_node("style", characters("</abcd−"));
-    testing::assert_eq(encode(style, false).unwrap_or("error"), "<!DOCTYPE html><style></abcd−</style>");
+    testing::assert_eq(
+        encode(style, false).unwrap_or("error"),
+        "<!DOCTYPE html><style></abcd−</style>",
+    );
     let pre = wrapped_node("pre", characters("\na & b"));
     testing::assert_eq(
         encode(pre, false).unwrap_or("error"),
@@ -146,7 +149,7 @@ fn html_anchor_reuses_explicit_id() {
 #[test]
 fn html_outline_uses_visible_hierarchy() {
     let items = Vec::new();
-    for (name, depth) in [("A", "1"), ("B", "2"), ("C", "1")] {
+    for (name, depth) in[("A", "1"), ("B", "2"), ("C", "1")] {
         let text = document::content("text", name, Vec::new(), 0, 1);
         let entry = document::content("outline.entry", "", Vec::from_array([text]), 0, 1);
         entry.attrs.set("target", name);
@@ -202,4 +205,19 @@ fn html_spaces_across_list_items() {
         testing::expect_ok(encode(list, false), "list"),
         "<!DOCTYPE html><ul><li>One </li><li>Two<span style=\"white-space: pre-wrap\">&#x20;</span></li></ul>",
     );
+}
+
+#[test]
+fn html_math_strings_and_noncharacters() {
+    let body = styled_equation("\".25\" \"a\\nb\"", true, HashMap::new());
+    testing::assert_eq(body.children[0].tag, "mn");
+    let table = body.children[body.children.len() - 1];
+    testing::assert_eq(table.tag, "mtable");
+    testing::assert_eq(table.children.len(), 2);
+    let bad = wrapped_node("style", characters(char_from_u32(0xfdd0).unwrap_or(' ').to_string()));
+    if let Err(message) = encode(bad, false) {
+        testing::assert_eq(message, "the character `\"\\u{fdd0}\"` cannot be encoded in HTML");
+    } else {
+        testing::assert(false);
+    }
 }

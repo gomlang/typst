@@ -49,12 +49,15 @@ fn core_operator(n: Node) -> Option[Node] {
 }
 
 fn math_class(n: Node) -> string {
+    if n.operator_kind == "text-op" {
+        return "l"
+    }
     if n.operator_kind != "" {
         return n.operator_kind
     }
     if let Some(op) = core_operator(n) {
         if op.operator_kind != "" {
-            return op.operator_kind
+            return math_class(op)
         }
         let glyph = op.children[0].value;
         if glyph == "d" || glyph == "D" {
@@ -63,7 +66,7 @@ fn math_class(n: Node) -> string {
         if glyph.char_count() > 1 {
             return "l"
         }
-        return math::class(glyph.decode_at(0).unwrap_or((' ', 1)).0)
+        return math::default_class(glyph.decode_at(0).unwrap_or((' ', 1)).0)
     }
     if n.tag == "mrow" && n.children.len() > 0 && n.children[0].tag == "mo"
         && math_class(n.children[0]) == "o" {
@@ -165,7 +168,7 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     if op.stretch_size!="" && op.stretch_size!="auto" {op.attrs.push(("minsize",op.stretch_size));}
     let large_default=cat=="H" || cat=="J";
     // Named operators like sin are represented by <mo> but aren't large glyphs.
-    let large_glyph=kind=="l" && glyph.char_count()==1 && (op.operator_kind=="l" || math::class(glyph.decode_at(0).unwrap_or((' ',1)).0)=="l");
+    let large_glyph=kind=="l" && glyph.char_count()==1 && (op.operator_kind=="l" || math::default_class(glyph.decode_at(0).unwrap_or((' ',1)).0)=="l");
     if large_glyph!=large_default {op.attrs.push(("largeop",large_glyph.to_string()));}
     for (key, value) in custom {
         if key == "style" || key == "displaystyle" || key == "scriptlevel" {
@@ -207,6 +210,16 @@ fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
             };
             let fenced = delimited && (i == 0 || i + 1 == nodes.len());
             tune_operator(op, classes[i], form, ls[i], rs[i], false, fenced);
+        }
+    }
+    // An explicit class on a sequence, for example class("binary", a b),
+    // cannot attach spacing to an mo. Emit space beside the whole sequence.
+    let mut i = nodes.len();
+    while i > 0 {
+        i -= 1;
+        if core_operator(nodes[i]).is_none() {
+            if rs[i] != 0 { nodes.insert(i+1, mspace(em_spacing(rs[i]))); }
+            if ls[i] != 0 { nodes.insert(i, mspace(em_spacing(ls[i]))); }
         }
     }
 }

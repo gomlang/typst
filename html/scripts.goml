@@ -32,11 +32,8 @@ fn scripted(base: Node, lower: Option[Node], upper: Option[Node], center: bool) 
 }
 
 fn uses_limits(base: Node, source: string, block: bool) -> bool {
-    if source.starts_with("limits(") {
-        return !source.contains("false") || block
-    }
-    if source.starts_with("scripts(") {
-        return false
+    if base.limits != "" {
+        return base.limits == "always" || base.limits == "display" && block
     }
     let kind = math_class(base);
     if kind == "r" {
@@ -44,9 +41,6 @@ fn uses_limits(base: Node, source: string, block: bool) -> bool {
     }
     if !block {
         return false
-    }
-    if source.starts_with("op(") {
-        return source.contains("true")
     }
     if source.starts_with("class(") {
         return kind == "l"
