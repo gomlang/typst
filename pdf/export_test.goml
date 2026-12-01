@@ -492,3 +492,19 @@ fn page_labels_preserve_numbering_changes_and_page_selection() {
     testing::assert(bytes::contains(output, nums.to_bytes().as_slice()));
     testing::assert(bytes::contains(output, b"/PageLabels ".as_slice()));
 }
+
+#[test]
+fn cmyk_jpeg_keeps_its_dct_stream_and_inverts_samples() {
+    let data = testing::expect_ok(hex::decode(
+        "FFD8FFEE000E41646F626500640000000000FFDB00430001010101010101010101010101010101010101010101010101"
+            + "010101010101010101010101010101010101010101010101010101010101010101010101010101FFC000140800080008"
+            + "04011100021100031100041100FFC40031000000000C000000000000000000000000000102030405060708090A0B1001"
+            + "00000000000000000000000000000000FFDA000E040100020003000400003F00A4FD27F4C015203FFFD9"
+    ), "CMYK fixture");
+    let writer = Writer::new();
+    let id = testing::expect_some(jpeg_object(writer, data, false), "embed CMYK");
+    let stream = writer.objects[id - 1].as_slice();
+    testing::assert(bytes::contains(stream, b"/ColorSpace /DeviceCMYK".as_slice()));
+    testing::assert(bytes::contains(stream, b"/Decode [1 0 1 0 1 0 1 0] /Filter /DCTDecode".as_slice()));
+    testing::assert(bytes::contains(stream, data.as_slice()));
+}
