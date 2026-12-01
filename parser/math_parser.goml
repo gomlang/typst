@@ -52,7 +52,7 @@ fn reclassify(node: Node, kind: string) -> Node {
 
 fn unparen(p: State, node: Node) -> Node {
     if node.kind == "MathDelimited" && node.children.len() == 3 &&
-        p.source.byte_slice(node.start,node.start+1) == "(" && p.source.byte_slice(node.end-1,node.end) == ")" {
+        p.source.starts_with_at(node.start,"(") && p.source.byte_get(node.end-1) == 41 {
         return group("Math", Vec::from_array([reclassify(node.children[0], "LeftParen"), node.children[1], reclassify(node.children[2], "RightParen")]), node.start)
     }
     node
@@ -90,13 +90,13 @@ fn math_args(p: State, depth: isize) -> Node {
         let prefix: Vec[Node] = Vec::new();
         let mut wrapper = "";
         let source = p.source;
-        let first = source.get(start);
+        let first = source.decode_at(start).unwrap_or(('�',0)).0;
         if syntax::is_id_start(first) {
             let mut end = start + first.to_string().byte_len();
-            while end < source.byte_len() && syntax::is_id_continue(source.get(end)) {
-                end += source.get(end).to_string().byte_len();
+            while end < source.byte_len() && syntax::is_id_continue(source.decode_at(end).unwrap_or(('�',0)).0) {
+                end += source.decode_at(end).unwrap_or(('�',1)).1;
             }
-            if end < source.byte_len() && source.get(end) == ':' {
+            if end < source.byte_len() && source.decode_at(end).unwrap_or(('�',0)).0 == ':' {
                 let t = syntax::next_token(source,end,"math");
                 if t.text == ":" {
                     let name = source.byte_slice(start,end);
@@ -109,7 +109,7 @@ fn math_args(p: State, depth: isize) -> Node {
                     wrapper = "Named";
                 }
             }
-        } else if source.byte_len()-start >= 2 && source.byte_slice(start,start+2) == ".." {
+        } else if source.byte_len()-start >= 2 && source.starts_with_at(start,"..") {
             let next = syntax::next_token(source,start+2,"math");
             if !trivia(next.kind) && !math_end(next.kind,"arg") && !next.text.starts_with(".") {
                 prefix.push(Node{kind:"Dots",start,end:start+2,children:Vec::new(),message:""});
