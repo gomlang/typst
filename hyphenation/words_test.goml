@@ -1,0 +1,14 @@
+package hyphenation;
+
+use std::testing;
+
+#[test]
+fn dictionary_patterns_respect_language_and_letter_bounds() {
+    let d = load_from("fonts/assets");
+    let en = d.breaks("Extensive", "en");
+    testing::assert_eq(en.len(), 2);
+    testing::assert_eq(en[0], 2);
+    testing::assert_eq(en[1], 5);
+    testing::assert_eq(d.breaks("a", "en").len(), 0);
+    testing::assert_eq(d.breaks("extensive", "zz").len(), 0);
+}

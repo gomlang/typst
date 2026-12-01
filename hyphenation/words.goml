@@ -1,0 +1,152 @@
+package hyphenation;
+
+use std::bytes;
+use std::fs;
+use std::path;
+use std::text;
+use std::unicode;
+
+pub struct Dictionaries {
+    directory: string,
+    tries: HashMap[string, bytes::Bytes],
+}
+
+pub fn load_from(directory: string) -> Dictionaries {
+    Dictionaries { directory, tries: HashMap::new() }
+}
+
+fn byte_at(data: bytes::Bytes, pos: isize) -> isize {
+    data.get(pos).to_isize()
+}
+
+fn target(data: bytes::Bytes, pos: isize, count: isize) -> isize {
+    let mut n = 0;
+    for i in 0..count {
+        n = n * 256 + byte_at(data, pos + i);
+    }
+    if count == 3 {
+        return n - 0x800000
+    }
+    let sign = if count == 1 {
+        0x80
+    } else {
+        0x8000
+    };
+    if n >= sign {
+        n - 2 * sign
+    } else {
+        n
+    }
+}
+
+struct State {
+    node: isize,
+    stride: isize,
+    count: isize,
+    transitions: isize,
+    levels: isize,
+    size: isize,
+}
+
+fn state(data: bytes::Bytes, addr: isize) -> State {
+    let header = byte_at(data, addr);
+    let mut pos = addr + 1;
+    let mut count = header & 31;
+    if count == 31 {
+        count = byte_at(data, pos);
+        pos += 1;
+    }
+    let mut levels = 0;
+    let mut size = 0;
+    if header >= 128 {
+        let a = byte_at(data, pos);
+        let b = byte_at(data, pos + 1);
+        levels = a * 16 + b / 16;
+        size = b % 16;
+        pos += 2;
+    }
+    State { node: addr, count, stride: (header / 32) % 4, transitions: pos, levels, size }
+}
+
+fn transition(data: bytes::Bytes, s: State, b: byte) -> Option[State] {
+    for i in 0..s.count {
+        if data.get(s.transitions + i) == b {
+            let pos = s.transitions + s.count + i * s.stride;
+            return Some(state(data, s.node + target(data, pos, s.stride)))
+        }
+    }
+    None
+}
+
+impl Dictionaries {
+    pub fn breaks(self: Dictionaries, word: string, lang: string) -> Vec[isize] {
+        let result: Vec[isize] = Vec::new();
+        let (left, right) = bounds(lang);
+        if left == 0 || text::char_count(word) < left + right {
+            return result
+        }
+        let data = match self.tries.get(lang) {
+            Some(data) => data,
+            None => {
+                let file = path::join(path::join(self.directory, "hyphenation"), lang + ".bin");
+                let Ok(data) = fs::read_bytes_structured(file) else {
+                    return result
+                };
+                self.tries.set(lang, data);
+                data
+            },
+        };
+        let root = state(
+            data,
+            ((byte_at(data, 0) * 256 + byte_at(data, 1)) * 256 + byte_at(data, 2)) * 256
+                + byte_at(data, 3),
+        );
+        let builder = text::StringBuilder::new();
+        builder.write_char('.');
+        let offsets: Vec[isize] = Vec::new();
+        for (i, ch) in word.char_indices() {
+            offsets.push(i);
+            let lower = unicode::to_lowercase(ch);
+            builder.write_char(
+                if lower.to_string().byte_len() == ch.to_string().byte_len() {
+                    lower
+                } else {
+                    ch
+                },
+            );
+        }
+        offsets.push(word.byte_len());
+        builder.write_char('.');
+        let dotted = builder.finish();
+        let min = 1 + offsets[left];
+        let max = 1 + offsets[offsets.len() - 1 - right];
+        let weights: Vec[isize] = Vec::new();
+        for _ in 0..dotted.byte_len() + 1 {
+            weights.push(0);
+        }
+        for (start, _) in dotted.char_indices() {
+            let mut s = root;
+            for i in start..dotted.byte_len() {
+                let Some(next) = transition(data, s, dotted.byte_get(i)) else {
+                    break
+                };
+                s = next;
+                let mut split = start;
+                for l in 0..s.size {
+                    let packed = byte_at(data, s.levels + l);
+                    split += packed / 10;
+                    let v = packed % 10;
+                    if split >= min && split <= max && v > weights[split] {
+                        weights[split] = v;
+                    }
+                }
+            }
+        }
+        for i in offsets {
+            if weights[i + 1] % 2 == 1 {
+                result.push(i);
+            }
+        }
+        result
+    }
+}
