@@ -1,0 +1,23 @@
+package fonts;
+
+use std::testing;
+use std::bytes;
+
+#[test]
+fn reject_incomplete_font() -> () {
+    testing::assert(Face::from_bytes(bytes::Bytes::from_string("OTTO")).is_none());
+}
+
+#[test]
+fn implied_points_at_contour_seam() -> () {
+    let outline = Outline {
+        points: Vec::from_array([Point { x: 0.0, y: 0.0, on_curve: false }, Point { x: 4.0, y: 4.0, on_curve: false }]),
+        ends: Vec::from_array([1]),
+    };
+    let segments = outline.segments();
+    testing::assert_eq(segments.len(), 4);
+    match segments[0] {
+        Move(p) => testing::assert(p.x == 2.0 && p.y == 2.0),
+        _ => testing::assert(false),
+    }
+}

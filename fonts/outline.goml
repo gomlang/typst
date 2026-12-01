@@ -1,0 +1,212 @@
+package fonts;
+
+use std::bytes;
+use std::num::{ToFloat};
+
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+    pub on_curve: bool,
+}
+
+pub struct Outline {
+    pub points: Vec[Point],
+    pub ends: Vec[isize],
+}
+
+fn empty_outline() -> Outline { Outline { points: Vec::new(), ends: Vec::new() } }
+
+fn coordinates(data: bytes::Bytes, pos: isize, end: isize, flags: Vec[isize], short: isize, same: isize) -> Option[(Vec[isize], isize)] {
+    let result: Vec[isize] = Vec::new();
+    let mut value = 0;
+    let mut cursor = pos;
+    for flag in flags {
+        if flag & short != 0 {
+            if cursor >= end { return None }
+            let delta = data.get(cursor).to_isize();
+            value += if flag & same != 0 { delta } else { -delta };
+            cursor += 1;
+        } else if flag & same == 0 {
+            if cursor + 2 > end { return None }
+            value += signed16(data, cursor);
+            cursor += 2;
+        }
+        result.push(value);
+    }
+    Some((result, cursor))
+}
+
+fn simple_outline(data: bytes::Bytes, start: isize, end: isize, count: isize) -> Option[Outline] {
+    let result = empty_outline();
+    if count == 0 { return Some(result) }
+    let mut cursor = start + 10;
+    if cursor + 2 * count + 2 > end { return None }
+    for i in 0..count {
+        let last = unsigned16(data, cursor);
+        if i > 0 && last <= result.ends[i - 1] { return None }
+        result.ends.push(last);
+        cursor += 2;
+    }
+    let total = result.ends[count - 1] + 1;
+    cursor += 2 + unsigned16(data, cursor);
+    let flags: Vec[isize] = Vec::with_capacity(total);
+    while flags.len() < total {
+        if cursor >= end { return None }
+        let flag = data.get(cursor).to_isize();
+        cursor += 1;
+        let mut repeat = 1;
+        if flag & 8 != 0 {
+            if cursor >= end { return None }
+            repeat += data.get(cursor).to_isize();
+            cursor += 1;
+        }
+        if repeat > total - flags.len() { return None }
+        for _ in 0..repeat { flags.push(flag); }
+    }
+    let (xs, next) = coordinates(data, cursor, end, flags, 2, 16)?;
+    let (ys, _) = coordinates(data, next, end, flags, 4, 32)?;
+    for i in 0..total {
+        result.points.push(Point { x: xs[i].to_f64(), y: ys[i].to_f64(), on_curve: flags[i] & 1 != 0 });
+    }
+    Some(result)
+}
+
+fn signed8(value: isize) -> isize { if value >= 128 { value - 256 } else { value } }
+
+impl Face {
+    fn location(self: Face, glyph: isize) -> isize {
+        let relative = if self.short_locations { 2 * unsigned16(self.data, self.locations + glyph * 2) }
+            else { unsigned32(self.data, self.locations + glyph * 4) };
+        self.outlines + relative
+    }
+
+    fn load_outline(self: Face, glyph: isize, depth: isize, budget: Ref[isize]) -> Option[Outline] {
+        if depth > 16 || glyph < 0 || glyph >= self.count || budget.get() <= 0 { return None }
+        budget.set(budget.get() - 1);
+        let start = self.location(glyph);
+        let end = self.location(glyph + 1);
+        if end == start { return Some(empty_outline()) }
+        if start + 10 > end || end > self.data.len() { return None }
+        let count = signed16(self.data, start);
+        if count >= 0 { return simple_outline(self.data, start, end, count) }
+        let result = empty_outline();
+        let mut cursor = start + 10;
+        let data = self.data;
+        while cursor + 4 <= end {
+            let flags = unsigned16(data, cursor);
+            let component = unsigned16(data, cursor + 2);
+            cursor += 4;
+            let words = flags & 1 != 0;
+            let xy = flags & 2 != 0;
+            let mut a = 0;
+            let mut b = 0;
+            if words {
+                if cursor + 4 > end { return None }
+                a = if xy { signed16(data, cursor) } else { unsigned16(data, cursor) };
+                b = if xy { signed16(data, cursor + 2) } else { unsigned16(data, cursor + 2) };
+                cursor += 4;
+            } else {
+                if cursor + 2 > end { return None }
+                a = data.get(cursor).to_isize();
+                b = data.get(cursor + 1).to_isize();
+                if xy { a = signed8(a); b = signed8(b); }
+                cursor += 2;
+            }
+            let mut xx = 1.0;
+            let mut xy_scale = 0.0;
+            let mut yx_scale = 0.0;
+            let mut yy = 1.0;
+            if flags & 8 != 0 {
+                xx = signed16(data, cursor).to_f64() / 16384.0;
+                yy = xx;
+                cursor += 2;
+            } else if flags & 64 != 0 {
+                xx = signed16(data, cursor).to_f64() / 16384.0;
+                yy = signed16(data, cursor + 2).to_f64() / 16384.0;
+                cursor += 4;
+            } else if flags & 128 != 0 {
+                xx = signed16(data, cursor).to_f64() / 16384.0;
+                yx_scale = signed16(data, cursor + 2).to_f64() / 16384.0;
+                xy_scale = signed16(data, cursor + 4).to_f64() / 16384.0;
+                yy = signed16(data, cursor + 6).to_f64() / 16384.0;
+                cursor += 8;
+            }
+            if cursor > end { return None }
+            let child = self.load_outline(component, depth + 1, budget)?;
+            let mut dx = a.to_f64();
+            let mut dy = b.to_f64();
+            if !xy {
+                if a >= result.points.len() || b >= child.points.len() { return None }
+                let parent = result.points[a];
+                let anchor = child.points[b];
+                dx = parent.x - (xx * anchor.x + xy_scale * anchor.y);
+                dy = parent.y - (yx_scale * anchor.x + yy * anchor.y);
+            } else if flags & 2048 != 0 {
+                dx = xx * a.to_f64() + xy_scale * b.to_f64();
+                dy = yx_scale * a.to_f64() + yy * b.to_f64();
+            }
+            let base = result.points.len();
+            for p in child.points {
+                result.points.push(Point { x: xx * p.x + xy_scale * p.y + dx,
+                    y: yx_scale * p.x + yy * p.y + dy, on_curve: p.on_curve });
+            }
+            for last in child.ends { result.ends.push(base + last); }
+            if flags & 32 == 0 { return Some(result) }
+        }
+        None
+    }
+
+    pub fn outline(self: Face, glyph: isize) -> Outline {
+        self.load_outline(glyph, 0, Ref::new(1024)).unwrap_or(empty_outline())
+    }
+}
+
+pub enum Segment {
+    Move(Point),
+    Line(Point),
+    Quad(Point, Point),
+    Close,
+}
+
+fn midpoint(a: Point, b: Point) -> Point {
+    Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, on_curve: true }
+}
+
+impl Outline {
+    pub fn segments(self: Outline) -> Vec[Segment] {
+        let result: Vec[Segment] = Vec::new();
+        let mut start = 0;
+        for end in self.ends {
+            let first = self.points[start];
+            let last = self.points[end];
+            let origin = if first.on_curve { first } else if last.on_curve { last }
+                else { midpoint(first, last) };
+            result.push(Move(origin));
+            let mut pending: Option[Point] = None;
+            let begin = if first.on_curve { start + 1 } else { start };
+            for i in begin..end + 1 {
+                let p = self.points[i];
+                if p.on_curve {
+                    match pending {
+                        Some(control) => result.push(Quad(control, p)),
+                        None => result.push(Line(p)),
+                    }
+                    pending = None;
+                } else {
+                    match pending {
+                        Some(control) => result.push(Quad(control, midpoint(control, p))),
+                        None => {},
+                    }
+                    pending = Some(p);
+                }
+            }
+            match pending {
+                Some(control) => result.push(Quad(control, origin)),
+                None => {},
+            }
+            result.push(Close);
+            start = end + 1;
+        }
+        result
+    }
+}

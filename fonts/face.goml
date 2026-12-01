@@ -1,0 +1,157 @@
+package fonts;
+
+use std::bytes;
+use std::text;
+
+fn unsigned16(data: bytes::Bytes, pos: isize) -> isize {
+    if pos < 0 || pos + 2 > data.len() { return 0 }
+    data.get(pos).to_isize() * 256 + data.get(pos + 1).to_isize()
+}
+
+fn signed16(data: bytes::Bytes, pos: isize) -> isize {
+    let n = unsigned16(data, pos);
+    if n >= 32768 { n - 65536 } else { n }
+}
+
+fn unsigned32(data: bytes::Bytes, pos: isize) -> isize {
+    unsigned16(data, pos) * 65536 + unsigned16(data, pos + 2)
+}
+
+pub struct Face {
+    pub data: bytes::Bytes,
+    pub units: isize,
+    pub name: string,
+    cmap4: isize,
+    cmap12: isize,
+    metrics: isize,
+    metric_count: isize,
+    count: isize,
+    locations: isize,
+    short_locations: bool,
+    outlines: isize,
+}
+
+fn lookup(data: bytes::Bytes, tag: string) -> isize {
+    if tag.byte_len() != 4 { return 0 }
+    let n = unsigned16(data, 4);
+    if 12 + 16 * n > data.len() { return 0 }
+    for i in 0..n {
+        let p = 12 + 16 * i;
+        if data.get(p) == tag.byte_get(0) && data.get(p + 1) == tag.byte_get(1)
+            && data.get(p + 2) == tag.byte_get(2) && data.get(p + 3) == tag.byte_get(3) {
+            let offset = unsigned32(data, p + 8);
+            let size = unsigned32(data, p + 12);
+            if offset + size <= data.len() { return offset }
+        }
+    }
+    0
+}
+
+fn postscript_name(data: bytes::Bytes, pos: isize) -> string {
+    let count = unsigned16(data, pos + 2);
+    let storage = pos + unsigned16(data, pos + 4);
+    for index in 0..count {
+        let record = pos + 6 + index * 12;
+        if unsigned16(data, record + 6) == 6 {
+            let len = unsigned16(data, record + 8);
+            let start = storage + unsigned16(data, record + 10);
+            if start + len <= data.len() {
+                let output = text::StringBuilder::new();
+                for i in start..start + len {
+                    let byte = data.get(i);
+                    if byte > 32 && byte < 127 {
+                        output.values.push(byte);
+                    }
+                }
+                if output.len() > 0 { return output.finish() }
+            }
+        }
+    }
+    "TypstFont"
+}
+
+impl Face {
+    pub fn from_bytes(data: bytes::Bytes) -> Option[Face] {
+        let head = lookup(data, "head");
+        let cmap = lookup(data, "cmap");
+        let glyf = lookup(data, "glyf");
+        let maxp = lookup(data, "maxp");
+        let hhea = lookup(data, "hhea");
+        let hmtx = lookup(data, "hmtx");
+        let loca = lookup(data, "loca");
+        if head == 0 || cmap == 0 || glyf == 0 || maxp == 0 || hhea == 0 || hmtx == 0 || loca == 0 {
+            return None
+        }
+        let mut cmap4 = 0;
+        let mut cmap12 = 0;
+        for i in 0..unsigned16(data, cmap + 2) {
+            let p = cmap + 4 + 8 * i;
+            let platform = unsigned16(data, p);
+            let encoding = unsigned16(data, p + 2);
+            if platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10)) {
+                let sub = cmap + unsigned32(data, p + 4);
+                let format = unsigned16(data, sub);
+                if format == 4 { cmap4 = sub; }
+                if format == 12 { cmap12 = sub; }
+            }
+        }
+        let units = unsigned16(data, head + 18);
+        let metric_count = unsigned16(data, hhea + 34);
+        if units == 0 || metric_count == 0 || (cmap4 == 0 && cmap12 == 0) { return None }
+        Some(Face { data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
+            metrics: hmtx, metric_count, count: unsigned16(data, maxp + 4), locations: loca,
+            short_locations: unsigned16(data, head + 50) == 0, outlines: glyf })
+    }
+
+    pub fn table(self: Face, tag: string) -> isize { lookup(self.data, tag) }
+
+    pub fn glyph_id(self: Face, codepoint: isize) -> isize {
+        let data = self.data;
+        if self.cmap12 != 0 {
+            let groups = self.cmap12 + 16;
+            let mut lo = 0;
+            let mut hi = unsigned32(data, self.cmap12 + 12);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let p = groups + 12 * mid;
+                let first = unsigned32(data, p);
+                let last = unsigned32(data, p + 4);
+                if codepoint < first { hi = mid; }
+                else if codepoint > last { lo = mid + 1; }
+                else { return unsigned32(data, p + 8) + codepoint - first }
+            }
+        }
+        if self.cmap4 == 0 || codepoint < 0 || codepoint > 65535 { return 0 }
+        let ends = self.cmap4 + 14;
+        let count = unsigned16(data, self.cmap4 + 6) / 2;
+        let starts = ends + count * 2 + 2;
+        let deltas = starts + count * 2;
+        let offsets = deltas + count * 2;
+        let mut lo = 0;
+        let mut hi = count;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if unsigned16(data, ends + 2 * mid) < codepoint { lo = mid + 1; } else { hi = mid; }
+        }
+        if lo == count { return 0 }
+        let first = unsigned16(data, starts + lo * 2);
+        if codepoint < first { return 0 }
+        let delta = signed16(data, deltas + lo * 2);
+        let offset_pos = offsets + lo * 2;
+        let offset = unsigned16(data, offset_pos);
+        if offset == 0 { return (codepoint + delta) & 65535 }
+        let glyph = unsigned16(data, offset_pos + offset + 2 * (codepoint - first));
+        if glyph == 0 { 0 } else { (glyph + delta) & 65535 }
+    }
+
+    pub fn advance(self: Face, glyph: isize) -> isize {
+        if self.metric_count == 0 { return self.units / 2 }
+        let index = if glyph < self.metric_count { glyph } else { self.metric_count - 1 };
+        unsigned16(self.data, self.metrics + 4 * index)
+    }
+}
+
+fn empty_face() -> Face {
+    Face { data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
+        metrics: 0, metric_count: 0, count: 0, locations: 0, short_locations: true, outlines: 0 }
+}

@@ -1,0 +1,81 @@
+package fonts;
+
+use std::fs;
+use std::num::{ToFloat};
+use std::process;
+use std::utf8::{BytesUtf8};
+
+pub struct FontBook {
+    cache: Vec[Option[Face]],
+}
+
+fn system_face(family: string, style: string) -> Option[Face] {
+    let pattern = family + ":style=" + style + ":fontformat=TrueType";
+    let command = process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern);
+    match command.output_structured() {
+        Ok(out) => if out.status().success() {
+            match out.stdout().to_string_utf8() {
+                Ok(path) => match fs::read_bytes_structured(path) {
+                    Ok(data) => return Face::from_bytes(data),
+                    Err(_) => {},
+                },
+                Err(_) => {},
+            }
+        },
+        Err(_) => {},
+    }
+    None
+}
+
+impl FontBook {
+    pub fn system() -> FontBook {
+        let cache: Vec[Option[Face]] = Vec::new();
+        for _ in 0..9 { cache.push(None); }
+        FontBook { cache }
+    }
+
+    fn at(self: FontBook, index: isize) -> Face {
+        match self.cache[index] {
+            Some(face) => return face,
+            None => {},
+        }
+        let family = if index == 8 { "DejaVu Sans" } else if index >= 4 {
+            "DejaVu Sans Mono,Courier New,monospace"
+        } else { "Libertinus Serif,Liberation Serif,Times New Roman,serif" };
+        let style = match index % 4 {
+            1 => "Bold",
+            2 => "Italic,Oblique",
+            3 => "Bold Italic,Bold Oblique",
+            _ => "Regular,Book",
+        };
+        let face = system_face(family, style).unwrap_or(empty_face());
+        self.cache[index] = Some(face);
+        face
+    }
+
+    pub fn face(self: FontBook, bold: bool, italic: bool, mono: bool) -> Face {
+        let index = if mono { 4 } else { 0 };
+        let bold_offset = if bold { 1 } else { 0 };
+        let italic_offset = if italic { 2 } else { 0 };
+        self.at(index + bold_offset + italic_offset)
+    }
+
+    pub fn select(self: FontBook, codepoint: isize, bold: bool, italic: bool, mono: bool) -> Face {
+        let face = self.face(bold, italic, mono);
+        if face.glyph_id(codepoint) == 0 {
+            let backup = self.at(8);
+            if backup.glyph_id(codepoint) != 0 { return backup }
+        }
+        face
+    }
+
+    pub fn measure(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool) -> f64 {
+        let mut width = 0.0;
+        for scalar in value.chars() {
+            let code = scalar.to_u32().to_isize();
+            let face = self.select(code, bold, italic, mono);
+            width += size * face.advance(face.glyph_id(code)).to_f64() / face.units.to_f64();
+        }
+        width
+    }
+}
