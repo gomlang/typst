@@ -151,7 +151,15 @@ pub struct Group {
     pub clip_width:f64,pub clip_height:f64,
 }
 
+pub struct PageNumber {
+    pub physical: isize,
+    pub total: isize,
+    pub logical: isize,
+    pub pattern: string,
+}
+
 pub struct Page {
+    pub number: Option[PageNumber],
     pub groups:Vec[Group],
     pub tiles:HashMap[string,Tile],
     pub transparent:bool,

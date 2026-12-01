@@ -1,0 +1,70 @@
+package pdf;
+
+use module::layout;
+use module::numbering;
+use std::text;
+
+struct PageLabel {
+    style: string,
+    prefix: string,
+    start: isize,
+}
+
+fn label(number: layout::PageNumber, skipped: bool) -> Option[PageLabel] {
+    if number.pattern != "none" {
+        if let Some((prefix, symbol, suffix)) = numbering::single_pattern(number.pattern) {
+            let style = match symbol {
+                '1' => "D",
+                'i' => "r",
+                'I' => "R",
+                'a' if number.logical <= 26 => "a",
+                'A' if number.logical <= 26 => "A",
+                _ => "",
+            };
+            if style != "" && suffix == "" {
+                // PDF's St entry accepts a positive integer. An unavailable offset defaults to one.
+                let start = if number.logical > 0 && number.logical <= 2147483647 {
+                    number.logical
+                } else {
+                    1
+                };
+                return Some(PageLabel { style, prefix, start })
+            }
+            let value = numbering::format(number.pattern, Vec::from_array([number.logical]), false);
+            return Some(PageLabel { style: "", prefix: value.unwrap_or(""), start: 1 })
+        }
+    }
+    if skipped {
+        Some(PageLabel { style: "D", prefix: "", start: number.physical })
+    } else {
+        None
+    }
+}
+
+fn page_labels(writer: Writer, pages: Vec[layout::Page]) -> string {
+    let nums = text::StringBuilder::new();
+    let mut prev = PageLabel { style: "D", prefix: "", start: 0 };
+    let mut needed = false;
+    for i in 0..pages.len() {
+        let number = pages[i].number.unwrap_or(layout::PageNumber {
+            physical: i + 1,
+            total: pages.len(),
+            logical: i + 1,
+            pattern: "none",
+        });
+        let page_label = label(number, pages.len() < number.total);
+        needed = needed || page_label.is_some();
+        let current = page_label.unwrap_or(PageLabel { style: "", prefix: "", start: 1 });
+        if i == 0 || current.style != prev.style || current.prefix != prev.prefix
+            || (current.style != "" && current.start - 1 != prev.start) {
+            let style = if current.style == "" { "" } else { f" /S /{current.style}" };
+            let prefix = if current.prefix == "" { "" } else { f" /P {pdf_text(current.prefix)}" };
+            let start = if current.start > 1 { f" /St {current.start}" } else { "" };
+            nums.write_string(f" {i} <<{style}{prefix}{start} >>");
+        }
+        prev = current;
+    }
+    if !needed { return "" }
+    let tree = writer.object(f"<< /Nums [{nums.finish()}] >>");
+    f"/PageLabels {tree} 0 R"
+}

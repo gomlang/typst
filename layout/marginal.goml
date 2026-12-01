@@ -97,7 +97,16 @@ fn decorate_page(
         numbering::format(pattern, numbers, false).unwrap_or("")
     };
     let align = attr(node, "page.number-align", "center + bottom");
+    let logical = match values::lookup(doc.body.fields, f"page/{index}/logical") {
+        Some(values::Value::Int(n)) => n.to_isize(),
+        _ => index,
+    };
+    let label_pattern = match page_field(node, "page.numbering") {
+        Some(values::Value::Func(_)) => "none",
+        _ => pattern,
+    };
     let result = Page {
+        number: Some(PageNumber { physical: index, total, logical, pattern: label_pattern }),
         transparent: attr(node, "page.fill", "auto") != "auto",
         paints: paints.gradients,
         tiles: paints.tiles,

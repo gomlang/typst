@@ -10,6 +10,7 @@ use std::math;
 
 fn blank_page(g: Geometry) -> Page {
     Page {
+        number: None,
         transparent: false,
         groups: Vec::new(),
         paints: HashMap::new(),

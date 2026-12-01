@@ -15,6 +15,7 @@ fn math_glyph_subpixel_coverage_matches_newcm_book() {
         math_glyph: book.math_face().glyph_id(0x1d465), fill: "black", link: "",
     };
     let page = layout::Page {
+        number: None,
         width: 20.0, height: 22.0, rules: Vec::new(),
         runs: Vec::from_array([run]), ..test_page()
     };

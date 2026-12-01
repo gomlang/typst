@@ -37,6 +37,7 @@ fn coordinates_and_unicode_scalars() -> () {
     let pages: Vec[layout::Page] = Vec::new();
     pages.push(
         layout::Page {
+            number: None,
             transparent: false,
             groups: Vec::new(),
             tiles: HashMap::new(),
@@ -96,6 +97,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     let pages = Vec::from_array(
         [
             layout::Page {
+                number: None,
                 transparent: false,
                 groups: Vec::new(),
                 tiles: HashMap::new(),
@@ -157,6 +159,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         scaling: "pixelated",
     };
     let page = layout::Page {
+        number: None,
         transparent: false,
         groups: Vec::new(),
         tiles: HashMap::new(),
@@ -237,6 +240,7 @@ fn imported_page_retains_resources_and_rotated_crop() -> () {
 
 fn empty_page() -> layout::Page {
     layout::Page {
+        number: None,
         width: 100.0,
         height: 100.0,
         transparent: false,
@@ -466,4 +470,25 @@ fn link_rectangles_across_lines_follow_the_accessibility_profile() {
         testing::assert_eq(bytes::count(data, b"/Subtype /Link".as_slice()).unwrap_or(0), expected);
         testing::assert_eq(bytes::contains(data, b"/QuadPoints".as_slice()), profile == "ua-1");
     }
+}
+
+#[test]
+fn page_labels_preserve_numbering_changes_and_page_selection() {
+    let pages = Vec::new();
+    for (physical, logical, pattern) in [
+        (1, 4, "i"),
+        (2, 5, "i"),
+        (3, 1, "X-1/1"),
+        (4, 2, "1."),
+        (7, 5, "none"),
+    ] {
+        pages.push(layout::Page {
+            number: Some(layout::PageNumber { physical, total: 7, logical, pattern }),
+            ..empty_page(),
+        });
+    }
+    let output = testing::expect_ok(export(pages), "numbered pages").as_slice();
+    let nums = f"/Nums [ 0 << /S /r /St 4 >> 2 << /S /D /P {pdf_text("X-")} >> 3 << /P {pdf_text("2.")} >> 4 << /S /D /St 7 >>]";
+    testing::assert(bytes::contains(output, nums.to_bytes().as_slice()));
+    testing::assert(bytes::contains(output, b"/PageLabels ".as_slice()));
 }

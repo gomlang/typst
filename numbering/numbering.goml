@@ -197,3 +197,18 @@ pub fn format(pattern: string, numbers: Vec[isize], trimmed: bool) -> Result[str
     }
     Ok(out.finish())
 }
+
+// A single counter value uses the first counting symbol and the suffix after the last one.
+pub fn single_pattern(pattern: string) -> Option[(string, char, string)] {
+    let mut first: Option[(string, char)] = None;
+    let mut end = 0;
+    for (pos, c) in pattern.char_indices() {
+        if system(c).is_some() {
+            if first.is_none() {
+                first = Some((pattern.byte_slice(0, pos), c));
+            }
+            end = pos + c.to_string().byte_len();
+        }
+    }
+    first.map(|part| (part.0, part.1, pattern.byte_slice(end, pattern.byte_len())))
+}

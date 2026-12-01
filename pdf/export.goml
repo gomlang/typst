@@ -400,6 +400,7 @@ fn export_with_settings(
     };
     let structure = tags.finish(writer);
     let outlines = outline(writer, bookmarks);
+    let labels = page_labels(writer, pages);
     let (info, xmp) = metadata(writer, attrs, profile);
     let output = if profile.archival == "" {
         ""
@@ -413,7 +414,7 @@ fn export_with_settings(
     };
     writer.define(
         catalog,
-        f"<< /Type /Catalog {output} {viewer} {names} {associated} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
+        f"<< /Type /Catalog {output} {viewer} {names} {associated} {structure} {outlines} {labels} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
     );
     Ok(writer.finish(catalog, info))
 }

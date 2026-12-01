@@ -84,6 +84,12 @@ fn realize_marginals(doc: Document, t: Timeline, index: RefIndex) -> Result[(), 
                 _ => continue,
             };
             let n = physical_page_counter(t, id).map_err(|e| e.at_site(source.start,source.end))?;
+            if name == "footer" {
+                if let Value::Array(levels) = n {
+                    let logical = if levels.is_empty() { Value::Int(1) } else { levels[0] };
+                    values::insert_entry(doc.body.fields, f"page/{page}/logical", logical);
+                }
+            }
             let shown = display_counter(
                 t,
                 Value::Builtin("page"),
