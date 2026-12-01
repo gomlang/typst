@@ -264,4 +264,8 @@ fn cancel_lines_preserve_stroke_paint_and_body_metrics() {
     testing::assert_eq(custom.items[0].text, "red");
     testing::assert_eq(custom.items[0].size, 3.0);
     testing::assert(match custom.base { Some(metrics) => metrics.text_like, None => false });
+    let resolved = equation("cancel(b, stroke: #(3pt + rgb(\"#ff4136\")))", 10.0, true);
+    let line = resolved.items[resolved.items.len() - 1];
+    testing::assert_eq(line.text, "rgb(\"#ff4136\")");
+    testing::assert_eq(line.size, 3.0);
 }

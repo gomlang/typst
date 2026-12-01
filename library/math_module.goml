@@ -93,6 +93,10 @@ fn math_module() -> Value {
 pub fn math_argument_source(value: Value) -> string {
     match value {
         Value::Symbol(sym) => values::repr(Value::Str(sym.text)),
+        Value::Stroke(_) => {
+            let source = values::repr(value);
+            if source.contains(" + ") { "(" + source + ")" } else { source }
+        },
         Value::Array(items) => {
             let parts = Vec::new();
             for item in items {
