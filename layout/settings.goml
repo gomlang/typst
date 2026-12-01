@@ -148,6 +148,19 @@ fn geometry(node: document::Content) -> Geometry {
     let rest = sides.get("rest").unwrap_or("");
     let horizontal = sides.get("x").unwrap_or(rest);
     let vertical = sides.get("y").unwrap_or(rest);
+    let left = dimension(
+        sides.get("inside").unwrap_or(sides.get("left").unwrap_or(horizontal)),
+        11.0,
+        width,
+        default_margin,
+    );
+    let right = dimension(
+        sides.get("outside").unwrap_or(sides.get("right").unwrap_or(horizontal)),
+        11.0,
+        width,
+        default_margin,
+    );
+    let inner_width = width - left - right;
     let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
     let dir=attr(node,"text.dir","auto");
     let rtl=dir=="rtl" || (dir=="auto" && match attr(node,"text.lang","en") {"ar"|"he"|"fa"|"ur"|"yi"=>true,_=>false});
@@ -163,19 +176,9 @@ fn geometry(node: document::Content) -> Geometry {
         } else {
             1
         },
-        gutter: dimension(attr(node, "columns.gutter", "4%"), 11.0, width, 0.04 * width),
-        left: dimension(
-            sides.get("inside").unwrap_or(sides.get("left").unwrap_or(horizontal)),
-            11.0,
-            width,
-            default_margin,
-        ),
-        right: dimension(
-            sides.get("outside").unwrap_or(sides.get("right").unwrap_or(horizontal)),
-            11.0,
-            width,
-            default_margin,
-        ),
+        gutter: dimension(attr(node, "columns.gutter", "4%"), 11.0, inner_width, 0.04 * inner_width),
+        left,
+        right,
         top: dimension(sides.get("top").unwrap_or(vertical), 11.0, height, default_margin),
         bottom: dimension(sides.get("bottom").unwrap_or(vertical), 11.0, height, default_margin),
     }
