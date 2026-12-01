@@ -238,6 +238,17 @@ fn repr_float(v: f64) -> string {
     }
 }
 
+pub fn display_text(value: Value) -> Option[string] {
+    match value {
+        Value::Int(i) => Some(text::replace(i.to_string(), "-", "−")),
+        Value::Float(x) => Some(display_float(x)),
+        Value::Decimal(d) => Some(text::replace(d.to_fixed(), "-", "−")),
+        Value::Version(parts) => Some(format_version(parts, ".")),
+        Value::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
 pub fn display_float(v: f64) -> string {
     if math::is_nan(v) {
         return "NaN"

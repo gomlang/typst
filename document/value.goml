@@ -134,11 +134,14 @@ pub fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -
 }
 
 fn displayed(v: values::Value, start: isize, end: isize) -> Vec[Content] {
+    if let Some(text) = values::display_text(v) {
+        return Vec::from_array([content("text", text, Vec::new(), start, end)])
+    }
     let kind = match v {
+        values::Value::Module(m) => return from_elements(m.get().body, start, end),
         values::Value::Content(elems) => return from_elements(elems, start, end),
         values::Value::None => return Vec::new(),
         values::Value::Symbol(_) => "symbol",
-        values::Value::Version(_) | values::Value::Decimal(_) | values::Value::Str(_) | values::Value::Int(_) | values::Value::Float(_) => "text",
         values::Value::Label(_) => "label",
         _ => "raw",
     };
