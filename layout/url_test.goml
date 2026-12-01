@@ -1,0 +1,20 @@
+package layout;
+
+use ecosystem::unicode_text;
+use std::testing;
+
+#[test]
+fn url_schemes_replace_unicode_breaks_without_forcing_trailing_breaks() {
+    let source = "X http://1host/ABC123, Y";
+    let (points, ranges) = tailor_urls(source, unicode_text::line_breaks(source));
+    testing::assert_eq(ranges.len(), 1);
+    let (start, end) = ranges[0];
+    testing::assert_eq(source.byte_slice(start, end), "http://1host/ABC123");
+    let parts: Vec[string] = Vec::new();
+    let mut last = 0;
+    for point in points {
+        parts.push(source.byte_slice(last, point.offset));
+        last = point.offset;
+    }
+    testing::assert_eq(parts.join("|"), "X |http:|/|/|1|host/|ABC|123, |Y");
+}

@@ -251,7 +251,8 @@ fn item_source(item:Inline) -> string {
 fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline] {
     let source=text::StringBuilder::new();
     for item in items { source.write_string(item_source(item)); }
-    let breaks=unicode_text::line_breaks(source.finish());
+    let full = source.finish();
+    let (breaks, urls) = tailor_urls(full, unicode_text::line_breaks(full));
     let out:Vec[Inline]=Vec::new();
     let mut i=0;
     let mut offset=0;
@@ -276,7 +277,7 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
         }
         offset=end;
     }
-    embedding_runs(book,discretionaries(book,out),rtl)
+    embedding_runs(book,discretionaries(book,out,urls),rtl)
 }
 
 // Legally break only at spaces, explicit opportunities, or mandatory breaks.
@@ -413,11 +414,16 @@ fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inl
     if first<value.byte_len() {out.push(measured(book,value.byte_slice(first,value.byte_len()),range_style(style,value.byte_len(),first,value.byte_len())));}
 }
 
-fn discretionaries(book:fonts::FontBook,items:Vec[Inline])->Vec[Inline] {
+fn discretionaries(book:fonts::FontBook,items:Vec[Inline],urls:Vec[(isize,isize)])->Vec[Inline] {
     let result:Vec[Inline]=Vec::new();
+    let mut offset = 0;
+    let mut url = 0;
     for item in items {
+        while url < urls.len() && offset >= urls[url].1 { url += 1; }
+        let in_url = url < urls.len() && offset >= urls[url].0;
+        if !urls.is_empty() { offset += item_source(item).byte_len(); }
         if let InlineKind::Text(v)=item.kind {
-            if v!="" && (item.style.hyphens=="true" || (item.style.hyphens=="auto" && item.style.justified) || v.contains("\u00ad")) {
+            if !in_url && v!="" && (item.style.hyphens=="true" || (item.style.hyphens=="auto" && item.style.justified) || v.contains("\u00ad")) {
                 add_discretionaries(book,v,item.style,result);
                 continue
             }

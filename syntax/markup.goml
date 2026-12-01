@@ -1,6 +1,7 @@
 package syntax;
 
-fn link_token(s: Scan, begin: isize) -> Token {
+pub fn link_prefix(source: string, begin: isize) -> (isize, bool) {
+    let s = Scan { source, start: begin };
     let brackets: Vec[char] = Vec::new();
     let mut i = begin;
     while i < s.source.byte_len() {
@@ -24,7 +25,12 @@ fn link_token(s: Scan, begin: isize) -> Token {
     while i > begin && "!,.:;?'".contains(s.at(i - 1).to_string()) {
         i -= 1;
     }
-    if brackets.len() != 0 {
+    return (i, brackets.is_empty())
+}
+
+fn link_token(s: Scan, begin: isize) -> Token {
+    let (i, balanced) = link_prefix(s.source, begin);
+    if !balanced {
         return s.fail(
             i,
             "automatic links cannot contain unbalanced brackets, use the `link` function instead",

@@ -1,0 +1,92 @@
+package layout;
+
+use module::syntax;
+use ecosystem::unicode_text::{LineBreak};
+
+fn ascii_letter(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn ascii_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn next_scheme(source: string, start: isize) -> Option[(isize,isize)] {
+    let suffix = source.byte_slice(start, source.byte_len());
+    let Some(at) = suffix.find("://") else { return None };
+    let mut i = start + at;
+    while i > start {
+        let b = source.byte_get(i - 1);
+        if !ascii_letter(b) && !ascii_digit(b) && b != 43 && b != 45 && b != 46 { break; }
+        i -= 1;
+    }
+    Some((i, start + at + 3))
+}
+
+enum UrlClass { Letter, Digit, Open, Other }
+
+fn url_class(b: u8) -> UrlClass {
+    if ascii_letter(b) { UrlClass::Letter }
+    else if ascii_digit(b) { UrlClass::Digit }
+    else if b == 40 || b == 91 { UrlClass::Open }
+    else { UrlClass::Other }
+}
+
+fn url_breaks(source: string, start: isize, end: isize, out: Vec[LineBreak]) {
+    let mut segment = start;
+    let mut previous = UrlClass::Other;
+    for i in start..end {
+        let current = url_class(source.byte_get(i));
+        let cut = match (previous, current) {
+            (UrlClass::Open, _) => false,
+            (UrlClass::Other, UrlClass::Other) => true,
+            (_, UrlClass::Other) => false,
+            (UrlClass::Letter, UrlClass::Letter) | (UrlClass::Digit, UrlClass::Digit) => false,
+            _ => true,
+        };
+        if i > start && cut {
+            // The lexer accepts only ASCII in URLs, so each byte in a long
+            // hash or path component is also a character boundary.
+            if i - segment >= 16 {
+                for j in segment + 1..i { out.push(LineBreak {offset: j, mandatory: false}); }
+            }
+            out.push(LineBreak {offset: i, mandatory: false});
+            segment = i;
+        }
+        previous = current;
+    }
+}
+
+// Substitute URL-specific opportunities for Unicode's breaks inside a URL,
+// keeping the ordinary breakpoint (or lack of one) at the end of the URL.
+fn tailor_urls(source: string, breaks: Vec[LineBreak]) -> (Vec[LineBreak], Vec[(isize,isize)]) {
+    let ranges: Vec[(isize,isize)] = Vec::new();
+    if !source.contains("://") && !source.contains("www.") { return (breaks, ranges) }
+    let out: Vec[LineBreak] = Vec::new();
+    let mut next = next_scheme(source, 0);
+    let mut offset = 0;
+    let mut index = 0;
+    while index < breaks.len() {
+        if let Some((_, end)) = next {
+            if end < offset { next = next_scheme(source, offset); }
+        }
+        let in_scheme = match next {
+            Some((a, b)) => offset >= a && offset < b,
+            None => false,
+        };
+        if in_scheme || source.starts_with_at(offset, "www.")
+            || (offset >= 3 && source.starts_with_at(offset - 3, "://")) {
+            let (end, _) = syntax::link_prefix(source, offset);
+            if end > offset {
+                ranges.push((offset, end));
+                url_breaks(source, offset, end, out);
+                while index < breaks.len() && breaks[index].offset < end { index += 1; }
+            }
+        }
+        if index < breaks.len() {
+            let point = breaks[index];
+            out.push(point);
+            offset = point.offset;
+            index += 1;
+        }
+    }
+    return (out, ranges)
+}
