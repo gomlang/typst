@@ -4,6 +4,7 @@ use module::values;
 use module::values::{Element, Value};
 use std::json;
 use std::math;
+use std::num;
 use std::text;
 
 fn element_json(node: Element, extended: bool) -> json::Value {
@@ -24,7 +25,15 @@ fn serialization_value(value: Value, extended: bool) -> json::Value {
         Value::Bool(b) => json::Value::Bool(b),
         Value::Int(i) => json::Value::Number(i.to_string()),
         Value::Float(x) => if math::is_finite(x) {
-            json::Value::Number(values::repr(value))
+            json::Value::Number(
+                if (x >= 0.00001 && x < 0.0001) || (x <= -0.00001 && x > -0.0001) {
+                    num::format_float64_shortest(x, num::FloatNotation::Fixed, 512).unwrap_or(
+                        values::repr(value),
+                    )
+                } else {
+                    values::repr(value)
+                },
+            )
         } else if extended {
             json::Value::Number(
                 if math::is_nan(x) {

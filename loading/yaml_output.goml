@@ -3,7 +3,7 @@ package loading;
 use ecosystem::yaml;
 use std::json;
 use std::text;
-use std::num;
+
 
 fn yaml_plain(s: string) -> bool {
     if s == "" || s.starts_with(" ") || s.ends_with(" ") || s.starts_with("---")
@@ -161,13 +161,6 @@ fn yaml_number(s: string) -> string {
         "-inf" => return "-.inf",
         "nan" => return ".nan",
         _ => (),
-    }
-    if let Some((_, e)) = text::cut(s, "e") {
-        let n = num::parse_int_bits(e, 10, 64).unwrap_or(0);
-        if n >= -5 && n < 16 {
-            let x = num::parse_float64_structured(s).unwrap_or(0.0);
-            return num::format_float64_shortest(x, num::FloatNotation::Fixed, 512).unwrap_or(s)
-        }
     }
     s
 }
