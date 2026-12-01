@@ -950,7 +950,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "stack" => {
-            place_frame(flow, node, style, p, indent, stack_frame(flow.book, node, style, p));
+            place_frame(flow, node, style, p, indent, stack_frame(flow.book, node, style, p, !flow.shrink_width));
         },
         "figure" | "pad" | "place" => {
             container_block(flow, node, style, p, indent);

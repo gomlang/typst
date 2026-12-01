@@ -1,0 +1,23 @@
+package layout;
+
+use module::document;
+use module::values;
+use std::testing;
+
+#[test]
+fn stack_fractional_h_element_replaces_the_default_gap() {
+    let space = leaf("h", "");
+    space.fields.push(values::Entry { key: "amount", value: values::Value::Fraction(1.0) });
+    let stack = document::content(
+        "stack",
+        "",
+        Vec::from_array([leaf("text", "L"), space, leaf("text", "R")]),
+        0,
+        0,
+    );
+    stack.attrs.set("dir", "ltr");
+    stack.attrs.set("spacing", "20pt");
+    let page = paginate(body(Vec::from_array([stack]), "100pt", "100pt"))[0];
+    let right = page.runs[1];
+    testing::assert_eq(right.x + right.width, 98.0);
+}

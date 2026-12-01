@@ -190,7 +190,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         },
         "stack" | "columns" => {
             let p=paragraph_style(node,style.size,Paragraph{align:"start",justify:false,linebreaks:"auto",leading:0.65*style.size,spacing:1.2*style.size});
-            let f=if node.kind=="stack" {stack_frame(book,node,style,p)} else {column_frames(book,node,style,p)[0]};
+            let f=if node.kind=="stack" {stack_frame(book,node,style,p,false)} else {column_frames(book,node,style,p)[0]};
             output.push(Inline{kind:InlineKind::Frame(f),width:f.width,ascent:f.height,descent:0.0,style});
             return
         },
