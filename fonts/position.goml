@@ -1,0 +1,163 @@
+package fonts;
+
+use std::bytes;
+use std::num::{ToFloat};
+
+// Indic and Semitic OpenType fonts expect mark classes in shaping order.
+// In Hebrew, shin/sin dots and dagesh precede the vowel points.
+fn shaping_class(scalar: isize) -> isize {
+    let cc = combining_class(scalar);
+    match cc {
+        10 => 22, 11 => 15, 12 => 16, 13 => 17, 14 => 23, 15 => 18,
+        16 => 19, 17 => 20, 18 => 21, 19 => 14, 20 => 24, 21 => 12,
+        22 => 25, 23 => 13, 24 => 10, 25 => 11,
+        27 => 28, 28 => 29, 29 => 30, 30 => 31, 31 => 32, 32 => 33,
+        33 => 27, 103 => 3, 130 => 132, 132 => 131,
+        _ => cc,
+    }
+}
+
+fn normalize(face: Face, input: Vec[Cluster]) -> Vec[Cluster] {
+    let reordered = input.copy();
+    for i in 1..reordered.len() {
+        let item = reordered[i];
+        let current = shaping_class(item.scalar);
+        if current == 0 { continue }
+        let mut pos = i;
+        while pos > 0 && shaping_class(reordered[pos-1].scalar) > current {
+            reordered[pos] = reordered[pos-1];
+            pos -= 1;
+        }
+        reordered[pos] = item;
+    }
+    let out: Vec[Cluster] = Vec::new();
+    let mut starter = -1;
+    let mut prior = 0;
+    for item in reordered {
+        let cc = combining_class(item.scalar);
+        if starter >= 0 && (prior == 0 || prior < cc) {
+            let previous = out[starter];
+            let composite = composition(previous.scalar, item.scalar);
+            if composite != 0 {
+                let glyph = face.glyph_id(composite);
+                if glyph != 0 {
+                    out[starter] = Cluster {glyph, scalar: composite, text: previous.text + item.text, component:-1};
+                    continue
+                }
+            }
+        }
+        prior = cc;
+        if cc == 0 { starter = out.len(); }
+        out.push(item);
+    }
+    out
+}
+
+fn single_substitution(d: bytes::Bytes, lookup: isize, glyph: isize) -> isize {
+    for j in 0..unsigned16(d, lookup+4) {
+        let mut sub = lookup + unsigned16(d, lookup+6+j*2);
+        let mut kind = unsigned16(d,lookup);
+        if kind == 7 { kind = unsigned16(d,sub+2); sub += unsigned32(d,sub+4); }
+        if kind != 1 { continue }
+        let i = coverage_index(d, sub + unsigned16(d,sub+2), glyph);
+        if i < 0 { continue }
+        match unsigned16(d,sub) {
+            1 => return (glyph + signed16(d,sub+4)) & 65535,
+            2 if i < unsigned16(d,sub+4) => return unsigned16(d,sub+6+i*2),
+            _ => {},
+        }
+    }
+    glyph
+}
+
+fn joining_forms(d: bytes::Bytes, features: Features, items: Vec[Cluster]) -> () {
+    let mut prior = 0;
+    for i in 0..items.len() {
+        let item = items[i];
+        let jt = joining_type(item.scalar);
+        if jt == 4 { continue }
+        let mut next = 0;
+        for j in i+1..items.len() {
+            next = joining_type(items[j].scalar);
+            if next != 4 { break }
+        }
+        let prev_connected = (prior & 1) != 0 && (jt & 2) != 0;
+        let next_connected = (jt & 1) != 0 && (next & 2) != 0;
+        let lookups = if prev_connected {
+            if next_connected {features.medi} else {features.fina}
+        } else if next_connected {features.init} else {features.isol};
+        let mut glyph = item.glyph;
+        for l in lookups { glyph = single_substitution(d,l,glyph); }
+        items[i] = Cluster {glyph, ..item};
+        prior = jt;
+    }
+}
+
+fn anchor_offset(d: bytes::Bytes, lookup: isize, base: isize, mark: isize, mark_to_mark: bool, component: isize) -> Option[(isize,isize)] {
+    let expected = if mark_to_mark {6} else {4};
+    for j in 0..unsigned16(d, lookup+4) {
+        let mut sub = lookup + unsigned16(d,lookup+6+j*2);
+        let mut kind = unsigned16(d,lookup);
+        if kind == 9 {kind = unsigned16(d,sub+2); sub += unsigned32(d,sub+4);}
+        if (kind != expected && !(kind == 5 && !mark_to_mark)) || unsigned16(d,sub) != 1 {continue}
+        let m = coverage_index(d,sub+unsigned16(d,sub+2),mark);
+        let b = coverage_index(d,sub+unsigned16(d,sub+4),base);
+        if m < 0 || b < 0 {continue}
+        let count = unsigned16(d,sub+6);
+        let marks = sub + unsigned16(d,sub+8);
+        let bases = sub + unsigned16(d,sub+10);
+        if m >= unsigned16(d,marks) || b >= unsigned16(d,bases) {continue}
+        let rec = marks + 2 + 4*m;
+        let class = unsigned16(d,rec);
+        if class >= count {continue}
+        let ma = unsigned16(d,rec+2);
+        let mut base_pos = bases;
+        let mut ba = 0;
+        if kind == 5 {
+            base_pos += unsigned16(d,bases+2+2*b);
+            let n = unsigned16(d,base_pos);
+            if n == 0 {continue}
+            let idx = if component >= 0 && component < n {component} else {n-1};
+            ba = unsigned16(d,base_pos+2+2*(idx*count+class));
+        } else {ba = unsigned16(d,bases+2+2*(count*b+class));}
+        if ma == 0 || ba == 0 {continue}
+        return Some((signed16(d,base_pos+ba+2)-signed16(d,marks+ma+2),
+            signed16(d,base_pos+ba+4)-signed16(d,marks+ma+4)))
+    }
+    None
+}
+
+fn attach_marks(face: Face, features: Features, clusters: Vec[Cluster], output: Vec[ShapedGlyph], start: isize, scale: f64, rtl: bool) -> () {
+    if features.mark.is_empty() && features.mkmk.is_empty() {return}
+    let mut base = -1;
+    for i in 0..clusters.len() {
+        if combining_class(clusters[i].scalar) == 0 { base = i; continue }
+        if base < 0 {continue}
+        let mut parent = base;
+        let glyph = clusters[i].glyph;
+        let mut offset: Option[(isize,isize)] = None;
+        if i > base + 1 {
+            for lookup in features.mkmk {
+                offset = anchor_offset(face.data,lookup,clusters[i-1].glyph,glyph,true,clusters[i].component);
+                if offset.is_some() {parent = i-1; break}
+            }
+        }
+        if offset.is_none() {
+            for lookup in features.mark {
+                offset = anchor_offset(face.data,lookup,clusters[base].glyph,glyph,false,clusters[i].component);
+                if offset.is_some() {break}
+            }
+        }
+        if let Some((x,y)) = offset {
+            let attached = output[start+parent];
+            let mut distance = 0.0;
+            if rtl {
+                for j in parent+1..i {distance += output[start+j].advance;}
+            } else {
+                for j in parent..i {distance -= output[start+j].advance;}
+            }
+            output[start+i] = ShapedGlyph {x_offset: attached.x_offset + distance + x.to_f64()*scale,
+                y_offset: attached.y_offset + y.to_f64()*scale, advance:0.0, ..output[start+i]};
+        }
+    }
+}

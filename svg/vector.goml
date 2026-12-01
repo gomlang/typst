@@ -76,8 +76,8 @@ impl VectorOutput {
             if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(run.fill) + "\" aria-label=\"" + xml(run.text) + "\">");
             let mut x = run.x;
-            let shaped_run = if run.math { self.book.shape_face(self.book.math_face(), run.text, run.size) }
-                else { self.book.shape(run.text, run.size, run.bold, run.italic, run.mono) };
+            let shaped_run = if run.math { self.book.shape_math(run.text, run.size, run.math_glyph) }
+                else { self.book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
             for shaped in shaped_run {
                 let face = shaped.face;
                 let px = x + shaped.x_offset;

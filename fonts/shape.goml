@@ -1,6 +1,7 @@
 package fonts;
 
 use std::num::{ToFloat};
+use module::bidi;
 
 pub struct ShapedGlyph {
     pub face: Face,
@@ -25,6 +26,14 @@ impl FontBook {
         let key = face.name + script;
         if let Some(features) = self.features[key] { return features }
         let features = Features {
+            ccmp: feature_lookups(face, "GSUB", script, "ccmp"),
+            rlig: feature_lookups(face, "GSUB", script, "rlig"),
+            isol: feature_lookups(face, "GSUB", script, "isol"),
+            init: feature_lookups(face, "GSUB", script, "init"),
+            medi: feature_lookups(face, "GSUB", script, "medi"),
+            fina: feature_lookups(face, "GSUB", script, "fina"),
+            mark: feature_lookups(face, "GPOS", script, "mark"),
+            mkmk: feature_lookups(face, "GPOS", script, "mkmk"),
             liga: feature_lookups(face, "GSUB", script, "liga"),
             kern: feature_lookups(face, "GPOS", script, "kern"),
         };
@@ -32,10 +41,13 @@ impl FontBook {
         features
     }
 
-    fn shape_run(self: FontBook, face: Face, script: string, size: f64, input: Vec[Cluster], output: Vec[ShapedGlyph]) -> () {
+    fn shape_run(self: FontBook, face: Face, script: string, size: f64, input: Vec[Cluster], output: Vec[ShapedGlyph], rtl: bool) -> () {
         if input.is_empty() { return }
         let features = self.features(face, script);
-        let mut clusters = input;
+        let mut clusters = normalize(face, input);
+        for lookup in features.ccmp { clusters = compose_lookup(face,lookup,clusters); }
+        if script == "arab" { joining_forms(face.data, features, clusters); }
+        for lookup in features.rlig { clusters = substitute(face.data, lookup, clusters); }
         for lookup in features.liga { clusters = substitute(face.data, lookup, clusters); }
         let start = output.len();
         let scale = size / face.units.to_f64();
@@ -51,6 +63,7 @@ impl FontBook {
                 }
             }
         }
+        attach_marks(face,features,clusters,output,start,scale,rtl);
     }
 
     pub fn shape_face(self: FontBook, face: Face, value: string, size: f64) -> Vec[ShapedGlyph] {
@@ -61,34 +74,48 @@ impl FontBook {
             let code = c.to_u32().to_isize();
             let next = script_for(code, script);
             if next != script {
-                self.shape_run(face, script, size, clusters, out);
+                self.shape_run(face, script, size, clusters, out, false);
                 clusters = Vec::new();
                 script = next;
             }
-            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string() });
+            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string(), scalar: code, component:-1 });
         }
-        self.shape_run(face, script, size, clusters, out);
+        self.shape_run(face, script, size, clusters, out, false);
         out
     }
 
     pub fn shape(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool) -> Vec[ShapedGlyph] {
+        self.shape_direction(value,size,bold,italic,mono,false)
+    }
+
+    pub fn shape_direction(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool, rtl: bool) -> Vec[ShapedGlyph] {
         let out: Vec[ShapedGlyph] = Vec::new();
         let mut clusters: Vec[Cluster] = Vec::new();
         let mut face = self.face(bold, italic, mono);
         let mut script = "latn";
         for c in value.chars() {
-            let code = c.to_u32().to_isize();
-            let selected = self.select(code, bold, italic, mono);
+            let code = (if rtl { bidi::mirror(c) } else { c }).to_u32().to_isize();
+            let selected = if !clusters.is_empty() && combining_class(code) != 0 && face.glyph_id(code) != 0 {
+                face
+            } else { self.select(code, bold, italic, mono) };
             let next_script = script_for(code, script);
             if face.name != selected.name || script != next_script {
-                self.shape_run(face, script, size, clusters, out);
+                self.shape_run(face, script, size, clusters, out, rtl);
                 clusters = Vec::new();
                 face = selected;
                 script = next_script;
             }
-            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string() });
+            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string(), scalar: code, component:-1 });
         }
-        self.shape_run(face, script, size, clusters, out);
+        self.shape_run(face, script, size, clusters, out, rtl);
+        if rtl {
+            for i in 0..out.len() / 2 {
+                let j = out.len() - 1 - i;
+                let tmp = out[i];
+                out[i] = out[j];
+                out[j] = tmp;
+            }
+        }
         out
     }
 }

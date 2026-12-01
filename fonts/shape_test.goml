@@ -16,3 +16,18 @@ fn default_ligatures_and_pair_positioning() -> () {
     testing::assert(book.measure("AV", 1000.0, false, false, false) == 1235.0);
     testing::assert(book.measure("To", 1000.0, false, false, false) == 1038.0);
 }
+
+#[test]
+fn diacritic_shaping_keeps_source_clusters() -> () {
+    let book = FontBook::system();
+    let c = book.shape("e\u0301", 1000.0, false,false,false);
+    testing::assert_eq(c.len(),1);
+    testing::assert_eq(c[0].glyph,169);
+    testing::assert_eq(c[0].text,"e\u0301");
+    let marks = book.shape("x\u0301",1000.0,false,false,false);
+    testing::assert(marks[1].advance == 0.0 && marks[1].x_offset == -43.0 && marks[1].y_offset == -36.0);
+    let hebrew = book.shape_direction("שָׁלוֹם",1000.0,false,false,false,true);
+    testing::assert_eq(hebrew.len(),5);
+    testing::assert_eq(hebrew[0].glyph,1184);
+    testing::assert_eq(hebrew[4].glyph,2346);
+}

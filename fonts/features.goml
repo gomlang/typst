@@ -99,7 +99,10 @@ fn glyph_class(d: bytes::Bytes, pos: isize, glyph: isize) -> isize {
     }
 }
 
-struct Features { liga: Vec[isize], kern: Vec[isize] }
+struct Features {
+    ccmp: Vec[isize], liga: Vec[isize], kern: Vec[isize], rlig: Vec[isize], mark: Vec[isize], mkmk: Vec[isize],
+    isol: Vec[isize], init: Vec[isize], medi: Vec[isize], fina: Vec[isize],
+}
 
 fn script_for(c: isize, prior: string) -> string {
     if (c >= 0x370 && c <= 0x3ff) || (c >= 0x1f00 && c <= 0x1fff) { return "grek" }
@@ -110,7 +113,7 @@ fn script_for(c: isize, prior: string) -> string {
     prior
 }
 
-struct Cluster { glyph: isize, text: string }
+struct Cluster { glyph: isize, text: string, scalar: isize, component: isize }
 
 fn substitute(d: bytes::Bytes, lookup: isize, input: Vec[Cluster]) -> Vec[Cluster] {
     let output: Vec[Cluster] = Vec::new();
@@ -119,6 +122,8 @@ fn substitute(d: bytes::Bytes, lookup: isize, input: Vec[Cluster]) -> Vec[Cluste
         let initial = input[i];
         let mut replacement = initial.glyph;
         let mut consumed = 1;
+        let mut selected: Vec[isize] = Vec::new();
+        let ignore_marks = unsigned16(d,lookup+2) & 8 != 0;
         for k in 0..unsigned16(d, lookup + 4) {
             let mut sub = lookup + unsigned16(d, lookup + 6 + 2 * k);
             let mut kind = unsigned16(d, lookup);
@@ -134,21 +139,37 @@ fn substitute(d: bytes::Bytes, lookup: isize, input: Vec[Cluster]) -> Vec[Cluste
                 let lig = set + unsigned16(d, set + 2 + 2 * l);
                 let count = unsigned16(d, lig + 2);
                 if count <= 1 || count > input.len() - i { continue }
-                let mut matched = true;
+                let indices = Vec::from_array([i]);
+                let mut cursor = i + 1;
                 for j in 1..count {
-                    if input[i + j].glyph != unsigned16(d, lig + 2 + 2 * j) { matched = false; break }
+                    while cursor < input.len() && ignore_marks && combining_class(input[cursor].scalar) != 0 {
+                        cursor += 1;
+                    }
+                    if cursor >= input.len() || input[cursor].glyph != unsigned16(d, lig + 2 + 2 * j) { break }
+                    indices.push(cursor);
+                    cursor += 1;
                 }
-                if matched {
+                if indices.len() == count {
                     replacement = unsigned16(d, lig);
-                    consumed = count;
+                    consumed = cursor - i;
+                    selected = indices;
                     break
                 }
             }
             if consumed > 1 { break }
         }
-        let mut cluster = initial.text;
-        for j in 1..consumed { cluster += input[i + j].text; }
-        output.push(Cluster { glyph: replacement, text: cluster });
+        if selected.is_empty() {
+            output.push(initial);
+        } else {
+            let mut cluster = "";
+            for index in selected { cluster += input[index].text; }
+            output.push(Cluster { glyph: replacement, text: cluster, ..initial });
+            let mut current = 0;
+            for j in i+1..i+consumed {
+                if current + 1 < selected.len() && selected[current+1] == j { current += 1; }
+                else { output.push(Cluster {component:current, ..input[j]}); }
+            }
+        }
         i += consumed;
     }
     output
@@ -214,4 +235,63 @@ fn pair_adjustments(d: bytes::Bytes, lookup: isize, a: isize, b: isize) -> Optio
         if p > 0 { return Some((value_record(d, p, f1), value_record(d, p + w1, f2))) }
     }
     None
+}
+
+// A format-3 contextual substitution matches coverage tables for all
+// backtrack, input and lookahead slots. The common ccmp records call a
+// single-glyph lookup at an input slot once the surrounding marks match.
+fn compose_lookup(face: Face, lookup: isize, input: Vec[Cluster]) -> Vec[Cluster] {
+    let d = face.data;
+    let kind = unsigned16(d,lookup);
+    if kind == 4 { return substitute(d,lookup,input) }
+    if kind == 1 {
+        for i in 0..input.len() { input[i]=Cluster{glyph:single_substitution(d,lookup,input[i].glyph),..input[i]}; }
+        return input
+    }
+    if kind != 6 {return input}
+    let gsub = face.table("GSUB");
+    let table = gsub + unsigned16(d,gsub+8);
+    for i in 0..input.len() {
+        for j in 0..unsigned16(d,lookup+4) {
+            let sub=lookup+unsigned16(d,lookup+6+2*j);
+            if unsigned16(d,sub)!=3 {continue}
+            let mut p=sub+2;
+            let previous=unsigned16(d,p);
+            if previous>i {continue}
+            p+=2;
+            let mut found=true;
+            for k in 0..previous {
+                if coverage_index(d,sub+unsigned16(d,p+2*k),input[i-k-1].glyph)<0 {found=false;break}
+            }
+            if !found {continue}
+            p+=2*previous;
+            let count=unsigned16(d,p);
+            if count>input.len()-i {continue}
+            p+=2;
+            for k in 0..count {
+                if coverage_index(d,sub+unsigned16(d,p+2*k),input[i+k].glyph)<0 {found=false;break}
+            }
+            if !found {continue}
+            p+=count*2;
+            let future=unsigned16(d,p);
+            if future>input.len()-i-count {continue}
+            p+=2;
+            for k in 0..future {
+                if coverage_index(d,sub+unsigned16(d,p+2*k),input[i+count+k].glyph)<0 {found=false;break}
+            }
+            if !found {continue}
+            p+=future*2;
+            let records=unsigned16(d,p);
+            p+=2;
+            for k in 0..records {
+                let at=unsigned16(d,p+k*4);
+                let index=unsigned16(d,p+k*4+2);
+                if at>=count || index>=unsigned16(d,table) {continue}
+                let target=table+unsigned16(d,table+2+index*2);
+                input[i+at]=Cluster{glyph:single_substitution(d,target,input[i+at].glyph),..input[i+at]};
+            }
+            break
+        }
+    }
+    input
 }
