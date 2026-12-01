@@ -4,7 +4,7 @@ This repository implements the Typst language, compiler, and exporters in GoML. 
 
 ## Build and run
 
-Use the stage 3 toolchain from `~/git/goml`. The paths in [goml.toml](goml.toml) refer to sibling directories in the GoML ecosystem checkout. The YAML reader uses the plain-scalar callback introduced in local dependency commit `a50d58f` of `../yaml`.
+Use the stage 3 toolchain from `~/git/goml`. The paths in [goml.toml](goml.toml) refer to sibling directories in the GoML ecosystem checkout. The YAML reader uses the plain-scalar callback introduced in local dependency commit `f0f07de` of `../yaml`.
 
 ```sh
 ~/git/goml/stage3/bin/goml build
