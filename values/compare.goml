@@ -15,6 +15,16 @@ fn entries_equal(x: Vec[Entry], y: Vec[Entry]) -> bool {
     true
 }
 
+fn has_math_fields(element: Element) -> bool {
+    match element.name {
+        "equation" | "lr" => lookup(element.fields, "body").is_some(),
+        "frac" => lookup(element.fields, "num").is_some() && lookup(element.fields, "denom").is_some(),
+        "attach" | "accent" => lookup(element.fields, "base").is_some(),
+        "root" => lookup(element.fields, "radicand").is_some(),
+        _ => false,
+    }
+}
+
 fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
     if x.len() != y.len() {
         return false
@@ -22,7 +32,7 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
     for i in 0..x.len() {
         let a = x[i];
         let b = y[i];
-        if a.name != b.name || a.text != b.text || !entries_equal(a.fields, b.fields)
+        if a.name != b.name || (a.text != b.text && !has_math_fields(a)) || !entries_equal(visible_element_fields(a.fields), visible_element_fields(b.fields))
             || !elements_equal(a.children, b.children) {
             return false
         }
