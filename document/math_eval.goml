@@ -33,14 +33,26 @@ fn math_element(source: string, name: string, fields: Vec[Entry]) -> MathValue {
 
 fn math_lookup(vm: eval::Vm, n: Node, name: string) -> Result[Value, eval::Error] {
     let parts = name.split(".");
-    if let Some(value) = eval::local_binding(vm, parts[0]) {
-        let mut v = value;
-        for i in 1..parts.len() {
-            v = values::field(v, parts[i]).map_err(|why| math_error(n, why))?;
-        }
-        return Ok(v)
+    let root = parts[0];
+    let local = eval::local_binding(vm, root);
+    let mut pos = n.start + root.byte_len();
+    let value = if let Some(v) = local {
+        v
+    } else if root == "std" {
+        eval::standard_binding(vm, n)?
+    } else if let Some(v) = library::math_binding(root) {
+        v
+    } else {
+        return Err(eval::diagnostic(n.start, pos, "unknown variable `" + root + "`"))
+    };
+    let mut v = value;
+    for i in 1..parts.len() {
+        let key = parts[i];
+        pos += 1;
+        v = values::field(v, key).map_err(|why| eval::diagnostic(pos, pos + key.byte_len(), why))?;
+        pos += key.byte_len();
     }
-    library::math_binding(name).ok_or(math_error(n, "unknown variable: " + name))
+    Ok(v)
 }
 
 fn equation_node(vm: eval::Vm, source: string, n: Node) -> Result[Content, eval::Error] {
@@ -118,6 +130,17 @@ fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Erro
     if n.kind == "Str" {
         return Ok(MathValue { source: text, value: vm.eval(src, n)? })
     }
+    if n.kind == "MathPrimes" {
+        return Ok(
+            math_element(
+                text,
+                "primes",
+                Vec::from_array(
+                    [Entry { key: "count", value: Value::Int(text.byte_len().to_i64()) }],
+                ),
+            ),
+        )
+    }
     if n.children.len() == 0 {
         let v = match n.kind {
             "MathLetter" | "MathSymbol" | "MathOpening" | "MathClosing" => Value::Content(
@@ -125,6 +148,22 @@ fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Erro
             ),
             "MathShorthand" => values::symbol("", symbols::symbol(text)),
             "Escape" => values::symbol("", unescape(text)),
+            "MathAlignPoint" | "Linebreak" => Value::Content(
+                Vec::from_array(
+                    [
+                        Element {
+                            name: if n.kind == "Linebreak" {
+                                "linebreak"
+                            } else {
+                                "math.alignpoint"
+                            },
+                            text: "",
+                            fields: Vec::new(),
+                            children: Vec::new(),
+                        },
+                    ],
+                ),
+            ),
             "MathNumber" => Value::Content(Vec::from_array([values::text_element(text)])),
             "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" => Value::Content(
                 Vec::from_array(
@@ -165,6 +204,30 @@ fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Erro
             math_expr(vm, src, c)?
         };
         parts.push(value.source);
+        if c.kind == "MathPrimes" && n.kind == "MathAttach" {
+            fields.push(Entry { key: "tr", value: value.value });
+            continue;
+        }
+        if c.kind == "Root" && (value.source == "∛" || value.source == "∜") {
+            fields.push(
+                Entry {
+                    key: "index",
+                    value: Value::Content(
+                        Vec::from_array(
+                            [
+                                values::text_element(
+                                    if value.source == "∛" {
+                                        "3"
+                                    } else {
+                                        "4"
+                                    },
+                                ),
+                            ],
+                        ),
+                    ),
+                },
+            );
+        }
         if math_punctuation(c.kind) {
             pending = match c.kind {
                 "Slash" => "denom",
@@ -384,7 +447,12 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
             let rendered = vm.invoke(n, v, args.pos, args.named)?;
-            return Ok(MathValue { source: name + args.source, value: rendered })
+            return Ok(
+                MathValue {
+                    source: builtin.byte_slice(5, builtin.byte_len()) + args.source,
+                    value: rendered,
+                },
+            )
         }
     }
     if callable {

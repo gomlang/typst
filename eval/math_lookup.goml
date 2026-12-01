@@ -1,12 +1,19 @@
 package eval;
 
 use module::values::{Value};
+use module::parser::{Node};
 
 pub fn local_binding(vm: Vm, name: string) -> Option[Value] {
     let mut i = vm.scopes.len();
     while i > 0 {
         i -= 1;
-        if let Some(value) = vm.scopes[i].table.get(name) { return Some(value) }
+        if let Some(value) = vm.scopes[i].table.get(name) {
+            return Some(value)
+        }
     }
     None
+}
+
+pub fn standard_binding(vm: Vm, node: Node) -> Result[Value, Error] {
+    vm.lookup(node, "std")
 }

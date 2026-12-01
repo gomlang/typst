@@ -47,7 +47,7 @@ pub fn check_math_setting(target: string, key: string, value: Value) -> Result[(
     if target == "math.equation" && key == "number-align" {
         if let Value::Alignment(x, y) = value {
             if x == "center" {
-                return Err("expected start, end, left, or right")
+                return Err("expected `start`, `left`, `right`, or `end`, found center")
             }
         }
     }
