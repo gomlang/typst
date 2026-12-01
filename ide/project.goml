@@ -1,0 +1,339 @@
+package ide;
+
+use module::source;
+use module::parser;
+use std::path;
+
+pub type Loader = (string, string) -> Result[(string, string), string];
+
+pub struct Project {
+    pub load: Loader,
+    pub files: Vec[string],
+    pub packages: Vec[string],
+    pub fonts: Vec[string],
+}
+
+impl Project {
+    pub fn new(load: Loader) -> Project {
+        Project { load, files: Vec::new(), packages: Vec::new(), fonts: Vec::new() }
+    }
+
+    pub fn empty() -> Project {
+        Project::new(|_, _| Err("file unavailable"))
+    }
+}
+
+fn slice(src: source::Source, index: isize) -> string {
+    let n = src.entries[index].node;
+    src.text().byte_slice(n.start, n.end)
+}
+
+fn kind(src: source::Source, index: isize) -> string {
+    if index < 0 || index >= src.entries.len() {
+        ""
+    } else {
+        src.entries[index].node.kind
+    }
+}
+
+fn leaf_at(src: source::Source, pos: isize, before: bool) -> isize {
+    if !src.text().is_char_boundary(pos) {
+        return -1;
+    }
+    for i in 0..src.entries.len() {
+        let n = src.entries[i].node;
+        if n.children.len() > 0 {
+            continue;
+        }
+        if before && n.start < pos && pos <= n.end {
+            return i;
+        }
+        if !before && n.start <= pos && pos < n.end {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn ancestor(src: source::Source, start: isize, kinds: string) -> isize {
+    let mut i = start;
+    while i >= 0 {
+        if kinds.contains("|" + kind(src, i) + "|") {
+            return i;
+        }
+        i = src.entries[i].parent;
+    }
+    return -1;
+}
+
+fn child(src: source::Source, parent: isize, name: string) -> isize {
+    if parent < 0 {
+        return -1;
+    }
+    let mut i = parent + 1;
+    while i < src.entries[parent].after {
+        if kind(src, i) == name {
+            return i;
+        }
+        i = src.entries[i].after;
+    }
+    return -1;
+}
+
+fn direct(src: source::Source, parent: isize) -> Vec[isize] {
+    let children = Vec::new();
+    if parent < 0 {
+        return children;
+    }
+    let mut i = parent + 1;
+    while i < src.entries[parent].after {
+        let k = kind(src, i);
+        if k != "SpaceNoNewline" && k != "SpaceWithNewline" && k != "Parbreak"
+            && k != "BlockComment"
+            && k != "LineComment" {
+            children.push(i);
+        }
+        i = src.entries[i].after;
+    }
+    children
+}
+
+fn unquote(text: string) -> string {
+    if text.byte_len() >= 2 && text.starts_with("\"") && text.ends_with("\"") {
+        text.byte_slice(1, text.byte_len() - 1)
+    } else {
+        text
+    }
+}
+
+fn import_source(project: Project, src: source::Source, item: isize) -> Option[source::Source] {
+    let at = child(src, item, "Str");
+    if at < 0 {
+        return None;
+    }
+    match (project.load)(src.id, unquote(slice(src, at))) {
+        Ok((id, text)) => Some(source::Source::new(id, text)),
+        Err(_) => None,
+    }
+}
+
+pub enum Definition {
+    Span(source::Span),
+    File(string),
+    Std(string),
+}
+
+struct Binding {
+    name: string,
+    src: source::Source,
+    ident: isize,
+    declaration: isize,
+    module: Option[source::Source],
+}
+
+fn doc_comment(src: source::Source, index: isize) -> string {
+    let mut i = index - 1;
+    let lines: Vec[string] = Vec::new();
+    while i >= 0 {
+        let k = kind(src, i);
+        if k == "LineComment" {
+            let content = slice(src, i);
+            let start = if content.starts_with("///") {
+                3
+            } else {
+                2
+            };
+            lines.push(content.byte_slice(start, content.byte_len()).trim());
+        } else if k == "BlockComment" {
+            let content = slice(src, i);
+            if content.ends_with("*/") {
+                lines.push(content.byte_slice(2, content.byte_len() - 2).trim());
+            }
+        } else if k != "Hash" && k != "SpaceWithNewline" && k != "SpaceNoNewline" {
+            break;
+        }
+        i -= 1;
+    }
+    let result: Vec[string] = Vec::new();
+    for j in 0..lines.len() {
+        result.push(lines[lines.len() - 1 - j]);
+    }
+    let first = result.join(" ").split(". ")[0];
+    if first != "" && result.join(" ").byte_len() > first.byte_len() {
+        first + "."
+    } else {
+        first
+    }
+}
+
+fn push_pattern(out: Vec[Binding], src: source::Source, at: isize, declaration: isize) -> () {
+    let k = kind(src, at);
+    if k == "Ident" {
+        out.push(Binding { name: slice(src, at), src, ident: at, declaration, module: None });
+    } else if k == "Destructuring" || k == "Spread" || k == "Params" {
+        for c in direct(src, at) {
+            push_pattern(out, src, c, declaration);
+        }
+    } else if k == "Named" {
+        let fields = direct(src, at);
+        if fields.len() > 2 {
+            let parent = src.entries[at].parent;
+            push_pattern(
+                out,
+                src,
+                if kind(src, parent) == "Params" {
+                    fields[0]
+                } else {
+                    fields[2]
+                },
+                declaration,
+            );
+        }
+    }
+}
+
+fn local_decls(out: Vec[Binding], src: source::Source, at: isize, cursor: isize) -> () {
+    let n = src.entries[at].node;
+    let body = direct(src, at);
+    if n.kind == "LetBinding" && body.len() >= 2 {
+        let closure = kind(src, body[1]) == "Closure";
+        if n.end <= cursor || closure {
+            let id = if closure {
+                child(src, body[1], "Ident")
+            } else {
+                body[1]
+            };
+            if id >= 0 {
+                push_pattern(out, src, id, at);
+            }
+        }
+    }
+    if cursor >= n.end {
+        return;
+    }
+    if n.kind == "Closure" {
+        let params = child(src, at, "Params");
+        if params >= 0 && src.entries[params].node.end <= cursor {
+            push_pattern(out, src, params, at);
+        }
+    }
+    if n.kind == "ForLoop" && body.len() > 3 {
+        let last = body[body.len() - 1];
+        if src.entries[last].node.start <= cursor {
+            push_pattern(out, src, body[1], at);
+        }
+    }
+}
+
+fn inside_scope(src: source::Source, at: isize, cursor: isize) -> bool {
+    let scope = ancestor(src, src.entries[at].parent, "|CodeBlock|ContentBlock|Closure|");
+    if scope < 0 {
+        return true;
+    }
+    let n = src.entries[scope].node;
+    n.start <= cursor && cursor < n.end
+}
+
+fn collect(project: Project, src: source::Source, cursor: isize, route: Vec[string]) -> Vec[Binding] {
+    let out: Vec[Binding] = Vec::new();
+    for i in 0..src.entries.len() {
+        let n = src.entries[i].node;
+        if n.start > cursor {
+            break;
+        }
+        if n.kind != "ModuleImport" && n.kind != "LetBinding" && n.kind != "ForLoop"
+            && n.kind != "Closure" {
+            continue;
+        }
+        if !inside_scope(src, i, cursor) {
+            continue;
+        }
+        if n.kind == "ModuleImport" && n.end <= cursor {
+            import_bindings(out, project, src, i, route);
+        } else {
+            local_decls(out, src, i, cursor);
+        }
+    }
+    out
+}
+
+fn import_bindings(
+    out: Vec[Binding],
+    project: Project,
+    src: source::Source,
+    at: isize,
+    route: Vec[string],
+) -> () {
+    let Some(other) = import_source(project, src, at) else {
+        return;
+    };
+    if route.contains(other.id) {
+        return;
+    }
+    let items = child(src, at, "ImportItems");
+    let star = child(src, at, "Star");
+    let alias = child(src, at, "Ident");
+    if alias >= 0 || items < 0 && star < 0 {
+        let id = if alias >= 0 {
+            alias
+        } else {
+            child(src, at, "Str")
+        };
+        let name = if alias >= 0 {
+            slice(src, id)
+        } else {
+            path::file_stem(other.id).unwrap_or("")
+        };
+        out.push(Binding { name, src, ident: id, declaration: at, module: Some(other) });
+    }
+    if star < 0 && items < 0 {
+        return;
+    }
+    route.push(other.id);
+    let exports = collect(project, other, other.lines.len_bytes(), route);
+    let _ = route.pop();
+    if star >= 0 {
+        for b in exports {
+            out.push(b);
+        }
+        return;
+    }
+    for entry in direct(src, items) {
+        let rename = kind(src, entry) == "RenamedImportItem";
+        let names = direct(
+            src,
+            if rename {
+                child(src, entry, "ImportItemPath")
+            } else {
+                entry
+            },
+        );
+        if names.len() == 0 {
+            continue;
+        }
+        let original = slice(src, names[names.len() - 1]);
+        let name = if rename {
+            slice(src, child(src, entry, "Ident"))
+        } else {
+            original
+        };
+        if let Some(b) = lookup(exports, original) {
+            out.push(Binding { name, ..b });
+        }
+    }
+}
+
+fn bindings(project: Project, src: source::Source, cursor: isize) -> Vec[Binding] {
+    collect(project, src, cursor, Vec::from_array([src.id]))
+}
+
+fn lookup(items: Vec[Binding], name: string) -> Option[Binding] {
+    let mut i = items.len();
+    while i > 0 {
+        i -= 1;
+        if items[i].name == name {
+            return Some(items[i]);
+        }
+    }
+    None
+}

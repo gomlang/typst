@@ -1,0 +1,84 @@
+package tests;
+
+use module::ide;
+use module::source;
+use std::testing;
+
+fn names(text: string, cursor: isize, project: ide::Project) -> Vec[string] {
+    let src = source::Source::new("main.typ", text);
+    let got = testing::expect_some(ide::autocomplete(project, src, cursor, true), "completion");
+    let out: Vec[string] = Vec::new();
+    for item in got.items {
+        out.push(item.label);
+    }
+    out
+}
+
+#[test]
+fn complete_with_local_names_and_syntax_modes() -> () {
+    let project = ide::Project::empty();
+    let code = names("#i", 2, project);
+    testing::assert(code.contains("int"));
+    testing::assert(code.contains("if conditional"));
+    let math = names("$col$", 4, project);
+    testing::assert(math.contains("colon"));
+    testing::assert(!math.contains("colbreak"));
+    let src = "#let my-var = 1; #m";
+    testing::assert(names(src, src.byte_len(), project).contains("my-var"));
+    testing::assert(names("#assert.", 8, project).contains("eq"));
+    let dict = "#let d = (a: 1); #d.";
+    testing::assert(names(dict, dict.byte_len(), project).contains("a"));
+    let ref = "= Title <alpha>\n@al";
+    testing::assert(names(ref, ref.byte_len(), project).contains("alpha"));
+}
+
+#[test]
+fn definition_of_locals_imported_bindings_and_files() -> () {
+    let loader: ide::Loader = |_, name| if name == "other.typ" {
+        Ok(("other.typ", "#let x = 1"))
+    } else {
+        Err("missing")
+    };
+    let project = ide::Project::new(loader);
+    let src = source::Source::new("main.typ", "#import \"other.typ\": x; #x");
+    match testing::expect_some(
+        ide::definition(project, src, src.text().byte_len(), true),
+        "imported symbol",
+    ) {
+        Span(span) => {
+            testing::assert_eq(span.file, "other.typ");
+            let lib = source::Source::new("other.typ", "#let x = 1");
+            testing::assert(lib.range(span) == Option::Some((5, 6)));
+        },
+        _ => testing::assert(false),
+    }
+    match testing::expect_some(ide::definition(project, src, 14, true), "file") {
+        File(path) => testing::assert_eq(path, "other.typ"),
+        _ => testing::assert(false),
+    }
+    let local = source::Source::new("main.typ", "#let x = 2; #{ let x = 4; x }; #x");
+    match testing::expect_some(
+        ide::definition(project, local, local.text().byte_len(), true),
+        "outer",
+    ) {
+        Span(span) => testing::assert(local.range(span) == Option::Some((5, 6))),
+        _ => testing::assert(false),
+    }
+}
+
+#[test]
+fn tooltip_evaluates_bindings_and_reads_parameter_docs() -> () {
+    let p = ide::Project::empty();
+    let src = source::Source::new("main.typ", "#let x = 1 + 2; #x");
+    let info = testing::expect_some(ide::tooltip(p, src, src.text().byte_len(), true), "x");
+    testing::assert_eq(info.text, "3");
+    let call = source::Source::new("main.typ", "#set box(fill: red,)");
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, call, 5, false), "box").text,
+        "An inline-level container that sizes content.",
+    );
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, call, 9, false), "fill").text,
+        "The box's background color.",
+    );
+}

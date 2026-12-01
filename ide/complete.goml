@@ -1,0 +1,475 @@
+package ide;
+
+use module::source;
+use std::path;
+
+#[derive(Debug, PartialEq)]
+pub struct Completion {
+    pub kind: string,
+    pub label: string,
+    pub apply: string,
+    pub detail: string,
+}
+
+pub struct Completions {
+    pub from: isize,
+    pub items: Vec[Completion],
+}
+
+struct Candidates {
+    items: Vec[Completion],
+    names: HashMap[string, bool],
+}
+
+impl Candidates {
+    fn add(self: Candidates, k: string, label: string, apply: string, detail: string) -> () {
+        if label == "" || self.names.contains(label) {
+            return;
+        }
+        self.names.set(label, true);
+        self.items.push(Completion { kind: k, label, apply, detail });
+    }
+}
+
+fn record(owner: string, name: string) -> Vec[string] {
+    for line in catalog(owner).split("\n") {
+        let row = line.split("\t");
+        if row.len() >= 3 && row[0] == name {
+            return row;
+        }
+    }
+    Vec::new()
+}
+
+fn param_doc(owner: string, name: string) -> string {
+    for line in parameters(owner).split("\n") {
+        let row = line.split("\t");
+        if row.len() >= 2 && row[0] == name {
+            return row[1];
+        }
+    }
+    ""
+}
+
+fn call_apply(name: string, mode: string) -> string {
+    if mode == "" {
+        return "";
+    }
+    if mode == "math" {
+        return name + "(${})";
+    }
+    match name {
+        "figure" | "table" | "grid" => name + "(\n  ${}\n)",
+        "linebreak" | "parbreak" | "pagebreak" | "colbreak" => name + "()${}",
+        "strong" | "emph" | "footnote" | "underline" | "overline" | "strike" | "smallcaps" | "block" | "box" => name
+            + "[${}]",
+        _ => name + "(${})",
+    }
+}
+
+fn add_catalog(c: Candidates, owner: string, mode: string) -> () {
+    for line in catalog(owner).split("\n") {
+        let row = line.split("\t");
+        if row.len() < 3 {
+            continue;
+        }
+        let apply = if row[1] == "func" {
+            call_apply(row[0], mode)
+        } else {
+            ""
+        };
+        c.add(row[1], row[0], apply, row[2]);
+    }
+}
+
+fn add_binding(c: Candidates, b: Binding, mode: string) -> () {
+    let closure = child(b.src, b.declaration, "Closure");
+    let func = closure >= 0 && child(b.src, closure, "Ident") == b.ident;
+    c.add(
+        if func {
+            "func"
+        } else {
+            "constant"
+        },
+        b.name,
+        if func {
+            call_apply(b.name, mode)
+        } else {
+            ""
+        },
+        doc_comment(b.src, b.declaration),
+    );
+}
+
+fn mode(src: source::Source, at: isize) -> string {
+    let mut i = at;
+    while i >= 0 {
+        match kind(src, i) {
+            "Hash" | "Ident" | "Code" | "CodeBlock" | "Args" | "LetBinding" | "ModuleImport" | "ModuleInclude" => return "code",
+            "Math" | "Equation" | "MathArgs" => return "math",
+            "Markup" => return "markup",
+            _ => (),
+        }
+        i = src.entries[i].parent;
+    }
+    "markup"
+}
+
+fn add_labels(c: Candidates, src: source::Source, wrap: bool) -> () {
+    for i in 0..src.entries.len() {
+        if kind(src, i) != "Label" {
+            continue;
+        }
+        let label = slice(src, i);
+        let bare = label.byte_slice(1, label.byte_len() - 1);
+        c.add(
+            "label",
+            if wrap {
+                label
+            } else {
+                bare
+            },
+            "",
+            "",
+        );
+    }
+}
+
+fn add_paths(c: Candidates, project: Project, src: source::Source, prefix: string, exts: string) -> () {
+    if prefix.starts_with("@") {
+        for pkg in project.packages {
+            if pkg.starts_with(prefix) {
+                c.add("package", "\"" + pkg + "\"", "", "");
+            }
+        }
+        return;
+    }
+    for file in project.files {
+        if file == src.id {
+            continue;
+        }
+        let ext = path::extension(file).unwrap_or("");
+        if exts != "" && !exts.contains("|" + ext + "|") {
+            continue;
+        }
+        let relative = path::relative(path::parent(src.id).unwrap_or("."), file).unwrap_or(file);
+        if relative.starts_with(prefix) {
+            c.add("path", "\"" + relative + "\"", "", "");
+        }
+    }
+}
+
+fn add_fields(
+    c: Candidates,
+    project: Project,
+    src: source::Source,
+    base: string,
+    visible: Vec[Binding],
+) -> () {
+    let key = if base.starts_with("std.") {
+        base.byte_slice(4, base.byte_len())
+    } else {
+        base
+    };
+    if let Some(b) = lookup(visible, key) {
+        if let Some(other) = b.module {
+            for item in bindings(project, other, other.lines.len_bytes()) {
+                add_binding(c, item, "code");
+            }
+            return;
+        }
+    }
+    add_catalog(c, key, "code");
+    if key == "assert" {
+        c.add("func", "eq", "eq(${})", "");
+        c.add("func", "ne", "ne(${})", "");
+    }
+    if key == "()" {
+        add_catalog(c, "array", "code");
+    }
+    if let Some(value) = analyze_value(project, src, visible, base) {
+        add_value_fields(c, value);
+    }
+}
+
+fn callee(src: source::Source, at: isize) -> string {
+    let call = ancestor(src, at, "|FuncCall|MathCall|SetRule|");
+    if call < 0 {
+        return "";
+    }
+    for i in direct(src, call) {
+        let k = kind(src, i);
+        if k == "Ident" || k == "MathIdent" || k == "FieldAccess" || k == "MathFieldAccess" {
+            return slice(src, i);
+        }
+    }
+    ""
+}
+
+fn path_filter(name: string) -> string {
+    match name {
+        "image" => "|png|jpg|jpeg|gif|svg|svgz|webp|pdf|",
+        "csv" => "|csv|",
+        "json" => "|json|",
+        "yaml" => "|yaml|yml|",
+        "xml" => "|xml|",
+        "bibliography" => "|bib|yaml|yml|",
+        "plugin" => "|wasm|",
+        "toml" => "|toml|",
+        "cbor" => "|cbor|",
+        "read" | "pdf.attach" => "",
+        _ => "-",
+    }
+}
+
+pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explicit: bool) -> Option[
+    Completions,
+] {
+    if !src.text().is_char_boundary(cursor) {
+        return None;
+    }
+    let at = leaf_at(src, cursor, true);
+    let k = kind(src, at);
+    if k == "BlockComment" || k == "LineComment" || k == "Shebang" {
+        return None;
+    }
+    let c = Candidates { items: Vec::new(), names: HashMap::new() };
+    let mut from = cursor;
+    let mut m = mode(src, at);
+    let t = src.text();
+    let prev = t.byte_slice(0, cursor);
+    let visible = bindings(project, src, cursor);
+    let mut word = cursor;
+    while word > 0 {
+        let n = t.byte_get(word - 1).to_isize();
+        if n < 128
+            && !(n >= 97 && n <= 122 || n >= 65 && n <= 90 || n >= 48 && n <= 57 || n == 45
+                || n == 95) {
+            break;
+        }
+        word -= 1;
+    }
+    let mut dot = word;
+    if m == "code" {
+        while dot > 0 && t.byte_get(dot - 1) == b' ' {
+            dot -= 1;
+        }
+    }
+    if dot > 0 && t.byte_get(dot - 1) == b'.' {
+        let mut end = dot - 1;
+        if m == "code" {
+            while end > 0 && t.byte_get(end - 1) == b' ' {
+                end -= 1;
+            }
+        }
+        let mut start = end;
+        while start > 0 {
+            let n = t.byte_get(start - 1).to_isize();
+            if n < 128
+                && !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-".contains(
+                    t.byte_slice(start - 1, start),
+                ) {
+                break;
+            }
+            start -= 1;
+        }
+        let mut base = t.byte_slice(start, end);
+        if base == "" {
+            base = prior_expression(src, end);
+            start = end - base.byte_len();
+        }
+        if base != ""
+            && (m != "markup" || start > 0 && t.byte_get(start - 1) == b'#' || base == "()") {
+            add_fields(c, project, src, base, visible);
+            return Some(Completions { from: word, items: c.items });
+        }
+    }
+    if k == "Str" {
+        let n = src.entries[at].node;
+        let name = callee(src, at);
+        let ext = if ancestor(src, at, "|ModuleImport|ModuleInclude|") >= 0 {
+            "|typ|"
+        } else {
+            path_filter(name)
+        };
+        if ext != "-" {
+            let prefix = t.byte_slice(n.start + 1, cursor).split("\"")[0];
+            add_paths(c, project, src, prefix, ext);
+        } else if name == "text" {
+            for font in project.fonts {
+                c.add("font", "\"" + font + "\"", "", "");
+            }
+        }
+        return Some(Completions { from: n.start, items: c.items });
+    }
+    if complete_import_items(c, project, src, at, cursor) {
+        return Some(Completions { from: word, items: c.items });
+    }
+    if k == "Error" && slice(src, at).starts_with("<") {
+        add_labels(c, src, false);
+        return Some(Completions { from: src.entries[at].node.start + 1, items: c.items });
+    }
+    if k == "RefMarker" || prev.ends_with("@") && m == "markup" {
+        add_labels(c, src, false);
+        return Some(
+            Completions {
+                from: if k == "RefMarker" {
+                    src.entries[at].node.start + 1
+                } else {
+                    cursor
+                },
+                items: c.items,
+            },
+        );
+    }
+    if k == "Ident" || k == "MathLetter" || k == "MathIdent" {
+        from = src.entries[at].node.start;
+    }
+    if prev.ends_with("#") {
+        m = "code";
+    }
+    let append = if t.starts_with_at(cursor, "(") || t.starts_with_at(cursor, "[") {
+        ""
+    } else {
+        m
+    };
+    if m == "markup" {
+        if explicit {
+            markup_snippets(c);
+        }
+    } else if explicit || k == "Hash" || from != cursor {
+        let mut i = visible.len();
+        while i > 0 {
+            i -= 1;
+            add_binding(c, visible[i], append);
+        }
+        if m == "math" {
+            add_catalog(c, "math", append);
+            math_snippets(c);
+        } else {
+            add_catalog(c, "std", append);
+            code_snippets(c);
+        }
+        let name = callee(src, at);
+        if name != "" {
+            for b in user_params(project, src, visible, name) {
+                c.add("param", b.name, b.name + ": ${}", doc_comment(b.src, b.declaration));
+            }
+            for row in parameters(name).split("\n") {
+                let cols = row.split("\t");
+                if cols.len() == 2 {
+                    c.add("param", cols[0], cols[0] + ": ${}", cols[1]);
+                }
+            }
+        }
+    }
+    Some(Completions { from, items: c.items })
+}
+
+fn complete_import_items(
+    c: Candidates,
+    project: Project,
+    src: source::Source,
+    at: isize,
+    cursor: isize,
+) -> bool {
+    let mut item = ancestor(src, at, "|ModuleImport|");
+    if item < 0 {
+        let mut i = at - 1;
+        while i >= 0 {
+            if kind(src, i) == "ModuleImport" {
+                item = i;
+                break;
+            }
+            if kind(src, i) == "Hash" {
+                break;
+            }
+            i -= 1;
+        }
+        if item < 0 {
+            return false;
+        }
+        let end = src.entries[item].node.end;
+        if end > cursor || src.text().byte_slice(end, cursor).trim() != "" {
+            return false;
+        }
+    }
+    let colon = child(src, item, "Colon");
+    if colon < 0 || src.entries[colon].node.end > cursor {
+        return false;
+    }
+    let Some(other) = import_source(project, src, item) else {
+        return false;
+    };
+    let already: Vec[string] = Vec::new();
+    let items = child(src, item, "ImportItems");
+    for part in direct(src, items) {
+        let k = kind(src, part);
+        if k == "ImportItemPath" {
+            already.push(slice(src, part));
+        }
+        if k == "RenamedImportItem" {
+            already.push(slice(src, child(src, part, "ImportItemPath")));
+        }
+    }
+    if already.len() == 0 {
+        c.add("syntax", "*", "*", "Import everything.");
+    }
+    for b in bindings(project, other, other.lines.len_bytes()) {
+        if !already.contains(b.name) {
+            add_binding(c, b, "");
+        }
+    }
+    true
+}
+
+fn user_params(project: Project, src: source::Source, visible: Vec[Binding], name: string) -> Vec[
+    Binding,
+] {
+    let split = name.split(".");
+    let found = if split.len() == 2 {
+        match lookup(visible, split[0]) {
+            Some(b) => match b.module {
+                Some(other) => lookup(bindings(project, other, other.lines.len_bytes()), split[1]),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        lookup(visible, name)
+    };
+    let out: Vec[Binding] = Vec::new();
+    if let Some(b) = found {
+        let closure = child(b.src, b.declaration, "Closure");
+        let params = child(b.src, closure, "Params");
+        for entry in direct(b.src, params) {
+            if kind(b.src, entry) == "Named" {
+                let id = child(b.src, entry, "Ident");
+                if id >= 0 {
+                    out.push(Binding { name: slice(b.src, id), ident: id, declaration: entry, ..b });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn prior_expression(src: source::Source, end: isize) -> string {
+    let mut start = end;
+    for entry in src.entries {
+        let n = entry.node;
+        if n.start > end {
+            break;
+        }
+        if n.end != end || n.start >= start {
+            continue;
+        }
+        match n.kind {
+            "Str" | "Array" | "Dict" | "Parenthesized" | "FieldAccess" | "FuncCall" | "ContentBlock" | "MathFieldAccess" | "MathIdent" | "Ident" | "Int" | "Float" => {
+                start = n.start;
+            },
+            _ => (),
+        }
+    }
+    src.text().byte_slice(start, end)
+}

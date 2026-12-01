@@ -1,0 +1,219 @@
+package ide;
+
+use module::source;
+use module::parser;
+use module::eval;
+use module::values;
+use module::symbols;
+
+fn analyze_value(project: Project, src: source::Source, visible: Vec[Binding], expression: string) -> Option[
+    values::Value,
+] {
+    let vm = eval::Vm::new().loading(src.id, project.load);
+    let done: HashMap[string, bool] = HashMap::new();
+    for b in visible {
+        let decl = b.src.entries[b.declaration].node;
+        let key = b.src.id + "/" + b.declaration.to_string();
+        if !done.contains(key) {
+            done.set(key, true);
+            if decl.kind == "LetBinding" || decl.kind == "ModuleImport" {
+                let _ = vm.eval(b.src.text(), decl);
+            }
+        }
+        if b.src.id != src.id && kind(b.src, b.ident) == "Ident" {
+            let ident = b.src.entries[b.ident].node;
+            if let Ok(v) = vm.eval(b.src.text(), ident) {
+                vm.define(b.name, v);
+            }
+        }
+    }
+    match vm.eval(expression, parser::parse_code(expression)) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}
+
+fn add_value_fields(c: Candidates, v: values::Value) -> () {
+    let rows = match v {
+        Dict(entries) => entries,
+        Module(_, entries) => entries,
+        Content(nodes) => if nodes.len() == 1 {
+            nodes[0].fields
+        } else {
+            Vec::new()
+        },
+        _ => Vec::new(),
+    };
+    for e in rows {
+        let ty = values::type_name(e.value);
+        c.add(
+            if ty == "function" {
+                "func"
+            } else {
+                "constant"
+            },
+            e.key,
+            "",
+            values::repr(e.value),
+        );
+    }
+    let ty = match v {
+        Type(name) => name,
+        _ => values::type_name(v),
+    };
+    add_catalog(c, ty, "code");
+}
+
+fn label_node(src: source::Source, raw: string) -> isize {
+    for i in 0..src.entries.len() {
+        if kind(src, i) != "Label" || slice(src, i) != "<" + raw + ">" {
+            continue;
+        }
+        let parent = src.entries[i].parent;
+        let mut prev = -1;
+        for item in direct(src, parent) {
+            if item >= i {
+                break;
+            }
+            prev = item;
+        }
+        if prev >= 0 {
+            return prev;
+        }
+    }
+    return -1;
+}
+
+fn binding_at(project: Project, src: source::Source, at: isize, visible: Vec[Binding]) -> Option[
+    Binding,
+] {
+    let field = src.entries[at].parent;
+    let name = slice(src, at);
+    if kind(src, field) == "FieldAccess" || kind(src, field) == "MathFieldAccess" {
+        let parts = direct(src, field);
+        if parts.len() > 2 && at == parts[parts.len() - 1] {
+            let base = lookup(visible, slice(src, parts[0]))?;
+            let other = base.module?;
+            return lookup(bindings(project, other, other.lines.len_bytes()), name);
+        }
+    }
+    lookup(visible, name)
+}
+
+pub fn definition(project: Project, src: source::Source, cursor: isize, before: bool) -> Option[
+    Definition,
+] {
+    let at = leaf_at(src, cursor, before);
+    let k = kind(src, at);
+    if k == "Str" {
+        let parent = ancestor(src, at, "|ModuleImport|ModuleInclude|");
+        if parent >= 0 {
+            return import_source(project, src, parent).map(|s| Definition::File(s.id));
+        }
+    }
+    if k == "RefMarker" {
+        let name = slice(src, at);
+        let target = label_node(src, name.byte_slice(1, name.byte_len()));
+        if target >= 0 {
+            return Some(Definition::Span(src.entries[target].span));
+        }
+    }
+    if k != "Ident" && k != "MathIdent" {
+        return None;
+    }
+    let visible = bindings(project, src, cursor);
+    if let Some(b) = binding_at(project, src, at, visible) {
+        let parent = src.entries[at].parent;
+        let closure = child(b.src, b.declaration, "Closure");
+        if b.src.id != src.id && kind(src, parent) == "FieldAccess" && closure >= 0 {
+            return Some(Definition::Span(b.src.entries[closure].span));
+        }
+        return Some(Definition::Span(b.src.entries[b.ident].span));
+    }
+    let name = slice(src, at);
+    let row = record(
+        if k == "MathIdent" {
+            "math"
+        } else {
+            "std"
+        },
+        name,
+    );
+    if row.len() > 0 {
+        Some(Definition::Std(name))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug,PartialEq)]
+pub struct Tooltip {
+    pub kind: string,
+    pub text: string,
+}
+
+fn value_tip(v: values::Value) -> Option[Tooltip] {
+    Some(Tooltip { kind: "code", text: values::repr(v) })
+}
+
+pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: bool) -> Option[
+    Tooltip,
+] {
+    let at = leaf_at(src, cursor, before);
+    if at < 0 {
+        return None;
+    }
+    let k = kind(src, at);
+    let text = slice(src, at);
+    if k == "Ident" || k == "MathIdent" {
+        let decl = ancestor(src, at, "|LetBinding|");
+        let mut end = cursor;
+        if decl >= 0 {
+            let body = direct(src, decl);
+            if body.len() >= 2 && body[1] == at {
+                end = src.entries[decl].node.end;
+            }
+        }
+        let visible = bindings(project, src, end);
+        if let Some(b) = binding_at(project, src, at, visible) {
+            let docs = doc_comment(b.src, b.declaration);
+            if docs != "" {
+                return Some(Tooltip { kind: "text", text: docs });
+            }
+            return analyze_value(project, src, visible, b.name).and_then(|v| value_tip(v));
+        }
+        let parent = src.entries[at].parent;
+        if kind(src, parent) == "Named" && direct(src, parent)[0] == at {
+            let summary = param_doc(callee(src, at), text);
+            if summary != "" {
+                return Some(Tooltip { kind: "text", text: summary });
+            }
+        }
+        let row = record(
+            if k == "MathIdent" {
+                "math"
+            } else {
+                "std"
+            },
+            text,
+        );
+        if row.len() == 3 && row[2] != "" && row[1] != "symbol" {
+            return Some(Tooltip { kind: "text", text: row[2] });
+        }
+        if k == "MathIdent" {
+            if let Some(glyph) = symbols::resolve(text) {
+                return Some(Tooltip { kind: "code", text: "symbol(\"" + glyph + "\")" });
+            }
+        }
+        return analyze_value(project, src, visible, text).and_then(|v| value_tip(v));
+    }
+    if k == "Dot" || k == "Comma" || k == "LeftParen" || k == "RightParen" || k == "Colon" {
+        let expr = ancestor(src, at, "|FuncCall|Parenthesized|FieldAccess|Array|Dict|");
+        if expr >= 0 {
+            return analyze_value(project, src, bindings(project, src, cursor), slice(src, expr)).and_then(
+                |v| value_tip(v),
+            );
+        }
+    }
+    None
+}
