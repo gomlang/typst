@@ -36,14 +36,45 @@ fn info(mime: string, w: isize, h: isize, ppi: f64) -> Result[Info, string] {
     Ok(Info { mime, width: w.to_f64(), height: h.to_f64(), ppi: if ppi > 0.0 { ppi } else { 72.0 } })
 }
 
+// Read the primary TIFF directory inside an EXIF chunk. Offsets are relative
+// to the TIFF header and must stay inside the chunk.
+fn exif_density(data: bytes::Bytes, start: isize, end: isize) -> f64 {
+    let base = if signature(data, start, "Exif") && integer(data, start + 4, 2, false) == 0 { start + 6 } else { start };
+    if base + 8 > end { return 0.0 }
+    let little = signature(data, base, "II");
+    if !little && !signature(data, base, "MM") { return 0.0 }
+    if integer(data, base + 2, 2, little) != 42 { return 0.0 }
+    let directory = base + integer(data, base + 4, 4, little);
+    if directory + 2 > end { return 0.0 }
+    let count = integer(data, directory, 2, little);
+    if directory + 2 + count * 12 > end { return 0.0 }
+    let mut density = 0.0;
+    for i in 0..count {
+        let entry = directory + 2 + i * 12;
+        let tag = integer(data, entry, 2, little);
+        if tag != 282 && tag != 283 { continue }
+        if integer(data, entry + 2, 2, little) != 5 || integer(data, entry + 4, 4, little) < 1 { continue }
+        let offset = base + integer(data, entry + 8, 4, little);
+        if offset + 8 > end { continue }
+        let denominator = integer(data, offset + 4, 4, little);
+        if denominator > 0 {
+            let value = integer(data, offset, 4, little).to_f64() / denominator.to_f64();
+            if value > density { density = value; }
+        }
+    }
+    density
+}
+
 fn png_info(data: bytes::Bytes) -> Result[Info, string] {
     if data.len() < 33 || !signature(data, 12, "IHDR") { return Err("invalid PNG image header") }
     let mut p = 33;
     let mut ppi = 72.0;
+    let mut exif = 0.0;
     while p + 12 <= data.len() {
         let n = integer(data, p, 4, false);
         if n > data.len() - p - 12 { return Err("truncated PNG chunk") }
         if signature(data, p + 4, "IDAT") { break }
+        if signature(data, p + 4, "eXIf") { exif = exif_density(data, p + 8, p + 8 + n); }
         if signature(data, p + 4, "pHYs") && n == 9 && data.get(p + 16) == 1 {
             let x = integer(data, p + 8, 4, false);
             let y = integer(data, p + 12, 4, false);
@@ -51,12 +82,13 @@ fn png_info(data: bytes::Bytes) -> Result[Info, string] {
         }
         p += n + 12;
     }
-    info("image/png", integer(data, 16, 4, false), integer(data, 20, 4, false), ppi)
+    info("image/png", integer(data, 16, 4, false), integer(data, 20, 4, false), if exif > 0.0 { exif } else { ppi })
 }
 
 fn jpeg_info(data: bytes::Bytes) -> Result[Info, string] {
     let mut p = 2;
     let mut ppi = 72.0;
+    let mut exif = 0.0;
     while p < data.len() {
         if data.get(p) != 255 { break }
         while p < data.len() && data.get(p) == 255 { p += 1; }
@@ -65,6 +97,7 @@ fn jpeg_info(data: bytes::Bytes) -> Result[Info, string] {
         p += 1;
         let n = integer(data, p, 2, false);
         if n < 2 || n > data.len() - p { break }
+        if tag == 225 && signature(data, p + 2, "Exif") { exif = exif_density(data, p + 2, p + n); }
         if tag == 224 && n >= 16 && signature(data, p + 2, "JFIF") {
             let unit = data.get(p + 9);
             let x = integer(data, p + 10, 2, false);
@@ -74,7 +107,7 @@ fn jpeg_info(data: bytes::Bytes) -> Result[Info, string] {
             }
         }
         if n >= 8 && tag >= 192 && tag <= 207 && tag != 196 && tag != 200 && tag != 204 {
-            return info("image/jpeg", integer(data, p + 5, 2, false), integer(data, p + 3, 2, false), ppi)
+            return info("image/jpeg", integer(data, p + 5, 2, false), integer(data, p + 3, 2, false), if exif > 0.0 { exif } else { ppi })
         }
         if tag == 218 || tag == 217 { break }
         p += n;
@@ -84,7 +117,17 @@ fn jpeg_info(data: bytes::Bytes) -> Result[Info, string] {
 
 fn webp_info(data: bytes::Bytes) -> Result[Info, string] {
     if data.len() >= 30 && signature(data, 12, "VP8X") {
-        return info("image/webp", integer(data, 24, 3, true) + 1, integer(data, 27, 3, true) + 1, 72.0)
+        let mut ppi = 0.0;
+        if (data.get(20) & 8) != 0 {
+            let mut p = 12;
+            while p + 8 <= data.len() {
+                let n = integer(data, p + 4, 4, true);
+                if n > data.len() - p - 8 { break }
+                if signature(data, p, "EXIF") { ppi = exif_density(data, p + 8, p + 8 + n); break }
+                p += 8 + n + (n & 1);
+            }
+        }
+        return info("image/webp", integer(data, 24, 3, true) + 1, integer(data, 27, 3, true) + 1, ppi)
     }
     if data.len() >= 25 && signature(data, 12, "VP8L") && data.get(20) == 47 {
         let packed = integer(data, 21, 4, true);

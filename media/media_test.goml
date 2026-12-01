@@ -32,3 +32,17 @@ fn raw_pixels_preserve_alpha_in_png() -> () {
     testing::assert_eq(c.alpha(),128);
     testing::assert_eq(c.blue(),128);
 }
+
+#[test]
+fn jpeg_uses_exif_resolution_without_jfif_units() -> () {
+    // APP1 with a little-endian TIFF directory and YResolution = 440/2.
+    let data = bytes::Bytes::from_vec(Vec::from_array([
+        255,216, 255,225,0,42, 69,120,105,102,0,0,
+        73,73,42,0,8,0,0,0, 1,0,
+        27,1,5,0,1,0,0,0,26,0,0,0, 0,0,0,0,
+        184,1,0,0,2,0,0,0,
+        255,192,0,11,8,0,80,0,48,1,1,17,0,
+    ]));
+    let info = testing::expect_ok(identify(data), "JPEG resolution");
+    testing::assert(info.width == 48.0 && info.height == 80.0 && info.ppi == 220.0);
+}
