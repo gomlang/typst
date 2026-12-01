@@ -9,6 +9,7 @@ use module::svg;
 use module::values;
 use std::bytes;
 use std::path;
+use std::num;
 use std::text;
 
 pub struct File {
@@ -47,9 +48,9 @@ pub fn reject_nested(node: document::Content) -> Result[(), string] {
 fn export_member(
     node: document::Content,
     name: string,
-    pretty: bool,
+    pretty: Option[bool],
     tagged: bool,
-    ppi: f64,
+    ppi: Option[f64],
     snapshot: clock::Clock,
 ) -> Result[bytes::Bytes, string] {
     if node.kind == "asset" {
@@ -72,11 +73,12 @@ fn export_member(
     let doc = document::Document {
         body: document::Content { children: document::paragraphs(node.children), ..node },
     };
+    let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
         return Ok(bytes::Bytes::from_string(html::export(doc, pretty)?))
     }
     if format != "pdf" && format != "png" && format != "svg" {
-        return Err(f"unknown document format '{format}'")
+        return Err("unknown document format")
     }
     let pages = layout::paginate_checked(doc)?;
     if format == "pdf" {
@@ -87,15 +89,21 @@ fn export_member(
         return Err("expected document to have a single page")
     }
     if format == "png" {
-        return svg::render_png(pages[0], ppi / 72.0)
+        let resolution = ppi.unwrap_or(
+            num::parse_float64_structured(node.attrs.get("png.ppi").unwrap_or("")).unwrap_or(144.0),
+        );
+        return svg::render_png(pages[0], resolution / 72.0)
     }
-    Ok(bytes::Bytes::from_string(svg::render(pages[0])))
+    Ok(bytes::Bytes::from_string(svg::render_formatted(pages[0], pretty)?))
 }
 
-pub fn export(doc: document::Document, pretty: bool, tagged: bool, ppi: f64, snapshot: clock::Clock) -> Result[
-    Vec[File],
-    string,
-] {
+pub fn export(
+    doc: document::Document,
+    pretty: Option[bool],
+    tagged: bool,
+    ppi: Option[f64],
+    snapshot: clock::Clock,
+) -> Result[Vec[File], string] {
     let nodes = Vec::new();
     for child in doc.body.children {
         members(child, nodes)?;

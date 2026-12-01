@@ -1,0 +1,103 @@
+package loading;
+
+use ecosystem::xml;
+use ecosystem::yaml;
+use std::utf8;
+
+fn xml_error(data: Vec[byte], e: xml::Error) -> string {
+    let base = "failed to parse XML (";
+    let pos = e.offset;
+    if e.message == "mismatched XML end tag" && pos >= 0 && pos + 2 < data.len() && data[pos] == 60
+        && data[pos + 1] == 47 {
+        if let Ok(reader) = xml::Reader::new(xml::Limits::standard()) {
+            if let Ok(tokens) = reader.feed(data.slice(0, pos)) {
+                let open: Vec[string] = Vec::new();
+                for tok in tokens {
+                    match tok {
+                        xml::Token::Start(el) => open.push(
+                            if el.name.prefix == "" {
+                                el.name.local
+                            } else {
+                                el.name.prefix + ":" + el.name.local
+                            },
+                        ),
+                        xml::Token::End(_) => {
+                            let _ = open.pop();
+                        },
+                        _ => (),
+                    }
+                }
+                let mut end = pos + 2;
+                while end < data.len() && data[end] != 62 && data[end] > 32 {
+                    end += 1;
+                }
+                let got = utf8::decode_slice(data.slice(pos + 2, end)).unwrap_or("");
+                if let Some(expected) = open.pop() {
+                    return base + f"found closing tag '{got}' instead of '{expected}')"
+                }
+            }
+        }
+    }
+    base + e.message + ")"
+}
+
+fn yaml_error(source: string, e: yaml::Error) -> string {
+    let base = "failed to parse YAML (";
+    if e.message == "expected comma in YAML flow collection" {
+        let opened: Vec[(byte, isize, isize)] = Vec::new();
+        let mut row = 1;
+        let mut col = 1;
+        let mut quote: byte = 0;
+        let mut comment = false;
+        let mut escape = false;
+        for i in 0..source.byte_len() {
+            if row == e.line && col == e.column {
+                break
+            }
+            let b = source.byte_get(i);
+            if b == 10 {
+                row += 1;
+                col = 1;
+                comment = false;
+                continue
+            }
+            if !comment {
+                if escape {
+                    escape = false;
+                } else if quote != 0 {
+                    if quote == 34 && b == 92 {
+                        escape = true;
+                    } else if b == quote {
+                        quote = 0;
+                    }
+                } else if b == 39 || b == 34 {
+                    quote = b;
+                } else if b == 35 && (i == 0 || source.byte_get(i - 1) <= 32) {
+                    comment = true;
+                } else if b == 91 || b == 123 {
+                    opened.push((b, row, col));
+                } else if b == 93 || b == 125 {
+                    let _ = opened.pop();
+                }
+            }
+            if b < 128 || b >= 192 {
+                col += 1;
+            }
+        }
+        if let Some((start, r, c)) = opened.pop() {
+            let kind = if start == 91 {
+                "flow sequence"
+            } else {
+                "flow mapping"
+            };
+            let end = if start == 91 {
+                "]"
+            } else {
+                "}"
+            };
+            return base
+                + f"did not find expected ',' or '{end}' at line {e.line} column {e.column}, while parsing a {kind} at line {r} column {c})"
+        }
+    }
+    base + e.to_string() + ")"
+}

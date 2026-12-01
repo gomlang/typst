@@ -47,7 +47,7 @@ fn xml_node(name:string,uri:string,attrs:Vec[Entry],children:Vec[Value]) -> Valu
 }
 
 fn parse_xml(data:Vec[byte]) -> Result[Value,string] {
-    let tokens=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()).map_err(|e|e.to_string())?;
+    let tokens=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()).map_err(|e|xml_error(data,e))?;
     let result:Vec[Value]=Vec::new();
     let stack:Vec[Vec[Value]]=Vec::from_array([result]);
     for token in tokens {

@@ -157,7 +157,7 @@ pub fn builtin_at(name: string, args: Vec[Value], named: Vec[Entry], file: strin
             )?;
             from_json(value)
         },
-        "yaml" => from_yaml(yaml::parse(source).map_err(|e| e.to_string())?),
+        "yaml" => from_yaml(yaml::parse(source).map_err(|e| yaml_error(source,e))?),
         "toml" => read_toml(source).map_err(
             |msg| {
                 if let Some((reason, at)) = text::cut(msg, " at byte ") {
