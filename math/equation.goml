@@ -151,20 +151,27 @@ fn text_line(text: string, s: Style) -> Formula {
     }
 }
 
-fn math_text(text: string, s: Style) -> Formula {
-    let rows: Vec[Vec[Formula]] = Vec::new();
+fn text_lines(text: string) -> Vec[string] {
+    let lines: Vec[string] = Vec::new();
     let mut start = 0;
     for (offset, c) in text.char_indices() {
         if offset < start || !syntax::is_newline(c) { continue; }
-        rows.push(Vec::from_array([text_line(text.byte_slice(start, offset), s)]));
+        lines.push(text.byte_slice(start, offset));
         start = offset + c.to_string().byte_len();
         if c == '\r' && text.starts_with_at(start, "\n") { start += 1; }
     }
-    if rows.is_empty() { return text_line(text, s) }
     if start < text.byte_len() {
-        rows.push(Vec::from_array([text_line(text.byte_slice(start, text.byte_len()), s)]));
+        lines.push(text.byte_slice(start, text.byte_len()));
     }
-    if rows.len() == 1 { rows[0][0] } else { center_axis(align_rows(rows, s), s) }
+    lines
+}
+
+fn math_text(text: string, s: Style) -> Formula {
+    let lines = text_lines(text);
+    if lines.len() == 1 { return text_line(lines[0], s) }
+    let rows: Vec[Vec[Formula]] = Vec::new();
+    for line in lines { rows.push(Vec::from_array([text_line(line, s)])); }
+    center_axis(align_rows(rows, s), s)
 }
 
 fn radicand(src: string, node: parser::Node, s: Style) -> Formula {

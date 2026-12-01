@@ -62,7 +62,10 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     let name=lexeme(src,n);
     if n.kind=="MathFrac" || n.kind=="MathRoot" {return "n"}
     if n.kind=="MathNumber" {return "n"}
-    if n.kind=="Str" {return if numeric_text(parser::unquote(name)) {"n"} else {"a"}}
+    if n.kind == "Str" {
+        let lines = text_lines(parser::unquote(name));
+        return if lines.len() == 1 && !numeric_text(lines[0]) { "a" } else { "n" }
+    }
     if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
     if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
     if math_operator(name) {return "l"}
