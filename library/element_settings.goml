@@ -1,0 +1,95 @@
+package library;
+
+use module::numbering;
+use module::values;
+use module::values::{Value};
+
+fn check_limit(kind: string, side: string, v: Value) -> Result[(), string] {
+    let (ratio, pt, em) = match (kind, v) {
+        ("spacing", Value::Relative(r, p, e)) => (r, p, e),
+        ("spacing", Value::Ratio(r)) => (r, 0.0, 0.0),
+        ("spacing", Value::Length(p, e)) => (0.0, p, e),
+        ("tracking", Value::Length(p, e)) => (1.0, p, e),
+        _ => return Err(
+            expected(
+                if kind == "tracking" {
+                    "length"
+                } else {
+                    "relative length"
+                },
+                v,
+            ),
+        ),
+    };
+    if ratio <= 0.0 {
+        return Err("ratio must be positive");
+    }
+    if side == "min" && (pt > 0.0 || em > 0.0) {
+        return Err("length must be negative or zero");
+    }
+    if side == "max" && (pt < 0.0 || em < 0.0) {
+        return Err("length must be positive or zero");
+    }
+    Ok(())
+}
+
+fn justification_limits(v: Value) -> Result[(), string] {
+    let Value::Dict(settings) = v else {
+        return Err(expected("dictionary", v))
+    };
+    for item in settings {
+        if item.key != "tracking" && item.key != "spacing" {
+            return Err("unexpected key " + values::repr(Value::Str(item.key)));
+        }
+        let Value::Dict(limits) = item.value else {
+            return Err(expected("dictionary", item.value))
+        };
+        for side in["min", "max"] {
+            let Some(amount) = values::lookup(limits, side) else {
+                return Err("missing key " + values::repr(Value::Str(side)))
+            };
+            check_limit(item.key, side, amount).map_err(
+                |msg| "`" + side + "` value of `" + item.key + "` is invalid (" + msg + ")",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn layout_setting(name: string, key: string, v: Value) -> Result[(), string] {
+    if key == "numbering" {
+        if let Value::Str(pattern) = v {
+            if numbering::pieces(pattern) == 0 {
+                return Err("invalid numbering pattern");
+            }
+        }
+    }
+    match name + "." + key {
+        "par.justification-limits" => justification_limits(v)?,
+        "page.binding" => if let Value::Alignment(x, y) = v {
+            if y != "" || x != "left" && x != "right" {
+                return Err("must be `left` or `right`");
+            }
+        },
+        "page.number-align" => if let Value::Alignment(_, "horizon") = v {
+            return Err("expected `top` or `bottom`, found horizon");
+        },
+        "figure.caption.position" => if let Value::Alignment(_, y) = v {
+            if y != "top" && y != "bottom" {
+                return Err("expected `top` or `bottom`, found " + values::repr(v));
+            }
+        },
+        "page.bleed" => match v {
+            Value::Dict(es) => for e in es {
+                if !has("relative length ratio", values::type_name(e.value)) {
+                    return Err(expected("relative length", e.value));
+                }
+            },
+            _ => if !has("relative length ratio", values::type_name(v)) {
+                return Err(expected("relative length or dictionary", v));
+            },
+        },
+        _ => (),
+    }
+    Ok(())
+}

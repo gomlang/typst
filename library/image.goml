@@ -13,6 +13,7 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let mut data = bytes::Bytes::from_vec(raw);
     let mut packed = false;
     if let Some(Value::Dict(format)) = values::lookup(named,"format") {
+        dict_keys(format,"encoding width height")?;
         let width = integer(values::lookup(format,"width").ok_or("missing image width")?)?;
         let height = integer(values::lookup(format,"height").ok_or("missing image height")?)?;
         let Some(Value::Str(encoding)) = values::lookup(format,"encoding") else {return Err("missing pixel encoding")};
@@ -37,6 +38,7 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
                 Value::Auto => {},
                 Value::Dict(_) if packed => {},
                 Value::Str(format) => {
+                    if !has("png jpg gif webp svg pdf",format) {return Err("expected \"png\", \"jpg\", \"gif\", \"webp\", dictionary, \"svg\", \"pdf\", or auto")}
                     let mime = match format { "jpg" => "image/jpeg", "svg" => "image/svg+xml", "pdf" => "application/pdf", _ => "image/" + format };
                     if validated.mime != mime { return Err("image data does not match supplied format") }
                 },

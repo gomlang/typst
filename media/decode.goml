@@ -11,7 +11,7 @@ use std::num::{TryToInt};
 use std::math;
 
 pub fn raw_image(data: bytes::Bytes, width: isize, height: isize, encoding: string) -> Result[Image,string] {
-    let channels = match encoding { "rgb8" => 3, "rgba8" => 4, "luma8" => 1, "lumaa8" => 2, _ => return Err("unknown pixel encoding") };
+    let channels = match encoding { "rgb8" => 3, "rgba8" => 4, "luma8" => 1, "lumaa8" => 2, _ => return Err("expected \"rgb8\", \"rgba8\", \"luma8\", or \"lumaa8\"") };
     let bounds = Rect::new(0,0,width,height).map_err(|e|e.to_string())?;
     if width <= 0 || height <= 0 { return Err("zero-sized images are not allowed") }
     if data.len() != width * height * channels { return Err("image data length does not match dimensions") }

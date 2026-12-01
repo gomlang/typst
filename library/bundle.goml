@@ -5,7 +5,39 @@ use module::values::{Entry, Element, Value};
 use std::text;
 
 fn bundle_element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if args.len() == 0 {
+        return Err("missing argument: path");
+    }
+    if args.len() == 1 {
+        return Err(
+            if name == "asset" {
+                "missing argument: data"
+            } else {
+                "missing argument: body"
+            },
+        );
+    }
+    if args.is_empty() {
+        return Err("missing argument: path")
+    }
+    if args.len() == 1 {
+        return Err(
+            "missing argument: "
+                + (if name == "asset" {
+                    "data"
+                } else {
+                    "body"
+                }),
+        )
+    }
     arity(args, 2, 2)?;
+    if let Some(format) = values::lookup(named, "format") {
+        match format {
+            Value::Auto => (),
+            Value::Str(s) if has("pdf png svg html", s) => (),
+            _ => return Err("expected \"pdf\", \"png\", \"svg\", \"html\", or auto"),
+        }
+    }
     let Value::Str(path) = args[0] else {
         return Err("expected bundle path string")
     };
@@ -19,14 +51,22 @@ fn bundle_element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[V
         }
         if part == ".." {
             if parts.pop().is_none() {
-                return Err("path would escape the bundle root")
+                return Err("path `" + values::repr(args[0]) + "` would escape the bundle root")
             }
         } else {
             parts.push(part);
         }
     }
     if parts.is_empty() {
-        return Err("path may not be the bundle root")
+        return Err("path must have at least one component")
+    }
+    if name == "document" {
+        if let Some(fmt) = values::lookup(named, "format") {
+            match fmt {
+                Value::Auto | Value::Str("pdf") | Value::Str("png") | Value::Str("svg") | Value::Str("html") => (),
+                _ => return Err("expected \"pdf\", \"png\", \"svg\", \"html\", or auto"),
+            }
+        }
     }
     let fields = named.copy();
     values::insert_entry(fields, "path", Value::Str(parts.join("/")));

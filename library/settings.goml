@@ -1,0 +1,341 @@
+package library;
+
+use module::numbering;
+use module::values;
+use module::values::{Value, Entry};
+use std::text;
+
+fn expected(s: string, v: Value) -> string {
+    "expected " + s + ", found " + values::describe_type(v)
+}
+
+fn ascii_letters(s: string) -> bool {
+    for i in 0..s.byte_len() {
+        let c = s.byte_get(i);
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122) {
+            return false
+        }
+    }
+    true
+}
+
+fn tag_name(s: string) -> Result[(), string] {
+    for i in 0..s.byte_len() {
+        let c = s.byte_get(i);
+        if c < 32 || c > 126 {
+            return Err("tag may contain only printable ASCII characters")
+        }
+    }
+    if s.byte_len() == 0 || s.byte_len() > 4 {
+        return Err("tag must be one to four characters in length")
+    }
+    let mut pad = false;
+    for i in 0..s.byte_len() {
+        let c = s.byte_get(i);
+        if c == 32 {
+            pad = true;
+        } else if pad {
+            return Err("spaces may only appear as padding following a tag")
+        }
+    }
+    Ok(())
+}
+
+fn font_tags(v: Value, variations: bool) -> Result[(), string] {
+    match v {
+        Value::Array(items) if !variations => {
+            for item in items {
+                let Value::Str(s) = item else {
+                    return Err(expected("string", item))
+                };
+                tag_name(s)?;
+            }
+        },
+        Value::Dict(fields) => {
+            for field in fields {
+                tag_name(field.key)?;
+                let valid = match field.value {
+                    Value::Float(_) => variations,
+                    Value::Int(_) => true,
+                    _ => false,
+                };
+                if !valid {
+                    return Err(
+                        expected(
+                            if variations {
+                                "float"
+                            } else {
+                                "integer"
+                            },
+                            field.value,
+                        ),
+                    )
+                }
+            }
+        },
+        _ => return Err(
+            expected(
+                if variations {
+                    "dictionary"
+                } else {
+                    "array or dictionary"
+                },
+                v,
+            ),
+        ),
+    }
+    Ok(())
+}
+
+fn font_families(v: Value) -> Result[(), string] {
+    let fonts = match v {
+        Value::Array(xs) => xs,
+        _ => Vec::from_array([v]),
+    };
+    if fonts.is_empty() {
+        return Err("font fallback list must not be empty")
+    }
+    for font in fonts {
+        match font {
+            Value::Str(_) => (),
+            Value::Dict(fields) => {
+                let name = values::lookup(fields, "name").ok_or("missing key \"name\"")?;
+                if let Value::Str(_) = name {} else {
+                    return Err(expected("string", name))
+                }
+                if let Some(Value::Regex(s, _)) = values::lookup(fields, "covers") {
+                    let mut in_class = false;
+                    let mut escaped = false;
+                    for c in s.chars() {
+                        if escaped {
+                            escaped = false;
+                            continue
+                        }
+                        if c == '\\' {
+                            escaped = true;
+                            continue
+                        }
+                        if c == '[' {
+                            in_class = true;
+                            continue
+                        }
+                        if c == ']' {
+                            in_class = false;
+                            continue
+                        }
+                        if !in_class && "-+*?{}|()^$".contains(c.to_string()) {
+                            return Err(
+                                "coverage regex may only use dot, letters, and character classes",
+                            )
+                        }
+                    }
+                }
+            },
+            _ => return Err(expected("string or dictionary", font)),
+        }
+    }
+    Ok(())
+}
+
+fn text_setting(k: string, v: Value) -> Result[(), string] {
+    let fields = "font fallback style weight stretch size fill stroke tracking spacing cjk-latin-spacing baseline overhang top-edge bottom-edge lang region script dir hyphenate costs kerning alternates stylistic-set ligatures discretionary-ligatures historical-ligatures number-type number-width slashed-zero fractions features variations body";
+    if !has(fields, k) {
+        return Err("unexpected argument: " + k)
+    }
+    if k=="fill" {
+        let relative=match v {
+            Value::Color(_)=>"auto",
+            Value::Tiling(t)=>t.relative,
+            Value::Gradient(g)=>g.relative,
+            _=>return Err(expected("color, gradient, or tiling",v)),
+        };
+        if relative=="self" {return Err("gradients and tilings on text must be relative to the parent")}
+    }
+    if k == "size" {
+        if let Value::Length(_, _) = v {} else {
+            return Err(expected("length", v))
+        }
+    }
+    if k == "font" {
+        return font_families(v)
+    }
+    if k == "features" || k == "variations" {
+        return font_tags(v, k == "variations")
+    }
+    if k == "dir" {
+        if let Value::Direction(d) = v {
+            if d == "ttb" || d == "btt" {
+                return Err("text direction must be horizontal")
+            }
+        }
+    }
+    if k == "lang" || k == "region" || k == "script" {
+        if k == "script" {
+            if let Value::Auto = v {
+                return Ok(())
+            }
+        }
+        if k == "region" {
+            if let Value::None = v {
+                return Ok(())
+            }
+        }
+        let Value::Str(s) = v else {
+            return Err(
+                expected(
+                    if k == "script" {
+                        "string or auto"
+                    } else {
+                        "string"
+                    },
+                    v,
+                ),
+            )
+        };
+        let n = s.byte_len();
+        if k == "lang" && (!ascii_letters(s) || n < 2 || n > 3) {
+            return Err("expected two or three letter language code (ISO 639-1/2/3)")
+        }
+        if k == "region" && (!ascii_letters(s) || n != 2) {
+            return Err("expected two letter region code (ISO 3166-1 alpha-2)")
+        }
+        if k == "script" && (!ascii_letters(s) || n < 3 || n > 4) {
+            return Err("expected three or four letter script code (ISO 15924 or 'math')")
+        }
+    }
+    if k == "top-edge" || k == "bottom-edge" {
+        if let Value::Length(_, _) = v {
+            return Ok(())
+        }
+        let top = k == "top-edge";
+        let msg = if top {
+            "\"ascender\", \"cap-height\", \"x-height\", \"baseline\", \"bounds\", or length"
+        } else {
+            "\"baseline\", \"descender\", \"bounds\", or length"
+        };
+        let Value::Str(s) = v else {
+            return Err(expected(msg, v))
+        };
+        if !has(
+            if top {
+                "ascender cap-height x-height baseline bounds"
+            } else {
+                "baseline descender bounds"
+            },
+            s,
+        ) {
+            return Err("expected " + msg)
+        }
+    }
+    if k == "style" {
+        let msg = "\"normal\", \"italic\", or \"oblique\"";
+        let Value::Str(s) = v else {
+            return Err(expected(msg, v))
+        };
+        if !has("normal italic oblique", s) {
+            return Err("expected " + msg)
+        }
+    }
+    if k == "number-type" {
+        if let Value::Auto = v {
+            return Ok(())
+        }
+        let msg = "\"lining\", \"old-style\", or auto";
+        let Value::Str(s) = v else {
+            return Err(expected(msg, v))
+        };
+        if !has("lining old-style", s) {
+            return Err("expected " + msg)
+        }
+    }
+    if k == "stylistic-set" {
+        if let Value::None = v {
+            return Ok(())
+        }
+        let a = match v {
+            Value::Array(xs) => xs,
+            Value::Int(_) => Vec::from_array([v]),
+            _ => return Err(expected("none, integer, or array", v)),
+        };
+        for x in a {
+            let Value::Int(n) = x else {
+                return Err(expected("integer", x))
+            };
+            if n < 1 || n > 20 {
+                return Err("stylistic set must be between 1 and 20")
+            }
+        }
+    }
+    if k == "costs" {
+        let Value::Dict(entries) = v else {
+            return Err(expected("dictionary", v))
+        };
+        for e in entries {
+            if !has("hyphenation runt widow orphan", e.key) {
+                return Err(
+                    f"unexpected key \"{e.key}\", valid keys are \"hyphenation\", \"runt\", \"widow\", and \"orphan\"",
+                )
+            }
+            if let Value::Ratio(_) = e.value {} else {
+                return Err(expected("ratio", e.value))
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_setting(target: string, key: string, value: Value) -> Result[(), string] {
+    if target.starts_with("grid") || target.starts_with("table") {
+        return grid_setting(target, key, value)
+    }
+    if target == "text" {
+        return text_setting(key, value)
+    }
+    if target == "enum" && key == "numbering" {
+        if let Value::Str(s) = value {
+            let _ = numbering::format(s, Vec::new(), false)?;
+        }
+    }
+    if target == "list" && key == "marker" {
+        if let Value::Array(a) = value {
+            if a.is_empty() {
+                return Err("array must contain at least one marker")
+            }
+        }
+    }
+    if target == "page" && key == "columns" {
+        if let Value::Int(n) = value {
+            if n <= 0 {
+                return Err("number must be positive")
+            }
+        }
+    }
+    if target == "raw" && key == "align" {
+        if let Value::Alignment(_, y) = value {
+            if y != "" {
+                return Err(
+                    "expected `start`, `left`, `center`, `right`, or `end`, found "
+                        + values::repr(value),
+                )
+            }
+        }
+    }
+    if target == "par" && key == "first-line-indent" {
+        if let Value::Dict(fields) = value {
+            for field in fields {
+                if field.key == "all" {
+                    if let Value::Bool(_) = field.value {} else {
+                        return Err(expected("boolean", field.value))
+                    }
+                }
+                if field.key == "amount" {
+                    if let Value::Length(_, _) = field.value {} else {
+                        return Err(expected("length", field.value))
+                    }
+                }
+            }
+        }
+    }
+    validate_shape_setting(target, key, value)?;
+    layout_setting(target, key, value)
+}

@@ -1,0 +1,58 @@
+package library;
+
+use module::values;
+use module::values::{Value, Element};
+use std::text;
+
+fn grid_child(parent: string, child: Element) -> Result[(), string] {
+    let Some((family, kind)) = text::cut(child.name, ".") else {
+        return Ok(())
+    };
+    if family != "grid" && family != "table" {
+        return Ok(())
+    }
+    let outer = if parent.starts_with("grid") {
+        "grid"
+    } else {
+        "table"
+    };
+    if parent != outer && (kind == "header" || kind == "footer") {
+        let end = if kind == "header" {
+            "header or footer"
+        } else {
+            "footer or header"
+        };
+        return Err(f"cannot place a {family} {kind} within another {end}")
+    }
+    if outer != family {
+        let part = if kind == "hline" || kind == "vline" {
+            "line"
+        } else {
+            kind
+        };
+        return Err(f"cannot use `{child.name}` as a {outer} {part}")
+    }
+    Ok(())
+}
+
+fn grid_setting(target: string, k: string, v: Value) -> Result[(), string] {
+    if (target == "table" && k == "summary") || (target == "table.cell" && k == "kind") {
+        return Err("unexpected argument: " + k)
+    }
+    if k == "position" {
+        let s = values::repr(v);
+        if target.ends_with(".vline") && !has("left right start end", s) {
+            return Err("expected `start`, `left`, `right`, or `end`, found " + s)
+        }
+        if target.ends_with(".hline") && !has("top bottom", s) {
+            return Err("expected `top` or `bottom`, found " + s)
+        }
+    }
+    if k == "fill" && (target == "table" || target == "grid") {
+        match v {
+            Value::Color(_) | Value::Gradient(_) | Value::Tiling(_) | Value::None | Value::Array(_) | Value::Func(_) | Value::Builtin(_) => (),
+            _ => return Err(expected("color, gradient, tiling, none, array, or function", v)),
+        }
+    }
+    Ok(())
+}

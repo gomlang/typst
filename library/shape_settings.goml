@@ -1,0 +1,69 @@
+package library;
+
+use module::values;
+use module::values::{Value, Entry};
+
+fn quoted_list(words: Vec[string]) -> string {
+    let parts = Vec::new();
+    for word in words {
+        parts.push(values::repr(Value::Str(word)));
+    }
+    if parts.len() < 2 {
+        return parts.join("")
+    }
+    let last = parts.pop().unwrap_or("");
+    if parts.len() == 1 {
+        return parts[0] + " and " + last
+    }
+    parts.join(", ") + ", and " + last
+}
+
+fn dict_keys(fields: Vec[Entry], permitted: string) -> Result[(), string] {
+    let extra = Vec::new();
+    for field in fields {
+        if !has(permitted, field.key) {
+            extra.push(field.key);
+        }
+    }
+    if extra.len() == 1 {
+        return Err(
+            "unexpected key " + quoted_list(extra) + ", valid keys are "
+                + quoted_list(permitted.split(" ")),
+        )
+    }
+    if extra.len() > 1 {
+        return Err("unexpected keys " + quoted_list(extra))
+    }
+    Ok(())
+}
+
+fn validate_shape_setting(target: string, key: string, v: Value) -> Result[(), string] {
+    if target == "square" && key == "size" || target == "circle" && key == "radius" {
+        match v {
+            Value::Length(_, _) | Value::Auto => (),
+            _ => return Err(expected("length or auto", v)),
+        }
+    }
+    if target == "line" && (key == "start" || key == "end") {
+        if key == "end" {
+            if let Value::None = v {
+                return Ok(())
+            }
+        }
+        return check_point(v)
+    }
+    if has("rect square box block circle ellipse", target) {
+        if let Value::Dict(fields) = v {
+            if key == "radius" {
+                return dict_keys(
+                    fields,
+                    "top-left top-right bottom-right bottom-left left top right bottom rest",
+                )
+            }
+            if key == "outset" || key == "inset" {
+                return dict_keys(fields, "left top right bottom x y rest")
+            }
+        }
+    }
+    Ok(())
+}

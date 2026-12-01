@@ -3,20 +3,20 @@ package pdfformat;
 use module::values;
 use module::values::{Value};
 
-fn page_number(v: Value) -> Result[string, string] {
+fn page_number(v: Value) -> Result[i64, string] {
     let Value::Int(i) = v else {
-        return Err("expected integer, found " + values::type_name(v))
+        return Err("expected integer, found " + values::describe_type(v))
     };
-    if i < 1 || i > 4294967295 {
-        return Err("page number must be positive and fit in 32 bits")
+    if i < 1 {
+        return Err("page numbers start at one")
     }
-    Ok(i.to_string())
+    Ok(i)
 }
 
 fn page_range(v: Value) -> Result[string, string] {
     if let Value::Dict(entries) = v {
-        let mut start = "";
-        let mut end = "";
+        let mut start: i64 = 0;
+        let mut end: i64 = 0;
         for entry in entries {
             match entry.key {
                 "from" => {
@@ -28,12 +28,28 @@ fn page_range(v: Value) -> Result[string, string] {
                 _ => return Err("unexpected key " + entry.key),
             }
         }
-        if start == "" && end == "" {
-            return Err("page range must have start or end")
+        if start == 0 && end == 0 {
+            return Err("page range must not be empty")
         }
-        return Ok(start + "-" + end)
+        if end != 0 && start > end {
+            return Err("start of page range cannot be larger than end")
+        }
+        let first = if start == 0 {
+            ""
+        } else {
+            start.to_string()
+        };
+        let last = if end == 0 {
+            ""
+        } else {
+            end.to_string()
+        };
+        return Ok(first + "-" + last)
     }
-    page_number(v)
+    if let Value::Int(_) = v {
+        return Ok((page_number(v)?).to_string())
+    }
+    Err("expected integer, dictionary, array, or none, found " + values::describe_type(v))
 }
 
 pub fn setting(key: string, value: Value) -> Result[string, string] {

@@ -13,6 +13,9 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if (name=="square" && values::lookup(named,"size").is_some()) || (name=="circle" && values::lookup(named,"radius").is_some()) {
+        for field in named {if field.key=="width" || field.key=="height" {return Err("unexpected argument: "+field.key)}}
+    }
     for field in named {validate_setting(name,field.key,field.value)?;}
     if name=="link" && !args.is_empty() {if let Value::Str("")=args[0] {return Err("URL must not be empty")}}
     if name=="title" && args.len()==1 {
@@ -20,7 +23,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     }
     if name=="cite" {
         arity(args,1,1)?;
-        let Value::Label(key)=args[0] else {return Err("expected citation key label")};
+        let Value::Label(key)=args[0] else {return Err(expected("label",args[0]))};
         let fields=named.copy();
         values::insert_entry(fields,"key",Value::Label(key));
         return Ok(Value::Content(Vec::from_array([Element{name:name,text:"",fields:fields,children:Vec::new()}])))
@@ -45,6 +48,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     let mut start = 0;
     if has("link ref h v columns raw metadata", name) {
         if args.is_empty() {
+            if name=="v" || name=="h" {if values::lookup(named,"amount").is_some() {return Err("the argument `amount` is positional")} return Err("missing argument: amount")}
             return Err("missing argument")
         }
         let key = match name {
@@ -64,7 +68,8 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         }
         if name == "link" && args.len() == 1 {
             if let Value::Str(s) = args[0] {
-                children.push(values::text_element(s));
+                let display = if s.starts_with("mailto:") { s.byte_slice(7,s.byte_len()) } else if s.starts_with("tel:") { s.byte_slice(4,s.byte_len()) } else { s };
+                children.push(values::text_element(display));
             }
         }
         start = 1;
@@ -81,6 +86,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
                 ("pad", _) => "rest",
                 _ => "alignment",
             };
+            if name=="text" {validate_setting(name,key,v)?;}
             values::insert_entry(fields, key, v);
         }
         start = args.len() - 1;
@@ -88,6 +94,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     for i in start..args.len() {
         let content = children_of(args[i])?;
         if has("grid table grid.header grid.footer table.header table.footer", name) {
+            for item in content {grid_child(name,item)?;}
             let prefix = if name.starts_with("grid") { "grid." } else { "table." };
             if content.len() == 1 && content[0].name.starts_with(prefix) {
                 children.push(content[0]);

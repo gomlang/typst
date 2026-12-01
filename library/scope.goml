@@ -34,7 +34,7 @@ pub fn scope_of(name: string) -> Vec[Entry] {
         FUNCTIONS,
         LOADERS,
         ELEMENTS,
-        "selector.or selector.and selector.before selector.after selector.within int.min int.max int.from-bytes float.inf float.nan float.from-bytes str.from-unicode pdf.attach color.hsl color.hsv color.linear-rgb color.mix color.map color.spot gradient.linear gradient.radial gradient.conic datetime.today",
+        "selector.or selector.and selector.before selector.after selector.within int.min int.max int.from-bytes float.inf float.nan float.from-bytes str.from-unicode pdf.attach pdf.artifact pdf.header-cell pdf.data-cell pdf.table-summary color.hsl color.hsv color.linear-rgb color.mix color.map color.spot gradient.linear gradient.radial gradient.conic datetime.today",
     ] {
         for key in list.split(" ") {
             if key.starts_with(prefix) {
