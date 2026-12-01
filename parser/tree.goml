@@ -1,0 +1,189 @@
+package parser;
+
+use ecosystem::typst::syntax;
+
+pub struct Node {
+    pub kind: string,
+    pub start: isize,
+    pub end: isize,
+    pub children: Vec[Node],
+    pub message: string,
+}
+
+struct State {
+    source: string,
+    pos: Ref[isize],
+    depth: isize,
+    multi_line: bool,
+}
+
+fn scanner(source: string) -> State {
+    State { source, pos: Ref::new(0), depth: 0, multi_line: false }
+}
+
+fn peek(p: State, mode: string) -> syntax::Token {
+    syntax::next_token(p.source, p.pos.get(), mode)
+}
+
+fn take(p: State, mode: string) -> Node {
+    let token = peek(p, mode);
+    p.pos.set(token.end);
+    if token.kind == "Raw" {
+        let parts: Vec[Node] = Vec::new();
+        for part in syntax::raw_parts(token) {
+            parts.push(leaf(part));
+        }
+        return group("Raw", parts, token.start);
+    }
+    if token.kind == "MathFieldAccess" {
+        let parts = syntax::math_parts(token);
+        let mut field = leaf(parts[0]);
+        let mut i = 1;
+        while i + 1 < parts.len() {
+            field = group(
+                "MathFieldAccess",
+                Vec::from_array([field, leaf(parts[i]), leaf(parts[i + 1])]),
+                token.start,
+            );
+            i += 2;
+        }
+        return field;
+    }
+    leaf(token)
+}
+
+fn leaf(token: syntax::Token) -> Node {
+    Node {
+        kind: token.kind,
+        start: token.start,
+        end: token.end,
+        children: Vec::new(),
+        message: token.error,
+    }
+}
+
+fn group(kind: string, children: Vec[Node], start: isize) -> Node {
+    let end = if children.len() > 0 {
+        children[children.len() - 1].end
+    } else {
+        start
+    };
+    Node { kind, start, end, children, message: "" }
+}
+
+fn missing(p: State, expected: string) -> Node {
+    Node {
+        kind: "Error",
+        start: p.pos.get(),
+        end: p.pos.get(),
+        children: Vec::new(),
+        message: "expected " + expected,
+    }
+}
+
+fn close(p: State, mode: string, kind: string, nodes: Vec[Node]) {
+    if peek(p, mode).kind == kind {
+        nodes.push(take(p, mode));
+    } else if nodes.len() > 0
+        && ((kind == "RightParen" && nodes[0].kind == "LeftParen")
+            || (kind == "RightBracket" && nodes[0].kind == "LeftBracket")
+            || (kind == "RightBrace" && nodes[0].kind == "LeftBrace")
+            || ((kind == "Star" || kind == "Underscore" || kind == "Dollar")
+                && nodes[0].kind == kind)) {
+        let first = nodes[0];
+        nodes.set(
+            0,
+            Node {
+                kind: "Error",
+                start: first.start,
+                end: first.end,
+                children: Vec::new(),
+                message: "unclosed delimiter",
+            },
+        );
+    } else {
+        nodes.push(missing(p, kind));
+    }
+}
+
+fn trivia(kind: string) -> bool {
+    kind == "SpaceNoNewline" || kind == "SpaceWithNewline" || kind == "Parbreak"
+        || kind == "LineComment"
+        || kind == "BlockComment"
+}
+
+fn newline(token: syntax::Token) -> bool {
+    token.text.contains("\n") || token.text.contains("\r") || token.text.contains(" ")
+        || token.text.contains(" ")
+}
+
+fn spaces(p: State, nodes: Vec[Node]) {
+    while trivia(peek(p, "code").kind) {
+        nodes.push(take(p, "code"));
+    }
+}
+
+fn look(p: State) -> string {
+    let mut pos = p.pos.get();
+    let mut line = false;
+    loop {
+        let t = syntax::next_token(p.source, pos, "code");
+        if !trivia(t.kind) {
+            if line && !p.multi_line && t.kind != "Dot" && t.kind != "Else" {
+                return "Newline";
+            }
+            return t.kind;
+        }
+        if newline(t) {
+            line = true;
+        }
+        pos = t.end;
+    }
+}
+
+pub fn parse(source: string) -> Node {
+    markup(scanner(source), "End", false, true)
+}
+
+pub fn parse_code(source: string) -> Node {
+    code(scanner(source), "End")
+}
+
+pub fn parse_math(source: string) -> Node {
+    math(scanner(source), "End")
+}
+
+fn nested(p: State) -> State {
+    State { source: p.source, pos: p.pos, depth: p.depth + 1, multi_line: p.multi_line }
+}
+
+fn depth_error(p: State, mode: string) -> Node {
+    let start = p.pos.get();
+    let mut balance = 0;
+    loop {
+        let token = take(p, mode);
+        match token.kind {
+            "LeftParen" | "LeftBrace" | "LeftBracket" => {
+                balance += 1;
+            },
+            "RightParen" | "RightBrace" | "RightBracket" => {
+                balance -= 1;
+            },
+            _ => (),
+        }
+        if balance <= 0 || token.kind == "End" {
+            break;
+        }
+    }
+    Node {
+        kind: "Error",
+        start,
+        end: p.pos.get(),
+        children: Vec::new(),
+        message: "maximum parsing depth exceeded",
+    }
+}
+
+fn multiline(p: State, enabled: bool) -> State {
+    State { source: p.source, pos: p.pos, depth: p.depth, multi_line: enabled }
+}

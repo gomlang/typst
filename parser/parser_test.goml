@@ -1,0 +1,55 @@
+package parser;
+
+use std::testing;
+
+fn structural(node: Node) -> string {
+    if trivia(node.kind) {
+        return "";
+    }
+    let mut value = node.kind;
+    let mut children = "";
+    for child in node.children {
+        let part = structural(child);
+        if part != "" {
+            if children != "" {
+                children += " ";
+            }
+            children += part;
+        }
+    }
+    if children != "" {
+        value += "(" + children + ")";
+    }
+    value
+}
+
+#[test]
+fn parse_binary_closure_and_call() {
+    testing::assert_eq(
+        structural(parse_code("let f(x) = 2 + 3*x; f(4)")),
+        "Code(LetBinding(Let Closure(Ident Params(LeftParen Ident RightParen) Eq Binary(Int Plus Binary(Int Star Ident)))) Semicolon FuncCall(Ident Args(LeftParen Int RightParen)))",
+    );
+}
+
+#[test]
+fn switch_modes_and_restore_markup() {
+    testing::assert_eq(
+        structural(parse("= *Hi*\n#text[ok].")),
+        "Markup(Heading(HeadingMarker Markup(Strong(Star Markup(Text) Star))) Hash FuncCall(Ident Args(ContentBlock(LeftBracket Markup(Text) RightBracket))) Text)",
+    );
+}
+
+#[test]
+fn parse_named_imports() {
+    testing::assert_eq(
+        structural(parse_code("import \"doc.typ\": (a.b as c, d)")),
+        "Code(ModuleImport(Import Str Colon LeftParen ImportItems(RenamedImportItem(ImportItemPath(Ident Dot Ident) As Ident) Comma ImportItemPath(Ident)) RightParen))",
+    );
+}
+
+#[test]
+fn recover_unclosed_content() {
+    let n = parse_code("[abc").children[0];
+    testing::assert_eq(n.children[0].kind, "Error");
+    testing::assert_eq(n.children[0].start, 0);
+}

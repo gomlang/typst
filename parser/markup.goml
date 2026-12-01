@@ -1,0 +1,170 @@
+package parser;
+
+fn markup(p: State, stop: string, single_line: bool, initial: bool) -> Node {
+    markup_indented(p, stop, single_line, initial, -1)
+}
+
+fn column(p: State, position: isize) -> isize {
+    let mut i = position;
+    while i > 0 && p.source.byte_get(i - 1) != b'\n' && p.source.byte_get(i - 1) != b'\r' {
+        i -= 1;
+    }
+    let mut col = 0;
+    for ch in p.source.byte_slice(i, position).chars() {
+        if ch == '\u0085' || ch == '\u2028' || ch == '\u2029' || ch == '\u000b' || ch == '\u000c' {
+            col = 0;
+        } else {
+            col += 1;
+        }
+    }
+    col
+}
+
+fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool, indent: isize) -> Node {
+    if parent.depth >= 256 {
+        return depth_error(parent, "markup");
+    }
+    let p = nested(parent);
+    let nodes: Vec[Node] = Vec::new();
+    let start = p.pos.get();
+    let mut at_start = initial;
+    let mut brackets = 0;
+    loop {
+        let t = peek(p, "markup");
+        if t.kind == "End" || (t.kind == stop && brackets == 0)
+            || (single_line && (newline(t) || t.kind == "RightBracket" || t.kind == "Label")) {
+            break;
+        }
+        if indent >= 0
+            && (t.kind == "RightBracket" && brackets == 0
+                || newline(t) && column(p, t.end) <= indent) {
+            break;
+        }
+        if (stop == "Star" || stop == "Underscore")
+            && (t.kind == "Parbreak" || t.kind == "RightBracket") {
+            break;
+        }
+        let node = take(p, "markup");
+        let children = Vec::from_array([node]);
+        match t.kind {
+            "Hash" => {
+                nodes.push(node);
+                embedded(p, nodes);
+            },
+            "Dollar" => {
+                nodes.push(equation(p, node));
+            },
+            "Star" | "Underscore" => {
+                children.push(markup(p, t.kind, false, false));
+                close(p, "markup", t.kind, children);
+                nodes.push(
+                    group(
+                        if t.kind == "Star" {
+                            "Strong"
+                        } else {
+                            "Emph"
+                        },
+                        children,
+                        t.start,
+                    ),
+                );
+            },
+            "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" if at_start => {
+                let name = match t.kind {
+                    "HeadingMarker" => "Heading",
+                    "ListMarker" => "ListItem",
+                    "EnumMarker" => "EnumItem",
+                    _ => "TermItem",
+                };
+                if peek(p, "markup").kind == "SpaceNoNewline" && !newline(peek(p, "markup")) {
+                    children.push(take(p, "markup"));
+                }
+                if name == "TermItem" {
+                    children.push(markup(p, "Colon", true, false));
+                    close(p, "markup", "Colon", children);
+                }
+                if name == "Heading" {
+                    children.push(markup(p, "End", true, false));
+                } else {
+                    children.push(markup_indented(p, "End", false, true, column(p, t.start)));
+                }
+                nodes.push(group(name, children, t.start));
+            },
+            "RefMarker" => {
+                if peek(p, "markup").kind == "LeftBracket" {
+                    children.push(content(p, take(p, "markup")));
+                }
+                nodes.push(group("Ref", children, t.start));
+            },
+            "LeftBracket" | "RightBracket" | "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" | "Colon" => {
+                if t.kind == "LeftBracket" {
+                    brackets += 1;
+                }
+                if t.kind == "RightBracket" && brackets == 0 {
+                    nodes.push(
+                        Node {
+                            kind: "Error",
+                            start: t.start,
+                            end: t.end,
+                            children: Vec::new(),
+                            message: "unexpected closing bracket",
+                        },
+                    );
+                    at_start = false;
+                    continue;
+                }
+                if t.kind == "RightBracket" && brackets > 0 {
+                    brackets -= 1;
+                }
+                nodes.push(
+                    Node {
+                        kind: "Text",
+                        start: t.start,
+                        end: t.end,
+                        children: Vec::new(),
+                        message: "",
+                    },
+                );
+            },
+            _ => {
+                nodes.push(node);
+            },
+        }
+        at_start = newline(t) || (at_start && trivia(t.kind));
+    }
+    group("Markup", nodes, start)
+}
+
+fn content(p: State, first: Node) -> Node {
+    let nodes = Vec::from_array([first, markup(p, "RightBracket", false, true)]);
+    close(p, "markup", "RightBracket", nodes);
+    group("ContentBlock", nodes, first.start)
+}
+
+fn equation(p: State, first: Node) -> Node {
+    let nodes = Vec::from_array([first, math(p, "Dollar")]);
+    close(p, "math", "Dollar", nodes);
+    group("Equation", nodes, first.start)
+}
+
+fn embedded(p: State, nodes: Vec[Node]) {
+    if trivia(peek(p, "code").kind) || peek(p, "code").kind == "End" {
+        nodes.push(missing(p, "expression"));
+        return;
+    }
+    let node = expr(p, 0, true);
+    nodes.push(node);
+    let stmt = node.kind == "LetBinding" || node.kind == "SetRule" || node.kind == "ShowRule"
+        || node.kind == "ModuleImport"
+        || node.kind == "ModuleInclude"
+        || node.kind == "FuncReturn";
+    let next = look(p);
+    if stmt && next == "Semicolon" {
+        spaces(p, nodes);
+    }
+    if peek(p, "code").kind == "Semicolon" {
+        nodes.push(take(p, "code"));
+    } else if stmt && next != "End" && next != "Newline" && next != "RightBracket" {
+        nodes.push(missing(p, "semicolon or line break"));
+    }
+}
