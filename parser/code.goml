@@ -1,19 +1,25 @@
 package parser;
 
+use std::collections;
+
 fn code(p: State, stop: string) -> Node {
     let start = p.pos.get();
     let nodes: Vec[Node] = Vec::new();
     loop {
         spaces(p, nodes);
         let k = peek(p, "code").kind;
-        if k == "End" || k == stop {
+        if k == "End" || k == stop || stop != "End" && (k == "RightParen" || k == "RightBracket") {
             break;
         }
-        nodes.push(expr(p, 0, false));
+        let expression = expr(p, 0, false);
+        nodes.push(expression);
+        if expression.kind == "Error" {
+            continue;
+        }
         if look(p) == "Semicolon" {
             spaces(p, nodes);
             nodes.push(take(p, "code"));
-        } else if look(p) != "Newline" && look(p) != stop && look(p) != "End" {
+        } else if !terminator(look(p)) {
             nodes.push(missing(p, "semicolon or line break"));
         }
     }
@@ -39,6 +45,9 @@ fn expr(parent: State, min_prec: isize, atomic: bool) -> Node {
     let p = nested(parent);
     let start = p.pos.get();
     let mut lhs = primary(p, atomic);
+    if lhs.kind == "Error" {
+        return lhs;
+    }
     loop {
         let direct = peek(p, "code").kind;
         let k = look(p);
@@ -68,11 +77,21 @@ fn expr(parent: State, min_prec: isize, atomic: bool) -> Node {
                 || lhs.kind == "Ident"
                 || lhs.kind == "Underscore") {
             let params = if lhs.kind == "Array" || lhs.kind == "Parenthesized" || lhs.kind == "Dict" {
-                lhs.children
+                let parameters: Vec[Node] = Vec::new();
+                for child in lhs.children {
+                    parameters.push(
+                        if child.kind == "Named" {
+                            child
+                        } else {
+                            as_pattern(child)
+                        },
+                    );
+                }
+                parameters
             } else {
                 nodes
             };
-            let closure = Vec::from_array([group("Params", params, start)]);
+            let closure = Vec::from_array([validate_collection(p, "Params", params, start)]);
             spaces(p, closure);
             closure.push(take(p, "code"));
             operand(p, closure, 0);
@@ -121,39 +140,50 @@ fn syntax_field(p: State, atomic: bool) -> bool {
         source: p.source,
         pos: Ref::new(peek(p, "code").end),
         depth: p.depth,
-        multi_line: p.multi_line,
+        newlines: p.newlines,
     };
     peek(probe, "code").kind == "Ident"
 }
 
 fn operand(p: State, nodes: Vec[Node], prec: isize) {
-    spaces(p, nodes);
-    let k = peek(p, "code").kind;
-    if k == "End" || k == "RightBrace" || k == "RightParen" || k == "Semicolon" || k == "Comma" {
-        nodes.push(missing(p, "expression"));
+    let k = look(p);
+    if terminator(k) || k == "Comma" {
+        expected(p, nodes, "expression");
     } else {
+        spaces(p, nodes);
         nodes.push(expr(p, prec, false));
     }
 }
 
 fn collection(parent: State, requested: string) -> Node {
-    let p = multiline(parent, true);
+    let p = line_mode(parent, "continue");
     let start = p.pos.get();
     let nodes = Vec::from_array([take(p, "code")]);
     spaces(p, nodes);
     let mut kind = "Array";
     let mut multiple = false;
-    if peek(p, "code").kind == "Colon" {
+    if requested == "" && peek(p, "code").kind == "Colon" {
         kind = "Dict";
         nodes.push(take(p, "code"));
     }
     loop {
         spaces(p, nodes);
         let k = peek(p, "code").kind;
-        if k == "RightParen" || k == "End" || k == "RightBrace" || k == "RightBracket" {
+        if terminator(k) {
             break;
         }
         let begin = p.pos.get();
+        if k == "Comma" || k == "Error" {
+            let bad = take(p, "code");
+            nodes.push(
+                if k == "Error" {
+                    bad
+                } else {
+                    invalid(bad, "unexpected comma")
+                },
+            );
+            continue;
+        }
         if k == "Dots" {
             let spread = Vec::from_array([take(p, "code")]);
             if requested != "Params" && requested != "Destructuring"
@@ -175,7 +205,8 @@ fn collection(parent: State, requested: string) -> Node {
                 operand(p, pair, 0);
                 nodes.push(
                     group(
-                        if key.kind == "Ident" {
+                        if key.kind == "Ident" || requested == "Args" || requested == "Params"
+                            || requested == "Destructuring" {
                             "Named"
                         } else {
                             "Keyed"
@@ -187,6 +218,10 @@ fn collection(parent: State, requested: string) -> Node {
                 kind = "Dict";
             } else {
                 nodes.push(key);
+                if kind == "Parenthesized" {
+                    multiple = true;
+                    kind = "Array";
+                }
                 if !multiple && kind == "Array" {
                     kind = "Parenthesized";
                 }
@@ -199,21 +234,22 @@ fn collection(parent: State, requested: string) -> Node {
             if kind == "Parenthesized" {
                 kind = "Array";
             }
-        } else if peek(p, "code").kind != "RightParen" {
-            nodes.push(missing(p, "comma"));
-            break;
+        } else if !terminator(peek(p, "code").kind) && peek(p, "code").kind != "Error" {
+            if nodes[nodes.len() - 1].kind != "Error" {
+                nodes.push(missing(p, "comma"));
+            }
         }
     }
     close(p, "code", "RightParen", nodes);
-    group(
-        if requested == "" || requested == "Destructuring" && kind == "Parenthesized" {
-            kind
-        } else {
-            requested
-        },
-        nodes,
-        start,
-    )
+    let chosen = if requested == "" || requested == "Destructuring" && kind == "Parenthesized" {
+        kind
+    } else {
+        requested
+    };
+    if requested == "" && (look(parent) == "Arrow" || look(parent) == "Eq") {
+        return group(chosen, nodes, start);
+    }
+    validate_collection(p, chosen, nodes, start)
 }
 
 fn primary(p: State, atomic: bool) -> Node {
@@ -224,12 +260,13 @@ fn primary(p: State, atomic: bool) -> Node {
     let nodes = Vec::from_array([n]);
     match n.kind {
         "LeftBrace" => {
-            nodes.push(code(multiline(p, false), "RightBrace"));
+            delimited_body(nodes, code(line_mode(p, "contextual"), "RightBrace"));
             close(p, "code", "RightBrace", nodes);
             group("CodeBlock", nodes, n.start)
         },
         "LeftBracket" => content(p, n),
         "Dollar" => equation(p, n),
+        "Plus" | "Minus" | "Not" if atomic => invalid(n, "unexpected " + kind_name(n.kind)),
         "Plus" | "Minus" | "Not" => {
             operand(
                 p,
@@ -243,10 +280,14 @@ fn primary(p: State, atomic: bool) -> Node {
             group("Unary", nodes, n.start)
         },
         "Let" => {
+            if terminator(look(p)) {
+                nodes.push(missing(p, "pattern"));
+                return group("LetBinding", nodes, n.start);
+            }
             spaces(p, nodes);
             let binding = Vec::from_array([pattern(p)]);
             let begin = binding[0].start;
-            let function = peek(p, "code").kind == "LeftParen";
+            let function = binding[0].kind == "Ident" && peek(p, "code").kind == "LeftParen";
             if function {
                 binding.push(collection(p, "Params"));
             }
@@ -254,6 +295,8 @@ fn primary(p: State, atomic: bool) -> Node {
                 spaces(p, binding);
                 binding.push(take(p, "code"));
                 operand(p, binding, 0);
+            } else if function || binding[0].kind != "Ident" && binding[0].kind != "Error" {
+                binding.push(missing(p, "equals sign"));
             }
             if function {
                 nodes.push(group("Closure", binding, begin));
@@ -265,19 +308,65 @@ fn primary(p: State, atomic: bool) -> Node {
             group("LetBinding", nodes, n.start)
         },
         "If" | "While" | "For" => {
+            if terminator(look(p)) {
+                nodes.push(
+                    missing(
+                        p,
+                        if n.kind == "For" {
+                            "pattern"
+                        } else {
+                            "expression"
+                        },
+                    ),
+                );
+                return group(
+                    if n.kind == "If" {
+                        "Conditional"
+                    } else if n.kind == "For" {
+                        "ForLoop"
+                    } else {
+                        "WhileLoop"
+                    },
+                    nodes,
+                    n.start,
+                );
+            }
             if n.kind == "For" {
                 spaces(p, nodes);
                 nodes.push(pattern(p));
-                spaces(p, nodes);
-                close(p, "code", "In", nodes);
+                if look(p) == "Comma" {
+                    spaces(p, nodes);
+                    nodes.push(
+                        invalid(
+                            take(p, "code"),
+                            "destructuring patterns must be wrapped in parentheses",
+                        ),
+                    );
+                    if look(p) == "Ident" || look(p) == "LeftParen" || look(p) == "Underscore" {
+                        spaces(p, nodes);
+                        nodes.push(pattern(p));
+                    }
+                }
+                if look(p) == "In" {
+                    spaces(p, nodes);
+                    nodes.push(take(p, "code"));
+                } else {
+                    expected(p, nodes, "keyword in");
+                }
             }
             operand(p, nodes, 0);
-            spaces(p, nodes);
-            nodes.push(primary_block(p));
+            if look(p) == "LeftBracket" || look(p) == "LeftBrace" {
+                spaces(p, nodes);
+                nodes.push(primary_block(p));
+            } else {
+                expected(p, nodes, "block");
+            }
             if n.kind == "If" && look(p) == "Else" {
                 spaces(p, nodes);
                 nodes.push(take(p, "code"));
-                spaces(p, nodes);
+                if look(p) == "If" || look(p) == "LeftBrace" || look(p) == "LeftBracket" {
+                    spaces(p, nodes);
+                }
                 if peek(p, "code").kind == "If" {
                     nodes.push(expr(p, 0, false));
                 } else {
@@ -298,11 +387,35 @@ fn primary(p: State, atomic: bool) -> Node {
         },
         "Set" => {
             spaces(p, nodes);
-            nodes.push(take(p, "code"));
+            let begin = p.pos.get();
+            let target: Vec[Node] = Vec::new();
+            close(p, "code", "Ident", target);
+            let mut callee = target[0];
+            while look(p) == "Dot" {
+                let field = Vec::from_array([callee]);
+                spaces(p, field);
+                field.push(take(p, "code"));
+                spaces(p, field);
+                close(p, "code", "Ident", field);
+                callee = group("FieldAccess", field, begin);
+            }
+            nodes.push(callee);
+            if peek(p, "code").kind != "LeftParen" && peek(p, "code").kind != "LeftBracket" {
+                nodes.push(missing(p, "argument list"));
+            }
+            let args: Vec[Node] = Vec::new();
+            let start = p.pos.get();
             if look(p) == "LeftParen" {
                 spaces(p, nodes);
-                nodes.push(collection(p, "Args"));
+                let paren = collection(p, "Args");
+                for c in paren.children {
+                    args.push(c);
+                }
             }
+            while peek(p, "code").kind == "LeftBracket" {
+                args.push(content(p, take(p, "code")));
+            }
+            nodes.push(group("Args", args, start));
             if look(p) == "If" {
                 spaces(p, nodes);
                 nodes.push(take(p, "code"));
@@ -311,25 +424,56 @@ fn primary(p: State, atomic: bool) -> Node {
             group("SetRule", nodes, n.start)
         },
         "Show" => {
+            let anchor = p.pos.get();
             if look(p) != "Colon" {
                 operand(p, nodes, 0);
             }
-            spaces(p, nodes);
-            close(p, "code", "Colon", nodes);
-            operand(p, nodes, 0);
+            if look(p) == "Colon" {
+                spaces(p, nodes);
+                nodes.push(take(p, "code"));
+                operand(p, nodes, 0);
+            } else {
+                let corrected = Vec::from_array(
+                    [
+                        n,
+                        Node {
+                            kind: "Error",
+                            start: anchor,
+                            end: anchor,
+                            children: Vec::new(),
+                            message: "expected colon",
+                        },
+                    ],
+                );
+                for i in 1..nodes.len() {
+                    corrected.push(nodes[i]);
+                }
+                return group("ShowRule", corrected, n.start);
+            }
             group("ShowRule", nodes, n.start)
         },
         "Import" => module_import(p, n),
-        "Return" | "Context" | "Include" => {
+        "Context" => {
+            spaces(p, nodes);
+            if peek(p, "code").kind == "End" {
+                nodes.push(missing(p, "expression"));
+            } else {
+                nodes.push(expr(p, 0, atomic));
+            }
+            group("Contextual", nodes, n.start)
+        },
+        "Return" | "Include" => {
             if n.kind != "Return"
-                || (look(p) != "Newline" && look(p) != "End" && look(p) != "Semicolon"
+                || (look(p) != "RightBracket" && look(p) != "RightParen" && look(p) != "Comma"
+                    && look(p) != "Newline"
+                    && look(p) != "End"
+                    && look(p) != "Semicolon"
                     && look(p) != "RightBrace") {
                 operand(p, nodes, 0);
             }
             group(
                 match n.kind {
                     "Return" => "FuncReturn",
-                    "Context" => "Contextual",
                     _ => "ModuleInclude",
                 },
                 nodes,
@@ -351,7 +495,7 @@ fn primary(p: State, atomic: bool) -> Node {
             start: n.start,
             end: n.end,
             children: Vec::new(),
-            message: "expected expression",
+            message: "unexpected " + kind_name(n.kind),
         },
     }
 }
@@ -372,7 +516,8 @@ fn pattern(p: State) -> Node {
     match peek(p, "code").kind {
         "Ident" | "Underscore" => take(p, "code"),
         "LeftParen" => collection(p, "Destructuring"),
-        _ => missing(p, "binding pattern"),
+        "End" | "RightParen" | "RightBrace" | "RightBracket" | "Eq" => missing(p, "binding pattern"),
+        _ => invalid(take(p, "code"), "expected pattern"),
     }
 }
 
@@ -393,15 +538,25 @@ fn module_import(p: State, first: Node) -> Node {
             nodes.push(take(p, "code"));
         } else {
             let paren = peek(p, "code").kind == "LeftParen";
+            let opening = nodes.len();
             if paren {
                 nodes.push(take(p, "code"));
                 spaces(p, nodes);
             }
             let start = p.pos.get();
             let items: Vec[Node] = Vec::new();
-            while peek(p, "code").kind == "Ident" {
+            while !terminator(look(p)) {
                 let begin = p.pos.get();
-                let path = Vec::from_array([take(p, "code")]);
+                let first = take(p, "code");
+                let path = Vec::from_array(
+                    [
+                        if first.kind == "Ident" {
+                            first
+                        } else {
+                            invalid(first, "unexpected " + kind_name(first.kind))
+                        },
+                    ],
+                );
                 while look(p) == "Dot" {
                     spaces(p, path);
                     path.push(take(p, "code"));
@@ -419,20 +574,27 @@ fn module_import(p: State, first: Node) -> Node {
                 } else {
                     items.push(item);
                 }
-                if look(p) != "Comma" {
+                if look(p) == "Comma" {
+                    spaces(p, items);
+                    items.push(take(p, "code"));
+                } else if !terminator(look(p)) {
+                    expected(p, items, "comma");
+                } else {
                     break;
                 }
-                spaces(p, items);
-                items.push(take(p, "code"));
                 if !paren && look(p) == "Newline" {
                     break;
                 }
                 spaces(p, items);
             }
-            nodes.push(group("ImportItems", items, start));
+            delimited_body(nodes, group("ImportItems", items, start));
             if paren {
                 spaces(p, nodes);
-                close(p, "code", "RightParen", nodes);
+                if peek(p, "code").kind == "RightParen" {
+                    nodes.push(take(p, "code"));
+                } else {
+                    nodes.set(opening, invalid(nodes[opening], "unclosed delimiter"));
+                }
             }
         }
     }
@@ -456,4 +618,184 @@ fn as_pattern(n: Node) -> Node {
         children,
         n.start,
     )
+}
+
+fn invalid(n: Node, message: string) -> Node {
+    if n.kind == "Error" {
+        return n;
+    }
+    let detail = if message == "expected pattern" || message == "expected identifier"
+        || message == "expected named or keyed pair"
+        || message == "expected expression" {
+        message + ", found " + kind_name(n.kind)
+    } else {
+        message
+    };
+    Node { kind: "Error", start: n.start, end: n.end, children: Vec::new(), message: detail }
+}
+
+fn validate_collection(p: State, chosen: string, nodes: Vec[Node], start: isize) -> Node {
+    let seen: collections::HashSet[string] = collections::HashSet::new();
+    if chosen == "Params" || chosen == "Destructuring" {
+        bindings(p, chosen, nodes, seen);
+        return group(chosen, nodes, start);
+    }
+    let mut shape = "";
+    for i in 1..nodes.len() {
+        let n = nodes[i];
+        if n.kind == "Colon" {
+            shape = "Dict";
+            continue;
+        }
+        if n.kind == "Comma" || trivia(n.kind) || n.kind == "RightParen" || n.kind == "Error"
+            || n.kind == "Spread" {
+            continue;
+        }
+        let pair = n.kind == "Named" || n.kind == "Keyed";
+        if chosen == "Array" || chosen == "Dict" || chosen == "Parenthesized" {
+            if shape == "" {
+                shape = if pair {
+                    "Dict"
+                } else {
+                    "Array"
+                };
+            }
+            if pair && shape == "Array" {
+                nodes.set(i, invalid(n, "expected expression"));
+                continue;
+            }
+            if !pair && shape == "Dict" {
+                nodes.set(i, invalid(n, "expected named or keyed pair"));
+                continue;
+            }
+        }
+        if pair {
+            let key = n.children[0];
+            if (chosen == "Args" || chosen == "Params" || chosen == "Destructuring")
+                && key.kind != "Ident" {
+                n.children.set(0, invalid(key, "expected identifier"));
+            } else if key.kind == "Ident" || key.kind == "Str" {
+                let raw = if key.kind == "Str" {
+                    p.source.byte_slice(key.start + 1, key.end - 1)
+                } else {
+                    p.source.byte_slice(key.start, key.end)
+                };
+                if !seen.insert(raw) {
+                    n.children.set(
+                        0,
+                        invalid(
+                            key,
+                            if chosen == "Args" {
+                                "duplicate argument: " + raw
+                            } else {
+                                "duplicate key: " + raw
+                            },
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    group(
+        if chosen == "Dict" && shape == "Array" {
+            "Array"
+        } else {
+            chosen
+        },
+        nodes,
+        start,
+    )
+}
+
+fn binding_leaf(p: State, n: Node, seen: collections::HashSet[string], description: string) -> Node {
+    if n.kind == "Underscore" || n.kind == "Error" {
+        return n;
+    }
+    if n.kind != "Ident" {
+        return invalid(n, "expected pattern");
+    }
+    let name = p.source.byte_slice(n.start, n.end);
+    if seen.insert(name) {
+        n
+    } else {
+        invalid(n, "duplicate " + description + ": " + name)
+    }
+}
+
+fn bindings(p: State, which: string, nodes: Vec[Node], seen: collections::HashSet[string]) {
+    let mut sink = false;
+    let description = if which == "Params" {
+        "parameter"
+    } else {
+        "binding"
+    };
+    for i in 0..nodes.len() {
+        let n = nodes[i];
+        match n.kind {
+            "Named" | "Keyed" => {
+                let key = n.children[0];
+                if key.kind != "Ident" {
+                    n.children.set(0, invalid(key, "expected identifier"));
+                }
+                if which == "Params" && key.kind == "Ident" {
+                    n.children.set(0, binding_leaf(p, key, seen, description));
+                }
+                if which != "Params" {
+                    let last = n.children.len() - 1;
+                    let value = n.children[last];
+                    if value.kind == "Destructuring" || value.kind == "Parenthesized" {
+                        bindings(p, "Destructuring", value.children, seen);
+                    } else {
+                        n.children.set(last, binding_leaf(p, value, seen, description));
+                    }
+                }
+                nodes.set(i, group("Named", n.children, n.start));
+            },
+            "Spread" => {
+                if sink {
+                    nodes.set(
+                        i,
+                        invalid(
+                            n,
+                            if which == "Params" {
+                                "only one argument sink is allowed"
+                            } else {
+                                "only one destructuring sink is allowed"
+                            },
+                        ),
+                    );
+                } else {
+                    sink = true;
+                    for j in 1..n.children.len() {
+                        let child = n.children[j];
+                        if !trivia(child.kind) {
+                            n.children.set(j, binding_leaf(p, child, seen, description));
+                        }
+                    }
+                }
+            },
+            "Destructuring" | "Parenthesized" => bindings(p, "Destructuring", n.children, seen),
+            "LeftParen" | "RightParen" | "Comma" => (),
+            _ => {
+                if !trivia(n.kind) {
+                    nodes.set(i, binding_leaf(p, n, seen, description));
+                }
+            },
+        }
+    }
+}
+
+fn terminator(k: string) -> bool {
+    k == "Newline" || k == "End" || k == "RightParen" || k == "RightBracket" || k == "RightBrace"
+        || k == "Semicolon"
+}
+
+fn expected(p: State, nodes: Vec[Node], what: string) {
+    let mut i = nodes.len();
+    while i > 0 && trivia(nodes[i - 1].kind) {
+        i -= 1;
+    }
+    if i == 0 || nodes[i - 1].kind != "Error" {
+        nodes.push(missing(p, what));
+    }
 }

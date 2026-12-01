@@ -1,5 +1,7 @@
 package parser;
 
+use ecosystem::typst::syntax;
+
 fn markup(p: State, stop: string, single_line: bool, initial: bool) -> Node {
     markup_indented(p, stop, single_line, initial, -1)
 }
@@ -32,12 +34,15 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
     loop {
         let t = peek(p, "markup");
         if t.kind == "End" || (t.kind == stop && brackets == 0)
-            || (single_line && (newline(t) || t.kind == "RightBracket" || t.kind == "Label")) {
+            || (single_line
+                && ((newline(t) && trivia(t.kind) && t.kind != "BlockComment")
+                    || t.kind == "RightBracket" && brackets == 0
+                    || t.kind == "Label")) {
             break;
         }
         if indent >= 0
             && (t.kind == "RightBracket" && brackets == 0
-                || newline(t) && column(p, t.end) <= indent) {
+                || newline(t) && trivia(t.kind) && indentation_after_trivia(p, t.end) <= indent) {
             break;
         }
         if (stop == "Star" || stop == "Underscore")
@@ -76,17 +81,18 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
                     "EnumMarker" => "EnumItem",
                     _ => "TermItem",
                 };
-                if peek(p, "markup").kind == "SpaceNoNewline" && !newline(peek(p, "markup")) {
-                    children.push(take(p, "markup"));
-                }
                 if name == "TermItem" {
-                    children.push(markup(p, "Colon", true, false));
+                    delimited_body(children, markup(p, "Colon", true, false));
                     close(p, "markup", "Colon", children);
                 }
-                if name == "Heading" {
-                    children.push(markup(p, "End", true, false));
+                let body = if name == "Heading" {
+                    markup(p, "End", true, false)
                 } else {
-                    children.push(markup_indented(p, "End", false, true, column(p, t.start)));
+                    markup_indented(p, "End", false, true, column(p, t.start))
+                };
+                let rest = split_body(children, body);
+                if rest.len() > 0 {
+                    p.pos.set(rest[0].start);
                 }
                 nodes.push(group(name, children, t.start));
             },
@@ -142,22 +148,24 @@ fn content(p: State, first: Node) -> Node {
 }
 
 fn equation(p: State, first: Node) -> Node {
-    let nodes = Vec::from_array([first, math(p, "Dollar")]);
+    let nodes = Vec::from_array([first]);
+    delimited_body(nodes, math(p, "Dollar"));
     close(p, "math", "Dollar", nodes);
     group("Equation", nodes, first.start)
 }
 
-fn embedded(p: State, nodes: Vec[Node]) {
+fn embedded(parent: State, nodes: Vec[Node]) {
+    let p = line_mode(parent, "stop");
     if trivia(peek(p, "code").kind) || peek(p, "code").kind == "End" {
         nodes.push(missing(p, "expression"));
         return;
     }
+    let first = peek(p, "code").kind;
     let node = expr(p, 0, true);
     nodes.push(node);
-    let stmt = node.kind == "LetBinding" || node.kind == "SetRule" || node.kind == "ShowRule"
-        || node.kind == "ModuleImport"
-        || node.kind == "ModuleInclude"
-        || node.kind == "FuncReturn";
+    let stmt = first == "Let" || first == "Set" || first == "Show" || first == "Import"
+        || first == "Include"
+        || first == "Return";
     let next = look(p);
     if stmt && next == "Semicolon" {
         spaces(p, nodes);
@@ -165,6 +173,22 @@ fn embedded(p: State, nodes: Vec[Node]) {
     if peek(p, "code").kind == "Semicolon" {
         nodes.push(take(p, "code"));
     } else if stmt && next != "End" && next != "Newline" && next != "RightBracket" {
-        nodes.push(missing(p, "semicolon or line break"));
+        if next == "Error" {
+            spaces(p, nodes);
+            nodes.push(take(p, "code"));
+        } else {
+            nodes.push(missing(p, "semicolon or line break"));
+        }
+    }
+}
+
+fn indentation_after_trivia(p: State, pos: isize) -> isize {
+    let mut probe = pos;
+    loop {
+        let token = syntax::next_token(p.source, probe, "markup");
+        if !trivia(token.kind) {
+            return column(p, probe);
+        }
+        probe = token.end;
     }
 }

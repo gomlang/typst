@@ -14,11 +14,11 @@ struct State {
     source: string,
     pos: Ref[isize],
     depth: isize,
-    multi_line: bool,
+    newlines: string,
 }
 
 fn scanner(source: string) -> State {
-    State { source, pos: Ref::new(0), depth: 0, multi_line: false }
+    State { source, pos: Ref::new(0), depth: 0, newlines: "contextual" }
 }
 
 fn peek(p: State, mode: string) -> syntax::Token {
@@ -102,7 +102,7 @@ fn close(p: State, mode: string, kind: string, nodes: Vec[Node]) {
             },
         );
     } else {
-        nodes.push(missing(p, kind));
+        nodes.push(missing(p, kind_name(kind)));
     }
 }
 
@@ -113,7 +113,9 @@ fn trivia(kind: string) -> bool {
 }
 
 fn newline(token: syntax::Token) -> bool {
-    token.text.contains("\n") || token.text.contains("\r") || token.text.contains(" ")
+    token.kind == "SpaceWithNewline" || token.kind == "Parbreak" || token.text.contains("\n")
+        || token.text.contains("\r")
+        || token.text.contains(" ")
         || token.text.contains(" ")
 }
 
@@ -129,7 +131,8 @@ fn look(p: State) -> string {
     loop {
         let t = syntax::next_token(p.source, pos, "code");
         if !trivia(t.kind) {
-            if line && !p.multi_line && t.kind != "Dot" && t.kind != "Else" {
+            if line && p.newlines != "continue"
+                && (p.newlines == "stop" || (t.kind != "Dot" && t.kind != "Else")) {
                 return "Newline";
             }
             return t.kind;
@@ -142,19 +145,19 @@ fn look(p: State) -> string {
 }
 
 pub fn parse(source: string) -> Node {
-    markup(scanner(source), "End", false, true)
+    validate_underscores(markup(scanner(source), "End", false, true),false)
 }
 
 pub fn parse_code(source: string) -> Node {
-    code(scanner(source), "End")
+    validate_underscores(code(scanner(source), "End"),false)
 }
 
 pub fn parse_math(source: string) -> Node {
-    math(scanner(source), "End")
+    validate_underscores(math(scanner(source), "End"),false)
 }
 
 fn nested(p: State) -> State {
-    State { source: p.source, pos: p.pos, depth: p.depth + 1, multi_line: p.multi_line }
+    State { source: p.source, pos: p.pos, depth: p.depth + 1, newlines: p.newlines }
 }
 
 fn depth_error(p: State, mode: string) -> Node {
@@ -184,6 +187,53 @@ fn depth_error(p: State, mode: string) -> Node {
     }
 }
 
-fn multiline(p: State, enabled: bool) -> State {
-    State { source: p.source, pos: p.pos, depth: p.depth, multi_line: enabled }
+fn line_mode(p: State, mode: string) -> State {
+    State { source: p.source, pos: p.pos, depth: p.depth, newlines: mode }
+}
+
+// Move leading trivia to the enclosing node and return trailing trivia to its
+// caller. An empty body precedes its trivia, just as in the upstream parser.
+fn split_body(nodes: Vec[Node], body: Node) -> Vec[Node] {
+    let children = body.children;
+    let mut end = children.len();
+    while end > 0 && trivia(children[end - 1].kind) {
+        end -= 1;
+    }
+
+    let mut first = 0;
+    while first < end && trivia(children[first].kind) {
+        nodes.push(children[first]);
+        first += 1;
+    }
+    let inside: Vec[Node] = Vec::new();
+    for i in first..end {
+        inside.push(children[i]);
+    }
+    let start = if first < end { children[first].start } else { body.start };
+    nodes.push(group(body.kind, inside, start));
+
+    let trailing: Vec[Node] = Vec::new();
+    for i in end..children.len() {
+        trailing.push(children[i]);
+    }
+    trailing
+}
+
+fn delimited_body(nodes: Vec[Node], body: Node) {
+    for child in split_body(nodes, body) {
+        nodes.push(child);
+    }
+}
+
+fn validate_underscores(node: Node, pattern: bool) -> Node {
+    if node.kind == "Underscore" && !pattern {return invalid(node,"expected expression, found underscore");}
+    let mut accept = pattern || node.kind == "Emph" || node.kind == "MathAttach" || node.kind == "Params" || node.kind == "LetBinding" || node.kind == "ForLoop" || node.kind == "DestructAssignment";
+    for i in 0..node.children.len() {
+        let child = node.children[i];
+        if child.kind == "Eq" || child.kind == "In" || (node.kind == "Named" && child.kind == "Colon") {accept = false;}
+        if child.children.len() > 0 || child.kind == "Underscore" {
+            node.children.set(i,validate_underscores(child,accept));
+        }
+    }
+    node
 }

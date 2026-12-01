@@ -53,3 +53,44 @@ fn recover_unclosed_content() {
     testing::assert_eq(n.children[0].kind, "Error");
     testing::assert_eq(n.children[0].start, 0);
 }
+
+#[test]
+fn preserve_trivia_around_equations_and_blocks() {
+    let eq = parse("$ x $").children[0];
+    testing::assert_eq(eq.children.len(), 5);
+    testing::assert_eq(eq.children[2].start, 2);
+    testing::assert_eq(eq.children[2].end, 3);
+    let block = parse_code("{  f(1)\n}").children[0];
+    testing::assert_eq(block.children[2].kind, "Code");
+    testing::assert_eq(block.children[2].start, 3);
+    testing::assert_eq(block.children[2].end, 7);
+    testing::assert_eq(block.children[3].kind, "SpaceWithNewline");
+}
+
+#[test]
+fn distinguish_collections_patterns_and_call_args() {
+    testing::assert_eq(
+        structural(parse_code("(x, (y,z)) = f(x: y, z)")),
+        "Code(DestructAssignment(Destructuring(LeftParen Ident Comma Destructuring(LeftParen Ident Comma Ident RightParen) RightParen) Eq FuncCall(Ident Args(LeftParen Named(Ident Colon Ident) Comma Ident RightParen))))",
+    );
+    testing::assert_eq(
+        structural(parse_code("let f(x, x, ..xs, ..ys) = x")),
+        "Code(LetBinding(Let Closure(Ident Params(LeftParen Ident Comma Error Comma Spread(Dots Ident) Comma Error RightParen) Eq Ident)))",
+    );
+    testing::assert_eq(
+        structural(parse_code("(x: 1, x: 2, 3)")),
+        "Code(Dict(LeftParen Named(Ident Colon Int) Comma Named(Error Colon Int) Comma Error RightParen))",
+    );
+}
+
+#[test]
+fn newline_modes_in_markup_and_code() {
+    testing::assert_eq(
+        structural(parse("#if true []\nelse []")),
+        "Markup(Hash Conditional(If Bool ContentBlock(LeftBracket Markup RightBracket)) Text Text Text)",
+    );
+    testing::assert_eq(
+        structural(parse_code("f(1\n + 2)")),
+        "Code(FuncCall(Ident Args(LeftParen Binary(Int Plus Int) RightParen)))",
+    );
+}
