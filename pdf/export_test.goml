@@ -87,6 +87,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         link: "",
     };
     let heading = layout::BlockSpan {
+        paragraph: None, heading_title: Some("Heading body"),
         list: None,
         cell: None,
         start: 0,
@@ -121,6 +122,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     let tagged = testing::expect_ok(export_configured(pages, attrs, true), "tagged export").as_slice();
     for field in[
         "/S /H2",
+        "/T " + pdf_text("Heading body"),
         "/ParentTree ",
         "/MarkInfo << /Marked true /Suspects false >>",
         "/ViewerPreferences << /Direction /R2L >>",
@@ -130,6 +132,15 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     ] {
         testing::assert(bytes::contains(tagged, field.to_bytes().as_slice()));
     }
+    let fragment = layout::BlockSpan {
+        paragraph: Some(Ref::new(true)), heading_title: None, role: "P", title: "", ..heading
+    };
+    let page = layout::Page { blocks: Vec::from_array([fragment]), ..pages[0] };
+    let multipage = testing::expect_ok(
+        export_configured(Vec::from_array([page, page]), attrs, true), "split paragraph",
+    ).as_slice();
+    testing::assert(bytes::count(multipage, b"/S /P /P ".as_slice()).unwrap_or(0) == 1);
+    testing::assert(bytes::count(multipage, b"/Type /MCR /Pg ".as_slice()).unwrap_or(0) == 2);
     let untagged = testing::expect_ok(export_configured(pages, attrs, false), "untagged export").as_slice();
     testing::assert(!bytes::contains(untagged, b"/StructTreeRoot".as_slice()));
     testing::assert(bytes::contains(untagged, b"/Type /Outlines".as_slice()));
@@ -280,6 +291,7 @@ fn table_spans_include_empty_cells_and_header_associations() {
     for cell in[tag, layout::CellTag { row: 1, col: 1, cols: 1, header: false, ..tag }] {
         page.blocks.push(
             layout::BlockSpan {
+                paragraph: None, heading_title: None,
                 list: None,
                 cell: Some(cell),
                 start: 0,

@@ -171,6 +171,7 @@ fn finish_notes(flow: Flow) {
         if page.runs.len() > start {
             page.blocks.push(
                 BlockSpan {
+                    paragraph: None, heading_title: None,
                     list: None, cell: None,
                     start,
                     end: page.runs.len(),

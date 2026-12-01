@@ -116,9 +116,9 @@ impl PageContent {
             self.runs(span.start, split, item.label, "Lbl", self.tags.language),
         );
         if tag.bibliography {
-            self.block(split, span.end, "BibEntry", "", item.body, item.contents);
+            self.block(split, span.end, "BibEntry", "", span.paragraph, item.body, item.contents);
         } else if tag.paragraphs {
-            self.block(split, span.end, "P", "", item.body, item.contents);
+            self.block(split, span.end, "P", "", span.paragraph, item.body, item.contents);
         } else {
             item.contents.write_string(
                 self.runs(split, span.end, item.body, "LBody", self.tags.language),

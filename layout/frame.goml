@@ -69,6 +69,8 @@ pub struct ListTag {
 }
 
 pub struct BlockSpan {
+    pub paragraph: Option[Ref[bool]],
+    pub heading_title: Option[string],
     pub list: Option[ListTag],
     pub cell:Option[CellTag],
     pub start: isize,

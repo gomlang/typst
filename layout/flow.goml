@@ -7,6 +7,7 @@ use module::hyphenation;
 use std::num::{ToFloat};
 use std::num;
 use std::math;
+use std::text;
 
 fn blank_page(g: Geometry) -> Page {
     Page {
@@ -452,9 +453,15 @@ fn paragraph(
     marker: string,
 ) {
     let items: Vec[Inline] = Vec::new();
+    let numbered_heading = node.kind == "heading" && node.attrs.contains("number");
     if node.kind == "par" || node.kind == "heading" || node.kind == "item" {
-        for child in node.children {
-            collect_inline(flow.book, child, style, items);
+        for i in 0..node.children.len() {
+            let child_style = if numbered_heading && i < 2 {
+                Style { semantic: style.semantic + "/Lbl", ..style }
+            } else {
+                style
+            };
+            collect_inline(flow.book, node.children[i], child_style, items);
         }
         if node.text != "" {
             words(flow.book, node.text, style, items, false);
@@ -515,6 +522,7 @@ fn paragraph(
     );
     let role = match node.kind {
         "heading" => "H",
+        "title" => "Title",
         "item" => "LI",
         "equation" => "Formula",
         _ => "P",
@@ -531,6 +539,17 @@ fn paragraph(
         accessible_text(node)
     } else {
         ""
+    };
+    let paragraph = Ref::new(false);
+    let heading_title: Option[string] = if role == "H" {
+        let text = text::StringBuilder::new();
+        text.write_string(node.text);
+        for i in (if numbered_heading { 2 } else { 0 })..node.children.len() {
+            text.write_string(accessible_text(node.children[i]));
+        }
+        Some(text.finish())
+    } else {
+        None
     };
     let mut new_span = true;
     for i in 0..lines.len() {
@@ -576,6 +595,9 @@ fn paragraph(
             let old_count = flow.pages.len();
             flow.next_region();
             if flow.pages.len() != old_count {
+                if !new_span {
+                    paragraph.set(true);
+                }
                 new_span = true;
             }
         }
@@ -667,7 +689,7 @@ fn paragraph(
         let end = page.runs.len();
         if end > start {
             if new_span {
-                page.blocks.push(BlockSpan { list: if role == "LI" {style.list_tag} else {None}, cell: None, start, end, role, title, level });
+                page.blocks.push(BlockSpan { paragraph: Some(paragraph), heading_title, list: if role == "LI" {style.list_tag} else {None}, cell: None, start, end, role, title, level });
                 title = "";
                 new_span = false;
             } else {

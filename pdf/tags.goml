@@ -4,11 +4,20 @@ use module::layout;
 use std::text;
 use std::collections;
 
+struct SplitParagraph {
+    role: string,
+    id: isize,
+    parent: isize,
+    kids: text::StringBuilder,
+}
+
 struct Tags {
+    paragraphs: HashMap[(Ref[bool], isize), SplitParagraph],
     descriptions: HashMap[string, string],
     language: string,
     enabled: bool,
     document: isize,
+    namespace: isize,
     root: isize,
     children: text::StringBuilder,
     parents: Vec[string],
@@ -32,6 +41,12 @@ impl Tags {
             0
         };
         Tags {
+            paragraphs: HashMap::new(),
+            namespace: if enabled && writer.version == "2.0" {
+                writer.object("<< /Type /Namespace /NS (http://iso.org/pdf2/ssn) >>")
+            } else {
+                0
+            },
             descriptions: HashMap::new(),
             language: "en",
             enabled,
@@ -60,6 +75,12 @@ impl Tags {
         let nums = text::StringBuilder::new();
         for k in 0..self.parents.len() {
             nums.write_string(f" {k} {self.parents[k]}");
+        }
+        for (_, paragraph) in self.paragraphs.entries() {
+            writer.define(
+                paragraph.id,
+                f"<< /Type /StructElem /S /{paragraph.role} /P {paragraph.parent} 0 R /K [{paragraph.kids.finish()}] >>",
+            );
         }
         for key in self.list_order {
             if let Some(list) = self.lists.get(key) {
@@ -91,9 +112,14 @@ impl Tags {
             self.document,
             f"<< /Type /StructElem /S /Document /P {self.root} 0 R /K [{self.children.finish()}] >>",
         );
+        let roles = if self.namespace == 0 {
+            "/RoleMap << /Title /P /Em /Span /Strong /Span >>"
+        } else {
+            f"/Namespaces [{self.namespace} 0 R]"
+        };
         writer.define(
             self.root,
-            f"<< /Type /StructTreeRoot {ids} /RoleMap << /Em /Span /Strong /Span >> /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
+            f"<< /Type /StructTreeRoot {ids} {roles} /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
         );
         let suspects = if writer.version == "1.6" || writer.version == "1.7" {
             " /Suspects false"
@@ -366,9 +392,14 @@ impl PageContent {
                     } else {
                         wrappers[depth - 1]
                     };
+                    let namespace = if self.tags.namespace != 0 && (roles[depth] == "Em" || roles[depth] == "Strong") {
+                        f"/NS {self.tags.namespace} 0 R"
+                    } else {
+                        ""
+                    };
                     self.writer.define(
                         wrapper,
-                        f"<< /Type /StructElem /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>",
+                        f"<< /Type /StructElem {namespace} /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>",
                     );
                     content = f"{wrapper} 0 R";
                 }
@@ -388,6 +419,7 @@ impl PageContent {
         end: isize,
         role: string,
         title: string,
+        paragraph: Option[Ref[bool]],
         parent: isize,
         siblings: text::StringBuilder,
     ) -> () {
@@ -420,6 +452,22 @@ impl PageContent {
             let _ = self.runs(start, end, 0, "", self.tags.language);
             self.commands.write_line("EMC");
             return
+        }
+        if let Some(key) = paragraph {
+            if key.get() && (role == "P" || role == "BibEntry") {
+                let entry = match self.tags.paragraphs.get((key, parent)) {
+                    Some(entry) => entry,
+                    None => {
+                        let id = self.writer.reserve();
+                        let entry = SplitParagraph { id, parent, role, kids: text::StringBuilder::new() };
+                        self.tags.paragraphs.set((key, parent), entry);
+                        siblings.write_string(f" {id} 0 R");
+                        entry
+                    },
+                };
+                entry.kids.write_string(self.runs(start, end, entry.id, role, self.tags.language));
+                return
+            }
         }
         let id = self.writer.reserve();
         let body = if role == "LI" || role == "BlockQuote" {
@@ -466,6 +514,11 @@ impl PageContent {
                 f"<< /Type /StructElem /S /LI /P {parent} 0 R /K [{body} 0 R] >>",
             );
         } else {
+            let namespace = if role == "Title" && self.tags.namespace != 0 {
+                f"/NS {self.tags.namespace} 0 R"
+            } else {
+                ""
+            };
             let identity = if role == "Note" {
                 let label = "Note" + hex_number(id, 8);
                 self.tags.ids.set(label, id);
@@ -477,7 +530,7 @@ impl PageContent {
             };
             self.writer.define(
                 id,
-                f"<< /Type /StructElem {identity} {lang} /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+                f"<< /Type /StructElem {identity} {lang} {namespace} /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
             );
         }
         siblings.write_string(f" {id} 0 R")
@@ -510,7 +563,7 @@ impl PageContent {
                 items.clear();
                 list = 0;
             }
-            self.block(cursor, span.start, "P", "", parent, siblings);
+            self.block(cursor, span.start, "P", "", None, parent, siblings);
             if self.tags.enabled {
                 if span.role == "Table" && span.start == span.end {
                     let summary = if span.title == "" {
@@ -549,7 +602,7 @@ impl PageContent {
                 } else {
                     "H"
                 }
-            } else if span.role == "Note" || span.role == "BlockQuote" || span.role == "LI"
+            } else if span.role == "Title" || span.role == "Note" || span.role == "BlockQuote" || span.role == "LI"
                 || span.role == "Formula"
                 || span.role == "Header"
                 || span.role == "Footer"
@@ -564,17 +617,18 @@ impl PageContent {
                     list = self.writer.reserve();
                     siblings.write_string(f" {list} 0 R");
                 }
-                self.block(span.start, span.end, role, "", list, items);
+                self.block(span.start, span.end, role, "", None, list, items);
             } else {
                 self.block(
                     span.start,
                     span.end,
                     role,
                     if span.role == "H" {
-                        span.title
+                        span.heading_title.unwrap_or(span.title)
                     } else {
                         ""
                     },
+                    span.paragraph,
                     parent,
                     siblings,
                 );
@@ -587,7 +641,7 @@ impl PageContent {
                 f"<< /Type /StructElem /S /L /P {parent} 0 R /K [{items.finish()}] >>",
             );
         }
-        self.block(cursor, self.page.runs.len(), "P", "", parent, siblings);
+        self.block(cursor, self.page.runs.len(), "P", "", None, parent, siblings);
         self.draw_before(self.page.runs.len(), parent, siblings);
         if !self.tags.enabled {
             return ""
