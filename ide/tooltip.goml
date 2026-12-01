@@ -1,0 +1,174 @@
+package ide;
+
+use module::source;
+use module::symbols;
+use module::values;
+use std::math;
+use std::text;
+
+fn name_list(names: Vec[string]) -> string {
+    if names.len() == 0 {
+        return "";
+    }
+    let quoted: Vec[string] = Vec::new();
+    for name in names {
+        quoted.push("`" + name + "`");
+    }
+    if quoted.len() <= 2 {
+        return quoted.join(" and ");
+    }
+    let last = quoted.pop().unwrap_or("");
+    quoted.join(", ") + ", and " + last
+}
+
+fn import_tip(project: Project, src: source::Source, at: isize) -> Option[Tooltip] {
+    let module = ancestor(src, at, "|ModuleImport|");
+    if module < 0 {
+        return None;
+    }
+    let imported = import_source(project, src, module)?;
+    let seen: HashMap[string, bool] = HashMap::new();
+    let names: Vec[string] = Vec::new();
+    for b in bindings(project, imported, imported.lines.len_bytes()) {
+        if !seen.contains(b.name) {
+            seen.set(b.name, true);
+            names.push(b.name);
+        }
+    }
+    Some(Tooltip { kind: "text", text: "This star imports " + name_list(names) })
+}
+
+fn capture_tip(src: source::Source, at: isize) -> Option[Tooltip] {
+    let closure = src.entries[at].parent;
+    if kind(src, closure) != "Closure" {
+        return None;
+    }
+    let bound: Vec[Binding] = Vec::new();
+    let params = child(src, closure, "Params");
+    if params >= 0 {
+        push_pattern(bound, src, params, closure);
+    }
+    let name = child(src, closure, "Ident");
+    if name >= 0 && name < at {
+        push_pattern(bound, src, name, closure);
+    }
+    let names: Vec[string] = Vec::new();
+    for i in at + 1..src.entries[closure].after {
+        if kind(src, i) == "LetBinding" {
+            local_decls(bound, src, i, src.entries[i].node.end);
+        }
+        if kind(src, i) != "Ident" {
+            continue;
+        }
+        let parent = src.entries[i].parent;
+        let first = direct(src, parent)[0];
+        if kind(src, parent) == "FieldAccess" && i != first
+            || kind(src, parent) == "Named" && i == first {
+            continue;
+        }
+        let word = slice(src, i);
+        if lookup(bound, word).is_none() && !names.contains(word) {
+            names.push(word);
+        }
+    }
+    if names.len() == 0 {
+        return None;
+    }
+    names.sort_by(
+        |a, b| if a < b {
+            -1
+        } else if a > b {
+            1
+        } else {
+            0
+        },
+    );
+    Some(Tooltip { kind: "text", text: "This closure captures " + name_list(names) })
+}
+
+fn rounded(x: f64) -> string {
+    let raw = values::repr(values::Value::Float(math::round(x * 100.0) / 100.0));
+    text::cut_suffix(raw, ".0").unwrap_or(raw)
+}
+
+fn length_tip(project: Project, src: source::Source, at: isize) -> Option[Tooltip] {
+    let v = analyze_value(project, src, Vec::new(), slice(src, at))?;
+    if let values::Value::Length(pt, em) = v {
+        if em == 0.0 {
+            return Some(
+                Tooltip {
+                    kind: "code",
+                    text: rounded(pt) + "pt = " + rounded(pt * 25.4 / 72.0) + "mm = "
+                        + rounded(pt * 2.54 / 72.0)
+                        + "cm = "
+                        + rounded(pt / 72.0)
+                        + "in",
+                },
+            );
+        }
+    }
+    None
+}
+
+fn symbol_tip(path: string) -> Option[Tooltip] {
+    let value = symbols::resolve(path)?;
+    let rows = symbols::variant_rows(path);
+    let variants: Vec[string] = Vec::new();
+    for line in rows.split("\n") {
+        let pair = line.split("\t");
+        if pair.len() < 2 {
+            continue;
+        }
+        let glyph = values::repr(values::Value::Str(pair[1]));
+        if pair[0] == "" {
+            variants.push(glyph);
+        } else {
+            variants.push(
+                "(" + values::repr(values::Value::Str(pair[0].byte_slice(1, pair[0].byte_len())))
+                    + ", "
+                    + glyph
+                    + ")",
+            );
+        }
+    }
+    if variants.len() == 0 {
+        variants.push(values::repr(values::Value::Str(value)));
+    }
+    Some(Tooltip { kind: "code", text: "symbol(" + variants.join(", ") + ")" })
+}
+
+fn ref_tip(src: source::Source, at: isize) -> Option[Tooltip] {
+    let text = slice(src, at);
+    let label = if kind(src, at) == "RefMarker" {
+        text.byte_slice(1, text.byte_len())
+    } else {
+        text.byte_slice(1, text.byte_len() - 1)
+    };
+    let element = label_node(src, label);
+    if element < 0 {
+        return None;
+    }
+    let mut body = element;
+    for i in element + 1..src.entries[element].after {
+        if kind(src, i) == "Named" {
+            let args = direct(src, i);
+            if args.len() >= 3 && slice(src, args[0]) == "caption" {
+                body = args[2];
+                break;
+            }
+        }
+    }
+    let words: Vec[string] = Vec::new();
+    for i in body..src.entries[body].after {
+        let k = kind(src, i);
+        if k == "Text" || k == "SpaceNoNewline" || k == "SpaceWithNewline" {
+            words.push(slice(src, i));
+        }
+    }
+    let plain = words.join("").trim();
+    if plain == "" {
+        None
+    } else {
+        Some(Tooltip { kind: "text", text: plain })
+    }
+}

@@ -82,3 +82,50 @@ fn tooltip_evaluates_bindings_and_reads_parameter_docs() -> () {
         "The box's background color.",
     );
 }
+
+#[test]
+fn closure_symbol_reference_and_length_tooltips() -> () {
+    let p = ide::Project::empty();
+    let src = source::Source::new("main.typ", "#let f(x) = x + y + z + a");
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, src, 11, true), "capture").text,
+        "This closure captures `a`, `y`, and `z`",
+    );
+    let math = source::Source::new("main.typ", "$pi.alt$");
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, math, 1, false), "symbol").text,
+        "symbol(\"π\", (\"alt\", \"ϖ\"))",
+    );
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, math, 3, false), "variant").text,
+        "symbol(\"ϖ\")",
+    );
+    let fig = source::Source::new("main.typ", "#figure(caption: [Hi])[]<f> @f");
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, fig, fig.text().byte_len(), true), "ref").text,
+        "Hi",
+    );
+    let length = source::Source::new("main.typ", "#1in");
+    testing::assert_eq(
+        testing::expect_some(ide::tooltip(p, length, 2, false), "length").text,
+        "72pt = 25.4mm = 2.54cm = 1in",
+    );
+}
+
+#[test]
+fn path_and_export_completions_in_imports() -> () {
+    let loader: ide::Loader = |_, name| if name == "other.typ" {
+        Ok((name, "#let this = 1; #let that = 2"))
+    } else {
+        Err("missing")
+    };
+    let files = Vec::from_array(["main.typ", "other.typ", "photo.jpg"]);
+    let p = ide::Project { files, ..ide::Project::new(loader) };
+    let paths = names("#include \"\"", 10, p);
+    testing::assert(paths.contains("\"other.typ\""));
+    testing::assert(!paths.contains("\"photo.jpg\""));
+    let imports = "#import \"other.typ\": ";
+    let items = names(imports, imports.byte_len(), p);
+    testing::assert(items.contains("*") && items.contains("this") && items.contains("that"));
+    testing::assert(!items.contains("figure"));
+}

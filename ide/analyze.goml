@@ -165,6 +165,25 @@ pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: boo
     }
     let k = kind(src, at);
     let text = slice(src, at);
+    if k == "Star" && kind(src, src.entries[at].parent) == "ModuleImport" {
+        return import_tip(project, src, at);
+    }
+    if k == "Eq" || k == "Arrow" {
+        return capture_tip(src, at);
+    }
+    if k == "Label" || k == "RefMarker" {
+        return ref_tip(src, at);
+    }
+    if k == "Numeric" {
+        return length_tip(project, src, at);
+    }
+    let parent_kind = kind(src, src.entries[at].parent);
+    if (k == "Dot" || k == "MathIdent") && parent_kind == "MathFieldAccess" {
+        let parent = src.entries[at].parent;
+        if direct(src, parent)[0] != at {
+            return symbol_tip(slice(src, parent));
+        }
+    }
     if k == "Ident" || k == "MathIdent" {
         let decl = ancestor(src, at, "|LetBinding|");
         let mut end = cursor;
@@ -184,7 +203,16 @@ pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: boo
         }
         let parent = src.entries[at].parent;
         if kind(src, parent) == "Named" && direct(src, parent)[0] == at {
-            let summary = param_doc(callee(src, at), text);
+            let name = callee(src, at);
+            for param in user_params(project, src, visible, name) {
+                if param.name == text {
+                    let summary = doc_comment(param.src, param.declaration);
+                    if summary != "" {
+                        return Some(Tooltip { kind: "text", text: summary });
+                    }
+                }
+            }
+            let summary = param_doc(name, text);
             if summary != "" {
                 return Some(Tooltip { kind: "text", text: summary });
             }
@@ -201,8 +229,8 @@ pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: boo
             return Some(Tooltip { kind: "text", text: row[2] });
         }
         if k == "MathIdent" {
-            if let Some(glyph) = symbols::resolve(text) {
-                return Some(Tooltip { kind: "code", text: "symbol(\"" + glyph + "\")" });
+            if let Some(tip) = symbol_tip(text) {
+                return Some(tip);
             }
         }
         return analyze_value(project, src, visible, text).and_then(|v| value_tip(v));
