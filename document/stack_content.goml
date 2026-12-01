@@ -1,0 +1,68 @@
+package document;
+
+use module::values;
+use module::values::{Element, Entry, Value};
+
+// Keep each stack argument together while expanding contexts and references.
+// Spacing arguments have no content of their own.
+
+fn stack_children(args: Vec[Value], start: isize, end: isize) -> Vec[Content] {
+    let groups = Vec::new();
+    for arg in args {
+        let group = match arg {
+            Value::Content(items) => content(
+                "stack.item",
+                "",
+                from_elements(items, start, end),
+                start,
+                end,
+            ),
+            Value::Str(s) => content(
+                "stack.item",
+                "",
+                Vec::from_array([content("text", s, Vec::new(), start, end)]),
+                start,
+                end,
+            ),
+            Value::None => content("stack.item", "", Vec::new(), start, end),
+            _ => {
+                let gap = content("stack.space", "", Vec::new(), start, end);
+                gap.fields.push(Entry { key: "amount", value: arg });
+                gap
+            },
+        };
+        groups.push(group);
+    }
+    groups
+}
+
+pub fn stack_parts(node: Content) -> Vec[Content] {
+    if node.children.is_empty() {
+        if let Some(Value::Array(args)) = values::lookup(node.fields, "children") {
+            return stack_children(args, node.start, node.end);
+        }
+    }
+    node.children
+}
+
+fn stack_elements(node: Content, fields: Vec[Entry]) -> Vec[Element] {
+    let args = Vec::new();
+    let flat = Vec::new();
+    for child in stack_parts(node) {
+        if child.kind == "stack.space" {
+            args.push(values::lookup(child.fields, "amount").unwrap_or(Value::None));
+        } else {
+            let parts = if child.kind == "stack.item" {
+                to_elements(child.children)
+            } else {
+                to_elements(Vec::from_array([child]))
+            };
+            args.push(Value::Content(parts));
+            for c in parts {
+                flat.push(c);
+            }
+        }
+    }
+    values::insert_entry(fields, "children", Value::Array(args));
+    flat
+}

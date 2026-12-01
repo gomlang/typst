@@ -44,3 +44,10 @@ fn lone_layout_child_expands_vertically_for_placements() {
     testing::assert_eq(runs[0].x < runs[1].x && runs[1].x < runs[2].x, true);
     testing::assert_eq(runs[0].y + 15.0 < runs[1].y && runs[1].y + 15.0 < runs[2].y, true);
 }
+
+#[test]
+fn measuring_stack_preserves_realized_context_children() {
+    let source = "#context {let a=measure(stack(context [Hello]));assert.eq(a.width,measure[Hello].width)}\n#stack(context [Hello])";
+    let doc = testing::expect_ok(compile_geometry(source), "contextual stack");
+    testing::assert_eq(paginate(doc)[0].runs[0].text, "Hello");
+}

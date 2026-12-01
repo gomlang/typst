@@ -34,6 +34,7 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
         let kids = match values::lookup(fields, "body") {
             Some(values::Value::Content(body)) if node.kind == "heading"
                 && node.attrs.contains("reference-number") => body,
+            _ if node.kind=="stack" => stack_elements(node,fields),
             _ => to_elements(node.children),
         };
         if node.kind == "symbol" || node.kind == "text" || node.kind == "raw" {
@@ -75,7 +76,10 @@ pub fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -
             nodes.push(equation);
             continue;
         }
-        let kids = from_elements(elem.children, start, end);
+        let kids = match values::lookup(elem.fields,"children") {
+            Some(values::Value::Array(args)) if elem.name=="stack" => stack_children(args,start,end),
+            _=>from_elements(elem.children,start,end),
+        };
         let node = Content {
             fields: elem.fields,
             ..content(elem.name, elem.text, kids, start, end),

@@ -33,36 +33,13 @@ fn stack_frame(book: fonts::FontBook, n: document::Content, s: Style, p: Paragra
     };
     let parts: Vec[StackPart] = Vec::new();
     let groups: Vec[document::Content] = Vec::new();
-    if let Some(values::Value::Array(args)) = values::lookup(n.fields, "children") {
-        for v in args {
-            match v {
-                values::Value::Content(elems) => groups.push(
-                    document::content(
-                        "block",
-                        "",
-                        document::from_elements(elems, n.start, n.end),
-                        n.start,
-                        n.end,
-                    ),
-                ),
-                values::Value::Str(label) => groups.push(
-                    document::content(
-                        "block",
-                        "",
-                        Vec::from_array(
-                            [document::content("text", label, Vec::new(), n.start, n.end)],
-                        ),
-                        n.start,
-                        n.end,
-                    ),
-                ),
-                _ => groups.push(
-                    document::content("stack.space", values::repr(v), Vec::new(), n.start, n.end),
-                ),
-            }
-        }
-    } else {
-        for c in n.children {
+    for c in document::stack_parts(n) {
+        if c.kind == "stack.space" {
+            let amount = values::lookup(c.fields, "amount").unwrap_or(values::Value::None);
+            groups.push(document::Content { text: values::repr(amount), ..c });
+        } else if c.kind == "stack.item" {
+            groups.push(document::Content { kind: "block", ..c });
+        } else {
             groups.push(document::content("block", "", Vec::from_array([c]), c.start, c.end));
         }
     }
