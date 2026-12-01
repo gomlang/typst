@@ -89,6 +89,21 @@ fn math_module() -> Value {
     values::builtin_module("math", fields)
 }
 
+pub fn math_argument_source(value: Value) -> string {
+    match value {
+        Value::Symbol(sym) => values::repr(Value::Str(sym.text)),
+        Value::Array(items) => {
+            let parts = Vec::new();
+            for item in items {
+                parts.push(math_argument_source(item));
+            }
+            let singleton = if items.len() == 1 { "," } else { "" };
+            "(" + parts.join(", ") + singleton + ")"
+        },
+        _ => values::repr(value),
+    }
+}
+
 pub fn math_source(v: Value) -> string {
     match v {
         Value::None => "",
@@ -164,7 +179,7 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
     arity(args, min, max)?;
     let parts = Vec::new();
     for entry in named {
-        parts.push(entry.key + ": #" + values::repr(entry.value));
+        parts.push(entry.key + ": #" + math_argument_source(entry.value));
     }
     let rows = Vec::new();
     for arg in args {

@@ -377,7 +377,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
                 tokens.push(
                     key + ": "
                         + (if has_hash {
-                            "#" + values::repr(v.value)
+                            "#" + library::math_argument_source(v.value)
                         } else {
                             v.source
                         }),
@@ -391,7 +391,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
                     },
                     Value::Dict(entries) => for entry in entries {
                         named.push(entry);
-                        expansion.push(entry.key + ": #" + values::repr(entry.value));
+                        expansion.push(entry.key + ": #" + library::math_argument_source(entry.value));
                     },
                     Value::Args(arguments) => {
                         let (items, entries) = values::argument_parts(arguments);
@@ -401,7 +401,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
                         }
                         for entry in entries {
                             named.push(entry);
-                            expansion.push(entry.key + ": #" + values::repr(entry.value));
+                            expansion.push(entry.key + ": #" + library::math_argument_source(entry.value));
                         }
                     },
                     Value::None => (),
