@@ -14,10 +14,12 @@ fn math_operator(value: string) -> bool {
 
 // A math row measures the extrema of its fragments, including signed bounds
 // for a glyph whose ink lies wholly above or below the baseline.
-fn append_fragment(line: Formula, fragment: Formula, x: f64, first: bool) -> Formula {
+fn append_fragment(line: Formula, fragment: Formula, x: f64, first: bool, s: Style) -> Formula {
+    let joined_text = !line.items.is_empty() && !fragment.items.is_empty()
+        && script_base(line, s).text_like && script_base(fragment, s).text_like;
     let placed = place(line, fragment, x, 0.0);
     if first { Formula { ascent: fragment.ascent, descent: fragment.descent, ..placed } }
-    else { placed }
+    else if joined_text { text_frame(placed) } else { placed }
 }
 
 fn append_space(line: Formula, width: f64) -> Formula {
@@ -53,7 +55,7 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
             } else if i%2==0 {widths[i]-cells[i].width} else {0.0};
             let cell = cells[i];
             if !cell.items.is_empty() || cell.width != 0.0 {
-                line = append_fragment(line, cell, x + offset, first);
+                line = append_fragment(line, cell, x + offset, first, s);
                 first = false;
             }
             line = with_width(line, x + offset + cell.width);
@@ -87,7 +89,12 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
         let lines = text_lines(parser::unquote(name));
         return if lines.len() == 1 && !numeric_text(lines[0]) { "a" } else { "n" }
     }
-    if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
+    if n.kind == "MathAttach" || n.kind == "MathCall" && n.children.len() == 2 && lexeme(src, n.children[0]) == "attach" {
+        let Some(group) = attachments_of(src, n) else { return "n" };
+        let base = group.base;
+        if base.kind == "MathDelimited" || fence_edge(src, base, true) != "" { return "n" }
+        return node_class(src, base, f)
+    }
     if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
     if name == "dif" || name == "Dif" { return "u" }
     if math_operator(name) {return "l"}
@@ -236,7 +243,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
             gap=0.0;
         }
         let first = cell.items.is_empty() && cell.width == 0.0 && gap == 0.0 && paragraph.is_none();
-        cell = append_fragment(cell, f, cell.width + gap, first);
+        cell = append_fragment(cell, f, cell.width + gap, first, s);
         previous=if edges!="" {fence_edge(src,n,false)} else {c};
         previous_text=text;had_space=false;
     }

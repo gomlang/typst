@@ -236,3 +236,14 @@ fn attachments_merge_into_free_slots_without_reversing_primes() {
     let prime_last = equation("attach(attach(a, t: b), tr: ')", 10.0, true);
     testing::assert(prime_first.items[1].text != prime_last.items[1].text);
 }
+
+#[test]
+fn attached_groups_preserve_text_metrics_and_take_normal_operator_spacing() {
+    let grouped = equation("a b", 10.0, true);
+    testing::assert(match grouped.base { Some(metrics) => metrics.text_like, None => false });
+    let simple = equation("a + (b)", 10.0, true);
+    let attached = equation("a + (b)^2", 10.0, true);
+    let called = equation("a + attach((b), t: 2)", 10.0, true);
+    testing::assert_eq(simple.items[2].x, attached.items[2].x);
+    testing::assert_eq(simple.items[2].x, called.items[2].x);
+}
