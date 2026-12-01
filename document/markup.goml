@@ -1,6 +1,7 @@
 package document;
 
 use ecosystem::typst::eval;
+use module::clock;
 use ecosystem::typst::parser;
 use ecosystem::typst::values;
 
@@ -310,6 +311,13 @@ fn markup_callback(vm: eval::Vm, source: string, n: parser::Node) -> Result[
 }
 
 fn compile_vm(source: string, vm: eval::Vm) -> Result[Document, eval::Error] {
+    compile_measured(source, vm, "paged", Option::None)
+}
+
+fn compile_measured(source: string, vm: eval::Vm, target: string, measure: Option[Measure]) -> Result[
+    Document,
+    eval::Error,
+] {
     let tree = parser::parse(source);
     valid(tree)?;
     let initial = HashMap::new();
@@ -323,7 +331,7 @@ fn compile_vm(source: string, vm: eval::Vm) -> Result[Document, eval::Error] {
         start: tree.start,
         end: tree.end,
     };
-    contextual_document(vm, nodes, body)
+    contextual_document(vm, nodes, body, target, measure)
 }
 
 pub fn compile_detailed(source: string) -> Result[Document, eval::Error] {
@@ -388,8 +396,35 @@ pub fn compile_target(
     inputs: Vec[values::Entry],
     target: string,
 ) -> Result[Document, eval::Error] {
-    let vm = document_vm(inputs).loading(origin, loader).reading(reader).resolving(resolver).targeting(
+    compile_target_at(source,origin,loader,reader,resolver,inputs,target,clock::snapshot(None), Option::None)
+}
+
+pub fn compile_target_at(
+    source: string,
+    origin: string,
+    loader: eval::Loader,
+    reader: eval::Reader,
+    resolver: eval::Resolver,
+    inputs: Vec[values::Entry],
+    target: string,
+    snapshot:clock::Clock,
+    measure:Option[Measure],
+) -> Result[Document, eval::Error] {
+    let vm = document_vm(inputs).at_time(snapshot).loading(origin, loader).reading(reader).resolving(resolver).targeting(
         target,
     );
-    compile_vm(source, vm)
+    compile_measured(source, vm, target, measure)
+}
+
+pub fn compile_target_located(
+    source: string,
+    origin: string,
+    loader: eval::Loader,
+    reader: eval::Reader,
+    resolver: eval::Resolver,
+    inputs: Vec[values::Entry],
+    target: string,
+    measure: Measure,
+) -> Result[Document, eval::Error] {
+    compile_target_at(source,origin,loader,reader,resolver,inputs,target,clock::snapshot(None),Some(measure))
 }

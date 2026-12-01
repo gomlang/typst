@@ -15,6 +15,8 @@ struct Point {
 
 struct Timeline {
     points: Vec[Point],
+    places: Placements,
+    paged: bool,
     vm: eval::Vm,
 }
 
@@ -59,6 +61,106 @@ fn capture_points(nodes: Vec[Content], prefix: string, out: Vec[Point]) {
         out.push(Point { path, node: n });
         capture_points(n.children, path, out);
     }
+}
+
+fn page_counter(key: Value) -> bool {
+    match key {
+        Value::Builtin("page") => true,
+        _ => false,
+    }
+}
+
+fn physical_read(r: Reading) -> bool {
+    match r.receiver {
+        Value::Location(_) => r.method == "page" || r.method == "position"
+            || r.method == "page-numbering",
+        Value::Counter(keys) => keys.len() == 1 && page_counter(keys[0]),
+        _ => false,
+    }
+}
+
+fn placement(t: Timeline, path: string) -> Placement {
+    if let Some(p) = t.places.locations.get(path) {
+        return p;
+    }
+    let mut page = 1;
+    let mut numbering = "none";
+    for point in t.points {
+        if path != "" && point.path > path {
+            continue;
+        }
+        if point.node.kind == "pagebreak" {
+            page += 1;
+        }
+        if let Some(p) = point.node.attrs.get("page.numbering") {
+            numbering = p;
+        }
+    }
+    Placement { page, numbering, x: 0.0, y: 0.0 }
+}
+
+fn physical_page_counter(t: Timeline, path: string) -> Result[Value, string] {
+    let mut state = Value::Array(Vec::from_array([Value::Int(1)]));
+    let mut previous = 1;
+    for point in t.points {
+        let n = point.node;
+        if path != "" && point.path > path {
+            continue;
+        }
+        if n.kind != "counter.update" && n.kind != "counter.step" {
+            continue;
+        }
+        let Some(Value::Counter(keys)) = values::lookup(n.fields, "key") else {
+            continue;
+        };
+        if keys.len() != 1 || !page_counter(keys[0]) {
+            continue;
+        }
+        let current = placement(t, point.path).page;
+        state = advance_page(state, current - previous);
+        previous = current;
+        if n.kind == "counter.update" {
+            state = update_value(t.vm, n, state, true)?;
+        } else {
+            state = step_value(state, 1)?;
+        }
+    }
+    let page = if path == "" && t.places.pages > 0 {
+        t.places.pages
+    } else {
+        placement(t, path).page
+    };
+    Ok(advance_page(state, page - previous))
+}
+
+fn advance_page(state: Value, delta: isize) -> Value {
+    if delta <= 0 {
+        return state;
+    }
+    if let Value::Array(xs) = state {
+        let first = if xs.len() > 0 {
+            xs[0]
+        } else {
+            Value::Int(0)
+        };
+        if let Value::Int(i) = first {
+            let amount = delta.to_i64();
+            return Value::Array(
+                Vec::from_array(
+                    [
+                        Value::Int(
+                            if i > 9223372036854775807 - amount {
+                                9223372036854775807
+                            } else {
+                                i + amount
+                            },
+                        ),
+                    ],
+                ),
+            )
+        }
+    }
+    state
 }
 
 fn state_key(v: Value) -> string {
@@ -185,6 +287,9 @@ fn read_state(t: Timeline, receiver: Value, path: string) -> Result[Value, strin
 }
 
 fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] {
+    if page_counter(key) {
+        return physical_page_counter(t, path);
+    }
     let page = match key {
         Value::Builtin("page") => true,
         _ => false,
@@ -363,11 +468,40 @@ fn introspect(
                 Ok(result)
             }
         },
-        Value::Location(location) if name == "page" => {
-            let Value::Array(state) = read_counter(t, Value::Builtin("page"), location)? else {
-                return Err("expected page")
-            };
-            Ok(state[0])
+        Value::Location(location) => {
+            let where_at = placement(t, location);
+            match name {
+                "page" => Ok(
+                    if t.paged {
+                        Value::Int(where_at.page.to_i64())
+                    } else {
+                        Value::None
+                    },
+                ),
+                "page-numbering" => Ok(
+                    if t.paged && where_at.numbering != "" && where_at.numbering != "none" {
+                        Value::Str(where_at.numbering)
+                    } else {
+                        Value::None
+                    },
+                ),
+                "position" => Ok(
+                    if t.paged {
+                        Value::Dict(
+                            Vec::from_array(
+                                [
+                                    Entry { key: "page", value: Value::Int(where_at.page.to_i64()) },
+                                    Entry { key: "x", value: Value::Length(where_at.x, 0.0) },
+                                    Entry { key: "y", value: Value::Length(where_at.y, 0.0) },
+                                ],
+                            ),
+                        )
+                    } else {
+                        Value::None
+                    },
+                ),
+                _ => Err("unsupported location method " + name),
+            }
         },
         _ => Err("unsupported introspection " + name),
     }

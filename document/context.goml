@@ -26,6 +26,7 @@ fn expand(
             }
         }
         if n.kind == "context" || n.kind == "counter.display" {
+            let first = readings.len();
             if depth >= 64 {
                 return Err(at(n, "maximum context depth exceeded"));
             }
@@ -62,6 +63,14 @@ fn expand(
                 );
                 actual
             };
+            for j in first..readings.len() {
+                if physical_read(readings[j]) {
+                    result.push(
+                        Content { kind: "context.anchor", text: "", children: Vec::new(), ..n },
+                    );
+                    break;
+                }
+            }
             let built = expand(
                 ctx,
                 displayed(v, n.start, n.end),
@@ -96,16 +105,19 @@ fn expand(
     Ok(result)
 }
 
-fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Result[
-    Document,
-    eval::Error,
-] {
+fn contextual_document(
+    vm: eval::Vm,
+    nodes: Vec[Content],
+    shell: Content,
+    target: string,
+    measure: Option[Measure],
+) -> Result[Document, eval::Error] {
     // Include the first approximation's ordinary locatable elements even
     // before context expressions have been evaluated.
     let mut previous = Document { body: Content { children: seed_points(nodes, ""), ..shell } };
     let points = Vec::new();
     capture_points(nodes, "", points);
-    let mut timeline = Timeline { points, vm };
+    let mut timeline = Timeline { points, vm, places: unmeasured(), paged: target != "html" };
     for pass in 0..5 {
         let before = previous;
         let observed: Vec[(values::Value, values::Value)] = Vec::new();
@@ -118,8 +130,8 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
         );
         let readings = Vec::new();
         let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings)?;
-        let current = Timeline { points: Vec::new(), vm: contextual };
-        capture_points(expanded, "", current.points);
+        let points = Vec::new();
+        capture_points(expanded, "", points);
         let blocks = paragraphs(expanded);
         let index = RefIndex {
             labels: HashMap::new(),
@@ -130,6 +142,31 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
             collect_numbers(contextual, b, index)?;
         }
         let doc = Document { body: Content { children: blocks, ..shell } };
+        let mut placements = unmeasured();
+        let page_refs = Vec::new();
+        for point in points {
+            if point.node.kind == "ref" && node_property(point.node, "form", "normal") == "page" {
+                page_refs.push(point.node);
+            }
+        }
+        if let Some(locate) = measure {
+            let mut needed = false;
+            for r in readings {
+                if physical_read(r) {
+                    needed = true;
+                    break;
+                }
+            }
+            if needed || page_refs.len() > 0 {
+                let provisional = Vec::new();
+                for block in blocks {
+                    let resolved = resolve_ref(block, index, timeline).unwrap_or(block);
+                    provisional.push(resolved);
+                }
+                placements = locate(Document { body: Content { children: provisional, ..shell } });
+            }
+        }
+        let current = Timeline { points, vm: contextual, places: placements, paged: timeline.paged };
         let mut stable = true;
         for (selector, value) in observed {
             if !values::equal(value, query(doc, selector).map_err(|msg| at(shell, msg))?) {
@@ -153,11 +190,25 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
                 }
             }
         }
+        if stable && placements.pages > 0 {
+            for r in page_refs {
+                let old = resolve_ref(r, index, timeline).map(|n| n.text).unwrap_or("");
+                let new = resolve_ref(r, index, current).map(|n| n.text).unwrap_or("");
+                if old != new {
+                    stable = false;
+                    break;
+                }
+            }
+        }
         if stable || pass == 4 {
             for i in 0..blocks.len() {
                 blocks.set(
                     i,
-                    resolve_quotes(resolve_ref(blocks[i], index)?, Vec::new(), Ref::new(' ')),
+                    resolve_quotes(
+                        resolve_ref(blocks[i], index, current)?,
+                        Vec::new(),
+                        Ref::new(' '),
+                    ),
                 );
             }
             return Ok(doc)

@@ -59,7 +59,52 @@ fn figure_kind(node: Content) -> string {
     "figure"
 }
 
+fn update_numbered_counter(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), eval::Error] {
+    let Some(values::Value::Counter(keys)) = values::lookup(node.fields, "key") else {
+        return Ok(())
+    };
+    if keys.len() != 1 {
+        return Ok(());
+    }
+    let key = match keys[0] {
+        values::Value::Builtin("heading") => "heading",
+        values::Value::Builtin("math.equation") => "equation",
+        _ => return Ok(()),
+    };
+    if node.kind == "counter.step" {
+        let level = match values::lookup(node.fields, "value") {
+            Some(values::Value::Int(n)) => n.to_isize(),
+            _ => 1,
+        };
+        if level < 1 {
+            return Err(at(node, "number must be positive"));
+        }
+        let _ = step(index, key, level);
+    } else {
+        let old = Vec::new();
+        for n in index.counters.get(key).unwrap_or(Vec::from_array([0])) {
+            old.push(values::Value::Int(n.to_i64()));
+        }
+        let updated = update_value(vm, node, values::Value::Array(old), true).map_err(
+            |msg| at(node, msg),
+        )?;
+        if let values::Value::Array(numbers) = updated {
+            let counts = Vec::new();
+            for n in numbers {
+                if let values::Value::Int(i) = n {
+                    counts.push(i.to_isize());
+                }
+            }
+            index.counters.set(key, counts);
+        }
+    }
+    Ok(())
+}
+
 fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), eval::Error] {
+    if node.kind == "counter.update" || node.kind == "counter.step" {
+        update_numbered_counter(vm, node, index)?;
+    }
     if let Some(label) = node.attrs.get("label") {
         if index.labels.contains(label) {
             index.duplicates.set(label, true);
@@ -115,7 +160,7 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
                     message: "",
                     children: Vec::new(),
                 };
-                let v = vm.invoke(span, values::Value::Func(id), args, Vec::new())?;
+                let v = vm.invoke(span, values::function(id, ""), args, Vec::new())?;
                 for c in displayed(v, node.start, node.end) {
                     full += text_value(c);
                 }
@@ -127,6 +172,11 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
             node.attrs.set("number", full);
             node.attrs.set("reference-number", reference);
             if node.kind == "heading" {
+                values::insert_entry(
+                    node.fields,
+                    "body",
+                    values::Value::Content(to_elements(node.children)),
+                );
                 node.children.insert(0, content("space", " ", Vec::new(), node.start, node.start));
                 node.children.insert(0, content("text", full, Vec::new(), node.start, node.start));
             }
@@ -138,7 +188,7 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
     Ok(())
 }
 
-fn resolve_ref(node: Content, index: RefIndex) -> Result[Content, eval::Error] {
+fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, eval::Error] {
     if node.kind == "ref" {
         let label = attribute(node, "target", node.text);
         let target = index.labels.get(label).ok_or(
@@ -148,11 +198,38 @@ fn resolve_ref(node: Content, index: RefIndex) -> Result[Content, eval::Error] {
             return Err(at(node, f"label `<{label}>` occurs multiple times in the document"));
         }
         if node_property(node, "form", "normal") == "page" {
-            if attribute(target, "page.numbering", "none") == "none" {
+            let Some(values::Value::Location(path)) = values::lookup(target.fields, "__location") else {
+                return Err(at(node, "element has no page location"));
+            };
+            let numbering = placement(t, path).numbering;
+            if numbering == "none" || numbering == "" {
                 return Err(at(node, "cannot reference without page numbering"));
             }
-            node.attrs.set("page-target", label);
-            return Ok(node)
+            let page = physical_page_counter(t, path).map_err(|msg| at(node, msg))?;
+            let label = display_counter(
+                t,
+                values::Value::Builtin("page"),
+                path,
+                page,
+                Vec::from_array([values::Value::Str(numbering)]),
+                Vec::new(),
+            ).map_err(|msg| at(node, msg))?;
+            let fallback = localized_name(
+                "page",
+                attribute(target, "text.lang", "en"),
+                attribute(target, "text.region", ""),
+            );
+            let sup = node_property(
+                node,
+                "supplement",
+                attribute(target, "page.supplement", fallback),
+            );
+            let text = if sup == "none" || sup == "" {
+                scalar(label)
+            } else {
+                sup + " " + scalar(label)
+            };
+            return Ok(Content { text, children: Vec::new(), ..node })
         }
         if target.kind != "heading" && target.kind != "figure" && target.kind != "equation"
             && target.kind != "footnote" {
@@ -187,8 +264,9 @@ fn resolve_ref(node: Content, index: RefIndex) -> Result[Content, eval::Error] {
         body.push(content("text", number, Vec::new(), node.start, node.end));
         return Ok(Content { text: "", children: body, ..node })
     }
-    for i in 0..node.children.len() {
-        node.children.set(i, resolve_ref(node.children[i], index)?);
+    let children = Vec::new();
+    for child in node.children {
+        children.push(resolve_ref(child, index, t)?);
     }
-    Ok(node)
+    Ok(Content { children, ..node })
 }

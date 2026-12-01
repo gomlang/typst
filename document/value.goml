@@ -1,6 +1,7 @@
 package document;
 
 use ecosystem::typst::values;
+use module::library;
 use std::num;
 
 fn scalar(v: values::Value) -> string {
@@ -30,7 +31,11 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
                 fields.push(values::Entry { key: k, value });
             }
         }
-        let kids = to_elements(node.children);
+        let kids = match values::lookup(fields, "body") {
+            Some(values::Value::Content(body)) if node.kind == "heading"
+                && node.attrs.contains("reference-number") => body,
+            _ => to_elements(node.children),
+        };
         if node.kind == "text" || node.kind == "raw" {
             values::insert_entry(fields, "text", values::Value::Str(node.text));
         }
@@ -45,6 +50,12 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
 fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -> Vec[Content] {
     let nodes = Vec::new();
     for elem in elements {
+        if library::math_element_name(elem.name) {
+            let equation=content("equation",elem.text,Vec::new(),start,end);
+            equation.fields.push(values::Entry{key:"body",value:values::Value::Content(Vec::from_array([elem]))});
+            nodes.push(equation);
+            continue;
+        }
         let kids = from_elements(elem.children, start, end);
         let node = Content {
             fields: elem.fields,

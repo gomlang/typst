@@ -1,5 +1,6 @@
 package document;
 
+use module::values;
 use std::testing;
 
 fn flat(node: Content) -> string {
@@ -110,4 +111,41 @@ fn counter_reads_at_location_and_final_state() {
     let src = "#let c=counter(\"x\")\n#context c.final().first() / #c.step() #c.display() #c.update(7) <mark> #c.step() #context c.at(<mark>).first() #c.display(\"I\")";
     let body = testing::expect_ok(compile(src), "counter timeline").body;
     testing::assert_eq(flat(body).replace(" ", ""), "8/17VIII");
+}
+
+fn mock_positions(n: Content, locations: HashMap[string, Placement]) {
+    if let Some(values::Value::Location(path)) = values::lookup(n.fields, "__location") {
+        locations.set(path, Placement { page: 3, x: 12.0, y: 20.0, numbering: "i" });
+    }
+    for child in n.children {
+        mock_positions(child, locations);
+    }
+}
+
+#[test]
+fn measured_page_reads_and_references() {
+    let source = "#set page(numbering: \"i\")\n= Target <mark>\n#context here().page() / #counter(page).display(\"1 of 1\", both: true) / #ref(<mark>, form: \"page\")";
+    let doc = testing::expect_ok(
+        compile_measured(
+            source,
+            document_vm(Vec::new()),
+            "paged",
+            Some(
+                |doc| {
+                    let locations = HashMap::new();
+                    mock_positions(doc.body, locations);
+                    Placements { locations, pages: 4 }
+                },
+            ),
+        ),
+        "physical locations",
+    );
+    testing::assert_eq(flat(doc.body.children[1]), "3 / 3 of 4 / page iii");
+}
+
+#[test]
+fn heading_numbering_observes_updates_and_preserves_queried_body() {
+    let source = "#set heading(numbering: \"1.\")\n#counter(heading).update(3)\n= Intro <intro>\nSee @intro. #context query(<intro>).first().body";
+    let doc = testing::expect_ok(compile(source), "updated numbered heading");
+    testing::assert_eq(flat(doc.body), "4. IntroSee Section 4. Intro");
 }

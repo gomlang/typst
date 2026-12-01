@@ -1,0 +1,19 @@
+package document;
+
+pub struct Placement {
+    pub page: isize,
+    pub x: f64,
+    pub y: f64,
+    pub numbering: string,
+}
+
+pub struct Placements {
+    pub locations: HashMap[string, Placement],
+    pub pages: isize,
+}
+
+pub type Measure = (Document) -> Placements;
+
+fn unmeasured() -> Placements {
+    Placements { locations: HashMap::new(), pages: 0 }
+}

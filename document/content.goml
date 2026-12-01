@@ -100,7 +100,7 @@ fn flush_paragraph(inline:Vec[Content],result:Vec[Content]) {
     trim_tail(inline);
     if inline.len()==0 {return;}
     for n in inline {
-        if n.kind!="metadata" && n.kind!="pdf.attach" && n.kind!="state.update" && n.kind!="counter.update" && n.kind!="counter.step" && n.kind!="space" {
+        if n.kind!="context.anchor" && n.kind!="metadata" && n.kind!="pdf.attach" && n.kind!="state.update" && n.kind!="counter.update" && n.kind!="counter.step" && n.kind!="space" {
             result.push(wrapped("par",inline));return;
         }
     }
