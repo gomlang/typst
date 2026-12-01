@@ -1,0 +1,18 @@
+package bidi;
+
+use std::testing;
+
+#[test]
+fn embedded_numbers_brackets_and_isolates() {
+    // Sample from BidiCharacterTest-16.0.0, including bracket-pair resolution.
+    let p=resolve("אב(גד[&ef].)gh",1);
+    let levels=p.line_levels(0,p.levels.len());
+    let order=reorder(levels);
+    let expected=[12,13,11,10,9,7,8,6,5,4,3,2,1,0];
+    for i in 0..order.len() {testing::assert_eq(order[i],expected[i]);}
+    let mixed=resolve("א\u2066A\u2067Bב\u2069?",1);
+    testing::assert_eq(mixed.levels[2],2);
+    testing::assert_eq(mixed.levels[4],4);
+    testing::assert_eq(mixed.levels[5],3);
+    testing::assert_eq(mirror('('),')');
+}
