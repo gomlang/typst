@@ -1,4 +1,5 @@
 package values;
+use module::clock;
 use std::testing;
 
 fn date(y:i64,m:i64,d:i64)->Value {
@@ -26,4 +27,15 @@ fn calendar_format_and_week_fields() -> () {
     let result=testing::expect_ok(method(a,"display",Vec::from_array([pat]),Vec::new()),"display");
     testing::assert_eq(equal(result,Value::Str("2023 April 29 17 Saturday")),true);
     testing::assert_err(method(a,"display",Vec::from_array([Value::Str("[hour]")]),Vec::new()));
+}
+
+#[test]
+fn fixed_clock_and_offsets_cross_both_date_boundaries() {
+    let snapshot = clock::snapshot(Some(43200));
+    for (hours, expected) in [(-14, date(1969,12,31)),(2,date(1970,1,1)),(14,date(1970,1,2))] {
+        let fields = Vec::from_array([Entry {key:"offset",value:Value::Int(hours)}]);
+        testing::assert(equal(testing::expect_ok(today(snapshot,Vec::new(),fields),"today"),expected));
+    }
+    let invalid = Vec::from_array([Entry {key:"offset",value:duration("days",-2)}]);
+    testing::assert_err(today(snapshot,Vec::new(),invalid));
 }

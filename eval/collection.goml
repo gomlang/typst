@@ -11,7 +11,7 @@ fn method_names(ty: string) -> string {
         "arguments" => " len at pos named filter map ",
         "int" => " signum bit-not bit-and bit-or bit-xor bit-lshift bit-rshift to-bytes ",
         "float" => " signum is-nan is-infinite to-bytes ",
-        "str" => " to-unicode len first last at slice codepoints clusters contains starts-with ends-with find position match matches replace trim split rev ",
+        "str" => " to-unicode len first last at slice codepoints clusters contains starts-with ends-with find position match matches replace trim split rev normalize ",
         "bytes" => " len at slice ",
         "length" => " pt mm cm inches ",
         "angle" => " rad deg ",

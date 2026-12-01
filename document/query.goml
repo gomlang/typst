@@ -3,6 +3,7 @@ package document;
 use module::values;
 use module::values::{Value, Entry, Element};
 use module::eval;
+use module::clock;
 use module::parser;
 
 fn matches(node:Element,selector:Value) -> Result[bool,string] {
@@ -38,6 +39,10 @@ pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
 }
 
 pub fn evaluate_in_world(expression:string,doc:Document,origin:string,loader:eval::Loader,reader:eval::Reader,resolver:eval::Resolver,inputs:Vec[Entry],target:string) -> Result[Value,eval::Error] {
-    let vm=document_vm(inputs).loading(origin,loader).reading(reader).resolving(resolver).targeting(target).querying(|selector|query(doc,selector));
+    evaluate_in_world_at(expression,doc,origin,loader,reader,resolver,inputs,target,clock::snapshot(None))
+}
+
+pub fn evaluate_in_world_at(expression:string,doc:Document,origin:string,loader:eval::Loader,reader:eval::Reader,resolver:eval::Resolver,inputs:Vec[Entry],target:string,snapshot:clock::Clock) -> Result[Value,eval::Error] {
+    let vm=document_vm(inputs).at_time(snapshot).loading(origin,loader).reading(reader).resolving(resolver).targeting(target).querying(|selector|query(doc,selector));
     vm.eval(expression,parser::parse_code(expression))
 }

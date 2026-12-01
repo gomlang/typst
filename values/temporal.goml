@@ -1,6 +1,7 @@
 package values;
 
 use ecosystem::datetime;
+use module::clock;
 use std::num;
 use std::num::{ToFloat};
 use std::math;
@@ -538,4 +539,20 @@ fn display_calendar(c: Calendar, call: Call) -> Result[Value, string] {
         i = start + 2 + end;
     }
     Ok(Value::Str(pieces.join("")))
+}
+
+pub fn today(snapshot: clock::Clock, args: Vec[Value], named: Vec[Entry]) -> Result[Value,string] {
+    Call { args, named }.check(0,0," offset ")?;
+    let offset = match lookup(named,"offset").unwrap_or(Value::Auto) {
+        Value::Auto => snapshot.default_offset().to_i64(),
+        Value::Int(h) if h > -24 && h < 24 => h*3600,
+        Value::Duration(s) => s.seconds + (if s.seconds<0 && s.nanos>0 {1} else {0}),
+        Value::Int(_) => return Err("unable to get the current date"),
+        _ => return Err("expected auto, integer, or duration"),
+    };
+    if offset <= -86400 || offset >= 86400 {return Err("unable to get the current date")}
+    let shifted = num::checked_add_int64(snapshot.seconds,offset).ok_or("unable to get the current date")?;
+    let days = floor_div(shifted,86400);
+    if days < date_days(-9999,1,1)? || days > date_days(9999,12,31)? {return Err("unable to get the current date")}
+    Ok(Value::Datetime(Calendar {kind: CalendarKind::Date, stamp: Span {seconds:days*86400,nanos:0}}))
 }

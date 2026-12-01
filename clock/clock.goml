@@ -1,0 +1,60 @@
+package clock;
+
+use ecosystem::datetime;
+use std::env;
+use std::fs;
+use std::text;
+
+fn zone_file(path: string) -> Result[datetime::TimeZone, string] {
+    let data = fs::read_bytes_structured(path).map_err(|e| e.to_string())?;
+    datetime::TimeZone::from_tzif("local", data).map_err(|e| e.to_string())
+}
+
+pub fn local_offset_seconds(instant: datetime::UtcInstant) -> isize {
+    let zone = match env::var_structured("TZ") {
+        Ok(name) if name != "" => {
+            let name = text::cut_prefix(name, ":").unwrap_or(name);
+            if name.starts_with("/") {
+                zone_file(name)
+            } else {
+                match datetime::TimeZone::load(name) {
+                    Ok(z) => Ok(z),
+                    Err(_) => datetime::TimeZone::from_posix(name, name).map_err(|e| e.to_string()),
+                }
+            }
+        },
+        Ok(_) => return 0,
+        Err(_) => zone_file("/etc/localtime"),
+    };
+    let Ok(zone) = zone else {
+        return 0
+    };
+    match zone.offset_at(instant) {
+        Ok(info) => info.offset.seconds(),
+        Err(_) => 0,
+    }
+}
+
+pub struct Clock {
+    pub seconds: i64,
+    fixed: bool,
+}
+
+pub fn snapshot(timestamp: Option[i64]) -> Clock {
+    match timestamp {
+        Some(seconds) => Clock { seconds, fixed: true },
+        None => Clock { seconds: datetime::UtcInstant::now().unix_seconds(), fixed: false },
+    }
+}
+
+impl Clock {
+    pub fn default_offset(self: Clock) -> isize {
+        if self.fixed {
+            return 0
+        }
+        match datetime::UtcInstant::new(self.seconds, 0) {
+            Ok(i) => local_offset_seconds(i),
+            Err(_) => 0,
+        }
+    }
+}

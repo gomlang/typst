@@ -3,6 +3,7 @@ package eval;
 use module::parser::{Node, parse_code};
 use module::values::{Value, Entry, Argument};
 use module::library;
+use module::clock;
 
 #[derive(Debug)]
 pub struct Error {
@@ -88,6 +89,7 @@ struct Loaded {
 }
 
 pub struct Vm {
+    clock:clock::Clock,
     target: string,
     origin: string,
     loader: Option[Loader],
@@ -114,6 +116,7 @@ impl Vm {
     pub fn new() -> Vm {
         Vm {
             target: "paged",
+            clock:clock::snapshot(None),
             origin: "",
             loader: Option::None,
             reader: Option::None,
@@ -140,6 +143,8 @@ impl Vm {
         let vm = Vm::new();
         Vm { markup: Option::Some(handler), ..vm }
     }
+
+    pub fn at_time(self: Vm, snapshot:clock::Clock) -> Vm {Vm { clock:snapshot, ..self }}
 
     pub fn targeting(self: Vm, target: string) -> Vm {
         Vm { target, ..self }

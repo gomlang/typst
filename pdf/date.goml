@@ -1,52 +1,17 @@
 package pdf;
 
 use ecosystem::datetime;
-use std::env;
-use std::fs;
+use module::clock;
 use std::num;
 use std::text;
 
-fn zone_file(path: string) -> Result[datetime::TimeZone, string] {
-    let data = fs::read_bytes_structured(path).map_err(|e| e.to_string())?;
-    datetime::TimeZone::from_tzif("local", data).map_err(|e| e.to_string())
-}
-
-fn local_offset(instant: datetime::UtcInstant) -> isize {
-    let zone = match env::var_structured("TZ") {
-        Ok(name) if name != "" => {
-            let name = text::cut_prefix(name, ":").unwrap_or(name);
-            if name.starts_with("/") {
-                zone_file(name)
-            } else {
-                match datetime::TimeZone::load(name) {
-                    Ok(z) => Ok(z),
-                    Err(_) => datetime::TimeZone::from_posix(name, name).map_err(|e| e.to_string()),
-                }
-            }
-        },
-        Ok(_) => return 0,
-        Err(_) => zone_file("/etc/localtime"),
-    };
-    let Ok(zone) = zone else {
-        return 0
-    };
-    match zone.offset_at(instant) {
-        Ok(info) => info.offset.seconds() / 60,
-        Err(_) => 0,
-    }
-}
-
 pub fn creation_time(attrs: HashMap[string, string], timestamp: Option[i64]) -> Result[(), string] {
-    let (instant, offset) = match timestamp {
-        Some(seconds) => (
-            datetime::UtcInstant::new(seconds, 0).map_err(|_| "creation timestamp is out of range")?,
-            0,
-        ),
-        None => {
-            let now = datetime::UtcInstant::now();
-            (now, local_offset(now))
-        },
-    };
+    creation_time_at(attrs,clock::snapshot(timestamp))
+}
+
+pub fn creation_time_at(attrs: HashMap[string, string], snapshot:clock::Clock) -> Result[(), string] {
+    let instant = datetime::UtcInstant::new(snapshot.seconds, 0).map_err(|_| "creation timestamp is out of range")?;
+    let offset = snapshot.default_offset()/60;
     let offset_value = datetime::Offset::from_seconds(offset * 60).map_err(|e| e.to_string())?;
     let stamp = instant.with_offset(offset_value).map_err(|e| e.to_string())?.local();
     let date = stamp.date();
