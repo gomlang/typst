@@ -218,4 +218,9 @@ fn explicit_classes_affect_operator_variants_and_fence_stretching() {
     testing::assert(large.ascent + large.descent > plain.ascent + plain.descent);
     let group = equation("lr(class(\"opening\", \\/) a/b class(\"closing\", \\\\))", 10.0, true);
     testing::assert(group.items[0].height > plain.items[0].height);
+    let inside = equation("stretch(class(\"large\", \\/), size: #200%)", 10.0, true);
+    let outside = equation("class(\"large\", stretch(\\/, size: #200%))", 10.0, true);
+    testing::assert_eq(inside.items[0].glyph, outside.items[0].glyph);
+    testing::assert_eq(inside.ascent, outside.ascent);
+    testing::assert(inside.ascent > large.ascent);
 }
