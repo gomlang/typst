@@ -728,6 +728,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 "",
             );
         },
+        "quote" => place_quote(flow,node,style,p,indent),
         "outline" => {
             for child in node.children {
                 if child.kind != "outline.entry" {
@@ -871,17 +872,8 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 first.attrs.set("label", "bibliography/" + key);
                 let children = entry.children.copy();
                 children.insert(0, first);
-                paragraph(
-                    flow,
-                    document::Content { children, ..entry },
-                    Style { list_tag:Some(item_tag), marker_gap: gap, ..style },
-                    p,
-                    x,
-                    p.spacing,
-                    p.spacing,
-                    false,
-                    marker,
-                );
+                bibliography_paragraphs(flow, document::Content { children, ..entry },
+                    Style { list_tag:Some(item_tag), marker_gap: gap, ..style }, p, x, marker);
             }
         },
         "enum" | "list" | "terms" => {

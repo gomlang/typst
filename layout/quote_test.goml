@@ -1,0 +1,33 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn paged_quotes_place_attributions_and_tag_inline_quotations() {
+    let source = "#set page(width:180pt,height:auto,margin:10pt)\nIntro #quote[words].\n#quote(block:true,attribution:[Author])[Body]";
+    let doc = testing::expect_ok(document::compile(source), "compile quotes");
+    let page = paginate(doc)[0];
+    let mut inline = false;
+    let mut block = false;
+    let mut author = -1.0;
+    let mut body = -1.0;
+    for run in page.runs {
+        if run.text.contains("words") {
+            inline = run.semantic.contains("/Quote");
+        }
+        if run.text.contains("Author") {
+            author = run.x;
+        }
+        if run.text.contains("Body") {
+            body = run.x;
+        }
+    }
+    for tag in page.blocks {
+        if tag.role == "BlockQuote" {
+            block = true;
+        }
+    }
+    testing::assert(inline && block);
+    testing::assert(body >= 20.0 && author > body);
+}

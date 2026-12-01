@@ -1,0 +1,54 @@
+package layout;
+
+use module::document;
+
+fn bibliography_paragraphs(
+    flow: Flow,
+    entry: document::Content,
+    style: Style,
+    p: Paragraph,
+    x: f64,
+    marker: string,
+) {
+    let parts: Vec[(Vec[document::Content], f64)] = Vec::new();
+    let mut inline = Vec::new();
+    for part in entry.children {
+        if part.kind == "csl.block" || part.kind == "csl.indent" {
+            if !inline.is_empty() && (inline.len() != 1 || inline[0].kind != "context.anchor") {
+                parts.push((inline, 0.0));
+                inline = Vec::new();
+            }
+            let offset = if part.kind == "csl.indent" {
+                dimension(attr(entry, "pad.left", "1em"), style.size, flow.span(), style.size)
+            } else {
+                0.0
+            };
+            inline.extend(part.children);
+            parts.push((inline, offset));
+            inline = Vec::new();
+        } else {
+            inline.push(part);
+        }
+    }
+    if !inline.is_empty() {
+        parts.push((inline, 0.0));
+    }
+    for i in 0..parts.len() {
+        let (children, offset) = parts[i];
+        paragraph(
+            flow,
+            document::Content { children, ..entry },
+            style,
+            p,
+            x + offset,
+            p.spacing,
+            p.spacing,
+            false,
+            if i == 0 {
+                marker
+            } else {
+                ""
+            },
+        );
+    }
+}

@@ -96,6 +96,16 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
     let label=attr(node,"label","");
     if label!="" {output.push(control(InlineKind::Anchor(label),style,0.0));}
     match node.kind {
+        "quote" => {
+            let parts=quote_parts(node,false);
+            let marked=Style {semantic:style.semantic+"/Quote",..style};
+            for child in parts.0 {collect_inline(book,child,marked,output);}
+            if !parts.1.is_empty() {
+                words(book," ",style,output,false);
+                for child in parts.1 {collect_inline(book,child,style,output);}
+            }
+            return
+        },
         "hide" => { style=Style {hidden:true,..style}; },
         "strike" => { style=Style {strike:true,..style}; },
         "overline" => { style=Style {overline:true,..style}; },

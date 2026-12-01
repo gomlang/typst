@@ -1,0 +1,82 @@
+package layout;
+
+use module::document;
+use module::values;
+
+fn quote_parts(node: document::Content, block: bool) -> (
+    Vec[document::Content],
+    Vec[document::Content],
+) {
+    let body = node.children.copy();
+    let mut attribution = Vec::new();
+    if !body.is_empty() && body[body.len() - 1].kind == "quote.attribution" {
+        attribution = body[body.len() - 1].children;
+        let _ = body.pop();
+    } else if block {
+        let value = values::lookup(node.fields, "attribution").unwrap_or(
+            values::lookup(node.fields, "quote.attribution").unwrap_or(values::Value::None),
+        );
+        match value {
+            values::Value::Content(items) => {
+                attribution = document::from_elements(items, node.start, node.end);
+            },
+            values::Value::Str(s) => attribution.push(
+                document::content("text", s, Vec::new(), node.start, node.end),
+            ),
+            _ => (),
+        }
+    }
+    let marks = property(node, "quotes", "auto");
+    if marks == "true" || marks == "auto" && !block {
+        let quotes = document::quote_pair(node, attr(node, "quote-double", "true") == "true");
+        body.insert(
+            0,
+            document::content("text", quotes.opening, Vec::new(), node.start, node.start),
+        );
+        body.push(document::content("text", quotes.closing, Vec::new(), node.end, node.end));
+    }
+    return (body, attribution)
+}
+
+fn place_quote(flow: Flow, node: document::Content, style: Style, p: Paragraph, indent: f64) {
+    let (body, attribution) = quote_parts(node, true);
+    let blocks = document::paragraphs(body);
+    if !attribution.is_empty() {
+        let gap = document::content("v", "0.9em", Vec::new(), node.start, node.end);
+        gap.attrs.set("weak", "true");
+        blocks.push(gap);
+        let children = attribution.copy();
+        children.insert(0, document::content("text", "— ", Vec::new(), node.start, node.start));
+        let par = document::content("par", "", children, node.start, node.end);
+        par.attrs.set(
+            "align.alignment",
+            if style.rtl {
+                "left"
+            } else {
+                "right"
+            },
+        );
+        blocks.push(par);
+    }
+    let pad = document::content("pad", "", blocks, node.start, node.end);
+    pad.attrs.set("left", attr(node, "pad.left", attr(node, "pad.x", "1em")));
+    pad.attrs.set("right", attr(node, "pad.right", attr(node, "pad.x", "1em")));
+    pad.attrs.set("above", attr(node, "block.above", "2.4em"));
+    pad.attrs.set("below", attr(node, "block.below", "1.8em"));
+    let frame = container_frame(flow.book, pad, style, p);
+    if !frame.runs.is_empty() {
+        frame.blocks.clear();
+        frame.blocks.push(
+            BlockSpan {
+                role: "BlockQuote",
+                start: 0,
+                end: frame.runs.len(),
+                level: 0,
+                title: "",
+                list: None,
+                cell: None,
+            },
+        );
+    }
+    place_frame(flow, pad, style, p, indent, frame);
+}
