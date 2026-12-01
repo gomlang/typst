@@ -11,6 +11,7 @@ struct Step {
     name: string,
     args: Vec[Value],
     node: Node,
+    unused: string,
 }
 
 struct Location {
@@ -32,6 +33,7 @@ impl Vm {
                 location.steps.push(
                     Step {
                         name: "field",
+                        unused: "",
                         args: Vec::from_array([Value::Str(spelling(source, parts[2]))]),
                         node,
                     },
@@ -50,11 +52,15 @@ impl Vm {
                         } else {
                             0
                         };
-                        if args.pos.len() != arity || args.named.len() != 0 {
-                            return Err(error(node, "unexpected accessor arguments"))
-                        }
+                        let unused = if args.pos.len() > arity {
+                            "unexpected argument"
+                        } else if args.named.len() > 0 {
+                            "unexpected argument: " + args.named[0].key
+                        } else {
+                            ""
+                        };
                         let location = self.location(source, field[0])?;
-                        location.steps.push(Step { name, args: args.pos, node });
+                        location.steps.push(Step { name, args: args.pos, node, unused });
                         return Ok(location)
                     }
                 }
@@ -82,14 +88,14 @@ impl Vm {
 
 fn position(node: Node, index: Value, len: isize, end_ok: bool) -> Result[isize, Error] {
     let Value::Int(n) = index else {
-        return Err(error(node, "expected integer index"))
+        return Err(error(node, "expected integer, found " + values::describe_type(index)))
     };
     let mut i = n.to_isize();
     if i < 0 {
         i += len;
     }
     if i < 0 || i > len || (!end_ok && i == len) {
-        return Err(error(node, "array index out of bounds"))
+        return Err(error(node, f"array index out of bounds (index: {n}, len: {len})"))
     }
     Ok(i)
 }
@@ -106,33 +112,97 @@ fn replace_path(node: Node, old: Value, path: Vec[Step], i: isize, op: string, v
         }
     }
     let step = path[i];
+    let create = i + 1 == path.len() && op == "=" && step.name == "field";
+    let slot = mutable_slot(old, step, create)?;
+    let replacement = replace_path(step.node, slot.value, path, i + 1, op, value)?;
+    Ok((slot.write)(replacement))
+}
+
+struct Slot {
+    value: Value,
+    write: (Value) -> Value,
+}
+
+fn mutable_slot(old: Value, step: Step, create: bool) -> Result[Slot, Error] {
     match old {
         Value::Array(items) if step.name != "field" => {
             let index = match step.name {
                 "first" => Value::Int(0),
                 "last" => Value::Int(-1),
-                _ => step.args[0],
+                _ if step.args.len() > 0 => step.args[0],
+                _ => return Err(error(step.node, "missing argument: index")),
             };
+            if items.len() == 0 && step.name != "at" {
+                return Err(error(step.node, "array is empty"))
+            }
             let n = position(step.node, index, items.len(), false)?;
-            let copy = items.slice(0, items.len()).to_vec();
-            copy[n] = replace_path(step.node, items[n], path, i + 1, op, value)?;
-            Ok(Value::Array(copy))
+            if step.unused != "" {
+                return Err(error(step.node, step.unused))
+            }
+            Ok(
+                Slot {
+                    value: items[n],
+                    write: |new_value| {
+                        let copy = items.slice(0, items.len()).to_vec();
+                        copy[n] = new_value;
+                        Value::Array(copy)
+                    },
+                },
+            )
         },
         Value::Dict(entries) if step.name == "field" || step.name == "at" => {
-            let Value::Str(key) = step.args[0] else {
-                return Err(error(step.node, "expected dictionary key"))
+            if step.args.len() == 0 {
+                return Err(error(step.node, "missing argument: key"))
+            }
+            let key = match step.args[0] {
+                Value::Str(s) => s,
+                Value::Symbol(sym) => sym.text,
+                other => return Err(
+                    error(step.node, "expected string, found " + values::describe_type(other)),
+                ),
             };
-            let create = i + 1 == path.len() && op == "=" && step.name == "field";
             let prev = match values::lookup(entries, key) {
                 Some(v) => v,
                 None if create => Value::None,
-                None => return Err(error(step.node, "missing key: " + key)),
+                None => return Err(
+                    error(
+                        step.node,
+                        "dictionary does not contain key " + values::repr(Value::Str(key)),
+                    ),
+                ),
             };
-            let v = replace_path(step.node, prev, path, i + 1, op, value)?;
-            let copy = entries.slice(0, entries.len()).to_vec();
-            values::insert_entry(copy, key, v);
-            Ok(Value::Dict(copy))
+            if step.unused != "" {
+                return Err(error(step.node, step.unused))
+            }
+            Ok(
+                Slot {
+                    value: prev,
+                    write: |new_value| {
+                        let copy = entries.slice(0, entries.len()).to_vec();
+                        values::insert_entry(copy, key, new_value);
+                        Value::Dict(copy)
+                    },
+                },
+            )
         },
-        _ => Err(error(step.node, "cannot mutate field of " + values::describe_type(old))),
+        _ => {
+            let ty = values::describe_type(old);
+            if step.name == "field" {
+                let message = match old {
+                    Value::Symbol(_) | Value::Content(_) | Value::Module(_) | Value::Func(_) | Value::PluginFunc(_) | Value::Builtin(_) | Value::Args(_) => "cannot mutate fields on "
+                        + ty,
+                    Value::Length(_, _) | Value::Relative(_, _, _) | Value::Stroke(_) | Value::Alignment(_, _) | Value::Version(_) => "fields on "
+                        + ty
+                        + " are not yet mutable",
+                    _ => ty + " does not have accessible fields",
+                };
+                return Err(error(significant(step.node)[0], message))
+            }
+            if static_method(values::type_name(old), step.name)
+                || (step.name == "at" && (ty == "version" || ty == "content")) {
+                return Err(error(step.node, "cannot mutate a temporary value"))
+            }
+            Err(error(step.node, "type " + ty + " has no method `" + step.name + "`"))
+        },
     }
 }

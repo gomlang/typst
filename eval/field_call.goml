@@ -17,10 +17,18 @@ fn callable(node: Node, value: Value) -> Result[Value, Error] {
     }
 }
 
-fn field_callee(access: Node, field: Node, target: Value, name: string) -> Result[
+fn field_callee(vm: Vm, access: Node, field: Node, target: Value, name: string) -> Result[
     Option[Value],
     Error,
 ] {
+    if library::pdf_extra_disabled(target, name) {
+        return Err(
+            error(
+                field,
+                f"cannot access field `{name}` because the `a11y-extras` feature is not enabled",
+            ),
+        )
+    }
     if let Some(member) = builtin_field(target, name) {
         return Ok(Some(callable(access, member)?))
     }
@@ -33,11 +41,12 @@ fn field_callee(access: Node, field: Node, target: Value, name: string) -> Resul
             let member = at(field, values::field(target, name))?;
             Ok(Some(callable(access, member)?))
         },
-        Value::Builtin(f) => {
+        Value::Builtin(_) => {
             if name == "where" || name == "with" {
                 return Ok(None)
             }
-            return Err(error(field, "function `" + f + "` does not contain field `" + name + "`"))
+            let _ = vm.field_value(target, name, field.start, field.end)?;
+            Err(error(access, "`" + name + "` is not a valid method for type `function`"))
         },
         Value::Dict(_) | Value::Args(_) | Value::Array(_) => {
             if values::field(target, name).is_ok() {
@@ -67,6 +76,58 @@ fn field_callee(access: Node, field: Node, target: Value, name: string) -> Resul
             }
             Err(error(access, "element " + elem + " has no method `" + name + "`"))
         },
+        Value::Bool(_) | Value::None | Value::Auto => Err(
+            error(access, "type " + values::describe_type(target) + " has no method `" + name + "`"),
+        ),
         _ => Ok(None),
+    }
+}
+
+impl Vm {
+    fn field_value(self: Vm, receiver: Value, key: string, start: isize, end: isize) -> Result[
+        Value,
+        Error,
+    ] {
+        if let Some(v) = builtin_field(receiver, key) {
+            return Ok(v)
+        }
+        if let Value::Builtin(name) = receiver {
+            let setting = name + "." + key;
+            let value: Option[Value] = match self.styles.get(setting) {
+                Some(v) => Option::Some(v),
+                None => default_setting(setting),
+            };
+            if let Some(v) = value {
+                if !self.has_context {
+                    return Err(diagnostic(start, end, "can only be used when context is known"))
+                }
+                return Ok(v)
+            }
+        }
+        values::field(receiver, key).map_err(|msg| diagnostic(start, end, msg))
+    }
+}
+
+fn default_setting(setting: string) -> Option[Value] {
+    match setting {
+        "text.font" => Some(Value::Str("libertinus serif")),
+        "text.lang" => Some(Value::Str("en")),
+        "text.size" => Some(Value::Length(11.0, 0.0)),
+        "text.weight" => Some(Value::Str("regular")),
+        "text.style" => Some(Value::Str("normal")),
+        "text.fill" => values::named_color("black"),
+        "text.fallback" | "text.overhang" | "text.kerning" | "heading.outlined" => Some(
+            Value::Bool(true),
+        ),
+        "text.stroke" | "text.region" | "heading.numbering" => Some(Value::None),
+        "text.tracking" | "text.baseline" => Some(Value::Length(0.0, 0.0)),
+        "text.stretch" => Some(Value::Ratio(1.0)),
+        "text.spacing" => Some(Value::Relative(1.0, 0.0, 0.0)),
+        "text.script" | "text.dir" | "text.hyphenate" | "heading.level" | "heading.bookmarked" | "heading.hanging-indent" => Some(
+            Value::Auto,
+        ),
+        "heading.offset" => Some(Value::Int(0)),
+        "heading.depth" => Some(Value::Int(1)),
+        _ => None,
     }
 }

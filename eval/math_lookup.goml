@@ -23,21 +23,7 @@ pub fn math_field_value(vm: Vm, receiver: Value, key: string, start: isize, end:
     Value,
     Error,
 ] {
-    if let Some(v) = builtin_field(receiver, key) {
-        return Ok(v)
-    }
-    if let Value::Builtin(f) = receiver {
-        if let Some(v) = vm.styles.get(f + "." + key) {
-            if !vm.has_context {
-                return Err(diagnostic(start, end, "can only be used when context is known"))
-            }
-            return Ok(v)
-        }
-        return Err(
-            diagnostic(start, end, "function `" + f + "` does not contain field `" + key + "`"),
-        )
-    }
-    values::field(receiver, key).map_err(|why| diagnostic(start, end, why))
+    vm.field_value(receiver, key, start, end)
 }
 
 pub fn math_method_name(receiver: Value, name: string) -> bool {

@@ -104,6 +104,34 @@ impl Vm {
             }
         }
         if let Value::Array(items) = receiver {
+            if name == "zip" && args.pos.len() > 1 {
+                if let Some(Value::Bool(true)) = values::lookup(args.named, "exact") {
+                    let failures = Vec::new();
+                    for i in 0..args.pos.len() {
+                        let Value::Array(other) = args.pos[i] else {
+                            return Err(
+                                error(
+                                    positional_site(node, i),
+                                    "expected array, found " + values::describe_type(args.pos[i]),
+                                ),
+                            )
+                        };
+                        if other.len() != items.len() {
+                            let site = positional_site(node, i);
+                            failures.push(
+                                Diagnostic {
+                                    start: site.start,
+                                    end: site.end,
+                                    message: f"array has different length ({other.len()}) from first array ({items.len()})",
+                                },
+                            );
+                        }
+                    }
+                    if failures.len() > 0 {
+                        return Err(aggregate(failures))
+                    }
+                }
+            }
             if name == "sorted" || (name == "dedup" && args.named.len() > 0) {
                 return self.keyed_array(node, name, items, args)
             }
@@ -129,8 +157,23 @@ impl Vm {
         } else {
             1
         };
-        if args.pos.len() != arity || args.named.len() != 0 {
-            return Result::Err(error(node, "wrong arguments to array." + name))
+        if args.pos.len() < arity {
+            let label = match name {
+                "fold" if args.pos.len() == 0 => "init",
+                "fold" => "folder",
+                "reduce" => "reducer",
+                "map" => "mapper",
+                "find" => "searcher",
+                "position" => "searcher",
+                _ => "test",
+            };
+            return Err(missing_argument(node, args, label))
+        }
+        if args.pos.len() > arity {
+            return Err(error(node, "unexpected argument"))
+        }
+        if args.named.len() > 0 {
+            return Err(error(node, "unexpected argument: " + args.named[0].key))
         }
         let callback = callable(node, args.pos[arity - 1])?;
         let out = Vec::new();
@@ -198,8 +241,18 @@ fn mutating(node: Node, receiver: Value, name: string, args: Arguments) -> Resul
         "insert" => 2,
         _ => 1,
     };
-    if args.pos.len() != arity {
-        return Err(error(node, "wrong number of arguments to " + name))
+    if args.pos.len() < arity {
+        let label = if name == "push" || args.pos.len() == 1 {
+            "value"
+        } else if let Value::Dict(_) = receiver {
+            "key"
+        } else {
+            "index"
+        };
+        return Err(missing_argument(node, args, label))
+    }
+    if args.pos.len() > arity {
+        return Err(error(node, "unexpected argument"))
     }
     let mut default: Option[Value] = None;
     for entry in args.named {
@@ -227,7 +280,9 @@ fn mutating(node: Node, receiver: Value, name: string, args: Arguments) -> Resul
                     };
                     match position(node, args.pos[0], items.len(), false) {
                         Ok(i) => copy.remove(i),
-                        Err(e) => default.ok_or(e)?,
+                        Err(e) => default.ok_or(
+                            error(node, e.message + " and no default value was specified"),
+                        )?,
                     }
                 },
             };
@@ -248,8 +303,51 @@ fn mutating(node: Node, receiver: Value, name: string, args: Arguments) -> Resul
                     return Ok(Some((Value::Dict(copy), removed.value)))
                 }
             }
-            Ok(Some((receiver, default.ok_or(error(node, "missing key: " + key))?)))
+            Ok(
+                Some(
+                    (
+                        receiver,
+                        default.ok_or(
+                            error(
+                                node,
+                                "dictionary does not contain key " + values::repr(Value::Str(key))
+                                    + " and no default value was specified",
+                            ),
+                        )?,
+                    ),
+                ),
+            )
         },
         _ => Ok(None),
     }
+}
+
+fn missing_argument(node: Node, args: Arguments, name: string) -> Error {
+    if values::lookup(args.named, name).is_some() {
+        return error(node, "the argument `" + name + "` is positional")
+    }
+    error(node, "missing argument: " + name)
+}
+
+fn positional_site(node: Node, index: isize) -> Node {
+    if node.kind != "FuncCall" {
+        return node
+    }
+    let parts = significant(node);
+    if parts.len() != 2 {
+        return node
+    }
+    let mut seen = 0;
+    for child in significant(parts[1]) {
+        if child.kind == "Spread" {
+            return node
+        }
+        if child.kind != "Named" {
+            if seen == index {
+                return child
+            }
+            seen += 1;
+        }
+    }
+    node
 }

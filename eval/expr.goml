@@ -48,29 +48,15 @@ impl Vm {
                 let parts = significant(node);
                 let receiver = self.expr(source, parts[0])?;
                 let key = spelling(source, parts[2]);
-                if let Some(v) = builtin_field(receiver, key) {
-                    return Result::Ok(v)
+                if library::pdf_extra_disabled(receiver, key) {
+                    return Err(
+                        error(
+                            parts[2],
+                            f"cannot access field `{key}` because the `a11y-extras` feature is not enabled",
+                        ),
+                    )
                 }
-                if let Value::Builtin(elem) = receiver {
-                    let name = elem + "." + key;
-                    let setting: Option[Value] = match self.styles.get(name) {
-                        Some(v) => Some(v),
-                        None => match name {
-                            "text.lang" => Some(Value::Str("en")),
-                            "text.size" => Some(Value::Length(11.0, 0.0)),
-                            "text.weight" => Some(Value::Str("regular")),
-                            "text.style" => Some(Value::Str("normal")),
-                            _ => None,
-                        },
-                    };
-                    if let Some(v) = setting {
-                        if !self.has_context {
-                            return Err(error(parts[2], "can only be used when context is known"))
-                        }
-                        return Ok(v)
-                    }
-                }
-                at(parts[2], values::field(receiver, key))
+                self.field_value(receiver, key, parts[2].start, parts[2].end)
             },
             "DestructAssignment" => {
                 let parts = significant(node);

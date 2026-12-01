@@ -74,7 +74,7 @@ impl Vm {
         Error,
     ] {
         if args.pos.len() > 0 {
-            return Err(error(node, "unexpected positional argument"))
+            return Err(error(node, "unexpected argument"))
         }
         let mut key: Option[Value] = None;
         let mut by: Option[Value] = None;

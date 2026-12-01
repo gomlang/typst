@@ -125,3 +125,25 @@ fn stable_sort_keeps_the_original_order_of_equal_keys() {
     let e = testing::expect_err(eval_code("().map(3)"), "invalid mapper");
     testing::assert_eq(e.message, "expected function, found integer");
 }
+
+#[test]
+fn import_paths_and_mutable_slots_report_the_failed_access() {
+    let missing = testing::expect_err(
+        eval_code("import calc: missing, also-missing"),
+        "unresolved imports",
+    );
+    testing::assert_eq(missing.message, "unresolved import");
+    testing::assert_eq(missing.secondary.len(), 1);
+    let cases = [
+        ("let f=()=>1; import f: *", "cannot import from user-defined functions"),
+        ("import calc: pi.nope", "expected module, function, or type, found float"),
+        ("let a=(:); a.at(\"b\",default:0)=1", "dictionary does not contain key \"b\""),
+        ("let a=(1,); a.at(1)=0", "array index out of bounds (index: 1, len: 1)"),
+        ("let a=\"hi\"; a.at(0)=\"x\"", "cannot mutate a temporary value"),
+        ("heading.numbering(1)", "can only be used when context is known"),
+    ];
+    for (source, message) in cases {
+        let e = testing::expect_err(eval_code(source), source);
+        testing::assert_eq(e.message, message);
+    }
+}

@@ -72,9 +72,23 @@ impl Vm {
                 }
                 loaded.module
             },
-            Value::Module(_) | Value::Type(_) | Value::Builtin(_) => original,
-            _ => return Result::Err(
-                error(expression, "expected path or module, found " + values::describe_type(original)),
+            Value::Module(_) => original,
+            _ if node.kind == "ModuleInclude" => return Err(
+                error(
+                    expression,
+                    "expected path or module, found " + values::describe_type(original),
+                ),
+            ),
+            Value::Type(_) | Value::Builtin(_) => original,
+            Value::Func(_) | Value::PluginFunc(_) => return Err(
+                error(expression, "cannot import from user-defined functions"),
+            ),
+            _ => return Err(
+                error(
+                    expression,
+                    "expected path, module, function, or type, found "
+                        + values::describe_type(original),
+                ),
             ),
         };
         if node.kind == "ModuleInclude" {
@@ -133,34 +147,17 @@ impl Vm {
                     }
                 },
                 "ImportItems" => {
+                    let failures = Vec::new();
                     for field in significant(item) {
-                        let mut path = field;
-                        let mut alias = "";
-                        if field.kind == "RenamedImportItem" {
-                            let rename = significant(field);
-                            path = rename[0];
-                            alias = spelling(source, rename[2]);
+                        match import_item(source, module, field) {
+                            Ok(entry) => self.define(entry.key, entry.value),
+                            Err(e) => failures.push(
+                                Diagnostic { start: e.start, end: e.end, message: e.message },
+                            ),
                         }
-                        let mut binding = module;
-                        let mut name = "";
-                        for component in significant(path) {
-                            if component.kind != "Ident" {
-                                continue;
-                            }
-                            name = spelling(source, component);
-                            binding = match builtin_field(binding, name) {
-                                Some(v) => v,
-                                None => at(component, values::field(binding, name))?,
-                            };
-                        }
-                        self.define(
-                            if alias == "" {
-                                name
-                            } else {
-                                alias
-                            },
-                            binding,
-                        );
+                    }
+                    if failures.len() > 0 {
+                        return Err(aggregate(failures))
                     }
                 },
                 _ => (),
@@ -168,4 +165,50 @@ impl Vm {
         }
         Result::Ok(Value::None)
     }
+}
+
+fn import_item(source: string, module: Value, item: Node) -> Result[Entry, Error] {
+    let (path, alias) = if item.kind == "RenamedImportItem" {
+        let rename = significant(item);
+        (rename[0], spelling(source, rename[2]))
+    } else {
+        (item, "")
+    };
+    let mut binding = module;
+    let mut bound = "";
+    let mut prev = path;
+    for component in significant(path) {
+        if component.kind != "Ident" {
+            continue
+        }
+        bound = spelling(source, component);
+        binding = match binding {
+            Value::Module(m) => values::lookup(m.get().fields, bound).ok_or(
+                error(component, "unresolved import"),
+            )?,
+            Value::Type(_) | Value::Builtin(_) => builtin_field(binding, bound).ok_or(
+                error(component, "unresolved import"),
+            )?,
+            Value::Func(_) | Value::PluginFunc(_) => return Err(
+                error(prev, "cannot import from user-defined functions"),
+            ),
+            _ => return Err(
+                error(
+                    prev,
+                    "expected module, function, or type, found " + values::describe_type(binding),
+                ),
+            ),
+        };
+        prev = component;
+    }
+    Ok(
+        Entry {
+            key: if alias == "" {
+                bound
+            } else {
+                alias
+            },
+            value: binding,
+        },
+    )
 }

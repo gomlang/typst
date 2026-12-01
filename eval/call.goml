@@ -121,14 +121,7 @@ impl Vm {
                 let loc = self.location(source, field[0])?;
                 let mut receiver = self.lookup(loc.root, spelling(source, loc.root))?;
                 for step in loc.steps {
-                    receiver = if step.name == "field" {
-                        let Value::Str(key) = step.args[0] else {
-                            return Err(error(step.node, "expected key"))
-                        };
-                        at(step.node, values::field(receiver, key))?
-                    } else {
-                        at(step.node, values::method(receiver, step.name, step.args, Vec::new()))?
-                    };
+                    receiver = mutable_slot(receiver, step, false)?.value;
                 }
                 if let Some(pair) = mutating(node, receiver, name, ordered)? {
                     self.update_location(source, loc, "=", pair.0)?;
@@ -139,7 +132,7 @@ impl Vm {
             } else {
                 self.expr(source, field[0])?
             };
-            let callee = field_callee(parts[0], field[2], receiver, name)?;
+            let callee = field_callee(self, parts[0], field[2], receiver, name)?;
             let args = match args {
                 Some(early) => early,
                 None => self.arguments(source, parts[1])?,
@@ -176,14 +169,16 @@ impl Vm {
     fn invoke_native(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
         let pos = args.pos;
         let named = args.named;
-        if name=="outline" {
-            if let Some(Value::Symbol(sym))=values::lookup(named,"indent") {
-                if !library::callable_symbol(sym) {return Err(error(node,"symbol "+sym.text+" is not callable"))}
-                let id=self.partials.len();
-                self.partials.push(Partial{func:Value::Symbol(sym),items:Vec::new()});
-                let fields=named.copy();
-                values::insert_entry(fields,"indent",values::function(-1-id,""));
-                return at(node,library::call(name,pos,fields))
+        if name == "outline" {
+            if let Some(Value::Symbol(sym)) = values::lookup(named, "indent") {
+                if !library::callable_symbol(sym) {
+                    return Err(error(node, "symbol " + sym.text + " is not callable"))
+                }
+                let id = self.partials.len();
+                self.partials.push(Partial { func: Value::Symbol(sym), items: Vec::new() });
+                let fields = named.copy();
+                values::insert_entry(fields, "indent", values::function(-1 - id, ""));
+                return at(node, library::call(name, pos, fields))
             }
         }
         match name {
@@ -224,6 +219,9 @@ impl Vm {
                 }
             },
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
+            "layout" => layout_callback(node, pos, named),
+            "tiling" => at(node, self.tile(pos, named)),
+            "measure" => self.inspect_at(node, "measure", Value::None, pos, named),
             "here" => self.inspect_at(node, "here", Value::None, pos, named),
             "locate" => self.inspect_at(node, "locate", Value::None, pos, named),
             "target" => {
@@ -350,17 +348,12 @@ impl Vm {
                 i = end;
             } else {
                 if i >= pos.len() {
-                    return Result::Err(
-                        error(
-                            node,
-                            "missing argument: "
-                                + if param.pattern.kind == "Ident" {
-                                    spelling(closure.source, param.pattern)
-                                } else {
-                                    "pattern parameter"
-                                },
-                        ),
-                    )
+                    let label = if param.pattern.kind == "Ident" {
+                        spelling(closure.source, param.pattern)
+                    } else {
+                        "pattern parameter"
+                    };
+                    return Err(missing_argument(node, args, label))
                 }
                 child.bind(closure.source, param.pattern, pos[i])?;
                 i += 1;

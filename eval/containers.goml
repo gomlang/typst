@@ -75,16 +75,18 @@ impl Vm {
             }
         }
         if invalid.len() > 0 {
-            let first = invalid[0];
-            return Err(
-                Error {
-                    start: first.start,
-                    end: first.end,
-                    message: first.message,
-                    secondary: invalid.slice(1, invalid.len()).to_vec(),
-                },
-            )
+            return Err(aggregate(invalid))
         }
         Ok(Value::Dict(entries))
+    }
+}
+
+fn aggregate(failures: Vec[Diagnostic]) -> Error {
+    let first = failures[0];
+    Error {
+        start: first.start,
+        end: first.end,
+        message: first.message,
+        secondary: failures.slice(1, failures.len()).to_vec(),
     }
 }
