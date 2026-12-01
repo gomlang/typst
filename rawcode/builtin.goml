@@ -1,0 +1,99 @@
+package rawcode;
+
+use std::text;
+
+fn builtin_language(lang: string) -> string {
+    match lang {
+        "rs" | "rust" => "rust",
+        "py" | "python" => "python",
+        "cpp" | "c++" | "c" | "hpp" | "h" => "cpp",
+        "html" | "htm" | "html.j2" | "jinja2" => "html",
+        "js" | "javascript" | "ts" | "typescript" => "javascript",
+        "json" => "json",
+        "yml" | "yaml" => "yaml",
+        "goml" | "go" => "go",
+        "toml" => "toml",
+        "sh" | "shell" | "bash" => "shell",
+        _ => "",
+    }
+}
+
+fn builtin(lang: string) -> Option[Grammar] {
+    let language = builtin_language(lang);
+    if language == "" {
+        return None
+    }
+    let rules = Vec::new();
+    let add = |p: string, scope: string| {
+        rules.push("    - match: '" + text::replace(p, "'", "''") + "'\n      scope: " + scope);
+    };
+    let keywords = match language {
+        "rust" => "as|async|await|break|const|continue|crate|dyn|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|static|struct|super|trait|true|type|unsafe|use|where|while",
+        "python" => "and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|None|nonlocal|not|or|pass|raise|return|True|try|while|with|yield",
+        "cpp" => "auto|bool|break|case|char|class|const|continue|double|else|enum|false|float|for|if|include|int|long|namespace|new|nullptr|public|return|static|struct|template|true|using|void|while",
+        "javascript" | "html" => "break|case|class|const|else|export|extends|false|for|function|if|import|let|new|null|return|this|true|var|while",
+        "go" => "break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var",
+        "shell" => "do|done|elif|else|esac|fi|for|function|if|in|then|while",
+        _ => "true|false|null",
+    };
+    if language == "json" {
+        rules.push(
+            "    - match: '(\"(?:\\\\.|[^\"\\\\])*\")(\\s*:)'\n      captures:\n        1: meta.mapping.key.json string.quoted.double.json",
+        );
+    }
+    if language == "yaml" {
+        rules.push(
+            "    - match: '^([ \\t-]*)([^:#\\n]+)(:)'\n      captures:\n        2: entity.name.tag.yaml",
+        );
+    }
+    if lang == "html.j2" || lang == "jinja2" {
+        add("\\{[%{]|[%}]\\}", "punctuation.definition.math");
+        add("\\b(for|in|endfor|if|else|endif|block|endblock|set)\\b", "keyword");
+    }
+    if language == "html" {
+        add("<!DOCTYPE[^>]*>", "meta.annotation");
+        add("</?[A-Za-z][A-Za-z0-9:-]*", "entity.name.tag");
+        add("[A-Za-z_:][A-Za-z0-9_.:-]*\\s*=", "entity.other.attribute-name");
+    }
+    if language == "rust" || language == "cpp" || language == "javascript" || language == "go" {
+        add("//.*$", "comment.line");
+        rules.push("    - match: '/\\*'\n      scope: comment.block\n      push: block");
+    } else if language != "html" && language != "json" {
+        add("#.*$", "comment.line");
+    }
+    if language == "rust" {
+        add("'[A-Za-z_][A-Za-z0-9_]*", "storage.modifier");
+        add("[A-Za-z_][A-Za-z0-9_]*!", "support.macro");
+        add("#\\[[^]]*\\]", "meta.annotation");
+    }
+    rules.push("    - match: '\"'\n      scope: string\n      push: double");
+    rules.push("    - match: \"'\"\n      scope: string\n      push: single");
+    if language == "python" || language == "rust" || language == "javascript" || language == "go" {
+        rules.push(
+            "    - match: '\\b(fn|def|func|function)(\\s+)([A-Za-z_][A-Za-z0-9_]*)'\n      captures:\n        1: storage.type\n        3: entity.name.function",
+        );
+    }
+    add("\\b(" + keywords + ")\\b", "keyword");
+    if language == "python" {
+        add(
+            "\\b(print|range|len|str|int|dict|list|enumerate|map|zip|bool|set|float)\\b",
+            "support.function",
+        );
+    }
+    if language == "rust" {
+        add(
+            "\\b(u8|u16|u32|u64|i8|i16|i32|i64|i128|f32|f64|str|usize|isize|bool)\\b",
+            "storage.type",
+        );
+    }
+    add("\\b(0[xX][0-9a-fA-F]+|[0-9]+(\\.[0-9]+)?)\\b", "constant.numeric");
+    let end = "\n  block:\n    - meta_scope: comment.block\n    - match: '\\*/'\n      pop: true\n  double:\n    - meta_scope: string.quoted.double\n    - match: '\\\\.'\n      scope: constant.character.escape\n    - match: '\"'\n      pop: true\n  single:\n    - meta_scope: string.quoted.single\n    - match: '\\\\.'\n      scope: constant.character.escape\n    - match: \"'\"\n      pop: true";
+    match compile_grammar(
+        "name: " + language + "\nscope: source." + language + "\ncontexts:\n  main:\n"
+            + rules.join("\n")
+            + end,
+    ) {
+        Ok(g) => Some(g),
+        Err(_) => None,
+    }
+}

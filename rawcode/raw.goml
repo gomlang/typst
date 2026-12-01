@@ -1,0 +1,87 @@
+package rawcode;
+
+use module::source;
+use module::parser;
+use ecosystem::unicode_text;
+use std::text;
+
+pub fn pieces(
+    raw: string,
+    lang: string,
+    grammars: Vec[string],
+    theme_source: string,
+    enabled: bool,
+    tab_size: isize,
+) -> Vec[Run] {
+    let mut src = raw;
+    if src.contains("\t") {
+        let out = text::StringBuilder::new();
+        let mut column = 0;
+        for g in unicode_text::graphemes(src) {
+            if g.text == "\t" {
+                let n = if tab_size > 0 {
+                    tab_size - column % tab_size
+                } else {
+                    0
+                };
+                for _ in 0..n {
+                    out.write_string(" ");
+                }
+                column += n;
+            } else {
+                out.write_string(g.text);
+                if g.text == "\n" || g.text == "\r" || g.text == "\r\n" {
+                    column = 0;
+                } else {
+                    column += 1;
+                }
+            }
+        }
+        src = out.finish();
+    }
+    let theme = if theme_source != "" {
+        theme_file(theme_source).unwrap_or(light_theme())
+    } else {
+        light_theme()
+    };
+    let lang = lang.to_ascii_lowercase();
+    if enabled && lang != "" {
+        if lang == "typ" || lang == "typst" || lang == "typc" || lang == "typm" {
+            let root = match lang {
+                "typc" => parser::parse_code(src),
+                "typm" => parser::parse_math(src),
+                _ => parser::parse(src),
+            };
+            let tree = source::Source::with_root("raw.typ", src, root);
+            let styles: Vec[Vec[string]] = Vec::new();
+            let out = Vec::new();
+            for i in 0..tree.entries.len() {
+                let entry = tree.entries[i];
+                let scopes = if entry.parent >= 0 {
+                    styles[entry.parent].copy()
+                } else {
+                    Vec::new()
+                };
+                let scope = source::tm_scope(source::highlight(tree, i));
+                if scope != "" {
+                    scopes.push(scope);
+                }
+                styles.push(scopes);
+                if entry.node.children.len() == 0 && entry.node.end > entry.node.start {
+                    emit(out, theme, scopes, src.byte_slice(entry.node.start, entry.node.end));
+                }
+            }
+            return out
+        }
+        for def in grammars {
+            if let Ok(g) = compile_grammar(def) && (g.name.to_ascii_lowercase() == lang
+                || g.extensions.contains(lang)) {
+                return lex(g, theme, src)
+            }
+        }
+        if let Some(g) = builtin(lang) {
+            return lex(g, theme, src)
+        }
+    }
+    Vec::from_array([Run { text: src, fill: "", bold: false, italic: false, underline: false }])
+}

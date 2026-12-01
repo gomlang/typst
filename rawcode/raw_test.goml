@@ -1,0 +1,44 @@
+package rawcode;
+
+use std::testing;
+
+#[test]
+fn syntax_includes_and_contexts_preserve_multiline_scopes() {
+    let definition = "name: Test\nfile_extensions: [test]\nscope: source.test\ncontexts:\n  main:\n    - include: words\n    - match: '/'\n      push: comment\n  words:\n    - match: '[0-9]+'\n      scope: constant.numeric\n  comment:\n    - meta_scope: comment.block\n    - match: '/'\n      pop: true";
+    let result = pieces("12 /hidden\nhere/ 3", "test", Vec::from_array([definition]), "", true, 2);
+    let mut text = "";
+    let mut hidden = false;
+    let mut number = false;
+    for r in result {
+        text += r.text;
+        if r.text == "12" {
+            number = r.fill == "#b60157";
+        }
+        if r.text == "here" {
+            hidden = r.fill == "#74747c";
+        }
+    }
+    testing::assert_eq(text, "12 /hidden\nhere/ 3");
+    testing::assert(number && hidden);
+}
+
+#[test]
+fn builtin_scopes_and_theme_selectors_preserve_typst_color() {
+    let theme = "<?xml version=\"1.0\"?><plist><dict><key>settings</key><array><dict><key>scope</key><string>storage.type</string><key>settings</key><dict><key>foreground</key><string>#ABCDEF</string><key>fontStyle</key><string>italic</string></dict></dict></array></dict></plist>";
+    let rs = pieces("def hello():\n\treturn 2", "py", Vec::new(), theme, true, 4);
+    let mut keyword = false;
+    let mut s = "";
+    for r in rs {
+        s += r.text;
+        if r.text == "def" {
+            keyword = r.fill == "#abcdef" && r.italic;
+        }
+    }
+    testing::assert_eq(s, "def hello():\n    return 2");
+    testing::assert(keyword);
+    let invalid = "name: a\ncontexts:\n  main:\n    - match: '\\'";
+    testing::assert_eq(
+        testing::expect_err(validate_syntax(invalid), "regex syntax"),
+        "failed to parse syntax (Error while compiling regex '\\': Parsing error at position 0: Backslash without following character)",
+    );
+}

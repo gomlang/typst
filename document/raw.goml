@@ -1,0 +1,128 @@
+package document;
+
+use module::rawcode;
+use module::eval;
+use module::values;
+use module::values::{Value};
+use std::utf8;
+
+fn raw_field(c: Content, key: string) -> Option[Value] {
+    if let Some(v) = values::lookup(c.fields, key) {
+        return Some(v)
+    }
+    values::lookup(c.fields, "raw." + key)
+}
+
+fn syntax_text(v: Value) -> string {
+    if let Value::Bytes(b) = v {
+        return utf8::decode(b).unwrap_or("")
+    }
+    ""
+}
+
+pub fn raw_runs(c: Content) -> Vec[rawcode::Run] {
+    let lang = match raw_field(c, "lang") {
+        Some(Value::Str(s)) => s,
+        _ => attribute(c, "lang", attribute(c, "raw.lang", "")),
+    };
+    let theme = raw_field(c, "theme").unwrap_or(Value::Auto);
+    let defs = Vec::new();
+    match raw_field(c, "syntaxes") {
+        Some(Value::Array(items)) => for item in items {
+            defs.push(syntax_text(item));
+        },
+        Some(v) => defs.push(syntax_text(v)),
+        None => (),
+    }
+    let size = match raw_field(c, "tab-size") {
+        Some(Value::Int(i)) => i.to_isize(),
+        _ => 2,
+    };
+    rawcode::pieces(
+        c.text,
+        lang,
+        defs,
+        syntax_text(theme),
+        !values::equal(theme, Value::None),
+        size,
+    )
+}
+
+fn raw_fragment(c: Content, r: rawcode::Run, s: string) -> Content {
+    let node = content("text", s, Vec::new(), c.start, c.end);
+    if r.fill != "" {
+        node.attrs.set("text.fill", r.fill);
+    }
+    if r.bold {
+        node.attrs.set("text.weight", "bold");
+    }
+    if r.italic {
+        node.attrs.set("text.style", "italic");
+    }
+    if r.underline {
+        return content("underline", "", Vec::from_array([node]), c.start, c.end)
+    }
+    node
+}
+
+fn raw_lines(c: Content) -> Vec[Content] {
+    let lines: Vec[Vec[Content]] = Vec::from_array([Vec::new()]);
+    let texts: Vec[string] = Vec::from_array([""]);
+    for r in raw_runs(c) {
+        let parts = r.text.split("\n");
+        for i in 0..parts.len() {
+            if i > 0 {
+                lines.push(Vec::new());
+                texts.push("");
+            }
+            if parts[i] != "" {
+                lines[lines.len() - 1].push(raw_fragment(c, r, parts[i]));
+                texts[texts.len() - 1] += parts[i];
+            }
+        }
+    }
+    let out = Vec::new();
+    for i in 0..lines.len() {
+        let line = content("raw.line", texts[i], lines[i], c.start, c.end);
+        line.fields.push(values::Entry { key: "number", value: Value::Int((i + 1).to_i64()) });
+        line.fields.push(values::Entry { key: "count", value: Value::Int(lines.len().to_i64()) });
+        line.fields.push(values::Entry { key: "text", value: Value::Str(texts[i]) });
+        line.fields.push(
+            values::Entry { key: "body", value: Value::Content(to_elements(lines[i])) },
+        );
+        out.push(line);
+    }
+    out
+}
+
+fn raw_with_lines(n: Content) -> Content {
+    if values::lookup(n.fields, "lines").is_some() {
+        return n
+    }
+    let fields = n.fields.copy();
+    let lines = Vec::new();
+    for line in raw_lines(n) {
+        lines.push(Value::Content(to_elements(Vec::from_array([line]))));
+    }
+    values::insert_entry(fields, "lines", Value::Array(lines));
+    Content { fields, ..n }
+}
+
+fn raw_line_recipe(vm: eval::Vm, r: Recipe, n: Content) -> Result[Content, eval::Error] {
+    let children = Vec::new();
+    let shown = Vec::new();
+    for line in raw_lines(n) {
+        if shown.len() > 0
+            && (children.len() == 0 || children[children.len() - 1].kind != "linebreak") {
+            children.push(content("linebreak", "", Vec::new(), n.start, n.end));
+        }
+        let output = apply_grouped(vm, r, Vec::from_array([line]), "raw.line")?;
+        shown.push(Value::Content(to_elements(output)));
+        for c in output {
+            children.push(c);
+        }
+    }
+    let fields = n.fields.copy();
+    values::insert_entry(fields, "lines", Value::Array(shown));
+    Ok(Content { children, fields, ..n })
+}

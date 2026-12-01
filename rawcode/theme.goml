@@ -1,0 +1,198 @@
+package rawcode;
+
+use ecosystem::xml;
+use std::bytes;
+use std::text;
+
+pub struct Run {
+    pub text: string,
+    pub fill: string,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+struct StyleRule {
+    scope: string,
+    fill: string,
+    font: Option[string],
+}
+
+struct Theme {
+    rules: Vec[StyleRule],
+    base: string,
+}
+
+fn rule(scope: string, fill: string, font: Option[string]) -> StyleRule {
+    StyleRule { scope, fill, font }
+}
+
+fn light_theme() -> Theme {
+    let rules = Vec::from_array(
+        [
+            rule("comment", "#74747c", None),
+            rule("constant.character.escape", "#1d6c76", None),
+            rule("markup.bold", "", Some("bold")),
+            rule("markup.italic", "", Some("italic")),
+            rule("markup.underline", "", Some("underline")),
+            rule("markup.raw", "#6b6b6f", None),
+            rule("punctuation.definition.math", "#198810", None),
+            rule("keyword.operator.math, punctuation.math.typst", "#1d6c76", None),
+            rule("markup.heading, entity.name.section", "", Some("bold")),
+            rule("markup.heading.typst", "", Some("bold underline")),
+            rule("punctuation.definition.list", "#8b41b1", None),
+            rule("markup.list.term", "", Some("bold")),
+            rule("entity.name.label, markup.other.reference", "#1d6c76", None),
+            rule(
+                "keyword, constant.language, variable.language, storage.type, storage.modifier",
+                "#d73948",
+                None,
+            ),
+            rule("constant", "#b60157", None),
+            rule("string", "#198810", None),
+            rule("entity.name, variable.function, support", "#4b69c6", None),
+            rule("support.macro", "#16718d", None),
+            rule("meta.annotation", "#301414", None),
+            rule("entity.other, meta.interpolation, meta.diff.range", "#8b41b1", None),
+            rule("markup.inserted, meta.diff.header.to-file", "#198810", None),
+            rule("markup.deleted, meta.diff.header.from-file", "#d73948", None),
+            rule("meta.mapping.key.json string.quoted.double.json", "#4b69c6", None),
+        ],
+    );
+    Theme { rules, base: "" }
+}
+
+struct XmlNode {
+    name: string,
+    chars: Ref[string],
+    children: Vec[XmlNode],
+}
+
+fn plist_value(n: XmlNode, key: string) -> Option[XmlNode] {
+    for i in 0..n.children.len() {
+        if n.children[i].name == "key" && n.children[i].chars.get() == key
+            && i + 1 < n.children.len() {
+            return Some(n.children[i + 1])
+        }
+    }
+    None
+}
+
+fn plist_string(n: XmlNode, key: string) -> Option[string] {
+    plist_value(n, key).map(|s| s.chars.get())
+}
+
+fn theme_file(input: string) -> Result[Theme, string] {
+    let mut xml = input;
+    if let Some(at) = input.find("<!DOCTYPE") {
+        let end = input.byte_slice(at, input.byte_len()).find(">").ok_or("invalid theme DOCTYPE")?;
+        xml = input.byte_slice(0, at) + input.byte_slice(at + end + 1, input.byte_len());
+    }
+    let tokens = xml::read_all(bytes::Bytes::from_string(xml).as_slice(), xml::Limits::standard()).map_err(
+        |e| "failed to parse theme (" + e.to_string() + ")",
+    )?;
+    let root = XmlNode { name: "root", chars: Ref::new(""), children: Vec::new() };
+    let stack = Vec::from_array([root]);
+    for token in tokens {
+        let node = stack[stack.len() - 1];
+        match token {
+            xml::Token::Start(el) => {
+                let child = XmlNode {
+                    name: el.name.local,
+                    chars: Ref::new(""),
+                    children: Vec::new(),
+                };
+                node.children.push(child);
+                stack.push(child);
+            },
+            xml::Token::End(_) => {
+                let _ = stack.pop();
+            },
+            xml::Token::Text(s) | xml::Token::CData(s) => {
+                node.chars.set(node.chars.get() + s);
+            },
+            _ => (),
+        }
+    }
+    if root.children.len() == 0 || root.children[0].children.len() == 0 {
+        return Err("failed to parse theme (missing property list)")
+    }
+    let entries = plist_value(root.children[0].children[0], "settings").ok_or(
+        "failed to parse theme (missing settings)",
+    )?;
+    let rules = Vec::new();
+    let mut base = "";
+    for entry in entries.children {
+        let Some(opts) = plist_value(entry, "settings") else {
+            continue
+        };
+        let col = plist_string(opts, "foreground").unwrap_or("").to_ascii_lowercase();
+        if let Some(scope) = plist_string(entry, "scope") {
+            rules.push(rule(scope, col, plist_string(opts, "fontStyle")));
+        } else {
+            base = col;
+        }
+    }
+    Ok(Theme { rules, base })
+}
+
+pub fn validate_theme(source: string) -> Result[(), string] {
+    theme_file(source).map(|_| ())
+}
+
+fn scope_score(selector: string, stack: Vec[string]) -> isize {
+    let mut score = 0;
+    let mut pos = 0;
+    for part in selector.trim().split(" ") {
+        if part == "" {
+            continue
+        }
+        let mut found = false;
+        for j in pos..stack.len() {
+            if stack[j] == part || stack[j].starts_with(part + ".") {
+                score += 1 + j * 1000 + part.byte_len();
+                pos = j + 1;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return 0
+        }
+    }
+    score
+}
+
+fn styled_piece(theme: Theme, scopes: Vec[string], raw: string) -> Run {
+    let mut fill = "";
+    let mut font = "";
+    let mut fs = 0;
+    let mut cs = 0;
+    for r in theme.rules {
+        for selector in r.scope.split(",") {
+            let score = scope_score(selector, scopes);
+            if score <= 0 {
+                continue
+            }
+            if score >= cs && r.fill != "" {
+                cs = score;
+                fill = r.fill;
+            }
+            if let Some(s) = r.font && score >= fs {
+                fs = score;
+                font = s;
+            }
+        }
+    }
+    Run {
+        text: raw,
+        fill: if fill == theme.base {
+            ""
+        } else {
+            fill
+        },
+        bold: font.contains("bold"),
+        italic: font.contains("italic"),
+        underline: font.contains("underline"),
+    }
+}

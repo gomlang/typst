@@ -1,0 +1,270 @@
+package rawcode;
+
+use ecosystem::yaml;
+use ecosystem::regexp;
+use std::text;
+use std::num;
+
+struct Rule {
+    re: Option[regexp::Regex],
+    include: string,
+    scope: string,
+    captures: HashMap[isize, string],
+    push: Vec[string],
+    set: bool,
+    pop: bool,
+}
+
+struct Context {
+    rules: Vec[Rule],
+    meta: string,
+}
+
+struct Grammar {
+    name: string,
+    extensions: Vec[string],
+    scope: string,
+    contexts: HashMap[string, Context],
+}
+
+fn strings(v: yaml::Value) -> Vec[string] {
+    if let yaml::Value::String(s) = v {
+        return Vec::from_array([s])
+    }
+    let out = Vec::new();
+    for x in v.as_sequence().unwrap_or(Vec::new()) {
+        if let Some(s) = x.as_string() {
+            out.push(s);
+        }
+    }
+    out
+}
+
+fn attribute(v: yaml::Value, key: string) -> string {
+    v.field(key).and_then(|s| s.as_string()).unwrap_or("")
+}
+
+fn compile_grammar(source: string) -> Result[Grammar, string] {
+    let lines = Vec::new();
+    for s in source.split("\n") {
+        if !s.starts_with("%YAML") {
+            lines.push(s);
+        }
+    }
+    let y = yaml::parse(lines.join("\n")).map_err(
+        |e| "failed to parse syntax (" + e.to_string() + ")",
+    )?;
+    let contexts = HashMap::new();
+    let yaml::Value::Mapping(groups) = y.field("contexts").unwrap_or(yaml::Value::Null) else {
+        return Err("failed to parse syntax (missing contexts)")
+    };
+    let vars = match y.field("variables") {
+        Some(yaml::Value::Mapping(v)) => v,
+        _ => Vec::new(),
+    };
+    for (key, items) in groups {
+        let rules = Vec::new();
+        let mut meta = "";
+        for item in items.as_sequence().unwrap_or(Vec::new()) {
+            if let Some(ctx) = item.field("meta_scope") {
+                meta = ctx.as_string().unwrap_or("");
+            }
+            if let Some(ctx) = item.field("meta_content_scope") {
+                meta = ctx.as_string().unwrap_or("");
+            }
+            let include = attribute(item, "include");
+            let captures = HashMap::new();
+            if let Some(yaml::Value::Mapping(caps)) = item.field("captures") {
+                for (k, v) in caps {
+                    let index = match k {
+                        yaml::Value::Integer(s) | yaml::Value::String(s) => num::parse_int_bits(
+                            s,
+                            10,
+                            32,
+                        ).unwrap_or(-1).to_isize(),
+                        _ => -1,
+                    };
+                    if index >= 0 {
+                        captures[index] = v.as_string().unwrap_or("");
+                    }
+                }
+            }
+            let mut re: Option[regexp::Regex] = None;
+            if let Some(pattern) = item.field("match").and_then(|s| s.as_string()) {
+                let mut p = pattern;
+                for (k, v) in vars {
+                    p = text::replace(
+                        p,
+                        "{{" + k.as_string().unwrap_or("") + "}}",
+                        v.as_string().unwrap_or(""),
+                    );
+                }
+                re = Some(
+                    regexp::Regex::compile(p).map_err(
+                        |e| {
+                            let reason = if p == "\\" {
+                                "Parsing error at position 0: Backslash without following character"
+                            } else {
+                                e.to_string()
+                            };
+                            "failed to parse syntax (Error while compiling regex '" + p + "': "
+                                + reason
+                                + ")"
+                        },
+                    )?,
+                );
+            } else if include == "" {
+                continue
+            }
+            rules.push(
+                Rule {
+                    re,
+                    include,
+                    scope: attribute(item, "scope"),
+                    captures,
+                    push: strings(
+                        item.field("push").unwrap_or(item.field("set").unwrap_or(yaml::Value::Null)),
+                    ),
+                    set: item.field("set").is_some(),
+                    pop: item.field("pop") == Option::Some(yaml::Value::Bool(true)),
+                },
+            );
+        }
+        contexts[key.as_string().unwrap_or("")] = Context { rules, meta };
+    }
+    Ok(
+        Grammar {
+            name: attribute(y, "name"),
+            extensions: strings(y.field("file_extensions").unwrap_or(yaml::Value::Null)),
+            scope: attribute(y, "scope"),
+            contexts,
+        },
+    )
+}
+
+pub fn validate_syntax(source: string) -> Result[(), string] {
+    compile_grammar(source).map(|_| ())
+}
+
+fn expand(g: Grammar, ctx: string, visiting: Vec[string], rules: Vec[Rule]) {
+    if visiting.contains(ctx) {
+        return
+    }
+    let Some(context) = g.contexts[ctx] else {
+        return
+    };
+    visiting.push(ctx);
+    for r in context.rules {
+        if r.include == "" {
+            rules.push(r);
+        } else {
+            expand(
+                g,
+                if r.include == "$self" || r.include == "$base" {
+                    "main"
+                } else {
+                    r.include
+                },
+                visiting,
+                rules,
+            );
+        }
+    }
+    let _ = visiting.pop();
+}
+
+fn add_scopes(stack: Vec[string], s: string) {
+    for scope in s.split(" ") {
+        if scope != "" {
+            stack.push(scope);
+        }
+    }
+}
+
+fn emit(out: Vec[Run], theme: Theme, scope: Vec[string], s: string) {
+    if s != "" {
+        out.push(styled_piece(theme, scope, s));
+    }
+}
+
+fn lex(g: Grammar, theme: Theme, src: string) -> Vec[Run] {
+    let frames = Vec::from_array(["main"]);
+    let out = Vec::new();
+    let lines = src.split("\n");
+    for i in 0..lines.len() {
+        let line = lines[i];
+        let mut p = 0;
+        let mut advances = 0;
+        while p < line.byte_len() {
+            let scopes = Vec::from_array([g.scope]);
+            for ctx in frames {
+                if let Some(c) = g.contexts[ctx] {
+                    add_scopes(scopes, c.meta);
+                }
+            }
+            let rules = Vec::new();
+            expand(g, frames[frames.len() - 1], Vec::new(), rules);
+            let mut best: Option[(Rule, regexp::Match)] = None;
+            let mut at = line.byte_len() + 1;
+            for r in rules {
+                let Some(re) = r.re else {
+                    continue
+                };
+                if let Ok(Some(m)) = re.find_from_with(line, p, regexp::Limits::new()) && m.span.start
+                    < at {
+                    best = Some((r, m));
+                    at = m.span.start;
+                    if at == p {
+                        break;
+                    }
+                }
+            }
+            let Some((r, m)) = best else {
+                emit(out, theme, scopes, line.byte_slice(p, line.byte_len()));
+                break
+            };
+            emit(out, theme, scopes, line.byte_slice(p, at));
+            add_scopes(scopes, r.scope);
+            let mut cursor = at;
+            for n in 1..m.captures.len() {
+                if let Some(c) = m.captures[n] && c.start >= cursor && c.end <= m.span.end {
+                    if let Some(s) = r.captures[n] {
+                        emit(out, theme, scopes, line.byte_slice(cursor, c.start));
+                        let nested = scopes.copy();
+                        add_scopes(nested, s);
+                        emit(out, theme, nested, line.byte_slice(c.start, c.end));
+                        cursor = c.end;
+                    }
+                }
+            }
+            emit(out, theme, scopes, line.byte_slice(cursor, m.span.end));
+            if (r.pop || r.set) && frames.len() > 1 {
+                let _ = frames.pop();
+            }
+            for ctx in r.push {
+                if frames.len() < 128 {
+                    frames.push(ctx);
+                }
+            }
+            if p == m.span.end {
+                advances += 1;
+                if advances > frames.len() + 2 {
+                    let mut end = p + 1;
+                    while end < line.byte_len() && !line.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    emit(out, theme, scopes, line.byte_slice(p, end));
+                    p = end;
+                    advances = 0;
+                }
+            } else {
+                p = m.span.end;
+                advances = 0;
+            }
+        }
+        if i + 1 < lines.len() {
+            emit(out, theme, Vec::new(), "\n");
+        }
+    }
+    out
+}

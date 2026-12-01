@@ -1,0 +1,58 @@
+package eval;
+
+use module::rawcode;
+use module::values;
+use module::values::{Value, Entry};
+use module::parser::{Node};
+use std::utf8;
+
+impl Vm {
+    fn raw_resource(self: Vm, node: Node, key: string, v: Value) -> Result[Value, Error] {
+        if key == "syntaxes" {
+            if let Value::Array(items) = v {
+                let out = Vec::new();
+                for item in items {
+                    out.push(self.raw_resource(node, key, item)?);
+                }
+                return Ok(Value::Array(out))
+            }
+        } else if let Value::None | Value::Auto = v {
+            return Ok(v)
+        }
+        let b = match v {
+            Value::Bytes(data) => data,
+            Value::Str(path) => self.read_bytes(node, self.origin, path)?,
+            Value::Path(origin, path) => self.read_bytes(node, origin, path)?,
+            _ => return Err(
+                error(node, "expected path or bytes, found " + values::describe_type(v)),
+            ),
+        };
+        let s = utf8::decode(b).map_err(|_| error(node, "file is not valid UTF-8"))?;
+        at(
+            node,
+            if key == "syntaxes" {
+                rawcode::validate_syntax(s)
+            } else {
+                rawcode::validate_theme(s)
+            },
+        )?;
+        Ok(Value::Bytes(b))
+    }
+
+    pub fn prepare_raw(self: Vm, node: Node, named: Vec[Entry]) -> Result[Vec[Entry], Error] {
+        let out = Vec::new();
+        for field in named {
+            if field.key == "syntaxes" || field.key == "theme" {
+                out.push(
+                    Entry {
+                        key: field.key,
+                        value: self.raw_resource(node, field.key, field.value)?,
+                    },
+                );
+            } else {
+                out.push(field);
+            }
+        }
+        Ok(out)
+    }
+}

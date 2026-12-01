@@ -218,6 +218,7 @@ impl Vm {
                     _ => Err(error(node, "expected string or locatable selector")),
                 }
             },
+            "raw" => at(node,library::call(name,pos,self.prepare_raw(node,named)?)),
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
             "layout" => layout_callback(node, pos, named),
             "tiling" => at(node, self.tile(pos, named)),
@@ -234,6 +235,7 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
+            "symbol" => symbol_call(node, pos),
             "eval" => self.dynamic(node, pos, named),
             "query" => {
                 if pos.len() != 1 || named.len() != 0 {
