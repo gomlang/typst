@@ -28,10 +28,23 @@ fn track_at(tracks:Vec[string], index:isize) -> string {
     tracks[if index < tracks.len() {index} else {tracks.len()-1}]
 }
 
-fn span_width(tracks: Vec[f64], start:isize, count:isize, gutter:f64) -> f64 {
-    let mut size = gutter*(count-1).to_f64();
-    for i in start..start+count { size += tracks[i]; }
-    size
+fn gap_before(gaps:Vec[f64],index:isize)->f64 {
+    if index>0 && index<=gaps.len() {gaps[index-1]} else {0.0}
+}
+
+fn grid_gutters(specs:Vec[string],tracks:isize,em:f64,basis:f64)->Vec[f64] {
+    let gaps=Vec::new();
+    for i in 0..tracks-1 {gaps.push(dimension(track_at(specs,i),em,basis,0.0));}
+    gaps
+}
+
+fn span_width(tracks:Vec[f64],start:isize,count:isize,gaps:Vec[f64])->f64 {
+    let mut total=0.0;
+    for i in start..start+count {
+        total+=tracks[i];
+        if i>start {total+=gap_before(gaps,i);}
+    }
+    total
 }
 
 pub type Cell = document::GridCell;
@@ -83,11 +96,12 @@ struct PreparedCell {
     inset:Insets,
 }
 
-fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, gutter:f64, size:f64, fit:bool) -> Vec[f64] {
+fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, gutter:Vec[f64], gap_specs:Vec[string], size:f64, fit:bool) -> Vec[f64] {
     let widths:Vec[f64] = Vec::new();
     let mut natural = 0.0;
-    let mut fixed = (tracks.len()-1).to_f64()*gutter;
+    let mut fixed=0.0;
     let mut fractions = 0.0;
+    for i in 0..gutter.len() {fixed+=gutter[i];fractions+=grid_fraction(track_at(gap_specs,i));}
     for t in tracks {
         let abs = dimension(t,size,basis,0.0);
         widths.push(abs);
@@ -137,6 +151,9 @@ fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, gutter:f64, s
             widths[i] = max_length(0.0,available-natural)*dimension(spec.byte_slice(0,spec.byte_len()-2),size,basis,0.0)/fractions;
         }
     }
+    if fractions>0.0 {
+        for i in 0..gutter.len() {gutter[i]+=max_length(0.0,available-natural)*grid_fraction(track_at(gap_specs,i))/fractions;}
+    }
     widths
 }
 
@@ -162,7 +179,7 @@ fn grid_fraction(spec:string)->f64 {
     max_length(0.0,dimension(spec.byte_slice(0,spec.byte_len()-2),0.0,0.0,0.0))
 }
 
-fn fill_fractional_rows(heights:Vec[f64],specs:Vec[string],gutter:f64,first_room:f64,next_room:f64) {
+fn fill_fractional_rows(heights:Vec[f64],specs:Vec[string],gutter:Vec[f64],gap_specs:Vec[string],first_room:f64,next_room:f64) {
     if first_room>=1e99 {return}
     let mut start=0;
     while start<heights.len() {
@@ -171,14 +188,17 @@ fn fill_fractional_rows(heights:Vec[f64],specs:Vec[string],gutter:f64,first_room
         let mut weights=0.0;
         let mut end=start;
         while end<heights.len() {
-            let h=heights[end]+(if end>start {gutter} else {0.0});
+            let h=heights[end]+(if end>start {gap_before(gutter,end)} else {0.0});
             if end>start && used+h>available {break;}
             used+=h;weights+=grid_fraction(track_at(specs,end));
+            if end>start {weights+=grid_fraction(track_at(gap_specs,end-1));}
             end+=1;
         }
         if weights>0.0 {
             for r in start..end {
-                heights[r]+=max_length(0.0,available-used)*grid_fraction(track_at(specs,r))/weights;
+                let unit=max_length(0.0,available-used)/weights;
+                heights[r]+=unit*grid_fraction(track_at(specs,r));
+                if r>start {gutter[r-1]+=unit*grid_fraction(track_at(gap_specs,r-1));}
             }
         }
         start=end;
@@ -196,8 +216,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let tracks = track_list(property(node,"columns","1"));
     let row_tracks = track_list(property(node,"rows","auto"));
     let gutter = property(node,"gutter","0pt");
-    let gx = dimension(property(node,"column-gutter",gutter),s.size,basis,0.0);
-    let gy = dimension(property(node,"row-gutter",gutter),s.size,basis,0.0);
+    let col_gutters=track_list(property(node,"column-gutter",gutter));
+    let row_gutters=track_list(property(node,"row-gutter",gutter));
+    let gx=grid_gutters(col_gutters,tracks.len(),s.size,basis);
     let cells = resolve_grid(node);
     if cells.is_empty() { return }
     let input:Vec[PreparedCell] = Vec::new();
@@ -206,7 +227,8 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if c.row+c.rows > rows { rows = c.row+c.rows; }
         input.push(PreparedCell{cell:c,items:cell_stream(flow.book,c,s),inset:cell_insets(node,c,s.size,basis)});
     }
-    let widths = columns(tracks,input,basis,gx,s.size,flow.geometry.fit_width);
+    let gy=grid_gutters(row_gutters,rows,s.size,flow.region_height);
+    let widths=columns(tracks,input,basis,gx,col_gutters,s.size,flow.geometry.fit_width);
     let heights:Vec[f64] = Vec::new();
     let laid:Vec[LaidCell] = Vec::new();
     for r in 0..rows { heights.push(dimension(track_at(row_tracks,r),s.size,flow.region_height,0.0)); }
@@ -234,7 +256,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         }
     }
     let gap=if flow.used.get() {max_length(flow.gap.get(),p.spacing)} else {0.0};
-    fill_fractional_rows(heights,row_tracks,gy,flow.room()-gap,flow.region_height);
+    fill_fractional_rows(heights,row_tracks,gy,row_gutters,flow.room()-gap,flow.region_height);
     let full = span_width(widths,0,widths.len(),gx);
     let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (p.align.contains("right") || (s.rtl && p.align=="start") || (!s.rtl && p.align=="end")) { basis-full } else { 0.0 };
     let start_x = indent+offset;
@@ -297,26 +319,26 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let active:Vec[GridBand]=Vec::new();
     let next_region=|r:isize,drawn:bool|{
         if drawn {
-            if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gy,true,laid,heights);}}}
+            if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gap_before(gy,j),true,laid,heights);}}}
         }
         flow.next_region();
         for b in active {
             if b.repeat && !(b.start<=r && r<b.end) {
-                for j in b.start..b.end {draw(j,gy,true,laid,heights);}
+                for j in b.start..b.end {draw(j,gap_before(gy,j),true,laid,heights);}
             }
         }
     };
     let mut group_until=0;
     let mut drawn=false;
     for r in 0..rows {
-        let gap=if r==0 {max_length(flow.gap.get(),p.spacing)} else {gy};
+        let gap=if r==0 {max_length(flow.gap.get(),p.spacing)} else {gap_before(gy,r)};
         if r>=group_until {
             group_until=r+1;
             for b in bands {if b.start==r {group_until=max_index(group_until,b.end);}}
             for c in cells {if c.row>=r && c.row<group_until {group_until=max_index(group_until,c.row+c.rows);}}
             let mut reserve=0.0;
             if let Some(f)=footer {
-                if group_until<=f.start {reserve=gy+span_width(heights,f.start,f.end-f.start,gy);}
+                if group_until<=f.start {reserve=gap_before(gy,f.start)+span_width(heights,f.start,f.end-f.start,gy);}
             }
             let need=span_width(heights,r,group_until-r,gy)+reserve;
             if need+(if flow.used.get() {gap} else {0.0})>flow.room() {

@@ -123,3 +123,14 @@ fn fractional_row_tracks_share_remaining_region_height() {
     testing::assert_eq(page.runs[1].y-page.runs[0].y,20.0);
     testing::assert_eq(page.runs[2].y-page.runs[1].y,20.0);
 }
+
+#[test]
+fn variable_gutters_share_fractional_space_with_tracks() {
+    let grid=document::content("grid","",Vec::from_array([cell("A"),cell("B"),cell("C")]),0,1);
+    grid.attrs.set("columns","(10pt, 10pt, 1fr)");
+    grid.attrs.set("column-gutter","(5pt, 2fr)");
+    let page=paginate(body(Vec::from_array([grid]),"100pt","auto"))[0];
+    testing::assert_eq(page.runs[1].x-page.runs[0].x,15.0);
+    let third=page.runs[2].x-page.runs[1].x;
+    testing::assert(third>57.32 && third<57.34);
+}

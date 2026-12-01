@@ -132,14 +132,14 @@ fn grid_stroke(page: Page, x: f64, y: f64, w: f64, h: f64, spec: string, em: f64
     }
 }
 
-fn start_track(tracks: Vec[f64], i: isize, gap: f64) -> f64 {
+fn start_track(tracks: Vec[f64], i: isize, gap: Vec[f64]) -> f64 {
     if i <= 0 {
         return 0.0;
     }
     if i >= tracks.len() {
         return span_width(tracks, 0, tracks.len(), gap);
     }
-    span_width(tracks, 0, i, gap) + gap
+    span_width(tracks, 0, i, gap) + gap_before(gap,i)
 }
 
 fn cell_strokes(
@@ -151,8 +151,8 @@ fn cell_strokes(
     h: f64,
     cols: Vec[f64],
     rows: Vec[f64],
-    gx: f64,
-    gy: f64,
+    gx:Vec[f64],
+    gy:Vec[f64],
     lines: Vec[GridLine],
     spec: string,
     size: f64,
@@ -234,11 +234,7 @@ fn cell_strokes(
                 edge,
                 k,
                 after,
-                if horizontal {
-                    gy
-                } else {
-                    gx
-                },
+                gap_before(if horizontal {gy} else {gx},edge),
                 if horizontal {
                     rows.len()
                 } else {
@@ -250,7 +246,7 @@ fn cell_strokes(
             let delta = start_track(tracks, k, gap) - start_track(tracks, first, gap);
             let length = tracks[k]
                 + (if k + 1 < first + count {
-                    gap
+                    gap_before(gap,k+1)
                 } else {
                     0.0
                 });
@@ -296,8 +292,8 @@ fn explicit_strokes(
     r: isize,
     cols: Vec[f64],
     rows: Vec[f64],
-    gx: f64,
-    gy: f64,
+    gx:Vec[f64],
+    gy:Vec[f64],
     lines: Vec[GridLine],
     size: f64,
     rtl:bool,
@@ -325,14 +321,14 @@ fn explicit_strokes(
                 for j in i + 1..lines.len() {
                     let other = lines[j];
                     if other.horizontal && other.boundary == l.boundary
-                        && (gy == 0.0 || other.after == l.after)
+                        && (gap_before(gy,l.boundary)==0.0 || other.after == l.after)
                         && other.start <= k
                         && other.end > k {
                         covered = true;
                     }
                 }
                 if !covered {
-                    let length=cols[k]+(if k+1<b {gx} else {0.0});
+                    let length=cols[k]+(if k+1<b {gap_before(gx,k+1)} else {0.0});
                     let start=start_track(cols,k,gx);
                     grid_stroke(
                         page,
@@ -355,7 +351,7 @@ fn explicit_strokes(
             for j in i + 1..lines.len() {
                 let other = lines[j];
                 if !other.horizontal && other.boundary == l.boundary
-                    && (gx == 0.0 || other.after == l.after)
+                    && (gap_before(gx,l.boundary)==0.0 || other.after == l.after)
                     && other.start <= r
                     && other.end > r {
                     covered = true;
@@ -366,7 +362,7 @@ fn explicit_strokes(
             }
             let left = start_track(cols, l.boundary, gx)
                 - (if l.after && l.boundary > 0 && l.boundary < cols.len() {
-                    gx
+                    gap_before(gx,l.boundary)
                 } else {
                     0.0
                 });
@@ -377,7 +373,7 @@ fn explicit_strokes(
                 0.0,
                 rows[r]
                     + (if r + 1 < l.end && r + 1 < rows.len() {
-                        gy
+                        gap_before(gy,r+1)
                     } else {
                         0.0
                     }),
