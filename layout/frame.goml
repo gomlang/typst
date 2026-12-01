@@ -180,6 +180,7 @@ pub struct PageNumber {
 }
 
 pub struct LineNumberStyle {
+    pub clearance_length: Option[(f64, f64)],
     pub function: string,
     pub pattern: string,
     pub margin: string,

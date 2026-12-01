@@ -71,7 +71,10 @@ fn number_page_lines(doc: document::Document, page_number: isize, page: Page, no
             let rule = label.marker.style;
             let margin = if col > 0 && col == g.columns - 1 { "end" } else { rule.margin };
             let before = line_number_left(margin, s.rtl);
-            let gap = dimension(rule.clearance, s.size, span, clearance);
+            let gap = match rule.clearance_length {
+                Some((pt, em)) => pt + em * s.size,
+                None => dimension(rule.clearance, s.size, span, clearance),
+            };
             let edge = if before { left - gap - max_width } else { left + span + gap };
             let space = max_width - label.frame.width;
             let offset = if rule.align == "auto" {

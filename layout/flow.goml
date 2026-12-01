@@ -792,11 +792,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         },
         "v" => {
             let spec = property(node, "amount", node.text);
+            let amount = stored_dimension(values::lookup(node.fields, "amount"), style.size,
+                flow.region_height, dimension(spec, style.size, flow.region_height, 0.0));
             if attr(node, "weak", "false") == "true" {
                 if flow.used.get() {
-                    flow.gap.set(
-                        dimension(spec, style.size, flow.region_height, 0.0),
-                    );
+                    flow.gap.set(amount);
                     flow.block_gap.set(true);
                 }
             } else {
@@ -813,7 +813,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     }
                 } else {
                     flow.cursor.set(
-                        flow.cursor.get() + dimension(spec, style.size, flow.region_height, 0.0),
+                        flow.cursor.get() + amount,
                     );
                     flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
                 }

@@ -108,6 +108,25 @@ fn attr(node: document::Content, key: string, fallback: string) -> string {
     document::attribute(node, key, fallback)
 }
 
+// Display strings round lengths to two decimals. Preserve the typed value
+// for layout and use the attribute when a frame was constructed directly.
+fn stored_dimension(value: Option[values::Value], em: f64, basis: f64, fallback: f64) -> f64 {
+    match value {
+        Some(values::Value::Relative(r, pt, e)) => r * basis + pt + e * em,
+        Some(values::Value::Length(pt, e)) => pt + e * em,
+        Some(values::Value::Ratio(r)) => r * basis,
+        _ => fallback,
+    }
+}
+
+fn margin_component(value: Option[values::Value], side: string, axis: string, edge: string) -> Option[values::Value] {
+    let Some(values::Value::Dict(entries)) = value else { return value };
+    for k in [edge, side, axis, "rest"] {
+        if let Some(v) = values::lookup(entries, k) { return Some(v); }
+    }
+    None
+}
+
 fn geometry(node: document::Content) -> Geometry {
     let paper = text::trim_chars(attr(node, "page.paper", "a4"), "\"");
     let (w, h) = paper_mm(paper).unwrap_or((210.0, 297.0));
@@ -137,6 +156,13 @@ fn geometry(node: document::Content) -> Geometry {
     };
     let default_margin = least * 2.5 / 21.0;
     let margin = attr(node, "page.margin", "");
+    let mut typed_margin = page_field(node, "page.margin");
+    if node.kind == "page" {
+        if let Some(v) = values::lookup(node.fields, "margin") { typed_margin = Some(v); }
+    }
+    if let Some(v) = typed_margin {
+        if values::repr(v) != margin { typed_margin = None; }
+    }
     let sides: HashMap[string, string] = HashMap::new();
     if margin.starts_with("(") {
         for pair in text::split(text::trim_chars(margin, "()"), ",") {
@@ -162,6 +188,10 @@ fn geometry(node: document::Content) -> Geometry {
         width,
         default_margin,
     );
+    let left = stored_dimension(margin_component(typed_margin, "left", "x", "inside"), em, width, left);
+    let right = stored_dimension(margin_component(typed_margin, "right", "x", "outside"), em, width, right);
+    let top = dimension(sides.get("top").unwrap_or(vertical), em, height, default_margin);
+    let bottom = dimension(sides.get("bottom").unwrap_or(vertical), em, height, default_margin);
     let inner_width = width - left - right;
     let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
     let dir=attr(node,"text.dir","auto");
@@ -181,8 +211,8 @@ fn geometry(node: document::Content) -> Geometry {
         gutter: dimension(attr(node, "columns.gutter", "4%"), em, inner_width, 0.04 * inner_width),
         left,
         right,
-        top: dimension(sides.get("top").unwrap_or(vertical), em, height, default_margin),
-        bottom: dimension(sides.get("bottom").unwrap_or(vertical), em, height, default_margin),
+        top: stored_dimension(margin_component(typed_margin, "top", "y", "top"), em, height, top),
+        bottom: stored_dimension(margin_component(typed_margin, "bottom", "y", "bottom"), em, height, bottom),
     }
 }
 
@@ -236,7 +266,7 @@ struct Style {
 
 fn regular() -> Style {
     Style {
-        line_numbers: LineNumberStyle { function: "", pattern: "none", margin: "start", align: "auto", clearance: "auto", scope: "document" },
+        line_numbers: LineNumberStyle { clearance_length: None, function: "", pattern: "none", margin: "start", align: "auto", clearance: "auto", scope: "document" },
         block_above: "auto",
         block_below: "auto",
         expand_layout_height:false,
@@ -371,6 +401,11 @@ fn styled(node: document::Content, style: Style) -> Style {
             margin: attr(node, "par.line.number-margin", style.line_numbers.margin),
             align: attr(node, "par.line.number-align", style.line_numbers.align),
             clearance: attr(node, "par.line.number-clearance", style.line_numbers.clearance),
+            clearance_length: match values::lookup(node.fields, "par.line.number-clearance") {
+                Some(values::Value::Length(pt, e)) => Some((pt, e)),
+                _ if node.attrs.contains("par.line.number-clearance") => None,
+                _ => style.line_numbers.clearance_length,
+            },
             scope: attr(node, "par.line.numbering-scope", style.line_numbers.scope),
         },
         block_above: attr(node, "block.above", if block_spacing == "" { style.block_above } else { block_spacing }),
