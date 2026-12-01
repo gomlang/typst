@@ -216,12 +216,14 @@ fn selected_path(t: Timeline, selector: Value) -> Result[string, string] {
     for point in t.points {
         if key_matches(point.node, selector) {
             if result != "" {
+                if let Value::Label(name) = selector { return Err(f"label `<{name}>` occurs multiple times in the document"); }
                 return Err("selector matches multiple elements");
             }
             result = point.path;
         }
     }
     if result == "" {
+        if let Value::Label(name) = selector { return Err(f"label `<{name}>` does not exist in the document"); }
         return Err("selector does not match any element");
     }
     Ok(result)

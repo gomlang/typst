@@ -209,10 +209,11 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
     let project=opened.with_packages(packages);
     let timestamp:Option[i64]=match epoch {Some(s)=>Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?),None=>None};
     let snapshot=clock::snapshot(timestamp);
-    let doc=compile_world(project,inputs,target,snapshot)?;
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
-    let evaluated = document::evaluate_query(vm, source, doc).map_err(|e| syntax_or_eval_error(errors, "<input-expression>", source, e))?;
+    let measure: Option[document::Measure] = if target == "paged" {Some(layout::locate)} else {None};
+    let doc = document::compile_measured(project.main_source(),vm.fresh_scope(),target,measure).map_err(|e|syntax_or_eval_error(errors,project.main,project.main_source(),e))?;
+    let evaluated = document::evaluate_query_measured(vm, source, doc, measure).map_err(|e| syntax_or_eval_error(errors, "<input-expression>", source, e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};
     if format=="raw" {if let values::Value::Bytes(data)=value {return write_output(output,bytes::Bytes::from_vec(data))}}
     let result=match format {

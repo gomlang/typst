@@ -47,7 +47,37 @@ pub fn evaluate_in_world_at(expression:string,doc:Document,origin:string,loader:
 }
 
 pub fn evaluate_query(vm: eval::Vm, expression: string, doc: Document) -> Result[Value, eval::Error] {
-    vm.querying(|selector| query(doc, selector)).eval_named("<input-expression>", expression, parser::parse_code(expression))
+    evaluate_query_measured(vm, expression, doc, None)
+}
+
+pub fn evaluate_query_measured(vm: eval::Vm, expression: string, doc: Document, measure: Option[Measure]) -> Result[Value, eval::Error] {
+    let points = Vec::new();
+    query_points(doc.body, points);
+    let cache: Ref[Option[Placements]] = Ref::new(None);
+    let scoped = vm.fresh_scope().contextual().querying(|selector| query(doc, selector));
+    let located = scoped.introspecting(|method, receiver, args, named| {
+        if method == "here" || method == "final" || method == "get" || method == "display" && values::lookup(named,"at").is_none() {
+            return Err("can only be used when context is known");
+        }
+        let physical = match receiver {
+            Value::Location(_) => method == "page" || method == "position" || method == "page-numbering",
+            Value::Counter(keys) => keys.len() == 1 && page_counter(keys[0]),
+            _ => false,
+        };
+        if physical && cache.get().is_none() {
+            if let Some(locate) = measure { cache.set(Some(locate(doc))); }
+        }
+        let timeline = Timeline {points,vm:scoped,places:cache.get().unwrap_or(unmeasured()),paged:vm.target_name() != "html"};
+        introspect(timeline, "", method, receiver, args, named)
+    });
+    located.eval_named("<input-expression>", expression, parser::parse_code(expression))
+}
+
+fn query_points(node: Content, out: Vec[Point]) {
+    if let Some(Value::Location(path)) = values::lookup(node.fields, "__location") {
+        out.push(Point {path,node});
+    }
+    for part in node.children { query_points(part,out); }
 }
 
 pub fn world_vm(origin: string, loader: eval::Loader, reader: eval::Reader, resolver: eval::Resolver,

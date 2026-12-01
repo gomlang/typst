@@ -221,3 +221,18 @@ fn marginal_context_sees_updates_in_page_order() {
         testing::assert(false);
     }
 }
+
+#[test]
+fn expression_queries_use_layout_without_source_bindings() {
+    let source = "#let secret=7\n#let x=state(\"x\",1)\n#x.update(n => n+secret)\n= Target <t>";
+    let vm = document_vm(Vec::new());
+    let doc = testing::expect_ok(compile_measured(source, vm.fresh_scope(), "paged", None), "query doc");
+    let v = testing::expect_ok(evaluate_query_measured(vm, "(locate(<t>).page(), state(\"x\",1).at(<t>))", doc, Some(|doc| {
+        let locations=HashMap::new();
+        mock_positions(doc.body,locations);
+        Placements{locations,pages:3}
+    })), "external expression");
+    testing::assert_eq(values::repr(v), "(3, 8)");
+    testing::assert(evaluate_query(vm, "secret", doc).is_err());
+    testing::assert(evaluate_query(vm, "here()", doc).is_err());
+}
