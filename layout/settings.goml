@@ -185,6 +185,8 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    block_above: string,
+    block_below: string,
     expand_layout_height:bool,
     word_spacing:string,
     overhang:bool,
@@ -229,6 +231,8 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        block_above: "auto",
+        block_below: "auto",
         expand_layout_height:false,
         artifact:"",
         overhang:true,
@@ -351,7 +355,10 @@ fn styled(node: document::Content, style: Style) -> Style {
         document::rtl_language(lang)
     };
     let baseline=text_property(node,"baseline",style.baseline_rule);
+    let block_spacing = attr(node, "block.spacing", "");
     Style {
+        block_above: attr(node, "block.above", if block_spacing == "" { style.block_above } else { block_spacing }),
+        block_below: attr(node, "block.below", if block_spacing == "" { style.block_below } else { block_spacing }),
         shift: style.shift+dimension(baseline,size,size,0.0)-dimension(style.baseline_rule,style.size,style.size,0.0),
         baseline_rule:baseline,
         overhang:text_property(node,"overhang",style.overhang.to_string())=="true",

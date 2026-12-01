@@ -272,14 +272,17 @@ fn clip_container(page: Page, outset: Insets, thickness: f64) -> Page {
 }
 
 fn frame_spacing(flow: Flow, node: document::Content, s: Style, p: Paragraph) -> (f64, f64) {
-    let spacing = if node.kind == "block" {
-        property(node, "spacing", "auto")
-    } else {
-        attr(node, "block.spacing", "auto")
-    };
-    let above = dimension(property(node, "above", attr(node, "block.above", spacing)), s.size, flow.region_height, p.spacing);
-    let below = dimension(property(node, "below", attr(node, "block.below", spacing)), s.size, flow.region_height, p.spacing);
+    let spacing = if node.kind == "block" { attr(node, "spacing", "") } else { "" };
+    let above = attr(node, "above", if spacing == "" { s.block_above } else { spacing });
+    let below = attr(node, "below", if spacing == "" { s.block_below } else { spacing });
+    let above = dimension(above, s.size, flow.region_height, p.spacing);
+    let below = dimension(below, s.size, flow.region_height, p.spacing);
     (above, below)
+}
+
+fn frame_gap(flow: Flow, above: f64) -> f64 {
+    if !flow.used.get() { return 0.0; }
+    if flow.block_gap.get() { max_length(flow.gap.get(), above) } else { above }
 }
 
 fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
@@ -297,7 +300,7 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
     // Lay the first fragment into the remainder of the current region. Later
     // regions start at zero with their full height.
     let (above, _) = frame_spacing(flow, node, s, p);
-    let gap = if flow.used.get() { max_length(flow.gap.get(), above) } else { 0.0 };
+    let gap = frame_gap(flow, above);
     let start = if pod.fit_height { 0.0 } else {
         min_length(full, max_length(0.0, s.region_height - flow.room() + gap))
     };
@@ -343,7 +346,7 @@ fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, 
             let mut remaining = h;
             let (above, _) = frame_spacing(flow, node, s, p);
             while remaining > 0.0 {
-                let gap = if flow.used.get() { max_length(above, flow.gap.get()) } else { 0.0 };
+                let gap = frame_gap(flow, above);
                 let available = max_length(0.0, flow.room() - gap);
                 if available >= remaining { break; }
                 if available > 0.0 {
@@ -387,11 +390,7 @@ fn place_frame(
     };
     let floating = node.kind == "place" && property(node, "float", "false") != "true";
     let (above, below) = frame_spacing(flow, node, s, p);
-    let gap = if flow.used.get() && !floating {
-        max_length(above, flow.gap.get())
-    } else {
-        0.0
-    };
+    let gap = if floating { 0.0 } else { frame_gap(flow, above) };
     if !floating && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && gap + frame.height > flow.room() {
         flow.next_region();
     }
