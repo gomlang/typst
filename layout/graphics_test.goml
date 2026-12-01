@@ -1,0 +1,43 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn graphic_layers_and_nested_text() {
+    let inner = leaf("text", "Inside");
+    inner.attrs.set("fill", "rgb(\"#c06\")");
+    let box = document::content("circle", "", Vec::from_array([inner]), 0, 0);
+    box.attrs.set("radius", "20pt");
+    box.attrs.set("fill", "blue");
+    box.attrs.set("label", "circle");
+    let doc = body(Vec::from_array([box]), "100pt", "auto");
+    doc.body.attrs.set("page.fill", "white");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.shapes.len(), 2);
+    testing::assert_eq(page.shapes[0].fill, "#ffffff");
+    testing::assert_eq(page.shapes[1].kind, "ellipse");
+    testing::assert_eq(page.shapes[1].stroke, "none");
+    testing::assert_eq(page.shapes[1].width, 40.0);
+    testing::assert_eq(page.shapes[1].height, 40.0);
+    testing::assert_eq(page.shapes[1].before, 0);
+    testing::assert_eq(page.runs[0].fill, "#cc0066");
+    testing::assert_eq(page.runs[0].text, "Inside");
+    testing::assert_eq(page.anchors[0].label, "circle");
+}
+
+#[test]
+fn line_geometry_and_text_decorations() {
+    let l = leaf("line", "");
+    l.attrs.set("start", "(2pt, 3pt)");
+    l.attrs.set("end", "(10pt, 8pt)");
+    let under = document::content("underline", "", Vec::from_array([leaf("text", "U")]), 0, 0);
+    let par = document::content("par", "", Vec::from_array([under, l]), 0, 0);
+    let page = paginate(body(Vec::from_array([par]), "auto", "auto"))[0];
+    testing::assert_eq(page.shapes.len(), 2);
+    testing::assert_eq(page.shapes[0].kind, "rect");
+    testing::assert_eq(page.shapes[1].kind, "line");
+    testing::assert_eq(page.shapes[1].before, 1);
+    testing::assert_eq(page.shapes[1].width, 8.0);
+    testing::assert_eq(page.shapes[1].height, 5.0);
+}

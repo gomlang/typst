@@ -195,10 +195,10 @@ fn border(page: Page,x:f64,y:f64,w:f64,h:f64,stroke:f64) {
     if stroke <= 0.0 { return }
     let a = x-stroke*0.5;
     let b = y-stroke*0.5;
-    page.rules.push(Rule {x:a,y:b,width:w+stroke,height:stroke});
-    page.rules.push(Rule {x:a,y:b+h,width:w+stroke,height:stroke});
-    page.rules.push(Rule {x:a,y:b,width:stroke,height:h+stroke});
-    page.rules.push(Rule {x:a+w,y:b,width:stroke,height:h+stroke});
+    page.rules.push(Rule {before:page.runs.len(),x:a,y:b,width:w+stroke,height:stroke});
+    page.rules.push(Rule {before:page.runs.len(),x:a,y:b+h,width:w+stroke,height:stroke});
+    page.rules.push(Rule {before:page.runs.len(),x:a,y:b,width:stroke,height:h+stroke});
+    page.rules.push(Rule {before:page.runs.len(),x:a+w,y:b,width:stroke,height:h+stroke});
 }
 
 fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
@@ -266,6 +266,10 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             let mut align = attr(c.node,"align",property(node,"align","left"));
             if align.starts_with("(") {align=track_at(track_list(align),c.col);}
             let stroke = attr(c.node,"stroke",property(node,"stroke",if node.kind=="table" {"1pt"} else {"none"}));
+            let mut fg=attr(c.node,"fill",property(node,"fill","none"));
+            if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
+            let fill=paint(fg,"none");
+            if fill!="none" {decoration_rect(flow.page.get(),flow.left()+x,y,w,h,fill);}
             border(flow.page.get(),flow.left()+x,y,w,h,dimension(stroke,s.size,w,0.0));
             let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
             flow.cursor.set(y+padding.top+valign);

@@ -1,0 +1,377 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use std::math;
+use std::num;
+use std::text;
+
+fn paint(spec: string, fallback: string) -> string {
+    let mut hex = spec.trim();
+    if spec.starts_with("rgb(") && spec.ends_with(")") {
+        hex = text::trim_chars(spec.byte_slice(4, spec.byte_len() - 1), " \"");
+    } else if !spec.starts_with("#") {
+        return match spec {
+            "black" => "#000000",
+            "gray" => "#aaaaaa",
+            "white" => "#ffffff",
+            "silver" => "#dddddd",
+            "navy" => "#001f3f",
+            "blue" => "#0074d9",
+            "aqua" => "#7fdbff",
+            "teal" => "#39cccc",
+            "eastern" => "#239dad",
+            "purple" => "#b10dc9",
+            "fuchsia" => "#f012be",
+            "maroon" => "#85144b",
+            "red" => "#ff4136",
+            "orange" => "#ff851b",
+            "yellow" => "#ffdc00",
+            "olive" => "#3d9970",
+            "green" => "#2ecc40",
+            "lime" => "#01ff70",
+            "none" => "none",
+            _ => fallback,
+        }
+    }
+    hex = text::trim_start_chars(hex, "#");
+    for c in hex.chars() {
+        if !"0123456789abcdefABCDEF".contains(c.to_string()) {
+            return fallback
+        }
+    }
+    if hex.len() == 3 || hex.len() == 4 {
+        let result = text::StringBuilder::new();
+        result.write_string("#");
+        for c in hex.chars() {
+            result.write_char(c);
+            result.write_char(c);
+        }
+        return result.finish()
+    }
+    if hex.len() == 6 || hex.len() == 8 {
+        "#" + hex
+    } else {
+        fallback
+    }
+}
+
+fn stroke(spec: string, default_color: string, size: f64) -> (string, f64) {
+    if spec == "none" {
+        return ("none", 0.0)
+    }
+    let mut color = default_color;
+    let mut width = 1.0;
+    if spec != "" && spec != "auto" {
+        color = "#000000";
+        for part in text::split(spec, "+") {
+            let value = part.trim();
+            width = dimension(value, size, 0.0, width);
+            color = paint(value, color);
+        }
+    }
+    return (color, width)
+}
+
+fn point(spec: string, s: Style) -> (f64, f64) {
+    let parts = text::split(text::trim_chars(spec, "()"), ",");
+    if parts.len() < 2 {
+        return (0.0, 0.0)
+    }
+    return (
+        dimension(parts[0], s.size, s.available, 0.0),
+        dimension(parts[1], s.size, s.height, 0.0),
+    )
+}
+
+fn canvas(w: f64, h: f64) -> Geometry {
+    Geometry {
+        width: w,
+        height: h,
+        fit_width: false,
+        fit_height: false,
+        left: 0.0,
+        right: 0.0,
+        top: 0.0,
+        bottom: 0.0,
+        background: "none",
+        gutter: 0.0,
+        columns: 1,
+    }
+}
+
+fn insert_frame(page: Page, child: Page, x: f64, y: f64) {
+    let at = page.runs.len();
+    for a in child.anchors {
+        page.anchors.push(Anchor { x: x + a.x, y: y + a.y, ..a });
+    }
+    for i in child.images {
+        page.images.push(
+            Image {
+                before: at + i.before,
+                x: x + i.x,
+                y: y + i.y,
+                clip_x: x + i.clip_x,
+                clip_y: y + i.clip_y,
+                ..i,
+            },
+        );
+    }
+    for s in child.shapes {
+        page.shapes.push(Shape { x: x + s.x, y: y + s.y, before: at + s.before, ..s });
+    }
+    for r in child.rules {
+        page.rules.push(Rule { x: x + r.x, y: y + r.y, before: at + r.before, ..r });
+    }
+    for t in child.runs {
+        page.runs.push(TextRun { x: x + t.x, y: y + t.y, ..t });
+    }
+}
+
+fn inline_line(node: document::Content, style: Style) -> Page {
+    let (x, y) = point(property(node, "start", ""), style);
+    let end = property(node, "end", "");
+    let (dx, dy) = if end != "" && end != "none" {
+        let (ex, ey) = point(end, style);
+        (ex - x, ey - y)
+    } else {
+        let spec = property(node, "angle", "0deg");
+        let a = if spec.ends_with("deg") {
+            num::parse_float64_structured(spec.byte_slice(0, spec.byte_len() - 3)).unwrap_or(0.0)
+                * math::PI
+                / 180.0
+        } else if spec.ends_with("rad") {
+            num::parse_float64_structured(spec.byte_slice(0, spec.byte_len() - 3)).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let length = property(node, "length", "30pt");
+        (
+            math::cos(a) * dimension(length, style.size, style.available, 30.0),
+            math::sin(a) * dimension(length, style.size, style.height, 30.0),
+        )
+    };
+    let page = blank_page(
+        canvas(max_length(0.0, max_length(x, x + dx)), max_length(0.0, max_length(y, y + dy))),
+    );
+    let (color, thickness) = stroke(property(node, "stroke", "auto"), "#000000", style.size);
+    page.shapes.push(
+        Shape {
+            kind: "line",
+            before: 0,
+            x,
+            y,
+            width: dx,
+            height: dy,
+            fill: "none",
+            stroke: color,
+            thickness,
+        },
+    );
+    page
+}
+
+fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Page {
+    if node.kind == "line" {
+        return inline_line(node, s)
+    }
+    let round = node.kind == "circle" || node.kind == "ellipse";
+    let square = node.kind == "square" || node.kind == "circle";
+    let box = node.kind == "box";
+    let (color, thickness) = stroke(
+        property(node, "stroke", "auto"),
+        if box || property(node, "fill", "none") != "none" {
+            "none"
+        } else {
+            "#000000"
+        },
+        s.size,
+    );
+    let fill = paint(property(node, "fill", "none"), "none");
+    let ws = property(node, "width", "auto");
+    let hs = property(node, "height", "auto");
+    let forced = dimension(
+        property(
+            node,
+            if node.kind == "circle" {
+                "radius"
+            } else {
+                "size"
+            },
+            "",
+        ),
+        s.size,
+        s.available,
+        -1.0,
+    );
+    let side = if node.kind == "circle" {
+        forced * 2.0
+    } else {
+        forced
+    };
+    let mut w = dimension(
+        ws,
+        s.size,
+        s.available,
+        if square {
+            side
+        } else {
+            -1.0
+        },
+    );
+    let mut h = dimension(
+        hs,
+        s.size,
+        s.height,
+        if square {
+            side
+        } else {
+            -1.0
+        },
+    );
+    let inset = dimension(
+        property(node, "inset", ""),
+        s.size,
+        s.available,
+        if box {
+            0.0
+        } else {
+            5.0
+        },
+    );
+    let ratio = if round {
+        0.5 - 0.25 * math::SQRT_2
+    } else {
+        0.0
+    };
+    let mut inner = max_length(
+        0.0,
+        (if w >= 0.0 {
+            w
+        } else {
+            s.available
+        })
+            * (1.0 - 2.0 * ratio)
+            - 2.0 * inset,
+    );
+    let parts: Vec[Inline] = Vec::new();
+    for child in node.children {
+        collect_inline(book, child, Style { available: inner, ..s }, parts);
+    }
+    let lines = break_lines(parts, inner, s.size);
+    let mut natural_width = 0.0;
+    let mut natural_height = 0.0;
+    let leading = s.size * 0.65;
+    for i in 0..lines.len() {
+        let line = lines[i];
+        natural_width = max_length(natural_width, line.width);
+        natural_height += line.ascent + line.descent;
+        if i > 0 {
+            natural_height += leading;
+        }
+    }
+    let content = !node.children.is_empty();
+    let dw = if content {
+        (natural_width + 2.0 * inset) / (1.0 - 2.0 * ratio)
+    } else if box {
+        0.0
+    } else {
+        min_length(s.available, 45.0)
+    };
+    let dh = if content {
+        (natural_height + 2.0 * inset) / (1.0 - 2.0 * ratio)
+    } else if box {
+        0.0
+    } else {
+        min_length(s.height, 30.0)
+    };
+    if square {
+        let k = if w >= 0.0 && h >= 0.0 {
+            min_length(w, h)
+        } else if h >= 0.0 {
+            h
+        } else if w >= 0.0 {
+            w
+        } else if content {
+            max_length(dw, dh)
+        } else {
+            min_length(dw, dh)
+        };
+        w = k;
+        h = k;
+    } else {
+        if w < 0.0 {
+            w = dw;
+        }
+        if h < 0.0 {
+            h = dh;
+        }
+    }
+    let local = flow_in(canvas(w, h), book);
+    let page = local.page.get();
+    let outset = dimension(property(node, "outset", ""), s.size, min_length(w, h), 0.0);
+    if fill != "none" || color != "none" {
+        page.shapes.push(
+            Shape {
+                before: 0,
+                kind: if round {
+                    "ellipse"
+                } else {
+                    "rect"
+                },
+                x: -outset,
+                y: -outset,
+                width: w + 2.0 * outset,
+                height: h + 2.0 * outset,
+                fill,
+                stroke: color,
+                thickness,
+            },
+        );
+    }
+    let left = inset + ratio * w;
+    inner = max_length(0.0, w - 2.0 * left);
+    local.cursor.set(inset + ratio * h);
+    for i in 0..lines.len() {
+        if i > 0 {
+            local.cursor.set(local.cursor.get() + leading);
+        }
+        local.render(lines[i], left, inner, "left", false);
+    }
+    page
+}
+
+fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {
+    page.shapes.push(
+        Shape {
+            kind: "rect",
+            x,
+            y,
+            width,
+            height,
+            fill,
+            stroke: "none",
+            thickness: 0.0,
+            before: page.runs.len(),
+        },
+    );
+}
+
+fn decorate(page: Page, s: Style, x: f64, y: f64, w: f64) {
+    if w <= 0.0 {
+        return
+    }
+    if s.highlight != "none" {
+        decoration_rect(page, x, y - s.size * 0.8, w, s.size, s.highlight);
+    }
+    let t = s.size * 0.05;
+    if s.underline {
+        decoration_rect(page, x, y + 0.1 * s.size, w, t, s.fill);
+    }
+    if s.overline {
+        decoration_rect(page, x, y - 0.75 * s.size, w, t, s.fill);
+    }
+    if s.strike {
+        decoration_rect(page, x, y - 0.3 * s.size, w, t, s.fill);
+    }
+}

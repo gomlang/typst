@@ -7,6 +7,9 @@ use std::num;
 
 fn blank_page(g: Geometry) -> Page {
     Page {
+        anchors: Vec::new(),
+        images: Vec::new(),
+        shapes: Vec::new(),
         width: g.width,
         height: g.height,
         runs: Vec::new(),
@@ -43,6 +46,22 @@ impl Flow {
         } else {
             page.height
         };
+        if g.background != "none" {
+            page.shapes.insert(
+                0,
+                Shape {
+                    kind: "rect",
+                    before: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                    fill: g.background,
+                    stroke: "none",
+                    thickness: 0.0,
+                },
+            );
+        }
         self.pages.push(
             Page { width: max_length(width, 0.0), height: max_length(height, 0.0), ..page },
         );
@@ -122,12 +141,25 @@ impl Flow {
             0.0
         };
         for item in line.items {
+            if item.style.hidden {
+                x += item.width;
+                continue
+            }
+            let baseline = baseline + item.style.shift;
+            decorate(page, item.style, x, baseline, item.width);
             match item.kind {
+                InlineKind::Anchor(label) => {
+                    page.anchors.push(Anchor { label, x, y: baseline });
+                },
+                InlineKind::Frame(frame) => {
+                    insert_frame(page, frame, x, baseline - item.ascent);
+                },
                 InlineKind::Equation(f) => {
                     for glyph in f.items {
                         if glyph.kind == "rule" {
                             page.rules.push(
                                 Rule {
+                                    before: page.runs.len(),
                                     x: x + glyph.x,
                                     y: baseline + glyph.y,
                                     width: glyph.width,
@@ -147,6 +179,7 @@ impl Flow {
                                     mono: false,
                                     math: true,
                                     link: item.style.link,
+                                    fill: item.style.fill,
                                 },
                             );
                         }
@@ -166,6 +199,7 @@ impl Flow {
                                 mono: item.style.mono,
                                 math: false,
                                 link: item.style.link,
+                                fill: item.style.fill,
                             },
                         );
                     }
@@ -184,6 +218,7 @@ impl Flow {
                             mono: item.style.mono,
                             math: false,
                             link: item.style.link,
+                            fill: item.style.fill,
                         },
                     );
                     x += stretch;
@@ -306,6 +341,15 @@ fn paragraph(
         if flow.used.get() {
             flow.cursor.set(flow.cursor.get() + gap);
         }
+        if i == 0 && attr(node, "label", "") != "" {
+            page.anchors.push(
+                Anchor {
+                    label: attr(node, "label", ""),
+                    x: flow.left() + indent,
+                    y: flow.cursor.get(),
+                },
+            );
+        }
         if i == 0 && marker != "" {
             let w = flow.book.measure(marker, style.size, style.bold, style.italic, style.mono);
             flow.page.get().runs.push(
@@ -320,6 +364,7 @@ fn paragraph(
                     mono: style.mono,
                     math: false,
                     link: "",
+                    fill: style.fill,
                 },
             );
         }
@@ -343,9 +388,14 @@ fn paragraph(
 }
 
 fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph, indent: f64) {
-    let style = styled(node, inherited);
+    let style = Style {
+        available: flow.span() - indent,
+        height: flow.room(),
+        ..styled(node, inherited),
+    };
     let p = paragraph_style(node, style.size, base);
     match node.kind {
+        "pdf.attach" | "metadata" => {},
         "pagebreak" => {
             if attr(node, "weak", "false") != "true" || flow.used.get() || flow.column.get() != 0 {
                 flow.add_page();
@@ -415,7 +465,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "document" | "sequence" | "align" | "block" | "stack" | "page" => {
-            for child in node.children {
+            for child in document::paragraphs(node.children) {
                 block(flow, child, style, p, indent);
             }
         },
@@ -429,17 +479,10 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
     }
 }
 
-pub fn paginate(doc: document::Document) -> Vec[Page] {
-    let g = geometry(doc.body);
-    let s = styled(doc.body, regular());
-    let p = paragraph_style(
-        doc.body,
-        s.size,
-        Paragraph { align: "left", justify: false, leading: s.size * 0.65, spacing: s.size * 1.2 },
-    );
-    let mut flow = Flow {
+fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
+    Flow {
         geometry: g,
-        book: fonts::FontBook::system(),
+        book,
         pages: Vec::new(),
         page: Ref::new(blank_page(g)),
         column: Ref::new(0),
@@ -449,7 +492,18 @@ pub fn paginate(doc: document::Document) -> Vec[Page] {
         block_gap: Ref::new(false),
         extent_x: Ref::new(0.0),
         extent_y: Ref::new(g.top),
-    };
+    }
+}
+
+pub fn paginate(doc: document::Document) -> Vec[Page] {
+    let g = geometry(doc.body);
+    let s = styled(doc.body, regular());
+    let p = paragraph_style(
+        doc.body,
+        s.size,
+        Paragraph { align: "left", justify: false, leading: s.size * 0.65, spacing: s.size * 1.2 },
+    );
+    let mut flow = flow_in(g, fonts::FontBook::system());
     for child in doc.body.children {
         let attrs: HashMap[string, string] = HashMap::new();
         for (k, v) in doc.body.attrs.entries() {

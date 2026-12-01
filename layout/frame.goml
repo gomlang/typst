@@ -1,5 +1,7 @@
 package layout;
 
+use std::bytes;
+
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
     pub text: string,
@@ -12,10 +14,12 @@ pub struct TextRun {
     pub italic: bool,
     pub mono: bool,
     pub math: bool,
+    pub fill: string,
     pub link: string,
 }
 
 pub struct Rule {
+    pub before: isize,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -31,7 +35,43 @@ pub struct BlockSpan {
     pub level: isize,
 }
 
+pub struct Shape {
+    pub kind: string,
+    pub before: isize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub stroke: string,
+    pub fill: string,
+    pub thickness: f64,
+}
+
+pub struct Image {
+    pub before: isize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub clip_x: f64,
+    pub clip_y: f64,
+    pub clip_width: f64,
+    pub clip_height: f64,
+    pub scaling: string,
+    pub mime: string,
+    pub data: bytes::Bytes,
+}
+
+pub struct Anchor {
+    pub label: string,
+    pub x: f64,
+    pub y: f64,
+}
+
 pub struct Page {
+    pub anchors: Vec[Anchor],
+    pub images: Vec[Image],
+    pub shapes: Vec[Shape],
     pub blocks: Vec[BlockSpan],
     pub width: f64,
     pub height: f64,

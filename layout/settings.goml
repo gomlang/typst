@@ -88,6 +88,7 @@ fn dimension(value: string, em: f64, basis: f64, fallback: f64) -> f64 {
 
 #[derive(PartialEq)]
 struct Geometry {
+    background: string,
     width: f64,
     height: f64,
     fit_width: bool,
@@ -147,6 +148,7 @@ fn geometry(node: document::Content) -> Geometry {
     let vertical = sides.get("y").unwrap_or(rest);
     let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
     Geometry {
+        background: paint(attr(node, "page.fill", "none"), "none"),
         width,
         height,
         fit_width,
@@ -165,6 +167,15 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    hidden: bool,
+    underline: bool,
+    strike: bool,
+    overline: bool,
+    highlight: string,
+    shift: f64,
+    fill: string,
+    available: f64,
+    height: f64,
     size_rule: string,
     size: f64,
     bold: bool,
@@ -174,7 +185,23 @@ struct Style {
 }
 
 fn regular() -> Style {
-    Style { size_rule: "", size: 11.0, bold: false, italic: false, mono: false, link: "" }
+    Style {
+        hidden: false,
+        underline: false,
+        strike: false,
+        overline: false,
+        highlight: "none",
+        shift: 0.0,
+        available: 0.0,
+        height: 0.0,
+        fill: "#000000",
+        size_rule: "",
+        size: 11.0,
+        bold: false,
+        italic: false,
+        mono: false,
+        link: "",
+    }
 }
 
 fn styled(node: document::Content, style: Style) -> Style {
@@ -190,6 +217,18 @@ fn styled(node: document::Content, style: Style) -> Style {
         inherited
     };
     Style {
+        fill: paint(
+            attr(
+                node,
+                "text.fill",
+                if node.kind == "text" {
+                    attr(node, "fill", style.fill)
+                } else {
+                    style.fill
+                },
+            ),
+            style.fill,
+        ),
         size_rule: rule,
         size: max_length(size, 0.0),
         bold: match attr(node, "text.weight", "") {

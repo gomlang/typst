@@ -7,10 +7,12 @@ use std::text;
 
 enum InlineKind {
     Text(string),
+    Anchor(string),
     Space,
     Break,
     Opportunity,
     Equation(math::Formula),
+    Frame(Page),
 }
 
 struct Inline {
@@ -75,7 +77,19 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
 
 fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Style, output: Vec[Inline]) {
     let mut style = styled(node,inherited);
+    let label=attr(node,"label","");
+    if label!="" {output.push(control(InlineKind::Anchor(label),style,0.0));}
     match node.kind {
+        "hide" => { style=Style {hidden:true,..style}; },
+        "strike" => { style=Style {strike:true,..style}; },
+        "overline" => { style=Style {overline:true,..style}; },
+        "underline" => { style=Style {underline:true,..style}; },
+        "highlight" => { style=Style {highlight:paint(property(node,"fill","yellow"),"#ffdc00"),..style}; },
+        "sub" | "super" => {
+            let shift=dimension(property(node,"baseline",""),style.size,style.size,style.size*(if node.kind=="super" {-0.4} else {0.2}));
+            let size=dimension(property(node,"size",""),style.size,style.size,0.6*style.size);
+            style=Style {size,shift:style.shift+shift,..style};
+        },
         "strong" | "term" => { style = Style {bold:true,..style}; },
         "emph" => { style = Style {italic:!style.italic,..style}; },
         "link" => { style = Style {link:attr(node,"dest",node.text),..style}; },
@@ -90,7 +104,19 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         },
         "linebreak" | "parbreak" => { output.push(control(InlineKind::Break,style,0.0)); return },
         "space" => { words(book," ",style,output,false); return },
-        "ref" => { words(book,attr(node,"target",node.text),style,output,false); return },
+        "ref" => {
+            let target=attr(node,"target",node.text);
+            let linked=Style {link:"#"+target,..style};
+            if node.children.len()==0 {words(book,target,linked,output,false);}
+            for child in node.children {collect_inline(book,child,linked,output);}
+            return
+        },
+        "metadata" | "pdf.attach" => return,
+        "rect" | "square" | "ellipse" | "circle" | "line" | "box" => {
+            let frame = inline_shape(book,node,style);
+            output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
+            return
+        },
         "h" => {
             let w = dimension(attr(node,"amount",node.text),style.size,0.0,0.0);
             output.push(control(InlineKind::Text(""),style,w));
