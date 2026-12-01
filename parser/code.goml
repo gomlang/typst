@@ -162,6 +162,9 @@ fn operand(p: State, nodes: Vec[Node], prec: isize) {
 }
 
 fn collection(parent: State, requested: string) -> Node {
+    if parent.depth >= 256 && (requested == "Params" || requested == "Destructuring" || requested == "AssignmentPattern") {
+        return depth_error(parent, "code")
+    }
     let p = line_mode(parent, "continue");
     let start = p.pos.get();
     let nodes = Vec::from_array([take(p, "code")]);
@@ -173,9 +176,6 @@ fn collection(parent: State, requested: string) -> Node {
         kind = "Dict";
         shape = "Dict";
         nodes.push(take(p, "code"));
-    }
-    if parent.depth >= 256 {
-        return depth_error(p, "code");
     }
     loop {
         spaces(p, nodes);

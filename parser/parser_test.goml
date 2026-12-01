@@ -1,6 +1,7 @@
 package parser;
 
 use std::testing;
+use std::text;
 
 fn structural(node: Node) -> string {
     if trivia(node.kind) {
@@ -93,4 +94,22 @@ fn newline_modes_in_markup_and_code() {
         structural(parse_code("f(1\n + 2)")),
         "Code(FuncCall(Ident Args(LeftParen Binary(Int Plus Int) RightParen)))",
     );
+}
+
+#[test]
+fn nesting_limit_consumes_the_entire_excess_expression() {
+    let valid = text::repeat("(", 256) + text::repeat(")", 256);
+    testing::assert(diagnostics(valid, parse_code(valid)).is_empty());
+    let extra = "(" + valid + ")";
+    let ds = diagnostics(extra, parse_code(extra));
+    testing::assert_eq(ds.len(), 1);
+    testing::assert_eq(ds[0].start, 256);
+    testing::assert_eq(ds[0].end, 258);
+    let broken = text::repeat("#((=>", 512);
+    let errors = diagnostics(broken, parse_code(broken));
+    let mut first = -1;
+    for item in errors {
+        if item.message == "maximum parsing depth exceeded" { first = item.start; break }
+    }
+    testing::assert_eq(first, 641);
 }
