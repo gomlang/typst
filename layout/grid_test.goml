@@ -134,3 +134,29 @@ fn variable_gutters_share_fractional_space_with_tracks() {
     let third=page.runs[2].x-page.runs[1].x;
     testing::assert(third>57.32 && third<57.34);
 }
+
+#[test]
+fn automatic_columns_absorb_spans_in_track_order() {
+    let source = "#set page(width: 120pt, margin: 10pt)\n#grid(columns:(auto,5pt,auto),fill:red,grid.cell(colspan:3)[#box(width:50pt)],box(width:8pt),[],box(width:2pt))";
+    let doc = testing::expect_ok(document::compile(source),"spanning grid");
+    let page = paginate(doc)[0];
+    let widths:Vec[f64] = Vec::new();
+    for shape in page.shapes {if shape.fill=="#ff4136" {widths.push(shape.width);}}
+    testing::assert_eq(widths.len(),4);
+    testing::assert_eq(widths[0],50.0);
+    testing::assert_eq(widths[1],8.0);
+    testing::assert_eq(widths[2],5.0);
+    testing::assert_eq(widths[3],37.0);
+}
+
+#[test]
+fn colspan_leaves_room_for_fractional_gutters() {
+    let source = "#set page(width: 120pt, margin: 10pt)\n#grid(columns:2,column-gutter:1fr,fill:red,grid.cell(colspan:2)[#box(width:60pt)],box(width:8pt),box(width:2pt))";
+    let page = paginate(testing::expect_ok(document::compile(source),"fractional gutter"))[0];
+    let widths:Vec[f64] = Vec::new();
+    for shape in page.shapes {if shape.fill=="#ff4136" {widths.push(shape.width);}}
+    testing::assert_eq(widths.len(),3);
+    testing::assert_eq(widths[0],100.0);
+    testing::assert_eq(widths[1],8.0);
+    testing::assert_eq(widths[2],2.0);
+}

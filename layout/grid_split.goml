@@ -67,7 +67,7 @@ fn breakable_row(cells: Vec[LaidCell], row: isize) -> bool {
 fn draw_row_pieces(
     flow: Flow,
     row: isize,
-    laid: Vec[LaidCell],
+    cells: Vec[LaidCell],
     heights: Vec[f64],
     leading: f64,
     gap: f64,
@@ -76,10 +76,6 @@ fn draw_row_pieces(
     next_region: (isize, bool) -> (),
     drawn: bool,
 ) {
-    let cells = Vec::new();
-    for entry in laid {
-        if entry.prepared.cell.row == row { cells.push(entry); }
-    }
     let mut piece = row_piece(cells, leading);
     let mut top = gap;
     let mut fresh = false;

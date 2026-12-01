@@ -3,7 +3,6 @@ package layout;
 use module::document;
 use module::fonts;
 use std::num;
-use std::num::{ToFloat};
 use std::text;
 
 fn property(node: document::Content, key: string, fallback: string) -> string {
@@ -26,6 +25,15 @@ fn track_list(spec: string) -> Vec[string] {
 
 fn track_at(tracks:Vec[string], index:isize) -> string {
     tracks[if index < tracks.len() {index} else {tracks.len()-1}]
+}
+
+fn last_auto_track(tracks:Vec[string], start:isize, count:isize)->Option[isize] {
+    let mut i = start+count;
+    while i>start {
+        i-=1;
+        if track_at(tracks,i)=="auto" {return Some(i)}
+    }
+    None
 }
 
 fn gap_before(gaps:Vec[f64],index:isize)->f64 {
@@ -96,43 +104,64 @@ struct PreparedCell {
     inset:Insets,
 }
 
-fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, gutter:Vec[f64], gap_specs:Vec[string], size:f64, fit:bool) -> Vec[f64] {
+fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, available:f64, gutter:Vec[f64], gap_specs:Vec[string], size:f64, fit:bool) -> Vec[f64] {
     let widths:Vec[f64] = Vec::new();
-    let mut natural = 0.0;
-    let mut fixed=0.0;
+
     let mut fractions = 0.0;
-    for i in 0..gutter.len() {fixed+=gutter[i];fractions+=grid_fraction(track_at(gap_specs,i));}
-    for t in tracks {
-        let abs = dimension(t,size,basis,0.0);
-        widths.push(abs);
-        fixed += abs;
-        if t.ends_with("fr") { fractions += dimension(t.byte_slice(0,t.byte_len()-2),size,basis,0.0); }
+    // Treat gutters as tracks between columns when testing which fractions a
+    // span covers. A fractional track of weight zero is still a fr track.
+    let mut first_fr = 2 * tracks.len();
+    let mut last_fr = -1;
+    for i in 0..tracks.len() {
+        let t = tracks[i];
+        let width = dimension(t,size,basis,0.0);
+        widths.push(width);
+        if t.ends_with("fr") {
+            if 2*i<first_fr {first_fr=2*i;}
+            last_fr = 2*i;
+            fractions += grid_fraction(t);
+        }
+        if i < gutter.len() {
+            let gap = track_at(gap_specs,i);
+            if gap.ends_with("fr") {
+                if 2*i+1<first_fr {first_fr=2*i+1;}
+                last_fr = 2*i+1;
+                fractions += grid_fraction(gap);
+            }
+        }
     }
+    if available < 0.0 {return widths}
+    let measured:Vec[Vec[PreparedCell]] = Vec::new();
+    for _ in tracks {measured.push(Vec::new());}
     for entry in cells {
         let c = entry.cell;
-        if c.cols == 1 && (tracks[c.col]=="auto" || (fit && tracks[c.col].ends_with("fr"))) {
-            let lines = break_lines(entry.items,1.0e100,size);
+        let end = c.col+c.cols;
+        if c.cols>1 && !fit && last_fr>=0 && 2*c.col<=first_fr && last_fr<=2*(end-1) {
+            continue;
+        }
+        if let Some(target)=last_auto_track(tracks,c.col,c.cols) {measured[target].push(entry);}
+    }
+    // Only the last automatic column in a span grows to accommodate it.
+    // Resolve columns in order so earlier widths are known for every span.
+    let mut natural = 0.0;
+    for i in 0..tracks.len() {
+        if tracks[i]!="auto" {continue}
+        let mut width = 0.0;
+        for entry in measured[i] {
+            let c = entry.cell;
+            let inset = entry.inset.left+entry.inset.right;
+            let inner = max_length(0.0,available-inset);
             let mut longest = 0.0;
-            for l in lines {longest = max_length(longest,l.width);}
-            widths[c.col] = max_length(widths[c.col],longest+entry.inset.left+entry.inset.right);
+            for line in break_lines(entry.items,inner,size) {
+                longest = max_length(longest,line.width);
+            }
+            let covered = span_width(widths,c.col,c.cols,gutter);
+            width = max_length(width,longest+inset-covered);
         }
+        widths[i]=width;
+        natural+=width;
     }
-    // Distribute spanning cells' intrinsic width across their automatic tracks.
-    for entry in cells {
-        let c = entry.cell;
-        if c.cols == 1 { continue }
-        let mut longest = 0.0;
-        for l in break_lines(entry.items,1.0e100,size) { longest=max_length(longest,l.width); }
-        let extra = longest+entry.inset.left+entry.inset.right-span_width(widths,c.col,c.cols,gutter);
-        let mut autos:isize = 0;
-        for j in c.col..c.col+c.cols { if tracks[j]=="auto" { autos += 1; } }
-        if extra > 0.0 && autos > 0 {
-            for j in c.col..c.col+c.cols { if tracks[j]=="auto" { widths[j] += extra/autos.to_f64(); } }
-        }
-    }
-    for i in 0..tracks.len() { if tracks[i]=="auto" { natural += widths[i]; } }
-    if fit { return widths }
-    let available = max_length(0.0,basis-fixed);
+    if fit {return widths}
     // Shrink only the widest auto columns until all auto columns fit.
     if natural > available {
         let mut lo = 0.0;
@@ -211,6 +240,22 @@ struct LaidCell {
     natural:f64,
 }
 
+fn layout_grid_cell(book:fonts::FontBook,entry:PreparedCell,width:f64,height:f64,s:Style,leading:f64)->LaidCell {
+    let padding=entry.inset;
+    let inner=max_length(0.0,width-padding.left-padding.right);
+    let stream=if grid_item_region(entry.cell.node) {
+        let inner_height=max_length(0.0,height-padding.top-padding.bottom);
+        cell_stream(book,entry.cell,Style{available:inner,height:inner_height,region_height:inner_height,..s})
+    } else {entry.items};
+    let lines=break_lines(stream,inner,s.size);
+    let mut natural=padding.top+padding.bottom;
+    for i in 0..lines.len() {
+        natural+=lines[i].ascent+lines[i].descent;
+        if i>0 {natural+=leading;}
+    }
+    LaidCell{prepared:entry,lines,natural}
+}
+
 fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let basis = flow.span()-indent;
     let tracks = track_list(property(node,"columns","1"));
@@ -229,41 +274,80 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         return
     }
     let input:Vec[PreparedCell] = Vec::new();
+    let mut available = basis;
+    for t in tracks {available-=dimension(t,s.size,basis,0.0);}
+    for g in gx {available-=g;}
     let mut rows = 0;
     for c in cells {
         if c.row+c.rows > rows { rows = c.row+c.rows; }
-        input.push(PreparedCell{cell:c,items:cell_stream(flow.book,c,s),inset:cell_insets(node,c,s.size,basis)});
+        let inset = cell_insets(node,c,s.size,basis);
+        let cell_style = Style{available:max_length(0.0,available-inset.left-inset.right),..s};
+        input.push(PreparedCell{cell:c,items:cell_stream(flow.book,c,cell_style),inset});
     }
     let gy=grid_gutters(row_gutters,rows,s.size,flow.region_height);
-    let widths=columns(tracks,input,basis,gx,col_gutters,s.size,flow.geometry.fit_width);
+    let widths=columns(tracks,input,basis,available,gx,col_gutters,s.size,flow.geometry.fit_width);
     let heights:Vec[f64] = Vec::new();
     let laid:Vec[LaidCell] = Vec::new();
     for r in 0..rows { heights.push(dimension(track_at(row_tracks,r),s.size,flow.region_height,0.0)); }
     for entry in input {
         let c = entry.cell;
-        let padding = entry.inset;
-        let w = span_width(widths,c.col,c.cols,gx);
-        let inner=max_length(0.0,w-padding.left-padding.right);
-        let stream=if grid_item_region(c.node) {
-            let h=if track_at(row_tracks,c.row)=="auto" || track_at(row_tracks,c.row).ends_with("fr") {s.region_height} else {heights[c.row]};
-            let cell_style=Style{available:inner,height:max_length(0.0,h-padding.top-padding.bottom),region_height:max_length(0.0,h-padding.top-padding.bottom),..s};
-            cell_stream(flow.book,c,cell_style)
-        } else {entry.items};
-        let lines = break_lines(stream,inner,s.size);
-        let mut natural = padding.top+padding.bottom;
-        for i in 0..lines.len() {natural += lines[i].ascent+lines[i].descent; if i>0 {natural += p.leading;} }
-        if c.rows==1 && track_at(row_tracks,c.row)=="auto" {heights[c.row] = max_length(heights[c.row],natural);}
-        laid.push(LaidCell {prepared:entry,lines,natural});
+        let width = span_width(widths,c.col,c.cols,gx);
+        let mut height = span_width(heights,c.row,c.rows,gy);
+        for r in c.row..c.row+c.rows {
+            let spec=track_at(row_tracks,r);
+            if spec=="auto" || spec.ends_with("fr") {height=s.region_height;break;}
+        }
+        let result = layout_grid_cell(flow.book,entry,width,height,s,p.leading);
+        if c.rows==1 && track_at(row_tracks,c.row)=="auto" {
+            heights[c.row]=max_length(heights[c.row],result.natural);
+        }
+        laid.push(result);
     }
+    // Account for rowspans in track order, after single-row cell sizes are known.
+    let spanning:Vec[Vec[LaidCell]]=Vec::new();
+    for _ in heights {spanning.push(Vec::new());}
     for entry in laid {
-        let c = entry.prepared.cell;
-        if c.rows > 1 {
-            let deficit = entry.natural - span_width(heights,c.row,c.rows,gy);
-            if deficit > 0.0 {heights[c.row+c.rows-1] += deficit;}
+        let c=entry.prepared.cell;
+        if c.rows>1 {
+            if let Some(target)=last_auto_track(row_tracks,c.row,c.rows) {spanning[target].push(entry);}
+        }
+    }
+    for r in 0..rows {
+        for entry in spanning[r] {
+            let c=entry.prepared.cell;
+            let extra=entry.natural-span_width(heights,c.row,c.rows,gy);
+            if extra>0.0 {heights[r]+=extra;}
         }
     }
     let gap=if flow.used.get() {max_length(flow.gap.get(),p.spacing)} else {0.0};
     fill_fractional_rows(heights,row_tracks,gy,row_gutters,flow.room()-gap,flow.region_height);
+    // Content with relative heights needs the final fractional row size.
+    for i in 0..laid.len() {
+        let entry=laid[i].prepared;
+        let c=entry.cell;
+        if !grid_item_region(c.node) {continue}
+        for r in c.row..c.row+c.rows {
+            if track_at(row_tracks,r).ends_with("fr") {
+                let width=span_width(widths,c.col,c.cols,gx);
+                let height=span_width(heights,c.row,c.rows,gy);
+                laid[i]=layout_grid_cell(flow.book,entry,width,height,s,p.leading);
+                break;
+            }
+        }
+    }
+    let origins:HashMap[isize,LaidCell]=HashMap::new();
+    for entry in laid {
+        let c=entry.prepared.cell;
+        origins.set(c.row*tracks.len()+c.col,entry);
+    }
+    let rows_to_draw:Vec[Vec[LaidCell]]=Vec::new();
+    for r in 0..rows {
+        let entries=Vec::new();
+        for col in 0..tracks.len() {
+            if let Some(entry)=origins.get(r*tracks.len()+col) {entries.push(entry);}
+        }
+        rows_to_draw.push(entries);
+    }
     let full = span_width(widths,0,widths.len(),gx);
     let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (p.align.contains("right") || (s.rtl && p.align=="start") || (!s.rtl && p.align=="end")) { basis-full } else { 0.0 };
     let start_x = indent+offset;
@@ -278,7 +362,6 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         }
         for entry in entries {
             let c = entry.prepared.cell;
-            if c.row != r {continue;}
             let padding = entry.prepared.inset;
             let logical_x=start_track(widths,c.col,gx);
             let w=span_width(widths,c.col,c.cols,gx);
@@ -328,12 +411,12 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let active:Vec[GridBand]=Vec::new();
     let next_region=|r:isize,drawn:bool|{
         if drawn {
-            if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gap_before(gy,j),true,laid,heights);}}}
+            if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}}}
         }
         flow.next_region();
         for b in active {
             if b.repeat && !(b.start<=r && r<b.end) {
-                for j in b.start..b.end {draw(j,gap_before(gy,j),true,laid,heights);}
+                for j in b.start..b.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}
             }
         }
     };
@@ -352,14 +435,14 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             let need=span_width(heights,r,group_until-r,gy)+reserve;
             if need+(if flow.used.get() {gap} else {0.0})>flow.room() {
                 if group_until==r+1 && track_at(row_tracks,r)=="auto" && breakable_row(laid,r) {
-                    draw_row_pieces(flow,r,laid,heights,p.leading,gap,reserve,draw,next_region,drawn);
+                    draw_row_pieces(flow,r,rows_to_draw[r],heights,p.leading,gap,reserve,draw,next_region,drawn);
                     drawn=true;
                     continue;
                 }
                 if flow.used.get() {next_region(r,drawn);drawn=false;}
             }
         }
-        draw(r,gap,false,laid,heights);drawn=true;
+        draw(r,gap,false,rows_to_draw[r],heights);drawn=true;
         for b in bands {
             if b.header && b.end==r+1 {
                 while active.len()>0 && active[active.len()-1].level>=b.level {let _=active.pop();}
