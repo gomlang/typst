@@ -398,7 +398,7 @@ fn place_frame(
     let dx = dimension(property(node, "dx", "0pt"), s.size, width, 0.0);
     let dy = dimension(property(node, "dy", "0pt"), s.size, s.height, 0.0);
     let page = flow.page.get();
-    if flow.first_baseline.get().is_none() {
+    if !floating && flow.first_baseline.get().is_none() {
         flow.first_baseline.set(
             Some(
                 y
@@ -426,6 +426,8 @@ fn place_frame(
         flow.extent_x.set(max_length(flow.extent_x.get(), left - flow.geometry.left + frame.width));
         flow.gap.set(below);
         flow.block_gap.set(true);
+        flow.used.set(true);
+    } else {
+        flow.placed.set(true);
     }
-    flow.used.set(true);
 }

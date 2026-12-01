@@ -41,6 +41,7 @@ struct Flow {
     extent_x: Ref[f64],
     extent_y: Ref[f64],
     used: Ref[bool],
+    placed: Ref[bool],
     gap: Ref[f64],
     block_gap: Ref[bool],
     consecutive: Ref[bool],
@@ -50,6 +51,10 @@ struct Flow {
 }
 
 impl Flow {
+    fn has_content(self: Flow) -> bool {
+        self.used.get() || self.placed.get()
+    }
+
     fn add_page(self: Flow) {
         finish_notes(self);
         let page = self.page.get();
@@ -96,6 +101,7 @@ impl Flow {
     fn reset_region(self: Flow) {
         self.cursor.set(self.geometry.top);
         self.used.set(false);
+        self.placed.set(false);
         self.gap.set(0.0);
         self.block_gap.set(false);
     }
@@ -685,7 +691,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "pagebreak" => {
-            if attr(node, "weak", "false") != "true" || flow.used.get() || flow.column.get() != 0 {
+            if attr(node, "weak", "false") != "true" || flow.has_content() || flow.column.get() != 0 {
                 flow.add_page();
             }
             let parity = attr(node, "to", "");
@@ -695,7 +701,9 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "colbreak" => {
-            flow.next_region();
+            if property(node, "weak", "false") != "true" || flow.has_content() {
+                flow.next_region();
+            }
         },
         "divider" => {
             let settings=HashMap::new();
@@ -1001,6 +1009,7 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         column: Ref::new(0),
         cursor: Ref::new(g.top),
         used: Ref::new(false),
+        placed: Ref::new(false),
         gap: Ref::new(0.0),
         block_gap: Ref::new(false),
         consecutive: Ref::new(false),
@@ -1086,7 +1095,7 @@ fn paginate_document(
         let key = marginal_key(source);
         let next = geometry(source);
         if next != flow.geometry || key != config_key || explicit {
-            if flow.used.get() || flow.column.get() != 0 {
+            if flow.has_content() || flow.column.get() != 0 {
                 flow.add_page();
             }
             while settings.len() < flow.pages.len() {
@@ -1121,7 +1130,7 @@ fn paginate_document(
             settings.push(config);
         }
     }
-    if !trailing_weak || flow.used.get() || flow.pages.is_empty() {
+    if !trailing_weak || flow.has_content() || flow.pages.is_empty() {
         flow.add_page();
         settings.push(config);
     }

@@ -93,3 +93,13 @@ fn decorated_block_continues_across_columns_with_consistent_width() {
     testing::assert_eq(page.shapes.len(), 2);
     testing::assert_eq(page.shapes[0].width, page.shapes[1].width);
 }
+
+#[test]
+fn placed_content_keeps_weak_breaks_and_does_not_start_paragraph_spacing() {
+    let source = "#set page(width:100pt, height:100pt, margin:0pt, columns:2)\n#colbreak(weak:true)\n#place[O]\nA\n#pagebreak(weak:true)\n#place[O]\n#pagebreak(weak:true)\nB";
+    let doc = testing::expect_ok(compile_geometry(source), "out-of-flow placements");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 3);
+    testing::assert_eq(pages[0].runs[1].x, 0.0);
+    testing::assert_eq(pages[0].runs[0].y, pages[0].runs[1].y);
+}
