@@ -82,9 +82,9 @@ fn collect_files(node: document::Content, files: HashMap[string, Attachment]) ->
     Ok(())
 }
 
-fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> string {
+fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> (string, string) {
     if files.len() == 0 {
-        return ""
+        return ("", "")
     }
     let keys: Vec[string] = Vec::new();
     for (key, _) in files.entries() {
@@ -117,7 +117,7 @@ fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> string 
         }
     }
     let tree = writer.object(f"<< /Names [{names.finish()}] >>");
-    f"/Names << /EmbeddedFiles {tree} 0 R >> /AF [{refs.finish()}]"
+    (f"/EmbeddedFiles {tree} 0 R", f"/AF [{refs.finish()}]")
 }
 
 pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged: bool) -> Result[
@@ -126,5 +126,5 @@ pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged
 ] {
     let files = HashMap::new();
     collect_files(doc.body, files)?;
-    Ok(export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files))
+    export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files)
 }

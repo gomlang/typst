@@ -114,24 +114,44 @@ fn draw(resources: Resources, out: text::StringBuilder, shape: layout::Shape, he
     );
 }
 
-fn batch(batches: HashMap[isize, text::StringBuilder], index: isize) -> text::StringBuilder {
-    if let Some(b) = batches.get(index) {
-        return b
-    }
-    let b = text::StringBuilder::new();
-    batches.set(index, b);
-    b
+struct Graphic {
+    commands: string,
+    alt: string,
 }
 
-fn graphics(resources: Resources, page: layout::Page) -> HashMap[isize, text::StringBuilder] {
+fn add_graphic(batches: HashMap[isize, Vec[Graphic]], index: isize, commands: string, alt: string) {
+    if commands == "" {
+        return
+    }
+    let group = match batches.get(index) {
+        Some(list) => list,
+        None => {
+            let list = Vec::new();
+            batches.set(index, list);
+            list
+        },
+    };
+    group.push(Graphic { commands, alt });
+}
+
+fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
+    HashMap[isize, Vec[Graphic]],
+    string,
+] {
     let batches = HashMap::new();
     for shape in page.shapes {
-        draw(resources, batch(batches, shape.before), shape, page.height);
+        let command = text::StringBuilder::new();
+        draw(resources, command, shape, page.height);
+        add_graphic(batches, shape.before, command.finish(), "");
+    }
+    for image in page.images {
+        let command = text::StringBuilder::new();
+        resources.images.place(writer, image, page.height, command)?;
+        add_graphic(batches, image.before, command.finish(), image.alt);
     }
     for rule in page.rules {
-        batch(batches, rule.before).write_line(
-            f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f",
-        );
+        let command = f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f\n";
+        add_graphic(batches, rule.before, command, "");
     }
-    batches
+    Ok(batches)
 }

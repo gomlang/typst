@@ -51,8 +51,12 @@ impl Writer {
                 }
             }
         }
+        self.raw_stream(filter + fields, payload)
+    }
+
+    fn raw_stream(self: Writer, fields: string, payload: bytes::Bytes) -> isize {
         let data = bytes::Bytes::with_capacity(payload.len() + 80);
-        ascii(data, f"<< /Length {payload.len()} {filter}{fields} >>\nstream\n");
+        ascii(data, f"<< /Length {payload.len()} {fields} >>\nstream\n");
         data.extend_from_slice(payload.as_slice());
         ascii(data, "\nendstream");
         self.objects.push(data);

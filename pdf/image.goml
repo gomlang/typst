@@ -1,0 +1,187 @@
+package pdf;
+
+use module::layout;
+use module::media;
+use std::bytes;
+use std::crypto::hash;
+use std::text;
+
+struct ImageBank {
+    names: HashMap[string, isize],
+    objects: Vec[isize],
+}
+
+fn image_fields(width: isize, height: isize, components: string, depth: isize, smooth: bool) -> string {
+    f"/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /{components} /BitsPerComponent {depth} /Interpolate {smooth}"
+}
+
+fn jpeg_object(writer: Writer, data: bytes::Bytes, smooth: bool) -> Option[isize] {
+    let mut p = 2;
+    while p + 3 < data.len() && data.get(p) == 255 {
+        while p < data.len() && data.get(p) == 255 {
+            p += 1;
+        }
+        let marker = be(data, p, 1);
+        let n = be(data, p + 1, 2);
+        if n < 2 || p + n + 1 > data.len() {
+            return None
+        }
+        if marker == 192 || marker == 193 || marker == 194 {
+            if n < 8 {
+                return None
+            }
+            let channels = be(data, p + 8, 1);
+            if channels != 1 && channels != 3 {
+                return None
+            }
+            let depth = be(data, p + 3, 1);
+            if depth != 8 {
+                return None
+            }
+            let space = if channels == 1 {
+                "DeviceGray"
+            } else {
+                "DeviceRGB"
+            };
+            let fields = image_fields(be(data, p + 6, 2), be(data, p + 4, 2), space, depth, smooth);
+            return Some(writer.raw_stream(fields + " /Filter /DCTDecode", data))
+        }
+        p += n + 1;
+    }
+    None
+}
+
+fn png_object(writer: Writer, data: bytes::Bytes, smooth: bool) -> Option[isize] {
+    // PDF supports the PNG filters directly for non-interlaced grayscale and RGB.
+    if data.len() < 33 || data.get(28) != 0 {
+        return None
+    }
+    let kind = data.get(25);
+    if kind != 0 && kind != 2 {
+        return None
+    }
+    let depth = data.get(24).to_isize();
+    let width = be(data, 16, 4);
+    let height = be(data, 20, 4);
+    let encoded = bytes::Bytes::new();
+    let mut p = 8;
+    while p + 12 <= data.len() {
+        let n = be(data, p, 4);
+        if n > data.len() - p - 12 {
+            return None
+        }
+        let tag = be(data, p + 4, 4);
+        if tag == 0x74524e53 {
+            return None
+        }
+        if tag == 0x49444154 {
+            encoded.extend_from_slice(data.slice(p + 8, p + 8 + n));
+        }
+        if tag == 0x49454e44 {
+            break
+        }
+        p += n + 12;
+    }
+    if encoded.is_empty() {
+        return None
+    }
+    let space = if kind == 0 {
+        "DeviceGray"
+    } else {
+        "DeviceRGB"
+    };
+    let channels = if kind == 0 {
+        1
+    } else {
+        3
+    };
+    let fields = image_fields(width, height, space, depth, smooth);
+    Some(
+        writer.raw_stream(
+            f"{fields} /Filter /FlateDecode /DecodeParms << /Predictor 15 /Columns {width} /Colors {channels} /BitsPerComponent {depth} >>",
+            encoded,
+        ),
+    )
+}
+
+fn raster_object(writer: Writer, image: layout::Image) -> Result[isize, string] {
+    let smooth = image.scaling != "pixelated";
+    if image.mime == "image/jpeg" {
+        if let Some(id) = jpeg_object(writer, image.data, smooth) {
+            return Ok(id)
+        }
+    }
+    if image.mime == "image/png" {
+        if let Some(id) = png_object(writer, image.data, smooth) {
+            return Ok(id)
+        }
+    }
+    let raster = media::decode(image.data, image.mime)?;
+    let bounds = raster.bounds();
+    let colors = bytes::Bytes::with_capacity(raster.len() * 3);
+    let alpha = bytes::Bytes::with_capacity(raster.len());
+    let mut opaque = true;
+    for pix in raster.pixels() {
+        let c = pix.to_nrgba8();
+        colors.push(c.red());
+        colors.push(c.green());
+        colors.push(c.blue());
+        alpha.push(c.alpha());
+        if c.alpha() != 255 {
+            opaque = false;
+        }
+    }
+    let fields = image_fields(bounds.width(), bounds.height(), "DeviceRGB", 8, smooth);
+    let mask = if opaque {
+        ""
+    } else {
+        let id = writer.stream(
+            image_fields(bounds.width(), bounds.height(), "DeviceGray", 8, smooth),
+            alpha,
+        );
+        f" /SMask {id} 0 R"
+    };
+    Ok(writer.stream(fields + mask, colors))
+}
+
+impl ImageBank {
+    fn new() -> ImageBank {
+        ImageBank { names: HashMap::new(), objects: Vec::new() }
+    }
+
+    fn place(
+        self: ImageBank,
+        writer: Writer,
+        image: layout::Image,
+        page_height: f64,
+        out: text::StringBuilder,
+    ) -> Result[(), string] {
+        let key = hash::sha256(image.data) + image.scaling + image.mime;
+        let id = match self.names.get(key) {
+            Some(n) => n,
+            None => {
+                let n = raster_object(writer, image)?;
+                self.objects.push(n);
+                self.names.set(key, n);
+                n
+            },
+        };
+        let y = page_height - image.y - image.height;
+        let clip_y = page_height - image.clip_y - image.clip_height;
+        out.write_line(
+            f"q {real(image.clip_x)} {real(clip_y)} {real(image.clip_width)} {real(image.clip_height)} re W n",
+        );
+        out.write_line(
+            f"{real(image.width)} 0 0 {real(image.height)} {real(image.x)} {real(y)} cm /Im{id} Do Q",
+        );
+        Ok(())
+    }
+
+    fn resources(self: ImageBank) -> string {
+        let entries = text::StringBuilder::new();
+        for id in self.objects {
+            entries.write_string(f" /Im{id} {id} 0 R");
+        }
+        f"/XObject <<{entries.finish()} >>"
+    }
+}

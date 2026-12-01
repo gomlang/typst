@@ -1,0 +1,43 @@
+package pdf;
+
+use module::layout;
+use std::collections;
+use std::text;
+
+fn destinations(pages: Vec[layout::Page], ids: Vec[isize]) -> HashMap[string, string] {
+    let dest = HashMap::new();
+    for i in 0..pages.len() {
+        let page = pages[i];
+        for anchor in page.anchors {
+            let y = if anchor.y > 10.0 {
+                anchor.y - 10.0
+            } else {
+                0.0
+            };
+            let position = f"[{ids[i]} 0 R /XYZ {real(anchor.x)} {real(page.height-y)} null]";
+            dest.set("#" + anchor.label, position);
+        }
+    }
+    dest
+}
+
+fn named_destinations(writer: Writer, dest: HashMap[string, string]) -> string {
+    if dest.len() == 0 {
+        return ""
+    }
+    let positions: HashMap[string, string] = HashMap::new();
+    let keys: Vec[string] = Vec::new();
+    for (target, position) in dest.entries() {
+        let name = pdf_text(target.byte_slice(1, target.byte_len()));
+        positions.set(name, position);
+        keys.push(name);
+    }
+    collections::sort(keys);
+    let names = text::StringBuilder::new();
+    for key in keys {
+        let position = positions.get(key).unwrap_or("");
+        names.write_string(f" {key} {position}");
+    }
+    let tree = writer.object(f"<< /Names [{names.finish()}] >>");
+    f"/Dests {tree} 0 R"
+}

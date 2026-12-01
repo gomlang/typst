@@ -54,6 +54,7 @@ impl Tags {
 }
 
 struct PageContent {
+    targets: HashMap[string, string],
     writer: Writer,
     resources: Resources,
     tags: Tags,
@@ -62,18 +63,30 @@ struct PageContent {
     commands: text::StringBuilder,
     annotations: text::StringBuilder,
     mcids: Vec[isize],
-    graphics: HashMap[isize, text::StringBuilder],
+    graphics: HashMap[isize, Vec[Graphic]],
 }
 
 impl PageContent {
-    fn draw_before(self: PageContent, index: isize) -> () {
+    fn draw_before(self: PageContent, index: isize, parent: isize, kids: text::StringBuilder) {
         if let Some(batch) = self.graphics.get(index) {
-            if self.tags.enabled {
-                self.commands.write_line("/Artifact BMC");
-            }
-            self.commands.write_string(batch.finish());
-            if self.tags.enabled {
-                self.commands.write_line("EMC");
+            for graphic in batch {
+                if self.tags.enabled {
+                    if graphic.alt == "" {
+                        self.commands.write_line("/Artifact BMC");
+                    } else {
+                        let mcid = self.mcids.len();
+                        let fig = self.writer.object(
+                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K {mcid} /Alt {pdf_text(graphic.alt)} >>",
+                        );
+                        self.mcids.push(fig);
+                        kids.write_string(f" {fig} 0 R");
+                        self.commands.write_line(f"/Figure << /MCID {mcid} >> BDC");
+                    }
+                }
+                self.commands.write_string(graphic.commands);
+                if self.tags.enabled {
+                    self.commands.write_line("EMC");
+                }
             }
         }
     }
@@ -82,14 +95,15 @@ impl PageContent {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
-            self.draw_before(i);
+            self.draw_before(i, parent, kids);
             let first = self.page.runs[i];
             let dest = first.link;
             let mut j = i + 1;
             while j < end && self.page.runs[j].link == dest && self.graphics.get(j).is_none() {
                 j += 1;
             }
-            let linked = dest != "";
+            let destination = self.targets.get(dest);
+            let linked = dest != "" && (!dest.starts_with("#") || destination.is_some());
             let tagged = self.tags.enabled;
             let child = if tagged && linked {
                 self.writer.reserve()
@@ -132,7 +146,14 @@ impl PageContent {
                         -1
                     };
                     let area = layout::TextRun { width: right - first_line.x, ..first_line };
-                    let annot = annotation(self.writer, area, self.page.height, self.id, struct_key);
+                    let annot = annotation(
+                        self.writer,
+                        area,
+                        self.page.height,
+                        self.id,
+                        struct_key,
+                        destination,
+                    );
                     self.annotations.write_string(f" {annot} 0 R");
                     refs.write_string(f" << /Type /OBJR /Pg {self.id} 0 R /Obj {annot} 0 R >>");
                 }
@@ -258,7 +279,7 @@ impl PageContent {
             );
         }
         self.block(cursor, self.page.runs.len(), "P", self.tags.document, self.tags.children);
-        self.draw_before(self.page.runs.len());
+        self.draw_before(self.page.runs.len(), self.tags.document, self.tags.children);
         if !self.tags.enabled {
             return ""
         }

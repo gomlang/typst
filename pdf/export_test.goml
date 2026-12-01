@@ -2,6 +2,7 @@ package pdf;
 
 use module::layout;
 use std::bytes;
+use std::encoding::hex;
 use std::testing;
 use std::text;
 
@@ -34,6 +35,8 @@ fn coordinates_and_unicode_scalars() -> () {
     pages.push(
         layout::Page {
             shapes: Vec::new(),
+            anchors: Vec::new(),
+            images: Vec::new(),
             width: 200.0,
             height: 300.0,
             blocks: Vec::new(),
@@ -41,7 +44,7 @@ fn coordinates_and_unicode_scalars() -> () {
             runs: Vec::new(),
         },
     );
-    let pdf = export(pages).as_slice();
+    let pdf = testing::expect_ok(export(pages), "export").as_slice();
     testing::assert(bytes::contains(pdf, b"5 278.5 17 1.5 re f".as_slice()));
     testing::assert(bytes::contains(pdf, b"/MediaBox [0 0 200 300]".as_slice()));
     testing::assert(unicode_hex(0x1f600) == "D83DDE00");
@@ -67,6 +70,8 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         [
             layout::Page {
                 shapes: Vec::new(),
+                anchors: Vec::new(),
+                images: Vec::new(),
                 width: 150.0,
                 height: 100.0,
                 rules: Vec::new(),
@@ -77,7 +82,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     );
     let attrs: HashMap[string, string] = HashMap::new();
     attrs.set("document.title", "Notes 嗨");
-    let tagged = export_configured(pages, attrs, true).as_slice();
+    let tagged = testing::expect_ok(export_configured(pages, attrs, true), "tagged export").as_slice();
     for field in[
         "/S /H2",
         "/ParentTree ",
@@ -88,7 +93,50 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     ] {
         testing::assert(bytes::contains(tagged, field.to_bytes().as_slice()));
     }
-    let untagged = export_configured(pages, attrs, false).as_slice();
+    let untagged = testing::expect_ok(export_configured(pages, attrs, false), "untagged export").as_slice();
     testing::assert(!bytes::contains(untagged, b"/StructTreeRoot".as_slice()));
     testing::assert(bytes::contains(untagged, b"/Type /Outlines".as_slice()));
+}
+
+#[test]
+fn repeated_images_share_program_but_keep_separate_tags() {
+    let png = testing::expect_ok(
+        hex::decode(
+            "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001049444154789c63f8bf8a018818201400328606a54fd676b90000000049454e44ae426082",
+        ),
+        "decode fixture",
+    );
+    let image = layout::Image {
+        alt: "Sample",
+        before: 0,
+        x: 5.0,
+        y: 8.0,
+        width: 20.0,
+        height: 20.0,
+        clip_x: 5.0,
+        clip_y: 8.0,
+        clip_width: 20.0,
+        clip_height: 20.0,
+        mime: "image/png",
+        data: png,
+        scaling: "pixelated",
+    };
+    let page = layout::Page {
+        anchors: Vec::from_array([layout::Anchor { label: "here", x: 4.0, y: 18.0 }]),
+        images: Vec::from_array([image, layout::Image { x: 50.0, clip_x: 50.0, ..image }]),
+        shapes: Vec::new(),
+        rules: Vec::new(),
+        runs: Vec::new(),
+        blocks: Vec::new(),
+        width: 90.0,
+        height: 60.0,
+    };
+    let result = testing::expect_ok(export(Vec::from_array([page])), "make PDF").as_slice();
+    let pattern = b"/Subtype /Image".as_slice();
+    testing::assert(bytes::find(result, pattern).is_some());
+    testing::assert(bytes::find(result, pattern) == bytes::rfind(result, pattern));
+    let alt = b"/S /Figure".as_slice();
+    testing::assert(bytes::find(result, alt) != bytes::rfind(result, alt));
+    testing::assert(bytes::contains(result, b"/Predictor 15".as_slice()));
+    testing::assert(bytes::contains(result, b"/XYZ 4 52 null".as_slice()));
 }

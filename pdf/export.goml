@@ -12,6 +12,7 @@ struct Resources {
     faces: Vec[PdfFont],
     indices: HashMap[string, isize],
     alpha: HashMap[isize, bool],
+    images: ImageBank,
 }
 
 impl Resources {
@@ -52,7 +53,9 @@ impl Resources {
             );
             states.write_string(f" /A{key} {id} 0 R");
         }
-        writer.object(f"<< /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> >>")
+        writer.object(
+            f"<< /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
+        )
     }
 }
 
@@ -109,7 +112,14 @@ fn write_run(
     }
 }
 
-fn annotation(writer: Writer, run: layout::TextRun, height: f64, page: isize, parent_key: isize) -> isize {
+fn annotation(
+    writer: Writer,
+    run: layout::TextRun,
+    height: f64,
+    page: isize,
+    parent_key: isize,
+    destination: Option[string],
+) -> isize {
     let tags = if parent_key >= 0 {
         f"/StructParent {parent_key}"
     } else {
@@ -119,9 +129,15 @@ fn annotation(writer: Writer, run: layout::TextRun, height: f64, page: isize, pa
     let bottom = real(height - run.y - 0.22 * run.size);
     let right = real(run.x + run.width);
     let top = real(height - run.y + 0.8 * run.size);
-    let uri = hex::encode_upper(bytes::Bytes::from_string(run.link));
+    let action = match destination {
+        Some(position) => f"/Dest {position}",
+        None => {
+            let uri = hex::encode_upper(bytes::Bytes::from_string(run.link));
+            f"/A << /S /URI /URI <{uri}> >>"
+        },
+    };
     writer.object(
-        f"<< /Type /Annot /Subtype /Link /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] /A << /S /URI /URI <{uri}> >> >>",
+        f"<< /Type /Annot /Subtype /Link /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] {action} >>",
     )
 }
 
@@ -129,7 +145,7 @@ pub fn export_with_options(
     pages: Vec[layout::Page],
     book: fonts::FontBook,
     attrs: HashMap[string, string],
-) -> bytes::Bytes {
+) -> Result[bytes::Bytes, string] {
     export_with_settings(pages, book, attrs, true, HashMap::new())
 }
 
@@ -139,7 +155,7 @@ fn export_with_settings(
     attrs: HashMap[string, string],
     tagged: bool,
     files: HashMap[string, Attachment],
-) -> bytes::Bytes {
+) -> Result[bytes::Bytes, string] {
     let writer = Writer::new();
     let catalog = writer.reserve();
     let tree = writer.reserve();
@@ -149,11 +165,18 @@ fn export_with_settings(
         faces: Vec::new(),
         indices: HashMap::new(),
         alpha: HashMap::new(),
+        images: ImageBank::new(),
     };
     let tags = Tags::new(writer, tagged);
     let bookmarks: Vec[Bookmark] = Vec::new();
-    for page in pages {
-        let id = writer.reserve();
+    let ids: Vec[isize] = Vec::new();
+    for _ in pages {
+        ids.push(writer.reserve());
+    }
+    let targets = destinations(pages, ids);
+    for i in 0..pages.len() {
+        let page = pages[i];
+        let id = ids[i];
         let commands = text::StringBuilder::new();
         let annotations = text::StringBuilder::new();
         let content = PageContent {
@@ -165,7 +188,8 @@ fn export_with_settings(
             commands,
             annotations,
             mcids: Vec::new(),
-            graphics: graphics(resources, page),
+            graphics: graphics(writer, resources, page)?,
+            targets,
         };
         let structure = content.render(bookmarks);
         let stream = writer.stream("", bytes::Bytes::from_string(commands.finish()));
@@ -185,29 +209,44 @@ fn export_with_settings(
         tree,
         f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] /Resources {resources_id} 0 R >>",
     );
-    let embedded = embedded_files(writer, files);
+    let (files_tree, associated) = embedded_files(writer, files);
+    let dest_tree = named_destinations(writer, targets);
+    let names = if files_tree == "" && dest_tree == "" {
+        ""
+    } else {
+        f"/Names << {files_tree} {dest_tree} >>"
+    };
     let structure = tags.finish(writer);
     let outlines = outline(writer, bookmarks);
     let (info, xmp) = metadata(writer, attrs);
     writer.define(
         catalog,
-        f"<< /Type /Catalog {embedded} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
+        f"<< /Type /Catalog {names} {associated} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
     );
-    writer.finish(catalog, info)
+    Ok(writer.finish(catalog, info))
 }
 
-pub fn export_with_fonts(pages: Vec[layout::Page], book: fonts::FontBook) -> bytes::Bytes {
+pub fn export_with_fonts(pages: Vec[layout::Page], book: fonts::FontBook) -> Result[
+    bytes::Bytes,
+    string,
+] {
     export_with_options(pages, book, HashMap::new())
 }
 
-pub fn export_with_metadata(pages: Vec[layout::Page], attrs: HashMap[string, string]) -> bytes::Bytes {
+pub fn export_with_metadata(pages: Vec[layout::Page], attrs: HashMap[string, string]) -> Result[
+    bytes::Bytes,
+    string,
+] {
     export_with_options(pages, fonts::FontBook::system(), attrs)
 }
 
-pub fn export(pages: Vec[layout::Page]) -> bytes::Bytes {
+pub fn export(pages: Vec[layout::Page]) -> Result[bytes::Bytes, string] {
     export_with_fonts(pages, fonts::FontBook::system())
 }
 
-pub fn export_configured(pages: Vec[layout::Page], attrs: HashMap[string, string], tagged: bool) -> bytes::Bytes {
+pub fn export_configured(pages: Vec[layout::Page], attrs: HashMap[string, string], tagged: bool) -> Result[
+    bytes::Bytes,
+    string,
+] {
     export_with_settings(pages, fonts::FontBook::system(), attrs, tagged, HashMap::new())
 }
