@@ -56,11 +56,21 @@ fn variant_choice(es: Vec[Entry], mods: Vec[string]) -> Option[string] {
 }
 
 pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
+    let errors: Vec[(isize, string)] = Vec::new();
+    let result = construct_symbol(args, errors)?;
+    if errors.len() != 0 {
+        return Err(errors[0].1)
+    }
+    Ok(result)
+}
+
+pub fn construct_symbol(args: Vec[Value], errors: Vec[(isize, string)]) -> Result[Value, string] {
     if args.len() == 0 {
         return Err("expected at least one variant")
     }
     let es: Vec[Entry] = Vec::new();
-    for arg in args {
+    for index in 0..args.len() {
+        let arg = args[index];
         let (key, s) = match arg {
             Value::Str(s) => ("", s),
             Value::Symbol(s) => ("",s.text),
@@ -73,9 +83,10 @@ pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
             _ => return Err("expected string or array"),
         };
         if unicode_text::graphemes(s).len() != 1 {
-            return Err(f"invalid variant value: {repr(Value::Str(s))}")
+            errors.push((index, f"invalid variant value: {repr(Value::Str(s))}"));
         }
         let keys = symbol_mods(key);
+        let mut bad_modifier = false;
         for i in 0..keys.len() {
             let k = keys[i];
             let mut valid = k != "";
@@ -87,21 +98,29 @@ pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
                 }
             }
             if !valid {
-                return Err(f"invalid symbol modifier: {repr(Value::Str(k))}")
+                errors.push((index, f"invalid symbol modifier: {repr(Value::Str(k))}"));
+                bad_modifier = true;
+                break;
             }
             for j in 0..i {
                 if keys[j] == k {
-                    return Err(f"duplicate modifier within variant: {repr(Value::Str(k))}")
+                    errors.push((index, f"duplicate modifier within variant: {repr(Value::Str(k))}"));
+                    bad_modifier = true;
+                    break;
                 }
             }
+            if bad_modifier { break }
         }
+        if bad_modifier { continue }
         for e in es {
             let other = symbol_mods(e.key);
             if other.len() == keys.len() && includes_all(other, keys) {
                 if key == "" {
-                    return Err("duplicate default variant")
+                    errors.push((index, "duplicate default variant"));
+                } else {
+                    errors.push((index, f"duplicate variant: {repr(Value::Str(key))}"));
                 }
-                return Err(f"duplicate variant: {repr(Value::Str(key))}")
+                break;
             }
         }
         es.push(Entry { key, value: Value::Str(s) });

@@ -1,6 +1,7 @@
 package eval;
 
-use module::parser::{Node, parse, parse_code, parse_math};
+use module::parser::{Node, diagnostics, parse, parse_code, parse_math};
+use module::values;
 use module::values::{Entry, Value};
 
 impl Vm {
@@ -43,6 +44,39 @@ impl Vm {
             styles: HashMap::new(),
             ..self,
         };
-        child.eval(source, tree).map_err(|inner| error(node, inner.message))
+        let site = positional_site(node, 0);
+        let failures: Vec[Diagnostic] = Vec::new();
+        let seen: HashMap[string,bool] = HashMap::new();
+        for item in diagnostics(source, tree) {
+            if item.is_error && !seen.contains(item.message) {
+                seen.set(item.message, true);
+                failures.push(Diagnostic { start: site.start, end: site.end, message: item.message });
+            }
+        }
+        if failures.len() != 0 {
+            return Err(aggregate(failures))
+        }
+        child.expr(source, tree).map_err(|inner| {
+            let secondary: Vec[Diagnostic] = Vec::new();
+            for item in inner.secondary {
+                secondary.push(Diagnostic { start: site.start, end: site.end, message: item.message });
+            }
+            Error { start: site.start, end: site.end, secondary, ..inner }
+        })
     }
+}
+
+
+fn symbol_call(node: Node, pos: Vec[Value]) -> Result[Value, Error] {
+    let errors: Vec[(isize,string)] = Vec::new();
+    let value = at(node, values::construct_symbol(pos, errors))?;
+    if errors.len() == 0 {
+        return Ok(value)
+    }
+    let failures: Vec[Diagnostic] = Vec::new();
+    for item in errors {
+        let site = positional_site(node, item.0);
+        failures.push(Diagnostic { start: site.start, end: site.end, message: item.1 });
+    }
+    Err(aggregate(failures))
 }
