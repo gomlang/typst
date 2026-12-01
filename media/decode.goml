@@ -28,7 +28,22 @@ pub fn raw_image(data: bytes::Bytes, width: isize, height: isize, encoding: stri
 }
 
 pub fn raw_png(data: bytes::Bytes, width:isize,height:isize,encoding:string) -> Result[bytes::Bytes,string] {
-    png::encode(raw_image(data,width,height,encoding)?).map_err(|e|e.to_string())
+    let image = raw_image(data, width, height, encoding)?;
+    let color = match encoding {
+        "rgb8" => png::Encoding::Rgb8,
+        "luma8" => png::Encoding::Grayscale8,
+        "lumaa8" => png::Encoding::GrayscaleAlpha8,
+        _ => png::Encoding::Rgba8,
+    };
+    // The reference encoder falls back to stored, unfiltered scanlines when
+    // its Huffman header alone exceeds the size of the entire stored stream.
+    let tiny = data.len() + height + 11 < 54;
+    let options = png::EncodeOptions {
+        encoding: color,
+        filter: if tiny { png::Filter::None } else { png::Filter::Adaptive },
+        level: if tiny { 0 } else { 1 },
+    };
+    png::encode_with_options(image, png::Limits::standard(), options).map_err(|e| e.to_string())
 }
 
 pub fn decode(data: bytes::Bytes, mime: string) -> Result[Image,string] {

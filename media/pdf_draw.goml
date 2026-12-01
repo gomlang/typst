@@ -24,8 +24,8 @@ struct PdfPen {
 fn default_pen() -> PdfPen {
     PdfPen {
         ctm: ident(),
-        fill: "black",
-        stroke: "black",
+        fill: "#000000",
+        stroke: "#000000",
         ca: "1",
         stroke_alpha: "1",
         width: "1",
@@ -56,7 +56,7 @@ impl Drawing {
         for id in p.clips {
             self.out.write_string("<g clip-path=\"url(#" + id + ")\">");
         }
-        self.out.write_string(s);
+        self.out.write_string("    " + s + "\n");
         for _ in p.clips {
             self.out.write_string("</g>");
         }
@@ -94,17 +94,31 @@ impl Drawing {
         } else {
             "nonzero"
         };
-        self.append(
-            "<path transform=\"" + svg_matrix(p.ctm) + "\" d=\"" + path + "\" fill=\"" + fill
-                + "\" fill-rule=\""
-                + rule
-                + "\" fill-opacity=\""
-                + p.ca
-                + "\""
-                + stroke_attrs(p, stroke)
-                + "/>",
-            p,
-        );
+        let attrs = text::StringBuilder::new();
+        attrs.write_string("<path d=\"" + text::trim_chars(path, " ") + "\"");
+        write_svg_attr(attrs, "fill", fill, "#000000");
+        if fill != "none" {
+            write_svg_attr(attrs, "fill-rule", rule, "nonzero");
+            write_svg_attr(attrs, "fill-opacity", p.ca, "1");
+        }
+        if stroke != "none" {
+            write_svg_attr(attrs, "stroke", stroke, "none");
+            write_svg_attr(attrs, "stroke-opacity", p.stroke_alpha, "1");
+            write_svg_attr(attrs, "stroke-width", p.width, "1");
+            write_svg_attr(attrs, "stroke-linecap", p.cap, "butt");
+            write_svg_attr(attrs, "stroke-linejoin", p.join, "miter");
+            write_svg_attr(attrs, "stroke-miterlimit", p.miter, "4");
+            write_svg_attr(attrs, "stroke-dasharray", p.dash, "none");
+            write_svg_attr(attrs, "stroke-dashoffset", p.dash_offset, "0");
+        }
+        let m = p.ctm;
+        if m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 {
+            if m.e != 0.0 || m.f != 0.0 {
+                write_svg_attr(attrs, "transform", "translate(" + decimal(m.e) + " " + decimal(m.f) + ")", "");
+            }
+        } else { write_svg_attr(attrs, "transform", svg_matrix(m), ""); }
+        attrs.write_string("/>");
+        self.append(attrs.finish(), p);
     }
 
     fn draw(self: Drawing, data: bytes::Bytes, resources: Value, initial: PdfPen) -> Result[
@@ -114,8 +128,8 @@ impl Drawing {
         let stack = Vec::new();
         let mut path = text::StringBuilder::new();
         let mut p = initial;
-        let mut current = "0 0";
-        let mut begin = "0 0";
+        let mut current = "0,0";
+        let mut begin = "0,0";
         let mut pending = "";
         for command in pdfread::commands(data)? {
             let a = command.args;
@@ -132,9 +146,9 @@ impl Drawing {
                     p = PdfPen { ctm: multiply(p.ctm, to_matrix(a)?), ..p };
                 },
                 "m" | "l" | "c" | "v" | "y" => {
-                    let coords = path_numbers(a)?;
+                    let coords = path_pairs(a)?;
                     let n = a.len();
-                    let last = path_numbers(Vec::from_array([a[n - 2], a[n - 1]]))?;
+                    let last = path_pairs(Vec::from_array([a[n - 2], a[n - 1]]))?;
                     let command = match op {
                         "m" => "M" + coords,
                         "l" => "L" + coords,
@@ -146,17 +160,17 @@ impl Drawing {
                         begin = last;
                     }
                     current = last;
-                    path.write_string(command);
+                    path.write_string(command + " ");
                 },
                 "h" => {
-                    path.write_string("Z");
+                    path.write_string("Z ");
                     current = begin;
                 },
                 "re" => {
                     let n = pdf_numbers(a)?;
                     let rect = rectangle(n);
-                    path.write_string(rect);
-                    current = decimal(n[0]) + " " + decimal(n[1]);
+                    path.write_string(rect + " ");
+                    current = decimal(n[0]) + "," + decimal(n[1]);
                     begin = current;
                 },
                 "W" | "W*" => {
@@ -168,7 +182,7 @@ impl Drawing {
                 },
                 "n" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                     if op == "s" || op == "b" || op == "b*" {
-                        path.write_string("Z");
+                        path.write_string("Z ");
                     }
                     let d = path.finish();
                     if op != "n" && d != "" {
@@ -189,7 +203,7 @@ impl Drawing {
                 "cs" | "CS" => {
                     let cs = pdf_name(a[0]);
                     let _ = supported_color(self.doc, resources, cs)?;
-                    let color = "black";
+                    let color = "#000000";
                     p = if op == "cs" {
                         PdfPen { fill: color, ..p }
                     } else {
@@ -246,22 +260,19 @@ fn line_join(v: isize) -> string {
     }
 }
 
-fn stroke_attrs(p: PdfPen, color: string) -> string {
-    if color == "none" {
-        return " stroke=\"none\""
+fn write_svg_attr(out: text::StringBuilder, name: string, value: string, default: string) {
+    if value != default { out.write_string(" " + name + "=\"" + value + "\""); }
+}
+
+fn path_pairs(args: Vec[Value]) -> Result[string, string] {
+    let numbers = pdf_numbers(args)?;
+    let pairs = Vec::new();
+    let mut i = 0;
+    while i + 1 < numbers.len() {
+        pairs.push(decimal(numbers[i]) + "," + decimal(numbers[i + 1]));
+        i += 2;
     }
-    " stroke=\"" + color + "\" stroke-opacity=\"" + p.stroke_alpha + "\" stroke-width=\"" + p.width
-        + "\" stroke-linecap=\""
-        + p.cap
-        + "\" stroke-linejoin=\""
-        + p.join
-        + "\" stroke-miterlimit=\""
-        + p.miter
-        + "\" stroke-dasharray=\""
-        + p.dash
-        + "\" stroke-dashoffset=\""
-        + p.dash_offset
-        + "\""
+    Ok(pairs.join(" "))
 }
 
 fn rectangle(n: Vec[f64]) -> string {
@@ -340,21 +351,12 @@ pub fn pdf_vector_svg(data: bytes::Bytes, index: isize) -> Result[string, string
         defs: text::StringBuilder::new(),
         unique: Ref::new(0),
     };
-    drawing.draw(doc.content(page)?, page.resources, default_pen())?;
+    drawing.draw(doc.content(page)?, page.resources, PdfPen { ctm: m, ..default_pen() })?;
     let w = decimal(width * u);
     let h = decimal(height * u);
-    Ok(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + w + "\" height=\"" + h
-            + "\" viewBox=\"0 0 "
-            + w
-            + " "
-            + h
-            + "\"><defs>"
-            + drawing.defs.finish()
-            + "</defs><g transform=\""
-            + svg_matrix(m)
-            + "\">"
-            + drawing.out.finish()
-            + "</g></svg>",
-    )
+    let defs = drawing.defs.finish();
+    let defs = if defs == "" { "" } else { "    <defs>" + defs + "</defs>\n" };
+    Ok("<svg viewBox=\"0 0 " + w + " " + h + "\" width=\"" + w + "\" height=\"" + h
+        + "\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n"
+        + defs + drawing.out.finish() + "</svg>\n")
 }

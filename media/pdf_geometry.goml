@@ -34,6 +34,7 @@ fn multiply(l: Matrix, r: Matrix) -> Matrix {
 }
 
 fn decimal(x: f64) -> string {
+    if x == 0.0 { return "0" }
     num::format_float64_shortest(x, num::FloatNotation::Fixed, 512).unwrap_or("0")
 }
 
@@ -103,9 +104,10 @@ fn pdf_color(n: Vec[f64]) -> Result[string, string] {
         } else {
             x
         };
-        parts.push(((q * 255.0 + 0.5).try_to_isize().unwrap_or(0)).to_string());
+        let digits = num::format_int((q * 255.0 + 0.5).try_to_isize().unwrap_or(0).to_i64(), 16).unwrap_or("00");
+        parts.push(if digits.len() == 1 { "0" + digits } else { digits });
     }
-    Ok("rgb(" + parts.join(",") + ")")
+    Ok("#" + parts.join(""))
 }
 
 fn pdf_resource(doc: pdfread::Pdf, resources: Value, kind: string, key: string) -> Result[
