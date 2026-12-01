@@ -1,0 +1,78 @@
+package math;
+
+use module::fonts;
+use std::num::{ToFloat};
+
+fn fixed_glyph(s: Style, value: string, id: isize, size: f64) -> Formula {
+    let (advance,a,d) = s.font.dimensions(id);
+    let offset = if s.font.extended(id) {0.0} else {s.font.italics(id)};
+    let width = (advance+offset)*size;
+    let item = Item {glyph:id,kind:"text",text:value,x:0.0,y:0.0,width,height:(a+d)*size,size};
+    Formula {width,ascent:a*size,descent:d*size,items:Vec::from_array([item])}
+}
+
+fn overlap(a: fonts::GlyphPart, b: fonts::GlyphPart) -> f64 {
+    if a.end < b.start { a.end } else { b.start }
+}
+
+fn assembled(s: Style, value: string, size: f64, target: f64, vertical: bool, c: fonts::GlyphConstruction) -> Formula {
+    let goal = target/size;
+    let mut repeat = 0;
+    let mut full = 0.0;
+    let mut grow = 0.0;
+    let mut parts: Vec[fonts::GlyphPart] = Vec::new();
+    loop {
+        parts = Vec::new();
+        for p in c.parts {
+            for _ in 0..(if p.extender {repeat} else {1}) { parts.push(p); }
+        }
+        full = 0.0;
+        grow = 0.0;
+        for i in 0..parts.len() {
+            full += parts[i].advance;
+            if i+1<parts.len() {
+                let max_overlap = overlap(parts[i],parts[i+1]);
+                full -= max_overlap;
+                grow += maximum(0.0,max_overlap-c.overlap);
+            }
+        }
+        if full+grow>=goal || repeat>=1024 { break; }
+        repeat += 1;
+    }
+    let ratio = if grow>0.0 && full<goal { maximum(0.0,(if goal-full>grow {1.0} else {(goal-full)/grow})) } else {0.0};
+    let used = (full+ratio*grow)*size;
+    let mut offset = 0.0;
+    let mut out = empty();
+    for i in 0..parts.len() {
+        let p = parts[i];
+        let glyph = fixed_glyph(s,if i==0 {value} else {""},p.glyph,size);
+        if vertical {out = place(out,glyph,0.0,-offset-glyph.descent);}
+        else {out = place(out,glyph,offset,0.0);}
+        let mut advance = p.advance;
+        if i+1<parts.len() {
+            let max_overlap = overlap(p,parts[i+1]);
+            advance -= max_overlap-ratio*(max_overlap-c.overlap);
+        }
+        offset += advance*size;
+    }
+    if vertical {Formula {ascent:used,descent:0.0,..out}} else {with_width(out,used)}
+}
+
+fn stretch_glyph(s: Style, value: string, size: f64, target: f64, shortfall: f64, vertical: bool) -> Formula {
+    let base = glyphs(s,value,size);
+    if value=="" || size<=0.0 { return base }
+    let id = s.font.face.glyph_id(value.get(0).to_u32().to_isize());
+    let required = target-shortfall;
+    let natural = if vertical {base.ascent+base.descent} else {base.width};
+    if required<=natural { return base }
+    let Some(c) = s.font.construction(id,vertical) else { return base };
+    let mut best = id;
+    let mut advance = natural;
+    for (glyph,extent) in c.sizes {
+        best = glyph;
+        advance = extent*size;
+        if required<=advance { break; }
+    }
+    if required<=advance || c.parts.is_empty() { fixed_glyph(s,value,best,size) }
+    else { assembled(s,value,size,target,vertical,c) }
+}

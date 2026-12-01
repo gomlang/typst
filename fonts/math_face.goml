@@ -1,7 +1,16 @@
 package fonts;
 
+use std::num::{ToFloat};
 impl FontBook {
     pub fn math_face(self: FontBook) -> Face {
         self.at(9)
+    }
+}
+
+impl FontBook {
+    pub fn shape_math(self: FontBook, value: string, size: f64, glyph: isize) -> Vec[ShapedGlyph] {
+        let face = self.math_face();
+        if glyph == 0 { return self.shape_face(face,value,size) }
+        Vec::from_array([ShapedGlyph {face,glyph,text:value,advance:face.advance(glyph).to_f64()*size/face.units.to_f64(),x_offset:0.0,y_offset:0.0}])
     }
 }

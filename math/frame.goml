@@ -2,6 +2,7 @@ package math;
 use std::num::{ToFloat};
 
 pub struct Item {
+    pub glyph: isize,
     pub kind: string,
     pub text: string,
     pub x: f64,
@@ -27,7 +28,7 @@ fn maximum(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 
 fn place(target: Formula, child: Formula, x: f64, y: f64) -> Formula {
     for item in child.items {
-        target.items.push(Item {kind:item.kind, text:item.text, x:x+item.x, y:y+item.y,
+        target.items.push(Item {glyph:item.glyph,kind:item.kind, text:item.text, x:x+item.x, y:y+item.y,
             width:item.width, height:item.height, size:item.size});
     }
     Formula {
@@ -43,58 +44,49 @@ fn with_width(frame: Formula, width: f64) -> Formula {
 }
 
 fn rule(width: f64, thickness: f64) -> Formula {
-    let item = Item {kind:"rule", text:"", x:0.0, y:0.0, width, height:thickness, size:0.0};
+    let item = Item {glyph:0,kind:"rule", text:"", x:0.0, y:0.0, width, height:thickness, size:0.0};
     Formula {width, ascent:0.0, descent:thickness, items:Vec::from_array([item])}
 }
 
-fn hex3(data: string, i: isize) -> f64 {
-    let mut result = 0;
-    for pos in i..i+3 {
-        let b = data.byte_get(pos).to_isize();
-        result = 16*result + (if b < 97 { b-48 } else { b-87 });
-    }
-    result.to_f64() / 1000.0
-}
-
-fn measure(ch: char) -> (f64,f64,f64) {
-    let cp = ch.to_u32();
-    let (first,data) = metric_page(cp/256);
-    let i = ((cp%256).to_isize()-first)*9;
-    if i < 0 || i+9 > data.byte_len() || data.byte_slice(i,i+3) == "fff" {
-        return (0.5,0.7,0.2)
-    }
-    return (hex3(data,i),hex3(data,i+3),hex3(data,i+6))
-}
-
-fn glyphs(value: string, size: f64) -> Formula {
+fn glyphs(s: Style, value: string, size: f64) -> Formula {
     let mut width = 0.0;
     let mut ascent = 0.0;
     let mut descent = 0.0;
     for ch in value.chars() {
         if ch.to_u32() >= 0xfe00 && ch.to_u32() <= 0xfe0f { continue; }
-        let (w,a,d) = measure(ch);
-        width += w*size;
+        let id = s.font.face.glyph_id(ch.to_u32().to_isize());
+        let (w,a,d) = s.font.dimensions(id);
+        let italic = if !s.font.extended(id) {s.font.italics(id)} else {0.0};
+        width += (w+italic)*size;
         ascent = maximum(ascent,a*size);
         descent = maximum(descent,d*size);
     }
-    let item = Item {kind:"text", text:value, x:0.0,y:0.0,width,height:ascent+descent,size};
+    let item = Item {glyph:0,kind:"text", text:value, x:0.0,y:0.0,width,height:ascent+descent,size};
     Formula {width,ascent,descent,items:Vec::from_array([item])}
 }
 
-fn fraction(num: Formula, den: Formula, size: f64, display: bool, bar: bool) -> Formula {
+fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {
+    let size = points(s);
+    let display = s.level==0;
     let line_width = maximum(num.width,den.width);
     let width = line_width + 0.2*size;
-    let mut up = (if display { 0.677 } else { 0.394 })*size;
-    let mut down = (if display { 0.686 } else { 0.345 })*size;
+    let mut up = 0.0;
+    let mut down = 0.0;
     let mut out = empty();
     if bar {
-        let min_gap = (if display { 0.12 } else { 0.04 })*size;
-        up = maximum(up,0.27*size+num.descent+min_gap);
-        down = maximum(down,den.ascent-0.23*size+min_gap);
-        out = place(out,rule(line_width,0.04*size),0.1*size,-0.27*size);
+        let axis = s.font.factor(5,0.25)*size;
+        let thickness = s.font.factor(38,0.04)*size;
+        let num_gap = if display { s.font.factor(37,0.12) } else { s.font.factor(36,0.04) };
+        let den_gap = if display { s.font.factor(40,0.12) } else { s.font.factor(39,0.04) };
+        let rise = if display { s.font.factor(33,0.677) } else { s.font.factor(32,0.394) };
+        let drop = if display { s.font.factor(35,0.686) } else { s.font.factor(34,0.345) };
+        up = maximum(rise*size,axis+thickness/2.0+num.descent+num_gap*size);
+        down = maximum(drop*size,den.ascent-axis+thickness/2.0+den_gap*size);
+        out = place(out,rule(line_width,thickness),0.1*size,-axis-thickness/2.0);
     } else {
-        up = (if display { 0.677 } else { 0.444 })*size;
-        let min_gap = (if display { 0.28 } else { 0.12 })*size;
+        up = (if display { s.font.factor(23,0.677) } else { s.font.factor(22,0.444) })*size;
+        down = (if display { s.font.factor(25,0.686) } else { s.font.factor(24,0.345) })*size;
+        let min_gap = (if display { s.font.factor(27,0.28) } else { s.font.factor(26,0.12) })*size;
         let extra = maximum(0.0,(min_gap-(up-num.descent+down-den.ascent))/2.0);
         up += extra;
         down += extra;
@@ -103,14 +95,15 @@ fn fraction(num: Formula, den: Formula, size: f64, display: bool, bar: bool) -> 
     with_width(place(out,den,(width-den.width)/2.0,down),width)
 }
 
-fn attachments(base: Formula, top: Formula, bottom: Formula, size: f64, limits: bool) -> Formula {
+fn attachments(base: Formula, top: Formula, bottom: Formula, s: Style, limits: bool) -> Formula {
+    let size = points(s);
     let has_top = top.items.len()>0;
     let has_bottom = bottom.items.len()>0;
-    let mut up = maximum(0.363*size,top.descent+0.108*size);
-    let mut down = maximum(0.247*size,bottom.ascent-0.344*size);
+    let mut up = maximum(s.font.factor(11,0.363)*size,top.descent+s.font.factor(13,0.108)*size);
+    let mut down = maximum(s.font.factor(8,0.247)*size,bottom.ascent-s.font.factor(9,0.344)*size);
     if limits {
-        up = maximum(0.111*size,base.ascent+0.2*size+top.descent);
-        down = maximum(0.6*size,base.descent+0.167*size+bottom.ascent);
+        up = maximum(s.font.factor(19,0.111)*size,base.ascent+s.font.factor(18,0.2)*size+top.descent);
+        down = maximum(s.font.factor(21,0.6)*size,base.descent+s.font.factor(20,0.167)*size+bottom.ascent);
         let width = maximum(base.width,maximum(top.width,bottom.width));
         let mut out = place(empty(),base,(width-base.width)/2.0,0.0);
         if has_top { out = place(out,top,(width-top.width)/2.0,-up); }
@@ -118,30 +111,38 @@ fn attachments(base: Formula, top: Formula, bottom: Formula, size: f64, limits: 
         return out
     }
     if base.items.len()>1 {
-        up = maximum(up,base.ascent-0.25*size);
-        down = maximum(down,base.descent+0.2*size);
+        up = maximum(up,base.ascent-s.font.factor(14,0.25)*size);
+        down = maximum(down,base.descent+s.font.factor(10,0.2)*size);
     }
     if has_top && has_bottom {
         let gap = up-top.descent+down-bottom.ascent;
-        down += maximum(0.0,0.16*size-gap);
+        down += maximum(0.0,s.font.factor(15,0.16)*size-gap);
     }
     let mut out = base;
     if has_top { out = place(out,top,base.width,-up); }
     if has_bottom { out = place(out,bottom,base.width,down); }
-    with_width(out,out.width+0.056*size)
+    with_width(out,out.width+s.font.factor(17,0.056)*size)
 }
 
-fn radical(body: Formula, degree: Formula, size: f64, display: bool) -> Formula {
-    let gap = (if display { 0.148 } else { 0.05 })*size;
-    let line_y = -body.ascent-gap-0.04*size;
-    let (_,a,d) = measure('√');
-    let sign = glyphs("√",maximum(size,(body.descent-line_y)/(a+d)));
-    let offset = if degree.items.len()>0 { maximum(0.0,degree.width-0.278*size) } else { 0.0 };
-    let mut out = place(empty(),sign,offset,line_y+sign.ascent);
-    let x = offset+sign.width;
+fn radical(body: Formula, degree: Formula, s: Style) -> Formula {
+    let size = points(s);
+    let gap = (if s.level == 0 { s.font.factor(50,0.148) } else { s.font.factor(49,0.05) })*size;
+    let thickness = s.font.factor(51,0.04)*size;
+    let height = body.ascent+body.descent;
+    let sign = stretch_glyph(s,"√",size,height+gap+thickness,0.0,true);
+    let used_gap = maximum(gap,(sign.ascent+sign.descent-thickness-height+gap)/2.0);
+    let sign_ascent = body.ascent+used_gap+thickness;
+    let descent = sign.ascent+sign.descent-sign_ascent;
+    let inner_ascent = sign_ascent+s.font.factor(52,0.04)*size;
+    let before = s.font.factor(53,0.278)*size;
+    let offset = if degree.items.len()>0 { before+degree.width+s.font.factor(54,-0.556)*size } else { 0.0 };
+    let x = maximum(0.0,offset);
+    let mut out = place(empty(),sign,x,-sign_ascent+sign.ascent);
     if degree.items.len()>0 {
-        out = place(out,degree,0.0,body.descent-0.6*(body.descent-line_y));
+        let shift = s.font.factor(55,0.6)*(inner_ascent-descent)+degree.descent;
+        out = place(out,degree,maximum(-offset,0.0)+before,-shift);
     }
-    out = place(out,body,x,0.0);
-    place(out,rule(body.width,0.04*size),x,line_y)
+    out = place(out,body,x+sign.width,0.0);
+    out = place(out,rule(body.width,thickness),x+sign.width,-sign_ascent);
+    Formula {ascent:maximum(out.ascent,inner_ascent),..out}
 }

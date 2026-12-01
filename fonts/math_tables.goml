@@ -1,0 +1,118 @@
+package fonts;
+
+use std::num::{ToFloat};
+
+// The constants table stores the first four values as int16/uint16,
+// followed by four-byte MathValueRecords. Device adjustments are for
+// pixel-grid rendering and do not change design-space distances.
+pub struct MathFont {
+    pub face: Face,
+    constants: isize,
+    info: isize,
+    variants: isize,
+}
+
+pub struct GlyphPart {
+    pub glyph: isize,
+    pub start: f64,
+    pub end: f64,
+    pub advance: f64,
+    pub extender: bool,
+}
+
+pub struct GlyphConstruction {
+    pub sizes: Vec[(isize,f64)],
+    pub parts: Vec[GlyphPart],
+    pub overlap: f64,
+}
+
+impl Face {
+    pub fn math(self: Face) -> MathFont {
+        let table = self.table("MATH");
+        MathFont {
+            face:self,
+            constants: offset16(self,table,4),
+            info: offset16(self,table,6),
+            variants: offset16(self,table,8),
+        }
+    }
+}
+
+fn offset16(face: Face, parent: isize, offset: isize) -> isize {
+    if parent == 0 { return 0 }
+    let delta = unsigned16(face.data,parent+offset);
+    if delta == 0 { 0 } else { parent+delta }
+}
+
+impl MathFont {
+    pub fn factor(self: MathFont, index: isize, fallback: f64) -> f64 {
+        if self.constants == 0 { return fallback }
+        if index <= 1 { return signed16(self.face.data,self.constants+2*index).to_f64()/100.0 }
+        if index == 55 { return unsigned16(self.face.data,self.constants+8+51*4).to_f64()/100.0 }
+        let n = if index <= 3 { unsigned16(self.face.data,self.constants+2*index) }
+            else { signed16(self.face.data,self.constants+8+4*(index-4)) };
+        n.to_f64()/self.face.units.to_f64()
+    }
+
+    pub fn dimensions(self: MathFont, glyph: isize) -> (f64,f64,f64) {
+        if glyph < 0 || glyph >= self.face.count { return (0.0,0.0,0.0) }
+        let face = self.face;
+        let units = face.units.to_f64();
+        let offset = face.location(glyph);
+        let mut a = 0.0;
+        let mut d = 0.0;
+        if face.location(glyph+1) >= offset+10 {
+            a = signed16(face.data,offset+8).to_f64()/units;
+            d = -signed16(face.data,offset+4).to_f64()/units;
+        }
+        return (face.advance(glyph).to_f64()/units,a,d)
+    }
+
+    pub fn italics(self: MathFont, glyph: isize) -> f64 {
+        let table = offset16(self.face,self.info,0);
+        let coverage = offset16(self.face,table,0);
+        if coverage == 0 { return 0.0 }
+        let i = coverage_index(self.face.data,coverage,glyph);
+        if i < 0 { return 0.0 }
+        signed16(self.face.data,table+4+4*i).to_f64()/self.face.units.to_f64()
+    }
+
+    pub fn extended(self: MathFont, glyph: isize) -> bool {
+        let coverage = offset16(self.face,self.info,4);
+        coverage != 0 && coverage_index(self.face.data,coverage,glyph) >= 0
+    }
+
+    pub fn construction(self: MathFont, glyph: isize, vertical: bool) -> Option[GlyphConstruction] {
+        let table = self.variants;
+        let face = self.face;
+        let data = face.data;
+        let coverage = offset16(face,table,if vertical {2} else {4});
+        if coverage == 0 { return None }
+        let i = coverage_index(data,coverage,glyph);
+        let count = unsigned16(data,table+6);
+        if i < 0 || i >= (if vertical {count} else {unsigned16(data,table+8)}) { return None }
+        let pos = offset16(face,table,10+2*(i+(if vertical {0} else {count})));
+        if pos == 0 { return None }
+        let units = face.units.to_f64();
+        let sizes = Vec::new();
+        for j in 0..unsigned16(data,pos+2) {
+            let record = pos+4+4*j;
+            if record+4 > data.len() { return None }
+            sizes.push((unsigned16(data,record),unsigned16(data,record+2).to_f64()/units));
+        }
+        let parts = Vec::new();
+        let assembly = offset16(face,pos,0);
+        if assembly != 0 {
+            for j in 0..unsigned16(data,assembly+4) {
+                let record = assembly+6+10*j;
+                if record+10 > data.len() { return None }
+                parts.push(GlyphPart{glyph:unsigned16(data,record),
+                    start:unsigned16(data,record+2).to_f64()/units,
+                    end:unsigned16(data,record+4).to_f64()/units,
+                    advance:unsigned16(data,record+6).to_f64()/units,
+                    extender:(unsigned16(data,record+8)&1)!=0});
+            }
+        }
+        Some(GlyphConstruction{sizes,parts,overlap:unsigned16(data,table).to_f64()/units})
+    }
+}

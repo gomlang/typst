@@ -54,7 +54,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
         y += descent+0.2*size;
     }
     let centered = place(empty(),out,0.0,-out.descent/2.0-0.25*size);
-    fence(centered,left,right,size)
+    fence(centered,left,right,s)
 }
 
 fn arg(src: string, args: Vec[parser::Node], i: isize, s: Style) -> Formula {
@@ -70,22 +70,22 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     }
     match name {
         "frac" | "binom" => {
-            let f = fraction(arg(src,args,0,fraction_style(s)),arg(src,args,1,fraction_style(s)),size,s.level==0,name=="frac");
-            if name=="frac" { f } else { fence(f,"(",")",size) }
+            let f = fraction(arg(src,args,0,fraction_style(s)),arg(src,args,1,fraction_style(s)),s,name=="frac");
+            if name=="frac" { f } else { fence(f,"(",")",s) }
         },
         "root" | "sqrt" => {
             let index = if name == "root" { arg(src,args,0,at_level(s,3)) } else { empty() };
-            radical(arg(src,args,if name=="root" { 1 } else { 0 },s),index,size,s.level==0)
+            radical(arg(src,args,if name=="root" { 1 } else { 0 },s),index,s)
         },
         "floor" | "ceil" | "round" | "abs" | "norm" => {
             let (left,right) = match name { "floor" => ("⌊","⌋"), "ceil" => ("⌈","⌉"),
                 "round" => ("⌊","⌉"), "abs" => ("|","|"), _ => ("‖","‖") };
-            fence(arg(src,args,0,s),left,right,size)
+            fence(arg(src,args,0,s),left,right,s)
         },
         "bold" | "italic" | "upright" | "serif" | "sans" | "bb" | "cal" | "scr" | "frak" | "mono" => {
             let variant = match name { "bold" | "italic" | "upright" => s.variant, _ => name };
             let posture = match name { "italic" | "upright" => name, _ => s.posture };
-            arg(src,args,0,Style {em:s.em,level:s.level,variant,bold:s.bold || name == "bold",posture})
+            arg(src,args,0,Style {variant,bold:s.bold || name == "bold",posture,..s})
         },
         "display" | "inline" | "script" | "sscript" => {
             let level = match name { "display" => 0, "inline" => 1, "script" => 2, _ => 3 };
@@ -102,10 +102,10 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             let mark = match name { "underbrace" => "⏟", "overbrace" => "⏞", "underbracket" => "⎵",
                 "overbracket" => "⎴", "underparen" => "⏝", "overparen" => "⏜", "undershell" => "⏡", _ => "⏠" };
             let body = arg(src,args,0,s);
-            let glyph = glyphs(mark,size);
+            let glyph = glyphs(s,mark,size);
             let label = arg(src,args,1,script(s));
-            let decoration = if lower { attachments(glyph,empty(),label,size,true) } else { attachments(glyph,label,empty(),size,true) };
-            if lower { attachments(body,empty(),decoration,size,true) } else { attachments(body,decoration,empty(),size,true) }
+            let decoration = if lower { attachments(glyph,empty(),label,s,true) } else { attachments(glyph,label,empty(),s,true) };
+            if lower { attachments(body,empty(),decoration,s,true) } else { attachments(body,decoration,empty(),s,true) }
         },
         "op" | "limits" | "scripts" | "lr" | "mid" | "stretch" => arg(src,args,0,s),
         _ => {
@@ -116,14 +116,14 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             };
             if accent != "" {
                 let body = arg(src,args,0,s);
-                let top = glyphs(accent,size);
+                let top = glyphs(s,accent,size);
                 let width = maximum(body.width,top.width);
                 let out = place(empty(),body,(width-body.width)/2.0,0.0);
                 return place(out,top,(width-top.width)/2.0,-body.ascent-top.descent)
             }
-            let mut out = glyphs(symbol(name),size);
+            let mut out = glyphs(s,symbol(name),size);
             let inner = sequence(src,group.children,s);
-            out = place(out,fence(inner,"(",")",size),out.width,0.0);
+            out = place(out,fence(inner,"(",")",s),out.width,0.0);
             out
         },
     }

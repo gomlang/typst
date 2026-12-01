@@ -1,7 +1,7 @@
 package math;
 
 // Unicode mathematical classes from unicode-math-class, as pinned by Typst.
-fn class(ch: char) -> string {
+pub fn class(ch: char) -> string {
     let cp = ch.to_u32();
     let data = match cp/256 {
         0 => "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnocnvpnpbnnnnnnnnnnpprrrpnaaaaaaaaaaaaaaaaaaaaaaaaaaobcnnnaaaaaaaaaaaaaaaaaaaaaaaaaaofcnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnpnnnnnnnnnnnnnnnvnnnnnbnnnnnnnpnnnnnnnnnnnnnnnnnnnnnnnbnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnbnnnnnnnn",
