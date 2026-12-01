@@ -2,6 +2,7 @@ package document;
 
 use ecosystem::typst::eval;
 use module::library;
+use std::num;
 use ecosystem::typst::parser;
 use ecosystem::typst::values;
 
@@ -56,6 +57,22 @@ fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Co
     apply_grouped(vm, r, nodes, name)
 }
 
+fn recipe_input(vm:eval::Vm, node:Content, r:Recipe, name:string) -> Result[Content,eval::Error] {
+    if node.kind!="heading" {return Ok(node);}
+    let inspect=match r.selector {
+        values::Value::Selector(_,_) => name=="heading" || name.starts_with("~"),
+        values::Value::Label(s) => !r.styled && attribute(node,"label","")==s,
+        _ => !r.styled && name=="heading",
+    };
+    if !inspect {return Ok(node);}
+    let attrs=HashMap::new();
+    for (k,v) in node.attrs.entries(){attrs.set(k,v);}
+    let result=Content {fields:node.fields.copy(),attrs,..node};
+    let depth=num::parse_int_structured(node_property(node,"depth","1")).unwrap_or(1);
+    synthesize_heading(vm,result,heading_level(node,depth),depth)?;
+    Ok(result)
+}
+
 fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: string) -> Result[
     Vec[Content],
     eval::Error,
@@ -86,26 +103,27 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
         }
         let kids = apply_grouped(vm, r, n.children, selector_name)?;
         let item = Content { children: kids, ..n };
+        let input=recipe_input(vm,item,r,selector_name)?;
         let matches = match r.selector {
             values::Value::Builtin(name) => n.kind == name,
             values::Value::Label(name) => attribute(n, "label", "") == name,
             values::Value::Selector(name, _) if name.starts_with("~") => matches(
-                to_elements(Vec::from_array([n]))[0],
+                to_elements(Vec::from_array([input]))[0],
                 r.selector,
             ).unwrap_or(false),
             values::Value::Selector(name, filters) => {
                 let mut matched = name == n.kind;
                 for f in filters {
-                    let field = match values::lookup(n.fields, f.key) {
+                    let field = match values::lookup(input.fields, f.key) {
                         Some(value) => Option::Some(value),
-                        None => values::lookup(n.fields, name + "." + f.key),
+                        None => values::lookup(input.fields, name + "." + f.key),
                     };
                     if let Some(v) = field {
                         if !values::equal(v, f.value) {
                             matched = false;
                             break;
                         }
-                    } else if attribute(n, f.key, attribute(n, name + "." + f.key, ""))
+                    } else if attribute(input, f.key, attribute(input, name + "." + f.key, ""))
                         != scalar(f.value) {
                         matched = false;
                         break;
@@ -116,9 +134,10 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             _ => false,
         };
         if matches {
-            let shown = transformed(vm, r, Vec::from_array([item]))?;
+            let target=if r.styled {item} else {input};
+            let shown = transformed(vm, r, Vec::from_array([target]))?;
             if !r.styled {
-                if let Some(tag) = preserved_tag(item, shown) {
+                if let Some(tag) = preserved_tag(target, shown) {
                     out.push(tag);
                 }
             }

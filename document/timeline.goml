@@ -11,6 +11,7 @@ use std::num;
 struct Point {
     path: string,
     node: Content,
+    limit: isize,
 }
 
 struct Timeline {
@@ -58,8 +59,11 @@ fn capture_points(nodes: Vec[Content], prefix: string, out: Vec[Point]) {
             Some(Value::Location(s)) => s,
             _ => child_path(prefix, i),
         };
-        out.push(Point { path, node: tag_content(n).unwrap_or(n) });
+        let i = out.len();
+        let point = Point { path, node: tag_content(n).unwrap_or(n), limit: i + 1 };
+        out.push(point);
         capture_points(n.children, path, out);
+        out.set(i, Point {limit: out.len(), ..point});
     }
 }
 
@@ -209,13 +213,32 @@ fn key_matches(n: Content, key: Value) -> bool {
     }
 }
 
+fn timeline_selection(t: Timeline, selector: Value) -> Result[Vec[bool],string] {
+    if let Value::Selector(op, _) = selector {
+        if op.starts_with("~") {
+            let rows=Vec::new();
+            for p in t.points {
+                let shallow=Content {children:Vec::new(), ..p.node};
+                let elem=projected(to_elements(Vec::from_array([shallow]))[0]);
+                rows.push(QueryRow {elem,path:p.path,limit:p.limit});
+            }
+            return selected_rows(rows,selector,t.places);
+        }
+    }
+    let selected=Vec::new();
+    for p in t.points {selected.push(key_matches(p.node,selector));}
+    Ok(selected)
+}
+
 fn selected_path(t: Timeline, selector: Value) -> Result[string, string] {
     if let Value::Location(path) = selector {
         return Ok(path);
     }
     let mut result = "";
-    for point in t.points {
-        if key_matches(point.node, selector) {
+    let selected=timeline_selection(t,selector)?;
+    for i in 0..t.points.len() {
+        let point=t.points[i];
+        if selected[i] {
             if result != "" {
                 if let Value::Label(name) = selector { return Err(f"label `<{name}>` occurs multiple times in the document"); }
                 return Err("selector matches multiple elements");
@@ -322,24 +345,10 @@ fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] 
     if page_counter(key) {
         return physical_page_counter(t, path);
     }
-    let page = match key {
-        Value::Builtin("page") => true,
-        _ => false,
-    };
-    let mut result = Value::Array(
-        Vec::from_array(
-            [
-                Value::Int(
-                    if page {
-                        1
-                    } else {
-                        0
-                    },
-                ),
-            ],
-        ),
-    );
-    for point in t.points {
+    let mut result = Value::Array(Vec::from_array([Value::Int(0)]));
+    let selected=timeline_selection(t,key)?;
+    for i in 0..t.points.len() {
+        let point=t.points[i];
         if !includes_point(t, path, point) {
             continue;
         }
@@ -360,9 +369,7 @@ fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] 
                 };
                 result = step_value(result, level)?;
             }
-        } else if page && n.kind == "pagebreak" {
-            result = step_value(result, 1)?;
-        } else if key_matches(n, key) {
+        } else if selected[i] {
             if (n.kind == "heading" || n.kind == "equation")
                 && node_property(n, "numbering", "none") == "none" {
                 continue;
@@ -459,6 +466,7 @@ fn introspect(
     args: Vec[Value],
     named: Vec[Entry],
 ) -> Result[Value, string] {
+    if name == "measure-location" || name == "measure-citation" {return Ok(measurement_match(t,here,name,receiver));}
     if name == "region-size" { return Ok(region_size(t,here)); }
     if name == "here" {
         return Ok(Value::Location(here));

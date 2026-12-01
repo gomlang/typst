@@ -291,3 +291,16 @@ fn show_rules_apply_to_context_results_in_scope() {
     let doc=testing::expect_ok(compile(s),"deferred show rule");
     testing::assert_eq(flat(doc.body),"B");
 }
+
+#[test]
+fn locate_and_counter_support_ordered_selectors() {
+    let source="#set heading(numbering:\"1.\")\n= A <a>\n= B <b>\n#context { let later = selector(heading).after(<a>, inclusive:false); assert.eq(locate(later), locate(<b>)); assert.eq(counter(later).get(), (1,)) }";
+    let _=testing::expect_ok(compile(source),"ordered selector in locate and counter");
+}
+
+#[test]
+fn heading_show_rules_receive_synthesized_fields() {
+    let source="#set heading(offset:1)\n#show heading.where(level:2): it => [#it.supplement #it.level #it.body]\n= Title";
+    let doc=testing::expect_ok(compile(source),"synthesized heading fields");
+    testing::assert_eq(flat(doc.body),"Section 2 Title");
+}

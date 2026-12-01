@@ -37,6 +37,11 @@ fn step(index: RefIndex, counter: string, level: isize) -> Vec[isize] {
     counts
 }
 
+fn heading_level(node:Content,depth:isize) -> isize {
+    let offset=num::parse_int_structured(node_property(node,"offset","0")).unwrap_or(0);
+    num::parse_int_structured(node_property(node,"level","auto")).unwrap_or(depth+offset)
+}
+
 fn node_property(node: Content, key: string, default: string) -> string {
     let element = if node.kind == "equation" {
         "math.equation"
@@ -130,10 +135,7 @@ fn number_element(vm: eval::Vm, node: Content, index: RefIndex, recurse: bool) -
     if node.kind == "heading" || node.kind == "figure" || node.kind == "equation" {
         let depth = num::parse_int_structured(node_property(node, "depth", "1")).unwrap_or(1);
         let level = if node.kind == "heading" {
-            let offset = num::parse_int_structured(node_property(node, "offset", "0")).unwrap_or(0);
-            num::parse_int_structured(node_property(node, "level", "auto")).unwrap_or(
-                depth + offset,
-            )
+            heading_level(node,depth)
         } else {
             1
         };
