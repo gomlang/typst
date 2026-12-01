@@ -1,150 +1,283 @@
 package math;
 
 use ecosystem::typst::parser;
-use std::text;
 use module::fonts;
 
-struct Style { cramped:bool, font:fonts::MathFont, em: f64, level: isize, variant: string, bold: bool, posture: string }
+struct Style {
+    cramped: bool,
+    font: fonts::MathFont,
+    em: f64,
+    level: isize,
+    variant: string,
+    bold: bool,
+    posture: string,
+}
 
 fn at_level(s: Style, level: isize) -> Style {
-    Style {level,..s}
+    Style { level, ..s }
 }
 
 fn alphabet(value: string, s: Style, text: bool) -> string {
-    let posture = if text && s.posture == "auto" { "upright" } else { s.posture };
-    styled(value,s.variant,s.bold,posture)
+    let posture = if text && s.posture == "auto" {
+        "upright"
+    } else {
+        s.posture
+    };
+    styled(value, s.variant, s.bold, posture)
 }
 
 fn points(s: Style) -> f64 {
-    s.em * (if s.level <= 1 { 1.0 } else if s.level == 2 { s.font.factor(0,0.7) } else { s.font.factor(1,0.5) })
+    s.em
+        * (if s.level <= 1 {
+            1.0
+        } else if s.level == 2 {
+            s.font.factor(0, 0.7)
+        } else {
+            s.font.factor(1, 0.5)
+        })
 }
 
-fn cramped(s: Style) -> Style {Style{cramped:true,..s}}
-fn script(s: Style) -> Style { at_level(s,if s.level <= 1 { 2 } else { 3 }) }
-fn fraction_style(s: Style) -> Style { at_level(s,s.level+1) }
+fn cramped(s: Style) -> Style {
+    Style { cramped: true, ..s }
+}
 
-fn lexeme(src: string, n: parser::Node) -> string { src.byte_slice(n.start,n.end) }
+fn script(s: Style) -> Style {
+    at_level(
+        s,
+        if s.level <= 1 {
+            2
+        } else {
+            3
+        },
+    )
+}
+
+fn fraction_style(s: Style) -> Style {
+    at_level(s, s.level + 1)
+}
+
+fn lexeme(src: string, n: parser::Node) -> string {
+    src.byte_slice(n.start, n.end)
+}
+
 fn ignored(kind: string) -> bool {
     match kind {
-        "Space" | "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" | "BlockComment" | "LineComment" | "LeftParen" | "RightParen" |
-        "Hash" | "Dollar" | "Error" | "End" => true,
+        "Space" | "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" | "BlockComment" | "LineComment" | "LeftParen" | "RightParen" | "Hash" | "Dollar" | "Error" | "End" => true,
         _ => false,
     }
 }
 
 fn spacing(left: string, right: string, s: Style) -> f64 {
-    if left == "" || right == "p" || left == "o" || right == "c" { return 0.0 }
+    if left == "" || right == "p" || left == "o" || right == "c" {
+        return 0.0
+    }
     let size = points(s);
-    if left == "p" && s.level < 2 { return size/6.0 }
-    if left == "r" && right == "r" { return 0.0 }
-    if (left == "r" || right == "r") && s.level < 2 { return size*5.0/18.0 }
-    if (left == "b" || right == "b") && s.level < 2 { return size*2.0/9.0 }
-    if left == "l" && (right == "o" || right == "f") { return 0.0 }
-    if left == "l" || right == "l" { return size/6.0 }
+    if left == "p" && s.level < 2 {
+        return size / 6.0
+    }
+    if left == "r" && right == "r" {
+        return 0.0
+    }
+    if (left == "r" || right == "r") && s.level < 2 {
+        return size * 5.0 / 18.0
+    }
+    if (left == "b" || right == "b") && s.level < 2 {
+        return size * 2.0 / 9.0
+    }
+    if left == "l" && (right == "o" || right == "f") {
+        return 0.0
+    }
+    if left == "l" || right == "l" {
+        return size / 6.0
+    }
     0.0
 }
 
 fn fence(body: Formula, left: string, right: string, s: Style) -> Formula {
     let size = points(s);
-    let axis = s.font.factor(5,0.25)*size;
-    let height = maximum(body.ascent-axis, body.descent+axis)*2.0;
+    let axis = s.font.factor(5, 0.25) * size;
+    let height = maximum(body.ascent - axis, body.descent + axis) * 2.0;
     let mut out = empty();
     if left != "" {
-        let mark = stretch_glyph(s,left,size,height,0.1*size,true);
-        out = place(out,mark,0.0,(mark.ascent-mark.descent)/2.0-axis);
+        let mark = stretch_glyph(s, left, size, height, 0.1 * size, true);
+        out = place(out, mark, 0.0, (mark.ascent - mark.descent) / 2.0 - axis);
     }
-    out = place(out,body,out.width,0.0);
+    out = place(out, body, out.width, 0.0);
     if right != "" {
-        let mark = stretch_glyph(s,right,size,height,0.1*size,true);
-        out = place(out,mark,out.width,(mark.ascent-mark.descent)/2.0-axis);
+        let mark = stretch_glyph(s, right, size, height, 0.1 * size, true);
+        out = place(out, mark, out.width, (mark.ascent - mark.descent) / 2.0 - axis);
     }
     out
 }
 
 fn render(src: string, n: parser::Node, s: Style) -> Formula {
     let size = points(s);
-    let v = lexeme(src,n);
+    let v = lexeme(src, n);
     match n.kind {
-        "Math" | "Equation" => sequence(src,n.children,s),
+        "Math" | "Equation" => sequence(src, n.children, s),
         "MathDelimited" if n.children.len() >= 3 => {
             let mut body = empty();
-            for child in n.children { if child.kind == "Math" { body = render(src,child,s); } }
-            fence(body,symbol(lexeme(src,n.children[0])),symbol(lexeme(src,n.children[n.children.len()-1])),s)
+            for child in n.children {
+                if child.kind == "Math" {
+                    body = render(src, child, s);
+                }
+            }
+            fence(
+                body,
+                symbol(lexeme(src, n.children[0])),
+                symbol(lexeme(src, n.children[n.children.len() - 1])),
+                s,
+            )
         },
-        "MathCall" if n.children.len() == 2 => call(src,lexeme(src,n.children[0]),n.children[1],s),
+        "MathCall" if n.children.len() == 2 => call(
+            src,
+            lexeme(src, n.children[0]),
+            n.children[1],
+            s,
+        ),
         "MathFrac" => {
             let mut top = empty();
             let mut bottom = empty();
             let mut slash = false;
             for child in n.children {
-                if ignored(child.kind) { continue; }
-                if child.kind == "Slash" { slash = true; }
-                else if slash { bottom = render(src,child,cramped(fraction_style(s))); }
-                else { top = render(src,child,fraction_style(s)); }
+                if ignored(child.kind) {
+                    continue;
+                }
+                if child.kind == "Slash" {
+                    slash = true;
+                } else if slash {
+                    bottom = render(src, child, cramped(fraction_style(s)));
+                } else {
+                    top = render(src, child, fraction_style(s));
+                }
             }
-            fraction(top,bottom,s,true)
+            fraction(top, bottom, s, true)
         },
         "MathAttach" => {
-            let base = render(src,n.children[0],s);
+            let base = render(src, n.children[0], s);
             let mut top = empty();
             let mut bottom = empty();
             let mut position = "";
             for i in 1..n.children.len() {
                 let child = n.children[i];
-                if ignored(child.kind) { continue; }
+                if ignored(child.kind) {
+                    continue;
+                }
                 match child.kind {
-                    "Hat" | "Underscore" => { position = child.kind; },
-                    "MathPrimes" => { top = glyphs(s,text::replace(lexeme(src,child),"'","′"),points(script(s))); },
-                    _ if position == "Hat" => { let f = render(src,child,script(s)); top = place(top,f,top.width,0.0); },
-                    _ if position == "Underscore" => { bottom = render(src,child,cramped(script(s))); },
+                    "Hat" | "Underscore" => {
+                        position = child.kind;
+                    },
+                    "MathPrimes" => {
+                        top = primes(lexeme(src, child).byte_len(), script(s));
+                    },
+                    _ if position == "Hat" => {
+                        let f = render(src, child, script(s));
+                        top = place(top, f, top.width, 0.0);
+                    },
+                    _ if position == "Underscore" => {
+                        bottom = render(src, child, cramped(script(s)));
+                    },
                     _ => {},
                 }
             }
-            let limits = takes_limits(src,n.children[0],s);
-            attachments(base,top,bottom,s,limits)
+            let limits = takes_limits(src, n.children[0], s);
+            attachments(base, top, bottom, s, limits)
         },
         "MathRoot" => {
             let mut degree = empty();
             let mut body = empty();
             for child in n.children {
                 if child.kind == "Root" {
-                    let root = lexeme(src,child);
-                    if root == "∛" || root == "∜" { degree = glyphs(s,if root == "∛" { "3" } else { "4" },0.5*s.em); }
-                } else if !ignored(child.kind) { body = render(src,child,cramped(s)); }
+                    let root = lexeme(src, child);
+                    if root == "∛" || root == "∜" {
+                        degree = glyphs(
+                            s,
+                            if root == "∛" {
+                                "3"
+                            } else {
+                                "4"
+                            },
+                            0.5 * s.em,
+                        );
+                    }
+                } else if !ignored(child.kind) {
+                    body = render(src, child, cramped(s));
+                }
             }
-            radical(body,degree,s)
+            radical(body, degree, s)
         },
         "MathIdent" | "MathFieldAccess" => {
-            let gap = match v {"thin" => 1.0/6.0, "med" => 2.0/9.0, "thick" => 5.0/18.0, "quad" => 1.0, "wide" => 2.0, _ => 0.0};
-            if gap>0.0 { return with_width(empty(),gap*size) }
-            if v=="dif" || v=="Dif" {
-                let letter=glyphs(s,if v=="dif" {"d"} else {"D"},size);
-                return place(empty(),letter,size/6.0,0.0)
+            let gap = match v {
+                "thin" => 1.0 / 6.0,
+                "med" => 2.0 / 9.0,
+                "thick" => 5.0 / 18.0,
+                "quad" => 1.0,
+                "wide" => 2.0,
+                _ => 0.0,
+            };
+            if gap > 0.0 {
+                return with_width(empty(), gap * size)
             }
-            let value = match v { "liminf" => "lim inf", "limsup" => "lim sup", _ => symbol(v) };
+            if v == "dif" || v == "Dif" {
+                let letter = glyphs(
+                    s,
+                    if v == "dif" {
+                        "d"
+                    } else {
+                        "D"
+                    },
+                    size,
+                );
+                return place(empty(), letter, size / 6.0, 0.0)
+            }
+            let value = match v {
+                "liminf" => "lim inf",
+                "limsup" => "lim sup",
+                _ => symbol(v),
+            };
             if value != "" && class(value.get(0)) == "l" && s.level == 0 {
-                let f = stretch_glyph(s,value,size,s.font.factor(3,1.3)*size,0.0,true);
-                let axis = s.font.factor(5,0.25)*size;
-                return place(empty(),f,0.0,(f.ascent-f.descent)/2.0-axis)
+                let f = stretch_glyph(s, value, size, s.font.factor(3, 1.3) * size, 0.0, true);
+                let axis = s.font.factor(5, 0.25) * size;
+                return place(empty(), f, 0.0, (f.ascent - f.descent) / 2.0 - axis)
             }
-            glyphs(s,alphabet(value,s,value == v),size)
+            glyphs(s, alphabet(value, s, value == v), size)
         },
-        "MathLetter" => glyphs(s,alphabet(v,s,false),size),
-        "MathSymbol" | "MathShorthand" | "MathOpening" | "MathClosing" => glyphs(s,alphabet(symbol(v),s,false),size),
-        "Str" if v.byte_len()>=2 => glyphs(s,alphabet(v.byte_slice(1,v.byte_len()-1),s,true),size),
-        "Escape" if v.byte_len()>1 => glyphs(s,v.byte_slice(1,v.byte_len()),size),
-        "MathPrimes" => glyphs(s,text::replace(v,"'","′"),size),
+        "MathLetter" => glyphs(s, alphabet(v, s, false), size),
+        "MathSymbol" | "MathShorthand" | "MathOpening" | "MathClosing" => glyphs(
+            s,
+            alphabet(symbol(v), s, false),
+            size,
+        ),
+        "Str" if v.byte_len() >= 2 => glyphs(
+            s,
+            alphabet(v.byte_slice(1, v.byte_len() - 1), s, true),
+            size,
+        ),
+        "Escape" if v.byte_len() > 1 => glyphs(s, v.byte_slice(1, v.byte_len()), size),
+        "MathPrimes" => primes(v.byte_len(), s),
         _ if ignored(n.kind) => empty(),
-        _ if n.children.len()>0 => sequence(src,n.children,s),
-        _ => glyphs(s,alphabet(v,s,true),size),
+        _ if n.children.len() > 0 => sequence(src, n.children, s),
+        _ => glyphs(s, alphabet(v, s, true), size),
     }
 }
 
-pub fn equation_in(face: fonts::Face,source: string, size: f64, display: bool) -> Formula {
-    let style = Style {cramped:false,font:face.math(),em:size, level:if display { 0 } else { 1 }, variant:"serif",bold:false,posture:"auto"};
-    render(source,parser::parse_math(source),style)
+pub fn equation_in(face: fonts::Face, source: string, size: f64, display: bool) -> Formula {
+    let style = Style {
+        cramped: false,
+        font: face.math(),
+        em: size,
+        level: if display {
+            0
+        } else {
+            1
+        },
+        variant: "serif",
+        bold: false,
+        posture: "auto",
+    };
+    render(source, parser::parse_math(source), style)
 }
 
 pub fn equation(source: string, size: f64, display: bool) -> Formula {
-    equation_in(fonts::FontBook::system().math_face(),source,size,display)
+    equation_in(fonts::FontBook::system().math_face(), source, size, display)
 }

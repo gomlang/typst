@@ -11,6 +11,7 @@ pub struct MathFont {
     info: isize,
     variants: isize,
     ssty: Vec[isize],
+    dimensions_cache: HashMap[isize,(f64,f64,f64)],
 }
 
 pub struct GlyphPart {
@@ -32,6 +33,7 @@ impl Face {
         let table = self.table("MATH");
         MathFont {
             face:self,
+            dimensions_cache:HashMap::new(),
             ssty:feature_lookups(self,"GSUB","math","ssty"),
             constants: offset16(self,table,4),
             info: offset16(self,table,6),
@@ -60,14 +62,29 @@ impl MathFont {
         if glyph < 0 || glyph >= self.face.count { return (0.0,0.0,0.0) }
         let face = self.face;
         let units = face.units.to_f64();
-        let offset = face.location(glyph);
-        let mut a = 0.0;
-        let mut d = 0.0;
-        if face.location(glyph+1) >= offset+10 {
-            a = signed16(face.data,offset+8).to_f64()/units;
-            d = -signed16(face.data,offset+4).to_f64()/units;
+        if let Some(dimensions)=self.dimensions_cache.get(glyph) {return dimensions}
+        let mut ascent=0.0;
+        let mut descent=0.0;
+        if face.is_cff() {
+            let outline=face.outline(glyph);
+            if !outline.points.is_empty() {
+                ascent=outline.points[0].y;
+                descent = -ascent;
+                for point in outline.points {
+                    if point.y>ascent {ascent=point.y;}
+                    if -point.y>descent {descent = -point.y;}
+                }
+            }
+        } else {
+            let offset=face.location(glyph);
+            if face.location(glyph+1)>=offset+10 {
+                ascent=signed16(face.data,offset+8).to_f64();
+                descent = -signed16(face.data,offset+4).to_f64();
+            }
         }
-        return (face.advance(glyph).to_f64()/units,a,d)
+        let dimensions=(face.advance(glyph).to_f64()/units,ascent/units,descent/units);
+        self.dimensions_cache.set(glyph,dimensions);
+        dimensions
     }
 
     pub fn italics(self: MathFont, glyph: isize) -> f64 {

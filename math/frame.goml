@@ -90,6 +90,33 @@ fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {
     with_width(place(out,den,(width-den.width)/2.0,down),width)
 }
 
+fn skewed_fraction(num:Formula,den:Formula,s:Style)->Formula {
+    let size=points(s);
+    let vgap=s.font.factor(42,0.1)*size;
+    let hgap=s.font.factor(41,0.3)*size;
+    let num_height=num.ascent+num.descent;
+    let natural=num_height+vgap+den.ascent+den.descent;
+    let slash=stretch_glyph(s,"⁄",size,natural,0.1*size,true);
+    let height=maximum(natural,slash.ascent+slash.descent);
+    let y=(height-natural)/2.0;
+    let x=num.width+(hgap-slash.width)/2.0;
+    let offset=maximum(-x,0.0);
+    let baseline=height/2.0+s.font.factor(5,0.25)*size;
+    let mut out=place(empty(),num,offset,y+num.ascent-baseline);
+    out=place(out,den,offset+num.width+hgap,y+num_height+vgap+den.ascent-baseline);
+    place(out,slash,offset+x,(height+slash.ascent-slash.descent)/2.0-baseline)
+}
+
+fn primes(count:isize,s:Style)->Formula {
+    if count<=0 {return empty()}
+    let glyph=match count {1=>"′",2=>"″",3=>"‴",4=>"⁗",_=>""};
+    if glyph!="" {return glyphs(s,glyph,points(s))}
+    let prime=glyphs(s,"′",points(s));
+    let mut out=empty();
+    for i in 0..count {out=place(out,prime,prime.width*i.to_f64()/2.0,0.0);}
+    out
+}
+
 fn kern_value(f:Formula,s:Style,corner:isize,height:f64)->f64 {
     if f.items.len()!=1 {return 0.0}
     let item=f.items[0];
