@@ -143,3 +143,17 @@ fn inline_math_breaks_after_top_level_operators() {
     testing::assert_eq(parts("a + b \\ c + d").len(), 1);
     testing::assert_eq(parts("a < = b").len(), 3);
 }
+
+#[test]
+fn math_strings_decode_escapes_and_center_multiline_rows() {
+    let plain = equation("\"x\"", 10.0, true);
+    let trailing = equation("\"x\\n\"", 10.0, true);
+    testing::assert_eq(trailing.width, plain.width);
+    testing::assert_eq(trailing.ascent, plain.ascent);
+    let lines = equation("\"x\\r\\ny\"", 10.0, true);
+    testing::assert_eq(lines.items.len(), 2);
+    testing::assert(lines.items[1].y > lines.items[0].y);
+    testing::assert(lines.items[0].y < 0.0);
+    let escape = equation("\"\\u{78}\"", 10.0, true);
+    testing::assert_eq(escape.items[0].glyph, plain.items[0].glyph);
+}

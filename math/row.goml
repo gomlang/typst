@@ -62,7 +62,7 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     let name=lexeme(src,n);
     if n.kind=="MathFrac" || n.kind=="MathRoot" {return "n"}
     if n.kind=="MathNumber" {return "n"}
-    if n.kind=="Str" {return if numeric_text(name.byte_slice(1,name.byte_len()-1)) {"n"} else {"a"}}
+    if n.kind=="Str" {return if numeric_text(parser::unquote(name)) {"n"} else {"a"}}
     if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
     if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
     if math_operator(name) {return "l"}
@@ -98,8 +98,24 @@ fn fence_edge(src:string,n:parser::Node,first:bool)->string {
     }
 }
 
+fn multiline_nodes(nodes: Vec[parser::Node]) -> bool {
+    let mut end = nodes.len();
+    while end > 0 && ignored(nodes[end - 1].kind) { end -= 1; }
+    if end > 0 && nodes[end - 1].kind == "Linebreak" { end -= 1; }
+    for i in 0..end {
+        if nodes[i].kind == "Linebreak" || nodes[i].kind == "MathAlignPoint" { return true }
+    }
+    false
+}
+
 fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
-    align_rows(row_parts(src,nodes,s,false),s)
+    let frame = align_rows(row_parts(src,nodes,s,false),s);
+    if multiline_nodes(nodes) {
+        // Embedded multiline content uses the bottom edge as its default baseline.
+        place(empty(), frame, 0.0, -frame.descent)
+    } else {
+        frame
+    }
 }
 
 fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[Vec[Formula]] {

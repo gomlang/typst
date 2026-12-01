@@ -1,5 +1,6 @@
 package eval;
 
+use module::parser;
 use module::parser::{Node};
 
 use std::num;
@@ -83,68 +84,7 @@ fn number_unit(text: string) -> Result[Value, string] {
 }
 
 pub fn unquote(text: string) -> string {
-    let end = text.byte_len() - 1;
-    let mut i = 1;
-    let mut start = i;
-    let mut out = "";
-    while i < end {
-        if text.byte_get(i) != b'\\' {
-            i += 1;
-            continue;
-        }
-        out += text.byte_slice(start, i);
-        start = i;
-        i += 1;
-        if i >= end {
-            break;
-        }
-        let b = text.byte_get(i);
-        i += 1;
-        match b {
-            b'n' => {
-                out += "\n";
-            },
-            b'r' => {
-                out += "\r";
-            },
-            b't' => {
-                out += "\t";
-            },
-            b'"' => {
-                out += "\"";
-            },
-            b'\\' => {
-                out += "\\";
-            },
-            b'u' if i < end && text.byte_get(i) == b'{' => {
-                let digits = i + 1;
-                i = digits;
-                while i < end && digit(text.byte_get(i)) < 16 {
-                    i += 1;
-                }
-                let scalar = match num::parse_uint_bits(text.byte_slice(digits, i), 16, 32) {
-                    Ok(v) => char_from_u32(v.to_u32()),
-                    Err(_) => Option::None,
-                };
-                if i < end && text.byte_get(i) == b'}' {
-                    i += 1;
-                }
-                if let Some(c) = scalar {
-                    out += c.to_string();
-                } else {
-                    out += text.byte_slice(start, i);
-                }
-            },
-            _ => {
-                while i < end && !text.is_char_boundary(i) {
-                    i += 1;
-                }
-                out += text.byte_slice(start, i);
-            },
-        }
-        start = i;
-    }
-    out + text.byte_slice(start, end)
+    parser::unquote(text)
 }
 
 fn integer_literal(node:Node,raw:string,negated:bool)->Result[Value,Error] {

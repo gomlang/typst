@@ -177,20 +177,9 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             } else {
                 empty()
             };
-            radical(
-                arg(
-                    src,
-                    args,
-                    if name == "root" {
-                        1
-                    } else {
-                        0
-                    },
-                    cramped(s),
-                ),
-                index,
-                s,
-            )
+            let body_index = if name == "root" { 1 } else { 0 };
+            let body = if body_index < args.len() { radicand(src, args[body_index], s) } else { empty() };
+            radical(body, index, s)
         },
         "floor" | "ceil" | "round" | "abs" | "norm" => {
             let (left, right) = match name {

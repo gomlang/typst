@@ -2,6 +2,7 @@ package math;
 
 use ecosystem::typst::parser;
 use module::fonts;
+use module::syntax;
 
 struct Style {
     book: fonts::FontBook,
@@ -134,6 +135,36 @@ fn symbol_frame(value:string,s:Style,text:bool)->Formula {
     glyphs(s,styled,size)
 }
 
+fn text_line(text: string, s: Style) -> Formula {
+    let styled = alphabet(text, s, true);
+    if numeric_text(text) {
+        text_frame(glyphs(s, styled, points(s)))
+    } else {
+        word(s, styled, points(s))
+    }
+}
+
+fn math_text(text: string, s: Style) -> Formula {
+    let rows: Vec[Vec[Formula]] = Vec::new();
+    let mut start = 0;
+    for (offset, c) in text.char_indices() {
+        if offset < start || !syntax::is_newline(c) { continue; }
+        rows.push(Vec::from_array([text_line(text.byte_slice(start, offset), s)]));
+        start = offset + c.to_string().byte_len();
+        if c == '\r' && text.starts_with_at(start, "\n") { start += 1; }
+    }
+    if rows.is_empty() { return text_line(text, s) }
+    if start < text.byte_len() {
+        rows.push(Vec::from_array([text_line(text.byte_slice(start, text.byte_len()), s)]));
+    }
+    if rows.len() == 1 { rows[0][0] } else { center_axis(align_rows(rows, s), s) }
+}
+
+fn radicand(src: string, node: parser::Node, s: Style) -> Formula {
+    let frame = render(src, node, cramped(s));
+    if node.kind == "Math" && multiline_nodes(node.children) { center_axis(frame, s) } else { frame }
+}
+
 fn render(src: string, n: parser::Node, s: Style) -> Formula {
     let size = points(s);
     let v = lexeme(src, n);
@@ -243,7 +274,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                         );
                     }
                 } else if !ignored(child.kind) {
-                    body = render(src, child, cramped(s));
+                    body = radicand(src, child, s);
                 }
             }
             radical(body, degree, s)
@@ -283,11 +314,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
         "MathLetter" => symbol_frame(v,s,false),
         "MathSymbol" | "MathShorthand" | "MathOpening" | "MathClosing" => symbol_frame(symbol(v),s,false),
         "MathNumber" => text_frame(glyphs(s,alphabet(v,s,true),size)),
-        "Str" if v.byte_len() >= 2 => {
-            let inner=v.byte_slice(1,v.byte_len()-1);
-            let styled=alphabet(inner,s,true);
-            if numeric_text(inner) {text_frame(glyphs(s,styled,size))} else {word(s,styled,size)}
-        },
+        "Str" if v.byte_len() >= 2 => math_text(parser::unquote(v), s),
         "Escape" if v.byte_len() > 1 => symbol_frame(symbol(v),s,false),
         "MathPrimes" => primes(v.byte_len(), s),
         _ if ignored(n.kind) => empty(),
@@ -313,8 +340,13 @@ fn styled_in(
     settings: HashMap[string, string],
 ) -> Formula {
     let style = equation_style(book, face, size, display, settings);
-    let frame = render(source, parser::parse_math(source), style);
-    if display { frame } else { inline_edges(face, frame, size, settings) }
+    let node = parser::parse_math(source);
+    if display {
+        // A displayed equation aligns its enclosing block to the first row.
+        align_rows(row_parts(source, node.children, style, false), style)
+    } else {
+        inline_edges(face, render(source, node, style), size, settings)
+    }
 }
 
 fn equation_style(book: fonts::FontBook, face: fonts::Face, size: f64,
@@ -361,17 +393,11 @@ pub fn paragraph_equation(book: fonts::FontBook, families: Vec[string], source: 
     let face = book.math_face_with(families);
     let style = equation_style(book, face, size, false, settings);
     let node = parser::parse_math(source);
-    let mut count = node.children.len();
-    while count > 0 && ignored(node.children[count - 1].kind) { count -= 1; }
-    if count > 0 && node.children[count - 1].kind == "Linebreak" { count -= 1; }
     let parts: Vec[ParagraphPart] = Vec::new();
-    for i in 0..count {
-        let kind = node.children[i].kind;
-        if kind == "Linebreak" || kind == "MathAlignPoint" {
-            let frame = render(source, node, style);
-            parts.push(ParagraphPart::Frame(inline_edges(face, frame, size, settings)));
-            return parts
-        }
+    if multiline_nodes(node.children) {
+        let frame = render(source, node, style);
+        parts.push(ParagraphPart::Frame(inline_edges(face, frame, size, settings)));
+        return parts
     }
     let rows = collect_rows(source, node.children, style, true, Some(parts));
     parts.push(ParagraphPart::Frame(rows[0][0]));
