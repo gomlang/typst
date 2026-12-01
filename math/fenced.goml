@@ -3,6 +3,14 @@ package math;
 use module::parser;
 
 fn fence_character(src:string,n:parser::Node)->string {
+    if n.kind == "MathCall" && n.children.len() == 2 && lexeme(src, n.children[0]) == "class" {
+        let class = node_class(src, n, empty());
+        if class != "o" && class != "c" && class != "f" { return "" }
+        for arg in n.children[1].children {
+            if direct_symbol(src, arg) { return symbol(lexeme(src, arg)) }
+        }
+        return ""
+    }
     if n.kind=="MathCall" || n.kind=="Math" || n.kind=="MathDelimited" {return ""}
     let value=symbol(lexeme(src,n));
     if let Some((ch,len))=value.decode_at(0) {

@@ -12,6 +12,19 @@ fn math_operator(value: string) -> bool {
     }
 }
 
+// A math row measures the extrema of its fragments, including signed bounds
+// for a glyph whose ink lies wholly above or below the baseline.
+fn append_fragment(line: Formula, fragment: Formula, x: f64, first: bool) -> Formula {
+    let placed = place(line, fragment, x, 0.0);
+    if first { Formula { ascent: fragment.ascent, descent: fragment.descent, ..placed } }
+    else { placed }
+}
+
+fn append_space(line: Formula, width: f64) -> Formula {
+    Formula { width: line.width + width, ascent: maximum(line.ascent, 0.0),
+        descent: maximum(line.descent, 0.0), ..line }
+}
+
 fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
     let widths: Vec[f64] = Vec::new();
     for cells in rows {
@@ -33,15 +46,23 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
         let cells=rows[row];
         let mut line=empty();
         let mut x=0.0;
+        let mut first = true;
         for i in 0..cells.len() {
             let offset=if widths.len()==1 {
                 if s.level==0 {(widths[i]-cells[i].width)/2.0} else {0.0}
             } else if i%2==0 {widths[i]-cells[i].width} else {0.0};
-            line=place(line,cells[i],x+offset,0.0);
+            let cell = cells[i];
+            if !cell.items.is_empty() || cell.width != 0.0 {
+                line = append_fragment(line, cell, x + offset, first);
+                first = false;
+            }
+            line = with_width(line, x + offset + cell.width);
             x+=widths[i];
         }
         if row>0 {baseline+=previous+leading+line.ascent;}
-        out=place(out,line,0.0,baseline);
+        let ascent = if row == 0 { line.ascent } else { out.ascent };
+        let placed = place(out, line, 0.0, baseline);
+        out = Formula { ascent, descent: baseline + line.descent, ..placed };
         previous=line.descent;
     }
     out
@@ -140,7 +161,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
     for n in nodes {
         if strip_breaks && n.kind=="Linebreak" {continue;}
         if n.kind=="Linebreak" || n.kind=="MathAlignPoint" {
-            if let Some(w) = pending { cell = with_width(cell, cell.width + w); }
+            if let Some(w) = pending { cell = append_space(cell, w); }
             pending = None;
             cells.push(cell);
             cell=empty();
@@ -167,7 +188,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
                 continue;
             }
             if let Some(w) = pending {
-                cell = with_width(cell, cell.width + w);
+                cell = append_space(cell, w);
                 pending = None;
             }
             if paragraph.is_some() && (previous == "r" || previous == "b") {
@@ -175,7 +196,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
                 had_space = false;
                 continue;
             }
-            cell=with_width(cell,cell.width+f.width);
+            cell=append_space(cell, f.width);
             previous="";
             previous_text=false;
             had_space=false;
@@ -214,11 +235,12 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
             cells[last]=with_width(cells[last],cells[last].width+gap);
             gap=0.0;
         }
-        cell=place(cell,f,cell.width+gap,0.0);
+        let first = cell.items.is_empty() && cell.width == 0.0 && gap == 0.0 && paragraph.is_none();
+        cell = append_fragment(cell, f, cell.width + gap, first);
         previous=if edges!="" {fence_edge(src,n,false)} else {c};
         previous_text=text;had_space=false;
     }
-    if weak_space != 0.0 { cell = with_width(cell, cell.width + weak_space); }
+    if weak_space != 0.0 { cell = append_space(cell, weak_space); }
     if rows.is_empty() || !cell.items.is_empty() || cell.width!=0.0 || !cells.is_empty() {
         cells.push(cell);
         rows.push(cells);

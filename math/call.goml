@@ -314,7 +314,19 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             num::parse_int_bits(lexeme(src, args[0]), 10, 64).unwrap_or(0).to_isize(),
             s,
         ),
-        "class" => arg(src, args, 1, s),
+        "class" if args.len() >= 2 => {
+            let raw = arg(src, args, 1, s);
+            if !direct_symbol(src, args[1]) || raw.items.is_empty() { return raw }
+            let value = raw.items[0].text;
+            let large = lexeme(src, args[0]) == "\"large\"";
+            if large {
+                let glyph = if s.level == 0 {
+                    stretch_glyph(s, value, size, s.font.factor(3, 1.3) * size, 0.0, true)
+                } else { glyphs(s, value, size) };
+                center_axis(glyph, s)
+            } else if default_class(value.get(0)) == "l" { glyphs(s, value, size) }
+            else { raw }
+        },
         "accent" if args.len() >= 2 => {
             let key = lexeme(src, args[1]);
             let mark = symbol(

@@ -107,6 +107,7 @@ fn fence(body: Formula, left: string, right: string, s: Style) -> Formula {
 }
 
 fn sized_fence(body: Formula, left: string, right: string, height: f64, s: Style) -> Formula {
+    if left == "" && right == "" { return body }
     let size = points(s);
     let axis = s.font.factor(5, 0.25) * size;
     let mut out = empty();
@@ -120,6 +121,17 @@ fn sized_fence(body: Formula, left: string, right: string, height: f64, s: Style
         out = place(out, mark, out.width, (mark.ascent - mark.descent) / 2.0 - axis);
     }
     out
+}
+
+fn direct_symbol(src: string, n: parser::Node) -> bool {
+    let value = symbol(lexeme(src, n));
+    let Some((_, size)) = value.decode_at(0) else { return false };
+    if size != value.byte_len() { return false }
+    match n.kind {
+        "MathLetter" | "MathSymbol" | "MathShorthand" | "MathOpening" | "MathClosing" |
+        "MathIdent" | "MathFieldAccess" | "Escape" => true,
+        _ => false,
+    }
 }
 
 fn symbol_frame(value:string,s:Style,text:bool)->Formula {

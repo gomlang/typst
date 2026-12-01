@@ -198,3 +198,24 @@ fn math_horizontal_spaces_resolve_lengths_and_collapse_weak_neighbors() {
     testing::assert_eq(equation("#h(25%)x y", 10.0, true).width, base.width);
     testing::assert_eq(equation("dif", 10.0, true).width, equation("upright(d)", 10.0, true).width);
 }
+
+#[test]
+fn rows_keep_signed_extents_of_glyphs_above_the_baseline() {
+    let single = equation("=", 10.0, true);
+    testing::assert(single.descent < 0.0);
+    let aligned = equation("&=", 10.0, true);
+    testing::assert_eq(aligned.descent, single.descent);
+    let rows = equation("= \\ =", 10.0, true);
+    testing::assert_eq(rows.ascent, single.ascent);
+    let expected = 2.0 * single.descent + single.ascent + 6.5;
+    testing::assert(rows.descent > expected - 0.00001 && rows.descent < expected + 0.00001);
+}
+
+#[test]
+fn explicit_classes_affect_operator_variants_and_fence_stretching() {
+    let plain = equation("\\/", 10.0, true);
+    let large = equation("class(\"large\", \\/)", 10.0, true);
+    testing::assert(large.ascent + large.descent > plain.ascent + plain.descent);
+    let group = equation("lr(class(\"opening\", \\/) a/b class(\"closing\", \\\\))", 10.0, true);
+    testing::assert(group.items[0].height > plain.items[0].height);
+}
