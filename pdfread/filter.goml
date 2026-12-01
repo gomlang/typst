@@ -41,6 +41,10 @@ fn paeth(a: isize, b: isize, c: isize) -> isize {
     }
 }
 
+fn be_word(data: bytes::Bytes, at: isize) -> isize {
+    (data.get(at).to_isize() << 8) | data.get(at + 1).to_isize()
+}
+
 fn predict(data: bytes::Bytes, args: Value) -> Result[bytes::Bytes, string] {
     let predict = integer(field(args, "Predictor"), 1);
     if predict <= 1 {
@@ -55,19 +59,33 @@ fn predict(data: bytes::Bytes, args: Value) -> Result[bytes::Bytes, string] {
     let width = (colors * depth * cols + 7) / 8;
     let pixel = (colors * depth + 7) / 8;
     if predict == 2 {
-        if depth != 8 || data.len() % width != 0 {
-            return Err("unsupported TIFF predictor")
+        if data.len() % width != 0
+            || !(depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16) {
+            return Err("invalid TIFF predictor")
         }
         let out = data.copy();
-        let mut p = 0;
-        while p < out.len() {
-            for j in pixel..width {
-                out.set(
-                    p + j,
-                    ((out.get(p + j).to_isize() + out.get(p + j - pixel).to_isize()) & 255).to_u8(),
-                );
+        let mask = (1 << depth) - 1;
+        let mut row = 0;
+        while row < data.len() {
+            for sample in colors..cols * colors {
+                let bit = sample * depth;
+                let at = row + bit / 8;
+                let previous = row + (sample - colors) * depth / 8;
+                if depth == 16 {
+                    let value = (be_word(out, at) + be_word(out, previous)) & mask;
+                    out.set(at, (value >> 8).to_u8());
+                    out.set(at + 1, (value & 255).to_u8());
+                } else {
+                    let shift = 8 - depth - bit % 8;
+                    let back_shift = 8 - depth - ((sample - colors) * depth) % 8;
+                    let current = out.get(at).to_isize();
+                    let sum = ((current >> shift)
+                        + ((out.get(previous).to_isize() >> back_shift) & mask))
+                        & mask;
+                    out.set(at, ((current & (255 ^ (mask << shift))) | (sum << shift)).to_u8());
+                }
             }
-            p += width;
+            row += width;
         }
         return Ok(out)
     }
@@ -211,6 +229,10 @@ pub fn decoded(object: Object) -> Result[bytes::Bytes, string] {
                 let result = zlib::decode(data, limits(data.len())).map_err(|e| e.to_string())?;
                 predict(result, params)?
             },
+            "LZWDecode" | "LZW" => predict(
+                decode_lzw(data, integer(field(params, "EarlyChange"), 1))?,
+                params,
+            )?,
             "ASCIIHexDecode" | "AHx" => {
                 let c = Cursor::at(data, 0);
                 let Value::Str(bytes) = c.hex_string()? else {

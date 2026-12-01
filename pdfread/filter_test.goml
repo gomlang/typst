@@ -1,0 +1,43 @@
+package pdfread;
+
+use std::bytes;
+use std::testing;
+use std::encoding::base64;
+
+#[test]
+fn reconstructs_packed_and_sixteen_bit_tiff_samples() {
+    for (depth, cols, encoded, expected) in[
+        (1, 8, [0xfa, 0x00, 0x00, 0x00], [0xac, 0x00, 0x00, 0x00]),
+        (4, 4, [0x36, 0x29, 0x00, 0x00], [0x39, 0xb4, 0x00, 0x00]),
+        (16, 2, [0x00, 0xf0, 0x00, 0x30], [0x00, 0xf0, 0x01, 0x20]),
+    ] {
+        let options = Value::Dict(
+            Vec::from_array(
+                [
+                    Entry { key: "BitsPerComponent", value: Value::Number(depth.to_string()) },
+                    Entry { key: "Columns", value: Value::Number(cols.to_string()) },
+                    Entry { key: "Predictor", value: Value::Number("2") },
+                ],
+            ),
+        );
+        let input = bytes::Bytes::new();
+        let goal = bytes::Bytes::new();
+        for i in 0..(depth * cols + 7) / 8 {
+            input.push(encoded[i].to_u8());
+            goal.push(expected[i].to_u8());
+        }
+        let result = testing::expect_ok(predict(input, options), "TIFF predictor");
+        testing::assert_eq(result.len(),goal.len());
+        for i in 0..goal.len() {testing::assert_eq(result.get(i),goal.get(i));}
+    }
+}
+
+// An FFmpeg TIFF LZW strip with byte values 0..255 twice. Its dictionary
+// crosses the nine-bit code boundary where PDF's default EarlyChange matters.
+#[test]
+fn decodes_early_changing_lzw_codes() {
+    let compressed=testing::expect_ok(base64::decode("gAAAICAYEAoGA4IBIKBYMBoOB4QCISCYUCoWC4YDIaDYcDoeD4gEIiEYkEomE4oFIqFYsFouF4wGIyGY0Go2G44HI6HY8Ho+H5AIJCIZEIpGI5IJJKJZMJpOJ5QKJSKZUKpWK5YLJaLZcLpeL5gMJiMZkMpmM5oNJqNZsNpuN5wOJyOZ0Op2O54PJ6PZ8Pp+P6AQKCQaEQqGQ6IRKKRaMRqOR6QSKSSaUSqWS6YTKaTacTqeT6gUKiUakUqmU6oVKqVasVquV6wWKyWa0Wq2W64XK6Xa8Xq+X7AYLCYbEYrGY7IZLKZbMZrOZ7QaLSabUarWa7YbLabbcbreb7gcLicbkcrmc7odLqdbsdrud7weLyeb0er2e74fL6fb8fp/H+gSCIMhCFIYhyIIkiiLIwjSOI8kCRJIkyUJUliXJgmSaJsnCdJ4nygKEoijKQpSmKcqCpKoqysK0rivLAsSyLMtC1LYty4Lkui7LwvS+L8wDBMIwzEMUxjHMgyTKMszDNM4zzQNE0jTNQ1TWNc2DZNo2zcN03jfOA4TiOM5DlOY5zoOk6jrOw7TuO88DxPI8z0PU9j3Pg+T6Ps/D9P4/0AICA=="),"fixture");
+    let plain=testing::expect_ok(decode_lzw(compressed,1),"LZW");
+    testing::assert_eq(plain.len(),512);
+    for i in 0..plain.len() {testing::assert_eq(plain.get(i),(i%256).to_u8());}
+}

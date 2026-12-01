@@ -1,0 +1,70 @@
+package pdfread;
+
+use ecosystem::compress::lzw;
+use std::bytes;
+
+// PDF's default /EarlyChange advances the incoming code width one code
+// before the usual MSB-first LZW convention. Repack the codes so the shared
+// decoder can perform dictionary expansion and enforce output limits.
+
+fn decode_lzw(data: bytes::Bytes, early: isize) -> Result[bytes::Bytes, string] {
+    if early == 0 {
+        return lzw::decode(data, limits(data.len()), lzw::BitOrder::Msb, 8).map_err(
+            |e| e.to_string(),
+        )
+    }
+    if early != 1 {
+        return Err("invalid PDF LZW EarlyChange value")
+    }
+    let packed = bytes::Bytes::with_capacity(data.len());
+    let mut input = 0;
+    let mut available = 0;
+    let mut pos = 0;
+    let mut output = 0;
+    let mut pending = 0;
+    let mut next = 257;
+    let mut old_width = 9;
+    let mut new_width = 9;
+    loop {
+        while available < old_width {
+            if pos == data.len() {
+                return Err("truncated PDF LZW stream")
+            }
+            input = (input << 8) | data.get(pos).to_isize();
+            pos += 1;
+            available += 8;
+        }
+        available -= old_width;
+        let code = input >> available;
+        input &= (1 << available) - 1;
+        output = (output << new_width) | code;
+        pending += new_width;
+        while pending >= 8 {
+            pending -= 8;
+            packed.push((output >> pending).to_u8());
+            output &= (1 << pending) - 1;
+        }
+        if code == 257 {
+            if pending > 0 {
+                packed.push((output << (8 - pending)).to_u8());
+            }
+            break
+        }
+        if code == 256 {
+            next = 257;
+            old_width = 9;
+            new_width = 9;
+        } else if next < 4095 {
+            next += 1;
+            if old_width < 12 && next + 1 == 1 << old_width {
+                old_width += 1;
+            }
+            if new_width < 12 && next == 1 << new_width {
+                new_width += 1;
+            }
+        }
+    }
+    return lzw::decode(packed, limits(packed.len()), lzw::BitOrder::Msb, 8).map_err(
+        |e| e.to_string(),
+    )
+}
