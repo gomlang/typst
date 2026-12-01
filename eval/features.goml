@@ -1,6 +1,7 @@
 package eval;
 
 use module::library;
+use module::parser::{Node};
 use module::values;
 use module::values::{Entry, Value};
 
@@ -32,9 +33,32 @@ impl Vm {
         if let Value::Module(m) = check {m.get().gates.set("gated","html");}
         self.define_global("check",check);
         self.define_global("test",Value::Builtin("__test"));
+        self.define_global("lines",Value::Builtin("__test-lines"));
         self.define_global("test-repr",Value::Builtin("__test-repr"));
         self.define_global("conifer",values::rgb_color(159.0/255.0,235.0/255.0,82.0/255.0,1.0));
         self.define_global("forest",values::rgb_color(67.0/255.0,161.0/255.0,39.0/255.0,1.0));
-        self
+        self.styled(Vec::from_array([
+            Entry{key:"page.width",value:Value::Length(120.0,0.0)},
+            Entry{key:"page.height",value:Value::Auto},
+            Entry{key:"page.margin",value:Value::Length(10.0,0.0)},
+            Entry{key:"text.size",value:Value::Length(10.0,0.0)},
+        ]))
+    }
+
+    fn fixture_lines(self: Vm,node:Node,pos:Vec[Value],named:Vec[Entry])->Result[Value,Error] {
+        if pos.is_empty() || pos.len()>2 || !named.is_empty(){return Err(error(node,"expected a count and an optional numbering"))}
+        let Value::Int(count)=pos[0] else {return Err(error(node,"expected integer"))};
+        if count<0 {return Err(error(node,"number must be at least zero"))}
+        let pattern=if pos.len()==2 {pos[1]} else {Value::Str("A")};
+        let lines=Vec::new();
+        for i in 0..count.to_isize() {
+            let n=Value::Int((i+1).to_i64());
+            let item=match pattern {
+                Value::Func(_) | Value::Builtin(_) => self.invoke(node,pattern,Vec::from_array([n]),Vec::new())?,
+                _=>at(node,library::call("numbering",Vec::from_array([pattern,n]),Vec::new()))?,
+            };
+            lines.push(item);
+        }
+        at(node,values::method(Value::Array(lines),"join",Vec::from_array([Value::Str("\n")]),Vec::new()))
     }
 }
