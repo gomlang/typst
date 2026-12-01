@@ -523,3 +523,13 @@ fn unused_punctuation_break_preserves_pair_positioning() {
     let book = fonts::FontBook::system();
     testing::assert_eq(page.runs[0].width, book.measure("on?query=false", 11.0, false, false, false));
 }
+
+#[test]
+fn tracking_does_not_expand_space_justification_limits() {
+    let book = fonts::FontBook::system();
+    let s = Style { tracking_rule: "5pt", ..regular() };
+    let pieces = Vec::new();
+    words(book, "a b", s, pieces, false);
+    let estimates = estimate(book, pieces);
+    testing::assert_eq(estimates.space_width[pieces.len()], measured(book, " ", s).width);
+}

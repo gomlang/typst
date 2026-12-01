@@ -373,12 +373,18 @@ fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
 // Legally break only at spaces, explicit opportunities, or mandatory breaks.
 // A word spanning multiple styled nodes stays on one line.
 struct Line {
+    boundary_spacing: Vec[f64],
     items: Vec[Inline],
     width: f64,
     ascent: f64,
     descent: f64,
     justify: bool,
     force_justify: bool,
+}
+
+fn natural_space_width(line: Line, index: isize) -> f64 {
+    let gap = if index < line.boundary_spacing.len() { line.boundary_spacing[index] } else { 0.0 };
+    line.items[index].width - gap
 }
 
 // Only the reading-direction end of a text run hangs into the margin.
@@ -474,7 +480,7 @@ fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isiz
         ordered[i] = Inline { width: item.width + gaps[i], ..item };
         width += gaps[i];
     }
-    Line {items:ordered,width,ascent,descent,justify,force_justify}
+    Line {boundary_spacing:gaps,items:ordered,width,ascent,descent,justify,force_justify}
 }
 
 

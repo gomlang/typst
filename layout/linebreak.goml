@@ -93,7 +93,10 @@ fn cuts_for(book: fonts::FontBook, items: Vec[Inline], a: isize, b: isize) -> Ve
                 tail,
                 dash: hard_dash || tail.is_some(),
                 hyphen_factor,
-                extra: tail.map(|v| v.width).unwrap_or(0.0),
+                extra: tail.map(|v| match v.kind {
+                    InlineKind::Text("") => 0.0,
+                    _ => v.width + glyph_tracking(v.style),
+                }).unwrap_or(0.0),
             },
         );
     }
@@ -106,7 +109,7 @@ fn cuts_for(book: fonts::FontBook, items: Vec[Inline], a: isize, b: isize) -> Ve
 
 struct Estimates {
     width: Vec[f64],
-    trailing_tracking: Vec[f64],
+    trailing_spacing: Vec[f64],
     spaces: Vec[isize],
     space_width: Vec[f64],
     negative: bool,
@@ -114,7 +117,7 @@ struct Estimates {
 
 fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
     let gaps = boundary_spacing(book, items);
-    let trailing_tracking: Vec[f64] = Vec::new();
+    let trailing_spacing: Vec[f64] = Vec::new();
     let width = Vec::from_array([0.0]);
     let spaces = Vec::from_array([0]);
     let space_width = Vec::from_array([0.0]);
@@ -127,8 +130,8 @@ fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
         };
         let gap: f64 = if gaps.is_empty() { 0.0 } else { gaps[i] };
         if !gaps.is_empty() {
-            trailing_tracking.push(match item.kind {
-                InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_tracking[i-1],
+            trailing_spacing.push(match item.kind {
+                InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_spacing[i-1],
                 _ => gap,
             });
         }
@@ -138,19 +141,19 @@ fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
             negative = true;
         }
         if let InlineKind::Space = item.kind {
-            space_width.push(space_width[i] + w);
+            space_width.push(space_width[i] + item.width);
             spaces.push(spaces[i] + 1);
         } else {
             space_width.push(space_width[i]);
             spaces.push(spaces[i]);
         }
     }
-    Estimates { width, trailing_tracking, spaces, space_width, negative }
+    Estimates { width, trailing_spacing, spaces, space_width, negative }
 }
 
 fn estimated_width(e: Estimates, start: isize, end: isize) -> f64 {
-    let gap = if end > start && !e.trailing_tracking.is_empty() {
-        e.trailing_tracking[end - 1]
+    let gap = if end > start && !e.trailing_spacing.is_empty() {
+        e.trailing_spacing[end - 1]
     } else { 0.0 };
     e.width[end] - e.width[start] - gap
 }

@@ -30,6 +30,7 @@ fn blank_page(g: Geometry) -> Page {
 }
 
 struct Flow {
+    floats: Option[FloatPlan],
     deferred_places: Vec[DeferredPlacement],
     mark_lines: bool,
     root_columns: bool,
@@ -70,12 +71,12 @@ impl Flow {
         let page = self.page.get();
         let g = self.geometry;
         let width = if g.fit_width || self.size_fragments {
-            g.left + self.extent_x.get() + g.right
+            g.left + max_length(self.extent_x.get(), float_width(self)) + g.right
         } else {
             page.width
         };
         let height = if g.fit_height || self.size_fragments {
-            self.extent_y.get() + g.bottom
+            max_length(self.extent_y.get(), self.cursor.get()) + float_height(self, false) + g.bottom
         } else {
             page.height
         };
@@ -110,7 +111,7 @@ impl Flow {
     }
 
     fn reset_region(self: Flow) {
-        self.cursor.set(self.geometry.top);
+        self.cursor.set(self.geometry.top + float_height(self, true));
         self.used.set(false);
         self.placed.set(false);
         self.gap.set(0.0);
@@ -158,7 +159,7 @@ impl Flow {
         if self.geometry.fit_height {
             1.0e100
         } else {
-            self.geometry.height - self.geometry.bottom - self.cursor.get() - self.note_height.get()
+            self.geometry.height - self.geometry.bottom - self.cursor.get() - self.note_height.get() - float_height(self, false)
         }
     }
 
@@ -182,10 +183,11 @@ impl Flow {
         }
         let mut spaces: isize = 0;
         let mut space_width = 0.0;
-        for item in line.items {
+        for i in 0..line.items.len() {
+            let item = line.items[i];
             if let InlineKind::Space = item.kind {
                 spaces += 1;
-                space_width += item.width;
+                space_width += natural_space_width(line, i);
             }
         }
         // First adjust each space within its natural limits. Any excess on
@@ -222,9 +224,10 @@ impl Flow {
                 page.line_markers.push(LineMarker { x, y: baseline, column: -1, style: rule });
             }
         }
-        for item in line.items {
+        for i in 0..line.items.len() {
+            let item = line.items[i];
             let width = match item.kind {
-                InlineKind::Space => item.width * (1.0 + ratio) + expansion,
+                InlineKind::Space => item.width + natural_space_width(line, i) * ratio + expansion,
                 _ => item.width,
             };
             if item.style.hidden {
@@ -765,7 +768,9 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 );
             }
         },
+        "place.flush" => flush_floats(flow),
         "pagebreak" => {
+            flush_floats(flow);
             if attr(node, "weak", "false") != "true" || flow.has_content() || flow.column.get() != 0 {
                 flow.add_page();
             }
@@ -1071,6 +1076,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
+        floats: None,
         deferred_places: Vec::new(),
         mark_lines: true,
         root_columns: false,
@@ -1159,6 +1165,21 @@ fn paginate_document(
     placements: Option[HashMap[string, string]],
     regions: Option[HashMap[string, (f64, f64)]],
 ) -> Vec[Page] {
+    let entries: Vec[FloatEntry] = Vec::new();
+    while true {
+        let plan = FloatPlan { entries, seen: Ref::new(0), changed: Ref::new(false) };
+        let pages = paginate_with_floats(doc, placements, regions, plan);
+        if !plan.changed.get() { return pages; }
+    }
+    Vec::new()
+}
+
+fn paginate_with_floats(
+    doc: document::Document,
+    placements: Option[HashMap[string, string]],
+    regions: Option[HashMap[string, (f64, f64)]],
+    plan: FloatPlan,
+) -> Vec[Page] {
     let paints = Paints {
         sources: Vec::new(),
         tiles: HashMap::new(),
@@ -1187,7 +1208,8 @@ fn paginate_document(
             spacing: s.size * 1.2,
         },
     );
-    let mut flow = Flow { root_columns: true, ..flow_in(g, book) };
+    let mut flow = Flow { floats: Some(plan), root_columns: true, ..flow_in(g, book) };
+    flow.reset_region();
     let mut config = doc.body;
     let mut config_key = marginal_key(config);
     let settings: Vec[document::Content] = Vec::new();
@@ -1198,6 +1220,7 @@ fn paginate_document(
         let source = page_configuration(doc.body, child);
         let closed = explicit;
         if closed {
+            flush_floats(flow);
             flow.add_page();
             settings.push(config);
         }
@@ -1207,6 +1230,7 @@ fn paginate_document(
         let next = geometry(source);
         if next != flow.geometry || key != config_key || explicit {
             if flow.has_content() || flow.column.get() != 0 {
+                flush_floats(flow);
                 flow.add_page();
             }
             while settings.len() < flow.pages.len() {
@@ -1246,17 +1270,21 @@ fn paginate_document(
             }
         } else {
             block(flow, child, s, p, 0.0);
+            if plan.changed.get() { return Vec::new(); }
         }
         while settings.len() < flow.pages.len() {
             settings.push(config);
         }
     }
+    flush_floats(flow);
+    while settings.len() < flow.pages.len() { settings.push(config); }
     if !trailing_weak || flow.has_content() || flow.pages.is_empty() {
         flow.add_page();
         settings.push(config);
     }
     let line_counter = Ref::new(0);
     for i in 0..flow.pages.len() {
+        flow.pages[i] = finish_floats(flow.pages[i], plan, i, geometry(settings[i]));
         number_page_lines(doc, i + 1, flow.pages[i], settings[i], book, styled(settings[i], s), p, line_counter);
         flow.pages[i] = decorate_page(
             doc,
