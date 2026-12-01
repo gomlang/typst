@@ -18,6 +18,7 @@ pub enum Value {
     Content(Vec[Element]),
     Func(isize),
     Builtin(string),
+    Selector(string, Vec[Entry]),
     Module(string, Vec[Entry]),
     Args(Vec[Value], Vec[Entry]),
     Type(string),
@@ -59,18 +60,19 @@ pub fn type_name(v: Value) -> string {
         Value::Content(_) => "content",
         Value::Func(_) => "function",
         Value::Builtin(_) => "function",
+        Value::Selector(_, _) => "selector",
         Value::Type(_) => "type",
         Value::Module(_, _) => "module",
-        Value::Args(_,_)=>"arguments",
+        Value::Args(_, _) => "arguments",
         Value::Length(_, _) => "length",
         Value::Ratio(_) => "ratio",
         Value::Relative(_, _, _) => "relative",
         Value::Angle(_) => "angle",
         Value::Fraction(_) => "fraction",
-        Value::Duration(_)=>"duration",
-        Value::Datetime(_)=>"datetime",
+        Value::Duration(_) => "duration",
+        Value::Datetime(_) => "datetime",
         Value::Bytes(_) => "bytes",
-        Value::Regex(_,_)=>"regex",
+        Value::Regex(_, _) => "regex",
         Value::Version(_) => "version",
     }
 }
@@ -207,11 +209,14 @@ pub fn repr(v: Value) -> string {
         Value::Label(s) => f"<{s}>",
         Value::Type(s) => f"type({s})",
         Value::Builtin(s) => s,
+        Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
         Value::Module(name, _) => f"<module {name}>",
-        Value::Args(xs,es)=>{
-            let parts=Vec::new();
-            for x in xs {parts.push(repr(x));}
-            let body=append(parts,entries_repr(es)).join(", ");
+        Value::Args(xs, es) => {
+            let parts = Vec::new();
+            for x in xs {
+                parts.push(repr(x));
+            }
+            let body = append(parts, entries_repr(es)).join(", ");
             f"arguments({body})"
         },
         Value::Func(_) => "(..) => ..",
@@ -220,13 +225,13 @@ pub fn repr(v: Value) -> string {
         Value::Ratio(r) => f"{number(100.0*r)}%",
         Value::Angle(a) => f"{number(a*180.0/math::PI)}deg",
         Value::Bytes(bs) => f"bytes({bs.len()})",
-        Value::Regex(s,_)=>f"regex({repr(Value::Str(s))})",
+        Value::Regex(s, _) => f"regex({repr(Value::Str(s))})",
         Value::Version(parts) => {
             let text = format_version(parts, ", ");
             f"version({text})"
         },
-        Value::Duration(s)=>duration_repr(s),
-        Value::Datetime(c)=>date_repr(c),
+        Value::Duration(s) => duration_repr(s),
+        Value::Datetime(c) => date_repr(c),
         Value::Fraction(fr) => f"{number(fr)}fr",
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {

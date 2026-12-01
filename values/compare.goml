@@ -33,9 +33,11 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
-        (Value::Regex(a,_),Value::Regex(b,_))=>a==b,
-        (Value::Duration(a),Value::Duration(b))=>span_cmp(a,b)==0,
-        (Value::Datetime(a),Value::Datetime(b))=>calendar_kind(a.kind)==calendar_kind(b.kind) && span_cmp(a.stamp,b.stamp)==0,
+        (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
+        (Value::Regex(a, _), Value::Regex(b, _)) => a == b,
+        (Value::Duration(a), Value::Duration(b)) => span_cmp(a, b) == 0,
+        (Value::Datetime(a), Value::Datetime(b)) => calendar_kind(a.kind) == calendar_kind(b.kind)
+            && span_cmp(a.stamp, b.stamp) == 0,
         (Value::Bytes(a), Value::Bytes(b)) => bytes_equal(a, b),
         (Value::Version(a), Value::Version(b)) => version_cmp(a, b) == 0,
         (Value::Auto, Value::Auto) => true,
@@ -59,7 +61,8 @@ pub fn equal(a: Value, b: Value) -> bool {
             true
         },
         (Value::Dict(x), Value::Dict(y)) => entries_equal(x, y),
-        (Value::Args(a,x),Value::Args(b,y)) => equal(Value::Array(a),Value::Array(b)) && entries_equal(x,y),
+        (Value::Args(a, x), Value::Args(b, y)) => equal(Value::Array(a), Value::Array(b))
+            && entries_equal(x, y),
         (Value::Module(a, x), Value::Module(b, y)) => a == b && entries_equal(x, y),
         _ => match (quantity(a), quantity(b)) {
             (Option::Some(x), Option::Some(y)) => {
@@ -95,8 +98,11 @@ pub fn compare(a: Value, b: Value) -> Result[isize, string] {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => return Result::Ok(order(x < y, x == y)),
         (Value::Version(a), Value::Version(b)) => return Ok(version_cmp(a, b)),
-        (Value::Duration(a),Value::Duration(b))=>return Ok(span_cmp(a,b)),
-        (Value::Datetime(a),Value::Datetime(b))=>if calendar_kind(a.kind)==calendar_kind(b.kind) {return Ok(span_cmp(a.stamp,b.stamp))},
+        (Value::Duration(a), Value::Duration(b)) => return Ok(span_cmp(a, b)),
+        (Value::Datetime(a), Value::Datetime(b)) => if calendar_kind(a.kind)
+            == calendar_kind(b.kind) {
+            return Ok(span_cmp(a.stamp, b.stamp))
+        },
         (Value::Bool(x), Value::Bool(y)) => return Result::Ok(order(!x && y, x == y)),
         (Value::Str(x), Value::Str(y)) => return Result::Ok(order(x < y, x == y)),
         (Value::Array(x), Value::Array(y)) => {
