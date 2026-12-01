@@ -121,10 +121,43 @@ fn delimiter_call(style: MathStyle, src: string, group: parser::Node) -> Node {
     for i in lo..hi {
         body.push(nodes[i]);
     }
-    operator_spacing(body, style.level, false);
+    operator_spacing(body, style.level, hi < nodes.len());
     children.push(grouped(body));
     if hi < nodes.len() {
         children.push(delimiter_end(nodes[hi], false, false, size));
     }
     Node { children, operator_kind: "f", ..element("mrow") }
+}
+
+// Each segment of a multiline fence participates in the enclosing row. Its
+// opening and closing delimiters remain attached to the first and last cells.
+fn split_fence(style: MathStyle, stream: Vec[Node], open: Node, close: Node) -> Node {
+    let output = Vec::new();
+    let mut line = Vec::new();
+    let mut cell = Vec::new();
+    let mut children = Vec::from_array([open]);
+    for i in 0..stream.len()+1 {
+        let last = i == stream.len();
+        if !last && stream[i].tag != "#line" {
+            line.push(stream[i]);
+            continue
+        }
+        operator_spacing(line, style.level, last);
+        for j in 0..line.len()+1 {
+            if j < line.len() && line[j].tag != "#align" {
+                cell.push(line[j]);
+                continue
+            }
+            children.push(grouped(cell));
+            if last && j == line.len() { children.push(close); }
+            output.push(Node { operator_kind: "f", children, ..element("mrow") });
+            if j < line.len() { output.push(element("#align")); }
+            children = Vec::new();
+            cell = Vec::new();
+        }
+        if !last { output.push(element("#line")); }
+        line = Vec::new();
+    }
+    if output.len() == 1 { return output[0] }
+    Node { children: output, flatten_math: true, ..element("mrow") }
 }

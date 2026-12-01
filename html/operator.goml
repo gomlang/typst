@@ -35,6 +35,19 @@ fn operator_category(glyph: string, form: string) -> string {
     category(k)
 }
 
+fn postfix_glyph(glyph: string) -> bool {
+    glyph == "!" || glyph == "′" || glyph == "″" || glyph == "‴" || glyph == "⁗"
+}
+
+fn script_limits(node: Node) -> bool {
+    if node.tag == "mo" || node.children.is_empty() { return false }
+    if node.tag == "munderover" || node.tag == "mover" && attr(node,"accent").is_none()
+        || node.tag == "munder" && attr(node,"accentunder").is_none() {
+        return true
+    }
+    script_limits(node.children[0])
+}
+
 fn core_operator(n: Node) -> Option[Node] {
     if n.tag == "mo" {
         return Some(n)
@@ -43,7 +56,12 @@ fn core_operator(n: Node) -> Option[Node] {
         && (n.tag == "msup" || n.tag == "msub" || n.tag == "msubsup" || n.tag == "mover"
             || n.tag == "munder"
             || n.tag == "munderover" || n.tag == "mmultiscripts" || n.tag == "mfrac") {
-        return core_operator(n.children[0])
+        let inner = core_operator(n.children[0]);
+        if let Some(op) = inner {
+            let glyph = op.children[0].value;
+            if postfix_glyph(glyph) && math_class(op) == "n" { return None }
+        }
+        return inner
     }
     None
 }
@@ -135,7 +153,7 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     let glyph=op.children[0].value;
     let mut form=match kind {
         "b" | "r"=>"infix","d" | "c"=>"postfix","v" | "u" | "l" | "o"=>"prefix",
-        "n" if "′″‴⁗!".contains(glyph) => "postfix",
+        "n" if postfix_glyph(glyph) => "postfix",
         _ => initial,
     };
     if kind=="f" {form=initial;}
@@ -181,7 +199,7 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
 
 // Compute Typst's inter-item spacing before applying MathML dictionary defaults.
 // Embellished operators carry spacing on their innermost operator token.
-fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
+fn operator_spacing(nodes: Vec[Node], level: isize, closing: bool) {
     let classes: Vec[string] = Vec::new();
     let ls: Vec[isize] = Vec::new();
     let rs: Vec[isize] = Vec::new();
@@ -202,6 +220,9 @@ fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
         }
         previous = i;
     }
+    if closing && previous >= 0 && classes[previous] == "p" && level < 2 {
+        rs.set(previous, 3);
+    }
     let mut column = 0;
     for i in 0..nodes.len() {
         if nodes[i].tag == "#align" {
@@ -218,10 +239,18 @@ fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
             } else {
                 "infix"
             };
-            let fenced = delimited && (i == 0 || i+1 == nodes.len());
             let align_infix = start && column % 2 == 1 && (classes[i] == "r" || classes[i] == "b");
             let kind = if nodes[i].tag == "mfrac" { math_class(op) } else { classes[i] };
-            tune_operator(op, kind, form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, fenced);
+            tune_operator(op, kind, form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, false);
+            if level > 0 && script_limits(nodes[i]) && operator_category(op.children[0].value, "prefix") == "J" {
+                let mut at = 0;
+                while at < op.attrs.len() {
+                    let key = op.attrs[at].0;
+                    if key == "style" || key == "scriptlevel" || key == "displaystyle" { break }
+                    at += 1;
+                }
+                op.attrs.insert(at, ("movablelimits", "false"));
+            }
         }
     }
     // An explicit class on a sequence, for example class("binary", a b),

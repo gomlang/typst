@@ -257,3 +257,16 @@ fn html_math_spacing_across_alignment_points() {
     testing::assert_eq(cells[0].children[1].tag, "mspace");
     testing::assert_eq(cells[1].children.len(), 1);
 }
+
+#[test]
+fn html_math_multiline_fence_extends_into_outer_rows() {
+    let table = equation_for("x + (a & b \\ c) + y", true).children[0];
+    testing::assert_eq(table.tag, "mtable");
+    let upper = table.children[0].children;
+    let lower = table.children[1].children;
+    testing::assert_eq(upper.len(), 2);
+    testing::assert_eq(lower.len(), 2);
+    testing::assert_eq(upper[0].children[2].children[0].children[0].value, "(");
+    testing::assert_eq(lower[0].children[0].children[1].children[0].value, ")");
+    testing::assert_eq(lower[0].children[2].children[0].value, "𝑦");
+}

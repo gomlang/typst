@@ -31,7 +31,7 @@ fn matrix_part(style: MathStyle, src: string, arg: parser::Node) -> Vec[Node] {
             nodes.push(child);
         }
     }
-    aligned_row(style, src, nodes).children
+    aligned_row(style, collect_math(style, src, nodes)).children
 }
 
 fn math_table(

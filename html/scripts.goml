@@ -123,7 +123,7 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
         layers.push(fields);
     }
 
-    let mut result = math_node(style, src, base);
+    let mut result = math_operand(style, src, base);
     let queues: HashMap[string, Vec[(isize, parser::Node)]] = HashMap::new();
     for side in ["t", "b", "tl", "tr", "bl", "br"] {
         let queue = Vec::new();
