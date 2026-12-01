@@ -252,6 +252,7 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
+            "__test-bounds" => self.fixture_bounds(node, pos, named),
             "__test-lines" => self.fixture_lines(node,pos,named),
             "__test" | "__test-repr" => {
                 if pos.len()!=2 || !named.is_empty() {return Err(error(node,"expected two arguments"))}

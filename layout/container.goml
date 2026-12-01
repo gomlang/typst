@@ -245,7 +245,9 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     } else {
         local.extent_y.get()
     };
-    let w = if width >= 0.0 {
+    let w = if attr(node, "__frame_bounds", "") == "true" && offered < 1e90 {
+        offered
+    } else if width >= 0.0 {
         width
     } else {
         grow_axis(natural_width, padding.left, padding.right, s.size, 0.0)
@@ -255,7 +257,11 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     } else {
         grow_axis(natural_height, padding.top, padding.bottom, s.size, 0.0)
     };
-    decorate_container(child, node, s, w, h, padding, 0.0)
+    let frame = decorate_container(child, node, s, w, h, padding, 0.0);
+    if attr(node, "__frame_bounds", "") == "true" {
+        mark_bounds(frame, local.first_baseline.get().unwrap_or(h));
+    }
+    frame
 }
 
 fn decorate_container(child: Page, node: document::Content, s: Style, w: f64, h: f64, padding: SideLengths, skip: f64) -> Page {
@@ -339,7 +345,8 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
         fit_height: flow.geometry.fit_height,
         ..canvas(max_length(0.0, offered - inset.left - inset.right), full),
     };
-    let local = Flow { size_fragments: true, ..flow_in(pod, flow.book) };
+    let baselines: Option[Vec[Option[f64]]] = if attr(node, "__frame_bounds", "") == "true" { Some(Vec::new()) } else { None };
+    let local = Flow { fragment_baselines: baselines, size_fragments: true, ..flow_in(pod, flow.book) };
     // Lay the first fragment into the remainder of the current region. Later
     // regions start at zero with their full height.
     let (above, _) = frame_spacing(flow, node, s, p);
@@ -358,7 +365,7 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
     for child in local.pages {
         natural = max_length(natural, child.width);
     }
-    let w = if width >= 0.0 { width } else {
+    let w = if baselines.is_some() && offered < 1e90 { offered } else if width >= 0.0 { width } else {
         grow_axis(natural, padding.left, padding.right, s.size, 0.0)
     };
     for i in 0..local.pages.len() {
@@ -371,7 +378,9 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
         }
         if i > 0 { flow.next_region(); }
         let h = grow_axis(child.height - skip, padding.top, padding.bottom, s.size, 0.0);
-        place_frame(flow, node, s, p, indent, decorate_container(child, node, s, w, h, padding, skip));
+        let frame = decorate_container(child, node, s, w, h, padding, skip);
+        if let Some(lines) = baselines { mark_bounds(frame, lines[i].unwrap_or(child.height) - skip); }
+        place_frame(flow, node, s, p, indent, frame);
     }
 }
 
@@ -515,4 +524,15 @@ fn place_frame(
     } else {
         flow.placed.set(true);
     }
+}
+
+fn mark_bounds(frame: Page, baseline: f64) {
+    let rect = Shape {
+        figure: None, path: Vec::new(), even_odd: false, pen: None, before: 0,
+        kind: "rect", x: 0.0, y: 0.0, width: frame.width, height: frame.height,
+        fill: "#39cccc80", stroke: "none", thickness: 0.0,
+    };
+    frame.shapes.insert(0, rect);
+    frame.shapes.insert(1, Shape { kind: "line", y: baseline, height: 0.0,
+        fill: "none", stroke: "#ff4136", thickness: 1.0, ..rect });
 }

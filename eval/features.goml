@@ -33,6 +33,7 @@ impl Vm {
         if let Value::Module(m) = check {m.get().gates.set("gated","html");}
         self.define_global("check",check);
         self.define_global("test",Value::Builtin("__test"));
+        self.define_global("bounds", Value::Builtin("__test-bounds"));
         self.define_global("lines",Value::Builtin("__test-lines"));
         self.define_global("test-repr",Value::Builtin("__test-repr"));
         self.define_global("conifer",values::rgb_color(159.0/255.0,235.0/255.0,82.0/255.0,1.0));
@@ -43,6 +44,15 @@ impl Vm {
             Entry{key:"page.margin",value:Value::Length(10.0,0.0)},
             Entry{key:"text.size",value:Value::Length(10.0,0.0)},
         ]))
+    }
+
+    fn fixture_bounds(self: Vm, node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+        if pos.len() != 1 || !named.is_empty() { return Err(error(node, "expected one content argument")) }
+        let value = at(node, library::call("block", pos, named))?;
+        if let Value::Content(items) = value {
+            items[0].fields.push(Entry { key: "__frame_bounds", value: Value::Bool(true) });
+        }
+        Ok(value)
     }
 
     fn fixture_lines(self: Vm,node:Node,pos:Vec[Value],named:Vec[Entry])->Result[Value,Error] {

@@ -47,6 +47,7 @@ struct Flow {
     previous_column_height: Ref[f64],
     cursor: Ref[f64],
     first_baseline: Ref[Option[f64]],
+    fragment_baselines: Option[Vec[Option[f64]]],
     extent_x: Ref[f64],
     extent_y: Ref[f64],
     used: Ref[bool],
@@ -98,6 +99,10 @@ impl Flow {
                     thickness: 0.0,
                 },
             );
+        }
+        if let Some(baselines) = self.fragment_baselines {
+            baselines.push(self.first_baseline.get());
+            self.first_baseline.set(None);
         }
         self.pages.push(
             Page { width: max_length(width, 0.0), height: max_length(height, 0.0), ..page },
@@ -1033,7 +1038,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "figure" | "pad" | "place" => {
             container_block(flow, node, style, p, indent);
         },
-        "block" if property(node, "breakable", "true") == "false"
+        "block" if attr(node, "__frame_bounds", "") == "true" || property(node, "breakable", "true") == "false"
             || property(node, "width", "auto") != "auto"
             || property(node, "height", "auto") != "auto"
             || property(node, "spacing", "auto") != "auto"
@@ -1102,6 +1107,7 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         notes: Vec::new(),
         note_height: Ref::new(0.0),
         first_baseline: Ref::new(None),
+        fragment_baselines: None,
         extent_x: Ref::new(0.0),
         extent_y: Ref::new(g.top),
     }
