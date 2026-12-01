@@ -1,0 +1,48 @@
+package loading;
+
+use std::json;
+use std::testing;
+use module::values::{Value};
+
+#[test]
+fn yaml_preserves_scalar_spelling_in_keys_and_quoted_values() -> () {
+    let source = "0x01: 01\nfalse: [.Inf, 0b101, '12']\nrepeat: 1\nrepeat: 2";
+    let span: Ref[Option[(isize, isize)]] = Ref::new(Option::None);
+    let decoded = testing::expect_ok(read_yaml(source, span), "parse typed YAML scalars");
+    testing::assert_eq(
+        testing::expect_ok(yaml_output(decoded), "render YAML"),
+        "'0x01': '01'\n'false':\n- .inf\n- 5\n- '12'\nrepeat: 2\n",
+    );
+    testing::assert_eq(yaml_render(json::Value::String("😀"), 0), "😀");
+}
+
+#[test]
+fn toml_separates_array_tables_from_ordinary_array_values() -> () {
+    let input = testing::expect_ok(
+        json::parse("{\"matrix\":[[1,2]],\"items\":[{\"x\":1},{\"x\":2}],\"omitted\":null}"),
+        "parse fixture",
+    );
+    let compact = testing::expect_ok(toml_document(input, false), "compact TOML");
+    testing::assert_eq(compact, "matrix = [[1, 2]]\n\n[[items]]\nx = 1\n\n[[items]]\nx = 2\n");
+    let pretty = testing::expect_ok(toml_document(input, true), "pretty TOML");
+    testing::assert_eq(
+        pretty,
+        "matrix = [[\n    1,\n    2,\n]]\n\n[[items]]\nx = 1\n\n[[items]]\nx = 2\n",
+    );
+    testing::assert(read_toml(pretty).is_ok());
+}
+
+#[test]
+fn toml_validates_table_redefinition_and_numeric_syntax() -> () {
+    for source in["[a]\n[a]", "a={}\na.b=1", "a=[{}]\n[[a]]", "n=01", "n=0x_1", "n=.2", "n=2__3"] {
+        testing::assert(read_toml(source).is_err());
+    }
+    for source in[
+        "[a.b]\nn=1\n[a]\nm=2",
+        "[[a]]\n[a.b]\nn=1\n[[a]]\n[a.b]\nn=2",
+        "n=0xF_E",
+        "n=3.14_15e1_0",
+    ] {
+        testing::assert(read_toml(source).is_ok());
+    }
+}

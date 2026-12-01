@@ -6,58 +6,102 @@ use std::json;
 use std::math;
 use std::text;
 
-fn element_json(node: Element) -> json::Value {
+fn element_json(node: Element, extended: bool) -> json::Value {
     let pairs = Vec::from_array([("func", json::Value::String(node.name))]);
     for entry in node.fields {
-        pairs.push((entry.key, json_value(entry.value)));
+        pairs.push((entry.key, serialization_value(entry.value, extended)));
     }
     json::Value::Object(pairs)
 }
 
 pub fn json_value(value: Value) -> json::Value {
+    serialization_value(value, false)
+}
+
+fn serialization_value(value: Value, extended: bool) -> json::Value {
     match value {
         Value::None => json::Value::Null,
         Value::Bool(b) => json::Value::Bool(b),
         Value::Int(i) => json::Value::Number(i.to_string()),
-        Value::Float(x) => if math::is_finite(x) {json::Value::Number(values::repr(value))} else {json::Value::Null},
+        Value::Float(x) => if math::is_finite(x) {
+            json::Value::Number(values::repr(value))
+        } else if extended {
+            json::Value::Number(
+                if math::is_nan(x) {
+                    "nan"
+                } else if x < 0.0 {
+                    "-inf"
+                } else {
+                    "inf"
+                },
+            )
+        } else {
+            json::Value::Null
+        },
         Value::Symbol(sym) => json::Value::String(sym.text),
         Value::Str(s) => json::Value::String(s),
         Value::Content(nodes) => {
-            if nodes.len()==1 {return element_json(nodes[0])}
-            let out=Vec::new();
-            for node in nodes {out.push(element_json(node));}
-            json::object(Vec::from_array([("func",json::Value::String("sequence")),("children",json::Value::Array(out))]))
+            if nodes.len() == 1 {
+                return element_json(nodes[0], extended)
+            }
+            let out = Vec::new();
+            for node in nodes {
+                out.push(element_json(node, extended));
+            }
+            json::object(
+                Vec::from_array(
+                    [
+                        ("func", json::Value::String("sequence")),
+                        ("children", json::Value::Array(out)),
+                    ],
+                ),
+            )
         },
         Value::Array(items) => {
-            let out=Vec::new();
-            for item in items {out.push(json_value(item));}
+            let out = Vec::new();
+            for item in items {
+                out.push(serialization_value(item, extended));
+            }
             json::Value::Array(out)
         },
         Value::Dict(entries) => {
-            let out=Vec::new();
-            for e in entries {out.push((e.key,json_value(e.value)));}
+            let out = Vec::new();
+            for e in entries {
+                out.push((e.key, serialization_value(e.value, extended)));
+            }
             json::Value::Object(out)
         },
         _ => json::Value::String(values::repr(value)),
     }
 }
 
-pub fn encode_json(value:json::Value, pretty:bool, depth:isize) -> string {
-    if !pretty {return json::encode(value)}
-    let parts:Vec[string]=Vec::new();
-    let (left,right)=match value {
-        json::Value::Object(pairs)=>{
-            for (key,item) in pairs {parts.push(json::encode(json::Value::String(key))+": "+encode_json(item,true,depth+1));};
-            ("{","}")
+pub fn encode_json(value: json::Value, pretty: bool, depth: isize) -> string {
+    if !pretty {
+        return json::encode(value)
+    }
+    let parts: Vec[string] = Vec::new();
+    let (left, right) = match value {
+        json::Value::Object(pairs) => {
+            for (key, item) in pairs {
+                parts.push(
+                    json::encode(json::Value::String(key)) + ": "
+                        + encode_json(item, true, depth + 1),
+                );
+            };
+            ("{", "}")
         },
-        json::Value::Array(items)=>{
-            for item in items {parts.push(encode_json(item,true,depth+1));};
-            ("[","]")
+        json::Value::Array(items) => {
+            for item in items {
+                parts.push(encode_json(item, true, depth + 1));
+            };
+            ("[", "]")
         },
-        _=>return json::encode(value),
+        _ => return json::encode(value),
     };
-    if parts.is_empty() {return left+right}
-    let indent="\n"+text::repeat("  ",depth);
-    let child=indent+"  ";
-    left+child+parts.join(","+child)+indent+right
+    if parts.is_empty() {
+        return left + right
+    }
+    let indent = "\n" + text::repeat("  ", depth);
+    let child = indent + "  ";
+    left + child + parts.join("," + child) + indent + right
 }

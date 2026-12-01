@@ -303,8 +303,7 @@ fn date_repr(c: Calendar) -> string {
             parts.push(f"{key}: {i}");
         }
     }
-    let body = parts.join(", ");
-    f"datetime({body})"
+    "datetime"+pretty(parts,false)
 }
 
 fn shift(c: Calendar, s: Span) -> Result[Value, string] {

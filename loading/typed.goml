@@ -5,6 +5,7 @@ use module::values::{Entry, Value};
 use ecosystem::yaml;
 use std::num;
 use std::toml;
+use std::text;
 
 fn from_yaml(v: yaml::Value) -> Result[Value, string] {
     Ok(
@@ -19,7 +20,12 @@ fn from_yaml(v: yaml::Value) -> Result[Value, string] {
                 Value::Float(num::parse_float64_structured(s).map_err(|_| "invalid YAML integer")?)
             },
             Float(s) => Value::Float(
-                num::parse_float64_structured(s).map_err(|_| "invalid YAML float")?,
+                match s {
+                    ".inf" => float64_from_bits(0x7ff0000000000000),
+                    "-.inf" => float64_from_bits(0xfff0000000000000),
+                    ".nan" => float64_from_bits(0x7ff8000000000000),
+                    _ => num::parse_float64_structured(s).map_err(|_| "invalid YAML float")?,
+                },
             ),
             Sequence(items) => {
                 let result = Vec::new();
@@ -38,15 +44,42 @@ fn from_yaml(v: yaml::Value) -> Result[Value, string] {
                     };
                     values::insert_entry(result, name, from_yaml(item)?);
                 }
-                Value::Dict(result)
+                deserialized_dict(result)
             },
         },
     )
 }
 
+fn calendar_prefix(s: string, pattern: string) -> bool {
+    if s.byte_len() < pattern.byte_len() {
+        return false
+    }
+    for i in 0..pattern.byte_len() {
+        let c = s.byte_get(i);
+        let expected = pattern.byte_get(i);
+        if expected == 48 {
+            if !toml_digit(c, 10) {
+                return false
+            }
+        } else if c != expected {
+            return false
+        }
+    }
+    true
+}
+
 fn toml_date(s: string) -> Result[Value, string] {
     let fields = Vec::new();
     let has_date = s.byte_len() >= 10 && s.byte_get(4) == 45;
+    if has_date {
+        if !calendar_prefix(s, "0000-00-00") {
+            return Err("invalid date")
+        }
+        if s.byte_len() > 10
+            && !(s.byte_get(10) == 32 || s.byte_get(10) == 84 || s.byte_get(10) == 116) {
+            return Err("invalid date-time")
+        }
+    }
     let mut at = 0;
     if has_date {
         for (key, start, end) in[("year", 0, 4), ("month", 5, 7), ("day", 8, 10)] {
@@ -58,7 +91,7 @@ fn toml_date(s: string) -> Result[Value, string] {
         at = 11;
     }
     if !has_date || s.byte_len() > 10 {
-        if s.byte_len() < at + 8 {
+        if s.byte_len() < at + 8 || !calendar_prefix(s.byte_slice(at, s.byte_len()), "00:00:00") {
             return Err("invalid TOML time")
         }
         for (key, offset) in[("hour", 0), ("minute", 3), ("second", 6)] {
@@ -68,7 +101,84 @@ fn toml_date(s: string) -> Result[Value, string] {
             fields.push(Entry { key: key, value: Value::Int(n) });
         }
     }
-    values::construct_datetime(fields)
+    let time_start = if has_date {
+        11
+    } else {
+        0
+    };
+    let base_end = if has_date && s.byte_len() == 10 {
+        10
+    } else {
+        time_start + 8
+    };
+    let mut canonical = text::replace(text::replace(s.byte_slice(0, base_end), " ", "T"), "t", "T");
+    let mut suffix = s.byte_slice(base_end, s.byte_len());
+    let mut special = false;
+    if suffix.starts_with(".") {
+        let mut end = 1;
+        while end < suffix.byte_len() && toml_digit(suffix.byte_get(end), 10) {
+            end += 1;
+        }
+        if end == 1 {
+            return Err("invalid fraction")
+        }
+        let cap = if end > 10 {
+            10
+        } else {
+            end
+        };
+        let mut tail = cap;
+        while tail > 1 && suffix.byte_get(tail - 1) == 48 {
+            tail -= 1;
+        }
+        if tail > 1 {
+            special = true;
+            canonical = canonical + suffix.byte_slice(0, tail);
+        }
+        suffix = suffix.byte_slice(end, suffix.byte_len());
+    }
+    if suffix == "Z" || suffix == "z" {
+        canonical = canonical + "Z";
+    } else if suffix != "" {
+        if suffix.byte_len() != 6 || suffix.byte_get(3) != 58
+            || !(suffix.starts_with("+") || suffix.starts_with("-")) {
+            return Err("invalid time offset")
+        }
+        let h = num::parse_int_bits(suffix.byte_slice(1, 3), 10, 64).map_err(
+            |_| "invalid time offset",
+        )?;
+        let m = num::parse_int_bits(suffix.byte_slice(4, 6), 10, 64).map_err(
+            |_| "invalid time offset",
+        )?;
+        if h > 23 || m > 59 {
+            return Err("invalid time offset\nvalue is out of range")
+        }
+        special = true;
+        canonical = canonical
+            + (if h == 0 && m == 0 {
+                "+00:00"
+            } else {
+                suffix
+            });
+    }
+    let leap = match values::lookup(fields, "second") {
+        Some(Value::Int(60)) => true,
+        _ => false,
+    };
+    if leap {
+        values::insert_entry(fields, "second", Value::Int(59));
+    }
+    let value = values::construct_datetime(fields)?;
+    if special || leap {
+        return Ok(
+            Value::Dict(
+                Vec::from_array(
+                    [Entry { key: "$__toml_private_datetime", value: Value::Str(canonical) }],
+                ),
+            ),
+        )
+    }
+    Ok(value)
 }
 
 fn from_toml(v: toml::Value) -> Result[Value, string] {
@@ -91,8 +201,24 @@ fn from_toml(v: toml::Value) -> Result[Value, string] {
                 for (key, item) in items {
                     result.push(Entry { key: key, value: from_toml(item)? });
                 }
-                Value::Dict(result)
+                deserialized_dict(result)
             },
         },
     )
+}
+
+fn deserialized_dict(entries: Vec[Entry]) -> Value {
+    if entries.len() == 1 && entries[0].key == "$__toml_private_datetime" {
+        if let Value::Str(s) = entries[0].value {
+            let size = s.byte_len();
+            let standard = size == 8 || size == 10
+                || (size == 19 || size == 20 && s.ends_with("Z")) && s.byte_get(10) == 84;
+            if standard {
+                if let Ok(Value::Datetime(c)) = toml_date(s) {
+                    return Value::Datetime(c)
+                }
+            }
+        }
+    }
+    Value::Dict(entries)
 }

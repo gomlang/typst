@@ -1,0 +1,84 @@
+package loading;
+
+use ecosystem::bigint::{BigInt};
+use ecosystem::yaml;
+use module::syntax;
+use module::values::{Value};
+use std::math;
+use std::num;
+
+fn yaml_integer(digits: string, base: isize, negative: bool) -> Option[yaml::Value] {
+    let signed = (if negative { "-" } else { "" }) + digits;
+    if let Ok(i) = num::parse_int_bits(signed, base, 64) {
+        return Some(yaml::Value::Integer(i.to_string()))
+    }
+    // Serde tries i128 and u128 before falling back to a decimal float.
+    if digits.byte_len() > 128 {
+        return None
+    }
+    let Ok(i) = BigInt::parse_radix(signed, base) else { return None };
+    let value = i.to_string();
+    let magnitude = if negative { value.byte_slice(1, value.byte_len()) } else { value };
+    let limit = if negative {
+        "170141183460469231731687303715884105728"
+    } else {
+        "340282366920938463463374607431768211455"
+    };
+    if magnitude.byte_len() < limit.byte_len()
+        || (magnitude.byte_len() == limit.byte_len() && magnitude <= limit) {
+        return Some(yaml::Value::Integer(value))
+    }
+    None
+}
+
+fn yaml_scalar(s: string, key: bool) -> Option[yaml::Value] {
+    if key { return Some(yaml::Value::String(s)) }
+    match s {
+        "" | "~" | "null" | "Null" | "NULL" | "true" | "True" | "TRUE" | "false" | "False"
+        | "FALSE" | ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" | "-.inf" | "-.Inf"
+        | "-.INF" | ".nan" | ".NaN" | ".NAN" => return None,
+        _ => (),
+    }
+    let sign = if s.starts_with("-") || s.starts_with("+") { 1 } else { 0 };
+    let token = s.byte_slice(sign, s.byte_len());
+    if token == "" { return Some(yaml::Value::String(s)) }
+    let base = if token.starts_with("0x") { 16 } else if token.starts_with("0o") { 8 }
+        else if token.starts_with("0b") { 2 } else { 10 };
+    let start = if base == 10 { 0 } else { 2 };
+    let mut integer = token.byte_len() > start;
+    for i in start..token.byte_len() {
+        if !toml_digit(token.byte_get(i), base) { integer = false; break }
+    }
+    if integer {
+        if base == 10 && token.byte_len() > 1 && token.starts_with("0") {
+            return Some(yaml::Value::String(s))
+        }
+        if let Some(value) = yaml_integer(token.byte_slice(start, token.byte_len()), base, s.starts_with("-")) {
+            return Some(value)
+        }
+    }
+    if !s.contains("_") && (toml_digit(token.byte_get(0), 10) || token.starts_with(".")) {
+        if let Ok(x) = num::parse_float64_structured(s) {
+            if math::is_finite(x) { return Some(yaml::Value::Float(s)) }
+        }
+    }
+    Some(yaml::Value::String(s))
+}
+
+fn read_yaml(source: string, span: Ref[Option[(isize, isize)]]) -> Result[Value, string] {
+    let options = yaml::Options {
+        duplicate_keys: yaml::DuplicateKeys::LastWins,
+        ..yaml::Options::standard()
+    };
+    let docs = yaml::parse_documents_with_schema(source, options, yaml_scalar).map_err(|e| {
+        if let Some(offset) = syntax::Lines::new(source).line_column_to_byte(e.line - 1, e.column - 1) {
+            span.set(Some((offset, offset)));
+        }
+        yaml_error(source, e)
+    })?;
+    if docs.len() > 1 {
+        return Err("failed to parse YAML (deserializing from YAML containing more than one document is not supported)")
+    }
+    if docs.is_empty() { return from_yaml(yaml::Value::Null) }
+    from_yaml(docs[0])
+}

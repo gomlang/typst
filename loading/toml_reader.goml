@@ -2,7 +2,6 @@ package loading;
 
 use module::values;
 use module::values::{Entry, Value};
-use std::num;
 use std::text;
 use std::toml;
 
@@ -33,7 +32,9 @@ impl TomlReader {
         if self.take(ch) {
             Ok(())
         } else {
-            if ch==61 {return Err(f"expected `.`, `=` at byte {self.cursor.get()}")}
+            if ch == 61 {
+                return Err(f"expected `.`, `=` at byte {self.cursor.get()}")
+            }
             Err(f"unexpected TOML syntax at byte {self.cursor.get()}")
         }
     }
@@ -87,14 +88,28 @@ impl TomlReader {
                         continue
                     }
                     self.cursor.set(pos + 3);
+                }
+                out.write_string(self.source.byte_slice(segment, pos));
+                if triple {
                     for _ in 0..2 {
                         if self.take(quote) {
                             out.write_string(self.source.byte_slice(pos, pos + 1));
                         }
                     }
                 }
-                out.write_string(self.source.byte_slice(segment, pos));
                 return Ok(out.finish())
+            }
+            if c == 13 && triple {
+                if !self.take(10) {
+                    return Err(number_error("invalid carriage return", pos))
+                }
+                out.write_string(self.source.byte_slice(segment, pos));
+                out.write_string("\n");
+                segment = self.cursor.get();
+                continue
+            }
+            if c < 32 && c != 9 && !(c == 10 && triple) || c == 127 {
+                return Err(number_error("invalid control character", pos))
             }
             if c == 92 && quote == 34 {
                 out.write_string(self.source.byte_slice(segment, pos));
@@ -111,6 +126,18 @@ impl TomlReader {
                         self.cursor.set(self.cursor.get() + 1);
                     }
                 } else {
+                    if !(code == 34 || code == 92 || code == 98 || code == 102 || code == 110
+                        || code == 114
+                        || code == 116
+                        || code == 117
+                        || code == 85) {
+                        return Err(
+                            number_error(
+                                "invalid escape sequence\nexpected `b`, `f`, `n`, `r`, `t`, `u`, `U`, `\\`, `\"`",
+                                self.cursor.get(),
+                            ),
+                        )
+                    }
                     self.cursor.set(self.cursor.get() + 1);
                     let n = if code == 85 {
                         8
@@ -122,6 +149,11 @@ impl TomlReader {
                     let end = self.cursor.get() + n;
                     if end > self.source.byte_len() {
                         return Err("invalid TOML escape")
+                    }
+                    for i in self.cursor.get()..end {
+                        if !toml_digit(self.source.byte_get(i), 16) {
+                            return Err(number_error("invalid unicode escape sequence", i))
+                        }
                     }
                     let escaped = self.source.byte_slice(pos, end);
                     out.write_string(
@@ -184,6 +216,8 @@ impl TomlReader {
         }
         if self.take(123) {
             let fields = Vec::new();
+            let kind = HashMap::new();
+            let at = self.cursor.get();
             self.skip(false);
             if self.take(125) {
                 return Ok(Value::Dict(fields))
@@ -191,7 +225,7 @@ impl TomlReader {
             loop {
                 let keys = self.keys()?;
                 self.expect(61)?;
-                assign_toml(fields, keys, self.value(depth + 1)?)?;
+                set_toml(table_scope(fields), keys, self.value(depth + 1)?, kind, at, true)?;
                 self.skip(false);
                 if self.take(125) {
                     break
@@ -209,7 +243,19 @@ impl TomlReader {
             self.cursor.set(self.cursor.get() + 1);
         }
         let token = text::trim(self.source.byte_slice(start, self.cursor.get()));
-        return toml_atom(token).map_err(|e|e+f" at byte {start}")
+        if token != "" {
+            let c = token.byte_get(0);
+            let calendar = token.contains(":") || token.byte_len() > 4 && token.byte_get(4) == 45;
+            if !calendar && (toml_digit(c, 10) || c == 46 || c == 43 || c == 45)
+                && !token.ends_with("inf")
+                && !token.ends_with("nan") {
+                return number_value(token, start)
+            }
+        }
+        let table = toml::parse("v = " + token).map_err(|e| number_error(e, start))?;
+        from_toml(toml::field(table, "v").ok_or("missing TOML value")?).map_err(
+            |e| number_error(e, start),
+        )
     }
 }
 
@@ -217,127 +263,188 @@ fn bare_key(c: byte) -> bool {
     (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95
 }
 
-fn toml_atom(token: string) -> Result[Value, string] {
-    if token == "" {
-        return Err("missing TOML value")
-    }
-    let raw = text::replace(token, "_", "");
-    if !raw.contains(".") && !raw.contains("e") && !raw.contains("E") {
-        let radix = if raw.starts_with("0x") {
-            16
-        } else if raw.starts_with("0o") {
-            8
-        } else if raw.starts_with("0b") {
-            2
-        } else {
-            10
-        };
-        let digits = if radix != 10 {
-            raw.byte_slice(2, raw.byte_len())
-        } else {
-            raw
-        };
-        if let Ok(n) = num::parse_int_bits(digits, radix, 64) {
-            return Ok(Value::Int(n))
-        }
-        let mut integer = true;
-        let mut start = 0;
-        if digits.starts_with("-") || digits.starts_with("+") {
-            start = 1;
-        }
-        for i in start..digits.byte_len() {
-            let c = digits.byte_get(i);
-            if c < 48 || c > 57 {
-                integer = false;
-                break
-            }
-        }
-        if integer {
-            return Err(if digits.starts_with("-") {"number too small to fit in target type"} else {"number too large to fit in target type"})
-        }
-    }
-    let table = toml::parse("v = " + token)?;
-    from_toml(toml::field(table, "v").ok_or("missing TOML value")?)
+struct TableScope {
+    fields: Vec[Entry],
+    id: string,
+    path: string,
 }
 
-fn follow_table(fields: Vec[Entry], key: string) -> Result[Vec[Entry], string] {
-    if let Some(v) = values::lookup(fields, key) {
-        if let Value::Dict(nested) = v {
-            return Ok(nested)
+fn table_scope(fields: Vec[Entry]) -> TableScope {
+    TableScope { fields, id: "", path: "" }
+}
+
+fn child_scope(scope: TableScope, key: string, fields: Vec[Entry]) -> TableScope {
+    TableScope {
+        fields,
+        id: scope.id + f"/{key.byte_len()}:" + key,
+        path: (if scope.path == "" {
+            ""
+        } else {
+            scope.path + "."
+        })
+            + toml_key(key),
+    }
+}
+
+fn duplicate_key(key: string, context: string, at: isize) -> string {
+    let where_ = if context == "" {
+        " in document root"
+    } else {
+        " in table `" + context + "`"
+    };
+    number_error("duplicate key `" + key + "`" + where_, at)
+}
+
+fn table_kind(v: Value) -> string {
+    match v {
+        Value::Dict(_) => "inline table",
+        Value::Int(_) => "integer",
+        Value::Str(_) => "string",
+        Value::Bool(_) => "boolean",
+        _ => values::type_name(v),
+    }
+}
+
+fn open_table(
+    scope: TableScope,
+    key: string,
+    kind: HashMap[string, string],
+    dotted: bool,
+    at: isize,
+) -> Result[TableScope, string] {
+    let mut next = child_scope(scope, key, Vec::new());
+    let prior = kind.get(next.id).unwrap_or("");
+    if let Some(v) = values::lookup(scope.fields, key) {
+        if prior == "value" {
+            return Err(
+                number_error(
+                    "dotted key `" + key + "` attempted to extend non-table type (" + table_kind(v)
+                        + ")",
+                    at,
+                ),
+            )
         }
-        if let Value::Array(items) = v {
-            if !items.is_empty() {
-                if let Value::Dict(nested) = items[items.len() - 1] {
-                    return Ok(nested)
+        if dotted && (prior == "table" || prior == "array") {
+            return Err(number_error("duplicate key `" + key + "`", at))
+        }
+        if let Value::Dict(fields) = v {
+            return Ok(TableScope { fields, ..next })
+        }
+        if let Value::Array(rows) = v {
+            if !rows.is_empty() {
+                if let Value::Dict(fields) = rows[rows.len() - 1] {
+                    return Ok(TableScope { fields, id: next.id + f"#{rows.len()}", ..next })
                 }
             }
         }
-        return Err("expected TOML table")
+        return Err(number_error("expected TOML table", at))
     }
-    let nested = Vec::new();
-    fields.push(Entry { key: key, value: Value::Dict(nested) });
-    Ok(nested)
+    scope.fields.push(Entry { key, value: Value::Dict(next.fields) });
+    kind.set(
+        next.id,
+        if dotted {
+            "dotted"
+        } else {
+            "implicit"
+        },
+    );
+    Ok(next)
 }
 
-fn assign_toml(fields: Vec[Entry], keys: Vec[string], value: Value) -> Result[(), string] {
-    let mut parent = fields;
+fn set_toml(
+    scope: TableScope,
+    keys: Vec[string],
+    value: Value,
+    kind: HashMap[string, string],
+    at: isize,
+    inline: bool,
+) -> Result[(), string] {
+    let mut parent = scope;
     for i in 0..keys.len() - 1 {
-        parent = follow_table(parent, keys[i])?;
+        parent = open_table(parent, keys[i], kind, true, at)?;
     }
     let key = keys[keys.len() - 1];
-    if values::lookup(parent, key).is_some() {
-        return Err("duplicate TOML key " + key)
+    if values::lookup(parent.fields, key).is_some() {
+        if inline {
+            return Err(number_error("duplicate key `" + key + "`", at))
+        }
+        return Err(duplicate_key(key, scope.path, at))
     }
-    parent.push(Entry { key: key, value: value });
+    kind.set(child_scope(parent, key, Vec::new()).id, "value");
+    parent.fields.push(Entry { key, value });
     Ok(())
 }
 
+fn toml_header(
+    root: TableScope,
+    keys: Vec[string],
+    array: bool,
+    kind: HashMap[string, string],
+    at: isize,
+) -> Result[TableScope, string] {
+    let mut parent = root;
+    for i in 0..keys.len() - 1 {
+        parent = open_table(parent, keys[i], kind, false, at)?;
+    }
+    let key = keys[keys.len() - 1];
+    let next = child_scope(parent, key, Vec::new());
+    let prior = kind.get(next.id).unwrap_or("");
+    if array {
+        let rows = if prior == "" {
+            let rows = Vec::new();
+            parent.fields.push(Entry { key, value: Value::Array(rows) });
+            kind.set(next.id, "array");
+            rows
+        } else if prior == "array" {
+            let Some(Value::Array(rows)) = values::lookup(parent.fields, key) else {
+                return Err("expected TOML table array")
+            };
+            rows
+        } else {
+            return Err(duplicate_key(key, parent.path, at))
+        };
+        rows.push(Value::Dict(next.fields));
+        return Ok(TableScope { id: next.id + f"#{rows.len()}", ..next })
+    }
+    if prior != "" && prior != "implicit" {
+        return Err(duplicate_key(key, parent.path, at))
+    }
+    let table = open_table(parent, key, kind, false, at)?;
+    kind.set(table.id, "table");
+    Ok(table)
+}
+
 fn read_toml(source: string) -> Result[Value, string] {
-    let r = TomlReader { source: source, cursor: Ref::new(0) };
-    let root = Vec::new();
-    let mut fields = root;
+    let r = TomlReader { source, cursor: Ref::new(0) };
+    let root = table_scope(Vec::new());
+    let kind = HashMap::new();
+    let mut scope = root;
     loop {
         r.skip(true);
-        if r.cursor.get() >= source.byte_len() {
+        let at = r.cursor.get();
+        if at >= source.byte_len() {
             break
         }
         if r.take(91) {
             let array = r.take(91);
             let keys = r.keys()?;
             r.expect(93)?;
-            fields = root;
             if array {
                 r.expect(93)?;
             }
-            for i in 0..keys.len() - 1 {
-                fields = follow_table(fields, keys[i])?;
-            }
-            let last = keys[keys.len() - 1];
-            if array {
-                let rows = match values::lookup(fields, last) {
-                    Some(Value::Array(v)) => v,
-                    None => {
-                        let v = Vec::new();
-                        fields.push(Entry { key: last, value: Value::Array(v) });
-                        v
-                    },
-                    _ => return Err("expected TOML table array"),
-                };
-                fields = Vec::new();
-                rows.push(Value::Dict(fields));
-            } else {
-                fields = follow_table(fields, last)?;
-            }
+            scope = toml_header(root, keys, array, kind, at).map_err(
+                |e| "invalid table header\n" + e,
+            )?;
         } else {
             let keys = r.keys()?;
             r.expect(61)?;
-            assign_toml(fields, keys, r.value(0)?)?;
+            set_toml(scope, keys, r.value(0)?, kind, at, false)?;
         }
         r.skip(false);
         let c = r.peek();
         if c != 0 && c != 13 && c != 10 && c != 35 {
-            return Err("unexpected data after TOML value")
+            return Err(number_error("expected newline, `#`", r.cursor.get()))
         }
     }
-    Ok(Value::Dict(root))
+    Ok(Value::Dict(root.fields))
 }

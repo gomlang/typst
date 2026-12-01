@@ -1,0 +1,60 @@
+package loading;
+
+use std::num;
+use std::text;
+
+fn hex_escape(code: u32, width: isize) -> string {
+    let digits = num::format_uint(code.to_u64(), 16).unwrap_or("").to_ascii_uppercase();
+    text::repeat("0", width - digits.byte_len()) + digits
+}
+
+fn quoted_scalar(s: string, yaml: bool, multiline: bool) -> string {
+    let out = text::StringBuilder::new();
+    let quote = if multiline {
+        "\"\"\""
+    } else {
+        "\""
+    };
+    out.write_string(quote);
+    if multiline {
+        out.write_string("\n");
+    }
+    for ch in s.chars() {
+        let code = ch.to_u32();
+        let escaped = match code {
+            0 if yaml => "\\0",
+            7 if yaml => "\\a",
+            8 => "\\b",
+            9 => "\\t",
+            10 => if multiline {
+                "\n"
+            } else {
+                "\\n"
+            },
+            11 if yaml => "\\v",
+            12 => "\\f",
+            13 => "\\r",
+            27 if yaml => "\\e",
+            34 => "\\\"",
+            92 => "\\\\",
+            133 if yaml => "\\N",
+            160 if yaml => "\\_",
+            0x2028 if yaml => "\\L",
+            0x2029 if yaml => "\\P",
+            _ => if code < 32 || code == 127 || yaml && code >= 128 && code <= 159 {
+                if yaml {
+                    "\\x" + hex_escape(code, 2)
+                } else {
+                    "\\u" + hex_escape(code, 4)
+                }
+            } else if yaml && (code == 0xfeff || code == 0xfffe || code == 0xffff) {
+                "\\u" + hex_escape(code, 4)
+            } else {
+                ch.to_string()
+            },
+        };
+        out.write_string(escaped);
+    }
+    out.write_string(quote);
+    out.finish()
+}

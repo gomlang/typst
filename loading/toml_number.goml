@@ -1,0 +1,127 @@
+package loading;
+
+use module::values::{Value};
+use std::num;
+use std::text;
+
+fn toml_digit(b: byte, radix: isize) -> bool {
+    if b >= 48 && b <= 57 {
+        return b.to_isize() - 48 < radix
+    }
+    radix == 16 && ((b >= 65 && b <= 70) || (b >= 97 && b <= 102))
+}
+
+fn integer_overflow(negative: bool) -> string {
+    if negative {
+        "number too small to fit in target type"
+    } else {
+        "number too large to fit in target type"
+    }
+}
+
+fn number_error(msg: string, at: isize) -> string {
+    msg + f" at byte {at}"
+}
+
+fn number_value(s: string, at: isize) -> Result[Value, string] {
+    let end = s.byte_len();
+    let unsigned = if s.starts_with("+") || s.starts_with("-") {
+        1
+    } else {
+        0
+    };
+    if s.starts_with("0x") || s.starts_with("0o") || s.starts_with("0b") {
+        let (base, label) = match s.byte_get(1) {
+            120 => (16, "hexadecimal"),
+            111 => (8, "octal"),
+            _ => (2, "binary"),
+        };
+        for i in 2..end {
+            let c = s.byte_get(i);
+            if c == 95 && i > 2 && i + 1 < end && toml_digit(s.byte_get(i - 1), base)
+                && toml_digit(s.byte_get(i + 1), base) {
+                continue
+            }
+            if !toml_digit(c, base) {
+                return Err(number_error("invalid " + label + " integer", at + i))
+            }
+        }
+        if end == 2 {
+            return Err(number_error("invalid " + label + " integer", at + 2))
+        }
+        let digits = text::replace(s.byte_slice(2, end), "_", "");
+        return Ok(
+            Value::Int(
+                num::parse_int_bits(digits, base, 64).map_err(
+                    |_| number_error(integer_overflow(false), at),
+                )?,
+            ),
+        )
+    }
+    let mut i = unsigned;
+    if i == end || !toml_digit(s.byte_get(i), 10) {
+        return Err(number_error("invalid floating-point number\nexpected leading digit", at + i))
+    }
+    let leading_zero = s.byte_get(i) == 48;
+    let mut phase = 0;
+    let mut group = i;
+    loop {
+        while i < end && (toml_digit(s.byte_get(i), 10) || s.byte_get(i) == 95) {
+            if phase == 0 && leading_zero && i > group {
+                return Err(number_error("expected newline, `#`", at + i))
+            }
+            if s.byte_get(i) == 95
+                && (i == group || i + 1 >= end || !toml_digit(s.byte_get(i + 1), 10)) {
+                let msg = if phase == 0 {
+                    "invalid integer\nexpected digit"
+                } else {
+                    "invalid floating-point number\nexpected digit, digit"
+                };
+                return Err(number_error(msg, at + i + 1))
+            }
+            i += 1;
+        }
+        if i == group {
+            let msg = if phase == 1 {
+                "invalid floating-point number\nexpected digit"
+            } else {
+                "invalid floating-point number"
+            };
+            return Err(number_error(msg, at + i))
+        }
+        if i == end {
+            break
+        }
+        let c = s.byte_get(i);
+        if c == 46 && phase == 0 {
+            phase = 1;
+            i += 1;
+        } else if (c == 101 || c == 69) && phase < 2 {
+            phase = 2;
+            i += 1;
+            if i < end && (s.byte_get(i) == 43 || s.byte_get(i) == 45) {
+                i += 1;
+            }
+        } else {
+            return Err(number_error("expected newline, `#`", at + i))
+        }
+        group = i;
+    }
+    let raw = text::replace(s, "_", "");
+    if phase == 0 {
+        return Ok(
+            Value::Int(
+                num::parse_int_bits(raw, 10, 64).map_err(
+                    |_| number_error(integer_overflow(s.starts_with("-")), at),
+                )?,
+            ),
+        )
+    }
+    Ok(
+        Value::Float(
+            num::parse_float64_structured(raw).map_err(
+                |_| number_error("invalid floating-point number", at),
+            )?,
+        ),
+    )
+}

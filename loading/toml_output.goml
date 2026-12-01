@@ -1,0 +1,177 @@
+package loading;
+
+use std::json;
+use std::num;
+
+fn toml_string(s: string) -> string {
+    let multiline = s.contains("\n");
+    let literal = s.contains("\\") || s.contains("\"");
+    let mut controls = false;
+    for i in 0..s.byte_len() {
+        let c = s.byte_get(i);
+        if (c < 32 && c != 10) || c == 127 {
+            controls = true;
+        }
+    }
+    if !controls {
+        if literal && !s.contains("'") {
+            if multiline {
+                return "'''\n" + s + "'''"
+            } else {
+                return "'" + s + "'"
+            }
+        }
+        if multiline && !s.contains("\"\"\"") && !s.contains("\\") {
+            return "\"\"\"\n" + s + "\"\"\""
+        }
+    }
+    quoted_scalar(s, false, multiline)
+}
+
+fn toml_key(s: string) -> string {
+    let mut bare = s != "";
+    for i in 0..s.byte_len() {
+        let c = s.byte_get(i);
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) {
+            bare = false;
+        }
+    }
+    if bare {
+        s
+    } else if s.contains("\n") {
+        quoted_scalar(s, false, false)
+    } else {
+        toml_string(s)
+    }
+}
+
+fn toml_item(v: json::Value, pretty: bool) -> Result[string, string] {
+    match v {
+        Null => Err("failed to encode value as TOML (unsupported None value)"),
+        Number(s) => {
+            if s.contains("e") {
+                let x = num::parse_float64_structured(s).map_err(
+                    |_| "invalid floating-point number",
+                )?;
+                let fixed = num::format_float64_shortest(x, num::FloatNotation::Fixed, 4096).unwrap_or(
+                    s,
+                );
+                return Ok(
+                    if fixed.contains(".") {
+                        fixed
+                    } else {
+                        fixed + ".0"
+                    },
+                )
+            }
+            Ok(s)
+        },
+        Bool(b) => Ok(b.to_string()),
+        String(s) => Ok(toml_string(s)),
+        Array(items) => {
+            let parts = Vec::new();
+            for item in items {
+                parts.push(toml_item(item, pretty)?);
+            }
+            if pretty && items.len() > 1 {
+                Ok("[\n    " + parts.join(",\n    ") + ",\n]")
+            } else {
+                Ok("[" + parts.join(", ") + "]")
+            }
+        },
+        Object(entries) => {
+            let parts = Vec::new();
+            for (k, item) in entries {
+                if let Null = item {
+                    continue
+                }
+                parts.push(toml_key(k) + " = " + toml_item(item, pretty)?);
+            }
+            if parts.is_empty() {
+                Ok("{}")
+            } else {
+                Ok("{ " + parts.join(", ") + " }")
+            }
+        },
+    }
+}
+
+fn toml_table_array(items: Vec[json::Value]) -> bool {
+    if items.is_empty() {
+        return false
+    }
+    for v in items {
+        if let Object(_) = v {} else {
+            return false
+        }
+    }
+    true
+}
+
+fn toml_sections(v: json::Value, path: string, array: bool, pretty: bool, out: Vec[string]) -> Result[
+    (),
+    string,
+] {
+    let Object(entries) = v else {
+        return Err("expected table")
+    };
+    let lines = Vec::new();
+    let children = Vec::new();
+    for (k, item) in entries {
+        if let Null = item {
+            continue
+        }
+        let key = toml_key(k);
+        let qualified = if path == "" {
+            key
+        } else {
+            path + "." + key
+        };
+        if let Object(_) = item {
+            children.push((qualified, item));
+            continue
+        }
+        if let Array(items) = item {
+            if toml_table_array(items) {
+                children.push((qualified, item));
+                continue
+            }
+        }
+        lines.push(key + " = " + toml_item(item, pretty)?);
+    }
+    if path != "" && (array || children.is_empty() || !lines.is_empty()) {
+        let title = if array {
+            "[[" + path + "]]"
+        } else {
+            "[" + path + "]"
+        };
+        if lines.is_empty() {
+            out.push(title);
+        } else {
+            out.push(title + "\n" + lines.join("\n"));
+        }
+    } else if !lines.is_empty() {
+        out.push(lines.join("\n"));
+    }
+    for (key, child) in children {
+        match child {
+            Array(items) => {
+                for item in items {
+                    toml_sections(item, key, true, pretty, out)?;
+                }
+            },
+            _ => toml_sections(child, key, false, pretty, out)?,
+        };
+    }
+    Ok(())
+}
+
+fn toml_document(v: json::Value, pretty: bool) -> Result[string, string] {
+    let out = Vec::new();
+    toml_sections(v, "", false, pretty, out)?;
+    if out.is_empty() {
+        Ok("")
+    } else {
+        Ok(out.join("\n\n") + "\n")
+    }
+}
