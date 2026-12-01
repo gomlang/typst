@@ -53,6 +53,10 @@ fn page_range(v: Value) -> Result[string, string] {
 }
 
 pub fn setting(key: string, value: Value) -> Result[string, string] {
+    setting_with_hints(key, value, Vec::new())
+}
+
+pub fn setting_with_hints(key: string, value: Value, hints: Vec[string]) -> Result[string, string] {
     let items = match value {
         Value::Array(a) => a,
         _ => Vec::from_array([value]),
@@ -66,7 +70,7 @@ pub fn setting(key: string, value: Value) -> Result[string, string] {
                 };
                 names.push(s);
             }
-            standards(names)?;
+            standards_with_hints(names, hints)?;
             Ok(names.join(","))
         },
         "pages" => {

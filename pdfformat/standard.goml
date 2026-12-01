@@ -19,6 +19,10 @@ pub fn display(s: string) -> string {
 }
 
 pub fn standards(names: Vec[string]) -> Result[Standards, string] {
+    standards_with_hints(names, Vec::new())
+}
+
+fn standards_with_hints(names: Vec[string], hints: Vec[string]) -> Result[Standards, string] {
     let mut version = "";
     let mut archival = "";
     let mut accessible = false;
@@ -55,7 +59,11 @@ pub fn standards(names: Vec[string]) -> Result[Standards, string] {
     } else {
         "1.7"
     };
+    let archival_hint = f"{display(archival)} requires version PDF {required}";
+    let accessible_hint = "PDF/UA-1 requires a version between PDF 1.4 and PDF 1.7";
     if accessible && required == "2.0" {
+        hints.push(archival_hint);
+        hints.push(accessible_hint);
         return Err(
             f"{display(archival)} and PDF/UA-1 are mutually incompatible because they do not have any overlapping PDF versions",
         )
@@ -64,9 +72,11 @@ pub fn standards(names: Vec[string]) -> Result[Standards, string] {
         version = required;
     }
     if archival != "" && version != required {
+        hints.push(archival_hint);
         return Err(f"{display(version)} is not compatible with {display(archival)}")
     }
     if accessible && version == "2.0" {
+        hints.push(accessible_hint);
         return Err("PDF 2.0 is not compatible with PDF/UA-1")
     }
     Ok(Standards { version, archival, accessible })

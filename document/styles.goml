@@ -134,9 +134,12 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
         styles.typed.set(key, field.value);
     }
     if target == "pdf" {
-        let value = pdfformat::setting(field.key, field.value).map_err(
-            |msg| eval::diagnostic(at.start, at.end, msg),
-        )?;
+        let hints: Vec[string] = Vec::new();
+        let value = pdfformat::setting_with_hints(field.key, field.value, hints).map_err(|msg| {
+            let mut err = eval::diagnostic(at.start, at.end, msg);
+            for hint in hints { err = err.with_hint(hint); }
+            err
+        })?;
         styles.attrs.set(key, value);
         return Ok(())
     }
