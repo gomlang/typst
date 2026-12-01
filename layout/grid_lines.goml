@@ -285,8 +285,24 @@ fn cell_strokes(
     }
 }
 
+// Map covered slots to their origin so explicit rules stop at merged cells.
+fn merged_slots(cells: Vec[Cell], columns: isize) -> HashMap[isize, isize] {
+    let slots: HashMap[isize, isize] = HashMap::new();
+    for cell in cells {
+        if cell.rows == 1 && cell.cols == 1 { continue }
+        let origin = cell.row * columns + cell.col;
+        for row in cell.row..cell.row + cell.rows {
+            for col in cell.col..cell.col + cell.cols {
+                slots.set(row * columns + col, origin);
+            }
+        }
+    }
+    slots
+}
+
 fn explicit_strokes(
     page: Page,
+    merged: HashMap[isize, isize],
     x: f64,
     y: f64,
     r: isize,
@@ -317,6 +333,8 @@ fn explicit_strokes(
                 continue;
             }
             for k in a..b {
+                let slot = l.boundary * cols.len() + k;
+                if merged.get(slot).unwrap_or(slot) / cols.len() < l.boundary { continue }
                 let mut covered = false;
                 for j in i + 1..lines.len() {
                     let other = lines[j];
@@ -347,6 +365,10 @@ fn explicit_strokes(
                 }
             }
         } else if r >= l.start && r < l.end && l.boundary >= 0 && l.boundary <= cols.len() {
+            if l.boundary < cols.len() {
+                let slot = r * cols.len() + l.boundary;
+                if merged.get(slot).unwrap_or(slot) % cols.len() < l.boundary { continue }
+            }
             let mut covered = false;
             for j in i + 1..lines.len() {
                 let other = lines[j];

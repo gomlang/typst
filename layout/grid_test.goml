@@ -160,3 +160,18 @@ fn colspan_leaves_room_for_fractional_gutters() {
     testing::assert_eq(widths[1],8.0);
     testing::assert_eq(widths[2],2.0);
 }
+
+#[test]
+fn explicit_grid_lines_stop_at_merged_cells() {
+    let source = "#grid(columns:(20pt,20pt,20pt),rows:(20pt,20pt),grid.cell(colspan:2,rowspan:2)[],[],[],grid.vline(x:1,stroke:red),grid.hline(y:1,stroke:blue))";
+    let page = paginate(testing::expect_ok(document::compile(source),"merged grid rules"))[0];
+    let mut segments = 0;
+    for shape in page.shapes {
+        testing::assert(shape.fill != "#ff4136");
+        if shape.fill == "#0074d9" {
+            testing::assert_eq(shape.width,21.0);
+            segments+=1;
+        }
+    }
+    testing::assert_eq(segments,1);
+}

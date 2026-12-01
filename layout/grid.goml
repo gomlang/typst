@@ -352,6 +352,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (p.align.contains("right") || (s.rtl && p.align=="start") || (!s.rtl && p.align=="end")) { basis-full } else { 0.0 };
     let start_x = indent+offset;
     let table_id=f"{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}/{flow.cursor.get()}";
+    let merged=merged_slots(cells,widths.len());
     let explicit:Vec[GridLine]=Vec::new();
     collect_grid_lines(node,cells,Ref::new(0),Ref::new((0,0)),explicit,rows,widths.len());
     let draw=|r:isize,gap:f64,repeated:bool,entries:Vec[LaidCell],sizes:Vec[f64]|{
@@ -400,7 +401,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 page.blocks.push(BlockSpan {list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
             }
         }
-        explicit_strokes(flow.page.get(),flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);
+        explicit_strokes(flow.page.get(),merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);
         flow.used.set(true);
         flow.cursor.set(y+sizes[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));
