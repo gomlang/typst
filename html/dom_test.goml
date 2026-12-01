@@ -1,0 +1,34 @@
+package html;
+
+use std::testing;
+use ecosystem::typst::document;
+
+#[test]
+fn html_contextual_escape_and_pretty() {
+    let root = element("body");
+    let p = element("p");
+    p.attrs.push(("title","<&\"'"));
+    p.children.push(characters("a < b & c > d"));
+    p.children.push(wrapped_node("strong",characters("!")));
+    root.children.push(p);
+    testing::assert_eq(encode(root,true).unwrap_or("error"), "<!DOCTYPE html>\n<body>\n  <p title=\"<&amp;&quot;'\">a &lt; b &amp; c > d<strong>!</strong></p>\n</body>\n");
+}
+
+#[test]
+fn html_raw_and_void() {
+    let script = element("script");
+    script.children.push(characters("let x = '</SC"));
+    script.children.push(characters("riPt >';"));
+    testing::assert(encode(script,false).is_err());
+    let pre = wrapped_node("pre",characters("\na & b"));
+    testing::assert_eq(encode(pre,false).unwrap_or("error"),"<!DOCTYPE html><pre>\n\na &amp; b</pre>");
+    testing::assert(encode(wrapped_node("br",characters("x")),false).is_err());
+}
+
+#[test]
+fn html_document_heading_and_inline() {
+    let leaf = document::content("text","Hello!",Vec::new(),0,6);
+    let heading = document::content("heading","",Vec::from_array([leaf]),0,6);
+    let body = document::content("document","",Vec::from_array([heading]),0,6);
+    testing::assert_eq(export(document::Document{body},false).unwrap_or("error"),"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h2>Hello!</h2></body></html>");
+}

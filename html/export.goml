@@ -1,0 +1,184 @@
+package html;
+
+use ecosystem::typst::document;
+use std::num;
+
+fn property(c: document::Content, key: string, fallback: string) -> string {
+    document::attribute(c, key, fallback)
+}
+
+fn copy_attr(n: Node, c: document::Content, src: string, dest: string) {
+    if let Some(value) = c.attrs.get(src) { n.attrs.push((dest, value)); }
+}
+
+fn wrapped_node(tag: string, child: Node) -> Node {
+    let n = element(tag);
+    n.children.push(child);
+    n
+}
+
+fn heading(c: document::Content) -> Node {
+    let depth = num::parse_int_structured(property(c, "depth", "1")).unwrap_or(1);
+    if depth >= 6 {
+        let n = element("div");
+        n.attrs.push(("role", "heading"));
+        n.attrs.push(("aria-level", (depth+1).to_string()));
+        return n
+    }
+    element("h" + (depth+1).to_string())
+}
+
+fn raw(c: document::Content) -> Node {
+    let code = element("code");
+    copy_attr(code, c, "lang", "data-lang");
+    code.children.push(characters(c.text));
+    if property(c, "block", "false") == "true" { wrapped_node("pre", code) } else { code }
+}
+
+fn collect_targets(c: document::Content, targets: HashMap[string,bool]) {
+    if c.kind == "ref" { targets.set(property(c,"target",c.text), true); }
+    if c.kind == "link" {
+        let dest = property(c,"dest","");
+        if dest.starts_with("#") { targets.set(dest.byte_slice(1,dest.len()), true); }
+    }
+    for child in c.children { collect_targets(child, targets); }
+}
+
+fn convert_children(c: document::Content, out: Vec[Node], targets: HashMap[string,bool]) -> Result[(),string] {
+    for child in c.children { append(child, out, targets)?; }
+    Ok(())
+}
+
+fn append_list(c: document::Content, list: Node, targets: HashMap[string,bool]) -> Result[(),string] {
+    let tight = property(c,"tight","true") == "true";
+    for item in c.children {
+        if c.kind == "terms" {
+            for part in item.children {
+                let tag = if part.kind == "term" {"dt"} else {"dd"};
+                let entry = element(tag);
+                if tag == "dd" && !tight {
+                    let par = element("p");
+                    convert_children(part, par.children, targets)?;
+                    entry.children.push(par);
+                } else {
+                    convert_children(part, entry.children, targets)?;
+                }
+                list.children.push(entry);
+            }
+        } else {
+            let li = element("li");
+            if c.kind == "enum" { copy_attr(li,item,"number","value"); }
+            if tight {
+                convert_children(item, li.children, targets)?;
+            } else {
+                for block in document::paragraphs(item.children) {
+                    append(block, li.children, targets)?;
+                }
+            }
+            list.children.push(li);
+        }
+    }
+    Ok(())
+}
+
+fn append(c: document::Content, out: Vec[Node], targets: HashMap[string,bool]) -> Result[(),string] {
+    let mut n = match c.kind {
+        "text" | "smartquote" => characters(c.text),
+        "space" => characters(" "),
+        "linebreak" => element("br"),
+        "par" => element("p"),
+        "emph" => element("em"),
+        "strong" => element("strong"),
+        "title" => element("h1"),
+        "heading" => heading(c),
+        "list" => element("ul"),
+        "enum" => element("ol"),
+        "terms" => element("dl"),
+        "link" | "ref" => element("a"),
+        "raw" => raw(c),
+        "equation" => wrapped_node("math",wrapped_node("mtext",characters(c.text))),
+        "highlight" => element("mark"),
+        "super" => element("sup"),
+        "sub" => element("sub"),
+        "strike" => element("s"),
+        "underline" | "overline" | "smallcaps" => element("span"),
+        "figure" => element("figure"),
+        "figure.caption" => element("figcaption"),
+        "table" => element("table"),
+        "table.cell" => element("td"),
+        "table.header" => element("thead"),
+        "table.footer" => element("tfoot"),
+        "divider" => element("hr"),
+        "html.elem" => element(property(c,"tag","")),
+        _ => {
+            convert_children(c,out,targets)?;
+            return Ok(())
+        },
+    };
+    let label = property(c,"label","");
+    if label != "" && targets.get(label).is_some() {
+        if n.tag == "" { n = wrapped_node("span",n); }
+        n.attrs.push(("id",label));
+    }
+    match c.kind {
+        "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
+        "equation" => {
+            if property(c,"block","false") == "true" { n.attrs.push(("display","block")); }
+        },
+        "list" | "enum" | "terms" => {
+            if c.kind == "enum" {
+                copy_attr(n,c,"start","start");
+                if property(c,"reversed","false") == "true" { n.attrs.push(("reversed","reversed")); }
+            }
+            append_list(c,n,targets)?;
+        },
+        _ => {
+            match c.kind {
+                "link" => copy_attr(n,c,"dest","href"),
+                "ref" => n.attrs.push(("href","#" + property(c,"target",c.text))),
+                "underline" | "overline" => n.attrs.push(("style","text-decoration: " + c.kind)),
+                "smallcaps" => n.attrs.push(("style","font-variant-caps: small-caps")),
+                _ => {},
+            };
+            if c.children.len() == 0 && c.text != "" { n.children.push(characters(c.text)); }
+            convert_children(c,n.children,targets)?;
+        },
+    };
+    out.push(n);
+    Ok(())
+}
+
+fn meta(name: string, value: string) -> Node {
+    let n = element("meta");
+    n.attrs.push(("name",name));
+    n.attrs.push(("content",value));
+    n
+}
+
+pub fn export(doc: document::Document, pretty: bool) -> Result[string,string] {
+    let targets = HashMap::new();
+    collect_targets(doc.body,targets);
+    let mut body = element("body");
+    convert_children(doc.body,body.children,targets)?;
+    for child in body.children {
+        if child.tag == "html" || child.tag == "body" {
+            if body.children.len() != 1 { return Err("`"+child.tag+"` element must be the only element in the document") }
+            if child.tag == "html" { return encode(child,pretty) }
+            body = child;
+        }
+    }
+    let root = element("html");
+    root.attrs.push(("lang",property(doc.body,"text.lang","en")));
+    let head = element("head");
+    let charset = element("meta");
+    charset.attrs.push(("charset","utf-8"));
+    head.children.push(charset);
+    head.children.push(meta("viewport","width=device-width, initial-scale=1"));
+    if let Some(title) = doc.body.attrs.get("document.title") { head.children.push(wrapped_node("title",characters(title))); }
+    for key in ["description","author","keywords"] {
+        if let Some(value) = doc.body.attrs.get("document." + key) { head.children.push(meta(key,value)); }
+    }
+    root.children.push(head);
+    root.children.push(body);
+    encode(root,pretty)
+}

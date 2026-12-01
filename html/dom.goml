@@ -1,0 +1,215 @@
+package html;
+
+use std::text;
+
+pub struct Node {
+    pub tag: string,
+    pub value: string,
+    pub attrs: Vec[(string, string)],
+    pub children: Vec[Node],
+}
+
+pub fn element(tag: string) -> Node {
+    Node {tag, value: "", attrs: Vec::new(), children: Vec::new()}
+}
+
+pub fn characters(value: string) -> Node {
+    Node {tag: "", value, attrs: Vec::new(), children: Vec::new()}
+}
+
+fn valid_char(c: char) -> bool {
+    let n = c.to_u32();
+    if n < 32 {
+        return n == 9 || n == 10 || n == 12 || n == 13
+    }
+    !(n >= 127 && n <= 159 || n >= 0xfdd0 && n <= 0xfdef || (n & 0xfffe) == 0xfffe)
+}
+
+fn write_text(out: text::StringBuilder, value: string, attribute: bool) -> Result[(), string] {
+    for c in value.chars() {
+        if !valid_char(c) {
+            return Err("the character `" + c.to_string() + "` cannot be encoded in HTML")
+        }
+        if c == '&' {
+            out.write_string("&amp;");
+        } else if attribute && c == '"' {
+            out.write_string("&quot;");
+        } else if !attribute && c == '<' {
+            out.write_string("&lt;");
+        } else {
+            out.write_char(c);
+        }
+    }
+    Ok(())
+}
+
+fn valid_tag(name: string) -> bool {
+    if name == "" { return false }
+    for i in 0..name.byte_len() {
+        let b = name.byte_get(i);
+        if !(b >= b'0' && b <= b'9' || b >= b'A' && b <= b'Z' || b >= b'a' && b <= b'z' || b == b'-') {
+            return false
+        }
+    }
+    true
+}
+
+fn valid_attr(name: string) -> bool {
+    if name == "" { return false }
+    for c in name.chars() {
+        if !valid_char(c) || c.to_u32() <= 32 || c == '"' || c == '\'' || c == '>' || c == '/' || c == '=' {
+            return false
+        }
+    }
+    true
+}
+
+fn void_tag(tag: string) -> bool {
+    match tag {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" => true,
+        _ => false,
+    }
+}
+
+fn math_token(tag: string) -> bool {
+    match tag {
+        "mtext" | "mi" | "mn" | "mo" | "mspace" | "ms" => true,
+        _ => false,
+    }
+}
+
+fn pretty_inside(tag: string) -> bool {
+    match tag {
+        "head" | "html" | "body" | "address" | "article" | "aside" | "blockquote" | "dialog" |
+        "div" | "figure" | "figcaption" | "footer" | "form" | "header" | "hr" | "legend" | "main" |
+        "p" | "search" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hgroup" | "nav" | "section" |
+        "dd" | "dl" | "dt" | "li" | "menu" | "ol" | "ul" | "table" | "tbody" | "td" | "tfoot" |
+        "th" | "thead" | "tr" | "caption" | "col" | "colgroup" | "details" | "summary" |
+        "math" | "annotation" | "annotation-xml" | "maction" | "merror" | "mfrac" | "mmultiscripts" |
+        "mover" | "mpadded" | "mphantom" | "mprescripts" | "mroot" | "mrow" | "msqrt" |
+        "mstyle" | "msub" | "msubsup" | "msup" | "mtable" | "mtd" | "mtr" | "munder" |
+        "munderover" | "semantics" => true,
+        _ => false,
+    }
+}
+
+fn attr(node: Node, key: string) -> Option[string] {
+    for (name, value) in node.attrs {
+        if name == key { return Some(value) }
+    }
+    None
+}
+
+fn pretty_around(node: Node) -> bool {
+    match node.tag {
+        "math" => attr(node, "display").unwrap_or("") == "block",
+        "pre" | "base" | "link" | "meta" | "noscript" | "script" | "style" | "template" | "title" => true,
+        other => pretty_inside(other) || math_token(other),
+    }
+}
+
+fn indent(out: text::StringBuilder, level: isize) -> () {
+    out.write_string("\n");
+    for _i in 0..level { out.write_string("  "); }
+}
+
+fn forbidden_closer(value: string, tag: string) -> bool {
+    let end = value.byte_len() - tag.byte_len();
+    for i in 2..end {
+        if value.byte_get(i-2) != b'<' || value.byte_get(i-1) != b'/' { continue }
+        let next = i + tag.byte_len();
+        if !text::eq_ignore_ascii_case(value.byte_slice(i,next), tag) { continue }
+        let b = value.byte_get(next);
+        if b == 9 || b == 10 || b == 12 || b == 13 || b == 32 || b == b'>' || b == b'/' {
+            return true
+        }
+    }
+    false
+}
+
+fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -> Result[(), string] {
+    let buf = text::StringBuilder::new();
+    for child in node.children {
+        if child.tag != "" { return Err("HTML raw text element cannot have non-text children") }
+        buf.write_string(child.value);
+    }
+    let value = buf.finish();
+    if node.tag == "textarea" || node.tag == "title" { return write_text(out, value, false) }
+    for c in value.chars() {
+        if !valid_char(c) { return Err("the character `" + c.to_string() + "` cannot be encoded in HTML") }
+    }
+    if forbidden_closer(value, node.tag) { return Err("HTML raw text element cannot contain its own closing tag") }
+    let mime = attr(node, "type");
+    if pretty && (node.tag == "style" || mime.unwrap_or("text/javascript") == "text/javascript") {
+        if node.tag == "script" && value.contains("`") {
+            out.write_string("\n");
+            out.write_string(value);
+        } else {
+            for line in text::lines_iter(value) {
+                indent(out, level+1);
+                out.write_string(line);
+            }
+        }
+        indent(out, level);
+    } else {
+        out.write_string(value);
+    }
+    Ok(())
+}
+
+fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -> Result[(), string] {
+    if node.tag == "" { return write_text(out, node.value, false) }
+    if !valid_tag(node.tag) { return Err("invalid HTML tag name") }
+    out.write_string("<" + node.tag);
+    for (name, value) in node.attrs {
+        if !valid_attr(name) { return Err("invalid HTML attribute name") }
+        out.write_string(" " + name);
+        if value != "" {
+            out.write_string("=\"");
+            write_text(out, value, true)?;
+            out.write_string("\"");
+        }
+    }
+    let foreign_empty = node.tag == "mprescripts" || node.tag == "mspace";
+    if foreign_empty { out.write_string("/"); }
+    out.write_string(">");
+    if void_tag(node.tag) || foreign_empty {
+        if node.children.len() > 0 { return Err("HTML void elements must not have children") }
+        return Ok(())
+    }
+    if (node.tag == "pre" || node.tag == "textarea") && node.children.len() > 0 {
+        let child = node.children.get(0);
+        if child.tag == "" && (child.value.starts_with("\n") || child.value.starts_with("\r")) {
+            out.write_string("\n");
+        }
+    }
+    if node.tag == "script" || node.tag == "style" || node.tag == "textarea" || node.tag == "title" {
+        write_raw(out, node, level, pretty)?;
+    } else {
+        let mut nested = false;
+        if pretty && pretty_inside(node.tag) {
+            for child in node.children {
+                if pretty_around(child) { nested = true; break }
+            }
+        }
+        let mut after_block = nested;
+        for child in node.children {
+            let around = nested && pretty_around(child);
+            if after_block || around { indent(out, level + 1); }
+            write_node(out, child, level+1, nested)?;
+            after_block = around;
+        }
+        if nested { indent(out, level); }
+    }
+    out.write_string("</" + node.tag + ">");
+    Ok(())
+}
+
+pub fn encode(root: Node, pretty: bool) -> Result[string,string] {
+    let out = text::StringBuilder::new();
+    out.write_string("<!DOCTYPE html>");
+    if pretty { indent(out,0); }
+    write_node(out, root, 0, pretty)?;
+    if pretty { out.write_string("\n"); }
+    Ok(out.finish())
+}
