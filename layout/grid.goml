@@ -191,16 +191,6 @@ struct LaidCell {
     natural:f64,
 }
 
-fn border(page: Page,x:f64,y:f64,w:f64,h:f64,stroke:f64) {
-    if stroke <= 0.0 { return }
-    let a = x-stroke*0.5;
-    let b = y-stroke*0.5;
-    page.rules.push(Rule {before:page.runs.len(),x:a,y:b,width:w+stroke,height:stroke});
-    page.rules.push(Rule {before:page.runs.len(),x:a,y:b+h,width:w+stroke,height:stroke});
-    page.rules.push(Rule {before:page.runs.len(),x:a,y:b,width:stroke,height:h+stroke});
-    page.rules.push(Rule {before:page.runs.len(),x:a+w,y:b,width:stroke,height:h+stroke});
-}
-
 fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let basis = flow.span()-indent;
     let tracks = track_list(property(node,"columns","1"));
@@ -242,6 +232,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let full = span_width(widths,0,widths.len(),gx);
     let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && p.align.contains("right") { basis-full } else { 0.0 };
     let start_x = indent+offset;
+    let table_id=f"{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}/{flow.cursor.get()}";
+    let explicit:Vec[GridLine]=Vec::new();
+    collect_grid_lines(node,cells,Ref::new(0),Ref::new((0,0)),explicit,rows,widths.len());
     let mut group_until = 0;
     for r in 0..rows {
         let gap = if r == 0 {max_length(flow.gap.get(),p.spacing)} else {gy};
@@ -273,7 +266,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
             let fill=paint(fg,"none");
             if fill!="none" {decoration_rect(flow.page.get(),flow.left()+x,y,w,h,fill);}
-            border(flow.page.get(),flow.left()+x,y,w,h,dimension(stroke,s.size,w,0.0));
+            cell_strokes(flow.page.get(),c,flow.left()+x,y,w,h,widths,heights,gx,gy,explicit,stroke,s.size);
             let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
             flow.cursor.set(y+padding.top+valign);
             let page = flow.page.get();
@@ -282,10 +275,17 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 if i>0 {flow.cursor.set(flow.cursor.get()+p.leading);}
                 flow.render(entry.lines[i],x+padding.left,w-padding.left-padding.right,align,p.justify);
             }
-            if page.runs.len()>first {
-                page.blocks.push(BlockSpan {start:first,end:page.runs.len(),role:if c.header {"TH"} else {"TD"},title:"",level:0});
+            if node.kind=="table" {
+                let kind=attr(c.node,"pdf-kind","");
+                let header=kind=="header" || (c.header && kind!="data");
+                let cell=CellTag{table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
+                    columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",1)};
+                page.blocks.push(BlockSpan{cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});
+            } else if page.runs.len()>first {
+                page.blocks.push(BlockSpan {cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
             }
         }
+        explicit_strokes(flow.page.get(),flow.left()+start_x,y,r,widths,heights,gx,gy,explicit,s.size);
         flow.used.set(true);
         flow.cursor.set(y+heights[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));

@@ -46,3 +46,18 @@ fn tracks_spans_and_borders() {
     testing::assert_eq(pages[0].runs[2].y > pages[0].runs[1].y, true);
     testing::assert_eq(pages[0].blocks[2].role, "TD");
 }
+
+#[test]
+fn explicit_grid_rule_replaces_the_cell_strokes_in_its_range() {
+    let row=leaf("table.hline","");
+    row.attrs.set("stroke","2pt + red");
+    let off=leaf("table.vline","");
+    off.attrs.set("x","0");off.attrs.set("stroke","none");
+    let table=document::content("table","",Vec::from_array([cell("A"),cell("B"),row,off]),0,0);
+    table.attrs.set("columns","(20pt, 20pt)");
+    let page=paginate(body(Vec::from_array([table]),"80pt","auto"))[0];
+    testing::assert_eq(page.shapes.len(),2);
+    testing::assert_eq(page.shapes[0].fill,"#ff4136");
+    testing::assert_eq(page.shapes[0].height,2.0);
+    testing::assert_eq(page.rules.len(),5);
+}

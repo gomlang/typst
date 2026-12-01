@@ -178,6 +178,8 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    regions: Option[HashMap[string,(f64,f64)]],
+    artifact:string,
     list_depth: isize,
     marker_gap: f64,
     dictionaries: hyphenation::Dictionaries,
@@ -197,6 +199,7 @@ struct Style {
     shift: f64,
     fill: string,
     available: f64,
+    region_height:f64,
     height: f64,
     size_rule: string,
     size: f64,
@@ -208,6 +211,8 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        artifact:"",
+        regions:None,
         source_start: -1,
         source_end: -1,
         list_depth: 0,
@@ -226,6 +231,7 @@ fn regular() -> Style {
         highlight: "none",
         shift: 0.0,
         available: 0.0,
+        region_height:1e100,
         height: 0.0,
         fill: "#000000",
         size_rule: "",
@@ -310,6 +316,7 @@ fn styled(node: document::Content, style: Style) -> Style {
         }
     };
     Style {
+        artifact:if node.kind=="pdf.artifact" {attr(node,"kind","other")} else {style.artifact},
         source_start: node.start,
         source_end: node.end,
         list_depth: style.list_depth,

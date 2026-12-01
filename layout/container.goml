@@ -1,0 +1,256 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use module::values;
+use std::text;
+
+fn container_insets(n: document::Content, s: Style) -> Insets {
+    let spec = property(n, "inset", "0pt");
+    let sides: HashMap[string, string] = HashMap::new();
+    if spec.starts_with("(") {
+        for pair in text::split(text::trim_chars(spec, "()"), ",") {
+            if let Some((k, v)) = text::split_once(pair, ":") {
+                sides.set(k.trim(), v.trim());
+            }
+        }
+    } else {
+        sides.set("rest", spec);
+    }
+    if n.kind == "pad" {
+        for key in["rest", "x", "y", "left", "right", "top", "bottom"] {
+            let val = property(n, key, "");
+            if val != "" {
+                sides.set(key, val);
+            }
+        }
+    }
+    let rest = sides.get("rest").unwrap_or("");
+    let x = sides.get("x").unwrap_or(rest);
+    let y = sides.get("y").unwrap_or(rest);
+    Insets {
+        left: dimension(sides.get("left").unwrap_or(x), s.size, s.available, 0.0),
+        right: dimension(sides.get("right").unwrap_or(x), s.size, s.available, 0.0),
+        top: dimension(sides.get("top").unwrap_or(y), s.size, s.height, 0.0),
+        bottom: dimension(sides.get("bottom").unwrap_or(y), s.size, s.height, 0.0),
+    }
+}
+
+fn figure_parts(node: document::Content, s: Style) -> Vec[document::Content] {
+    let Some(values::Value::Content(elems)) = values::lookup(node.fields, "caption") else {
+        return node.children;
+    };
+    let contents = document::from_elements(elems, node.start, node.end);
+    let caption = if contents.len() == 1 && contents[0].kind == "figure.caption" {
+        contents[0]
+    } else {
+        document::content("figure.caption", "", contents, node.start, node.end)
+    };
+    let lang = attr(node, "text.lang", s.language);
+    let name = document::localized_name(
+        document::figure_kind(node),
+        lang,
+        attr(node, "text.region", ""),
+    );
+    let prefix = property(node, "supplement", name);
+    let number = attr(node, "number", "");
+    let children = caption.children.copy();
+    if number != "" && prefix != "none" {
+        let sep = property(
+            caption,
+            "separator",
+            match lang {
+                "zh" => " ",
+                "fr" => ". – ",
+                "ru" => ". ",
+                _ => ": ",
+            },
+        );
+        children.insert(
+            0,
+            document::content(
+                "text",
+                (if prefix == "" {
+                    ""
+                } else {
+                    prefix + " "
+                })
+                    + number
+                    + sep,
+                Vec::new(),
+                node.start,
+                node.start,
+            ),
+        );
+    }
+    let final = document::Content { kind: "par", children, ..caption };
+    let parts = document::paragraphs(node.children);
+    let spacer = document::content(
+        "v",
+        property(node, "gap", "0.65em"),
+        Vec::new(),
+        node.start,
+        node.end,
+    );
+    if property(caption, "position", attr(node, "figure.caption.position", "bottom")) == "top" {
+        parts.insert(0, spacer);
+        parts.insert(0, final);
+    } else {
+        parts.push(spacer);
+        parts.push(final);
+    }
+    parts
+}
+
+fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: Paragraph) -> Page {
+    let insets = container_insets(node, s);
+    let width = dimension(property(node, "width", "auto"), s.size, s.available, -1.0);
+    let height = dimension(property(node, "height", "auto"), s.size, s.height, -1.0);
+    let offered = if width >= 0.0 {
+        width
+    } else {
+        s.available
+    };
+    let g = Geometry {
+        left: insets.left,
+        right: insets.right,
+        top: insets.top,
+        bottom: insets.bottom,
+        fit_width: offered > 1e90,
+        fit_height: height < 0.0,
+        ..canvas(
+            offered,
+            if height < 0.0 {
+                1e100
+            } else {
+                height
+            },
+        ),
+    };
+    let local = Flow {
+        region_height: max_length(
+            0.0,
+            (if height < 0.0 {
+                s.region_height
+            } else {
+                height
+            })
+                - insets.top
+                - insets.bottom,
+        ),
+        ..flow_in(g, book),
+    };
+    let figure = node.kind == "figure";
+    let par = if figure {
+        Paragraph { align: "center", spacing: 0.0, ..p }
+    } else {
+        p
+    };
+    let blocks = if figure {
+        figure_parts(node, s)
+    } else {
+        document::paragraphs(node.children)
+    };
+    for part in blocks {
+        block(local, part, s, par, 0.0);
+    }
+    finish_notes(local);
+    let raw = local.page.get();
+    let w = if width >= 0.0 {
+        width
+    } else {
+        local.extent_x.get() + insets.left + insets.right
+    };
+    let h = if height >= 0.0 {
+        height
+    } else {
+        local.extent_y.get() + insets.bottom
+    };
+    let fill = paint(property(node, "fill", "none"), "none");
+    let (color, thick) = stroke(property(node, "stroke", "none"), "none", s.size);
+    if fill != "none" || color != "none" {
+        raw.shapes.insert(
+            0,
+            Shape {
+                path: Vec::new(),
+                even_odd: false,
+                pen: None,
+                before: 0,
+                kind: "rect",
+                x: 0.0,
+                y: 0.0,
+                width: w,
+                height: h,
+                fill,
+                stroke: color,
+                thickness: thick,
+            },
+        );
+    }
+    Page { width: w, height: h, ..raw }
+}
+
+fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
+    let frame = container_frame(flow.book, node, s, p);
+    let align = if node.kind == "place" {
+        property(node, "alignment", "start")
+    } else {
+        p.align
+    };
+    let width = s.available;
+    let x = if flow.geometry.fit_width {
+        0.0
+    } else if align.contains("center") {
+        (width - frame.width) * 0.5
+    } else if align.contains("right") || align.contains("end") {
+        width - frame.width
+    } else {
+        0.0
+    };
+    let floating = node.kind == "place" && property(node, "float", "false") != "true";
+    let above = dimension(property(node, "above", "auto"), s.size, flow.room(), p.spacing);
+    let below = dimension(property(node, "below", "auto"), s.size, flow.room(), p.spacing);
+    let gap = if flow.used.get() && !floating {
+        max_length(above, flow.gap.get())
+    } else {
+        0.0
+    };
+    if !floating && flow.used.get() && gap + frame.height > flow.room() {
+        flow.next_region();
+    }
+    let y = if floating && align.contains("bottom") && !flow.geometry.fit_height {
+        flow.geometry.height - flow.geometry.bottom - frame.height
+    } else if floating && align.contains("horizon") && !flow.geometry.fit_height {
+        (flow.geometry.height - flow.geometry.bottom + flow.geometry.top - frame.height) * 0.5
+    } else if floating && align.contains("top") {
+        flow.geometry.top
+    } else {
+        flow.cursor.get()
+            + (if flow.used.get() {
+                gap
+            } else {
+                0.0
+            })
+    };
+    let dx = dimension(property(node, "dx", "0pt"), s.size, width, 0.0);
+    let dy = dimension(property(node, "dy", "0pt"), s.size, s.height, 0.0);
+    let page = flow.page.get();
+    let left = flow.left() + indent + x + dx;
+    let label = attr(node, "label", attr(node, "outline-id", ""));
+    if label != "" {
+        page.anchors.push(Anchor { label, x: left, y: y + dy });
+    }
+    let offset = page.runs.len();
+    insert_frame(page, frame, left, y + dy);
+    for b in frame.blocks {
+        page.blocks.push(BlockSpan { start: b.start + offset, end: b.end + offset, ..b });
+    }
+    if !floating {
+        flow.cursor.set(y + frame.height);
+        flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
+        flow.extent_x.set(max_length(flow.extent_x.get(), left - flow.geometry.left + frame.width));
+        flow.gap.set(below);
+        flow.block_gap.set(true);
+    }
+    flow.used.set(true);
+}

@@ -1,7 +1,6 @@
 package layout;
 
 use module::document;
-use module::values;
 use module::fonts;
 use module::hyphenation;
 use std::num::{ToFloat};
@@ -12,6 +11,8 @@ fn blank_page(g: Geometry) -> Page {
     Page {
         transparent: false,
         paints: HashMap::new(),
+        tiles:HashMap::new(),
+        colors: HashMap::new(),
         anchors: Vec::new(),
         images: Vec::new(),
         shapes: Vec::new(),
@@ -25,11 +26,13 @@ fn blank_page(g: Geometry) -> Page {
 
 struct Flow {
     geometry: Geometry,
+    region_height:f64,
     book: fonts::FontBook,
     pages: Vec[Page],
     page: Ref[Page],
     column: Ref[isize],
     cursor: Ref[f64],
+    first_baseline: Ref[Option[f64]],
     extent_x: Ref[f64],
     extent_y: Ref[f64],
     used: Ref[bool],
@@ -149,6 +152,7 @@ impl Flow {
         };
         let mut x = self.left() + indent + offset;
         let baseline = self.cursor.get() + line.ascent;
+        if self.first_baseline.get().is_none() { self.first_baseline.set(Some(baseline)); }
         let page = self.page.get();
         let mut spaces: isize = 0;
         if justify && line.justify && fractions <= 0.0 {
@@ -241,7 +245,8 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
-                                    families: item.style.families,
+                                    artifact:item.style.artifact,
+                                families: item.style.families,
                                     source_start: item.style.source_start,
                                     source_end: item.style.source_end,
                                     text: glyph.text,
@@ -266,6 +271,7 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                artifact:item.style.artifact,
                                 families: item.style.families,
                                 source_start: item.style.source_start,
                                 source_end: item.style.source_end,
@@ -290,7 +296,8 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
-                            families: item.style.families,
+                            artifact:item.style.artifact,
+                                families: item.style.families,
                             source_start: item.style.source_start,
                             source_end: item.style.source_end,
                             text: " ",
@@ -457,10 +464,10 @@ fn paragraph(
         if flow.used.get() {
             flow.cursor.set(flow.cursor.get() + gap);
         }
-        if i == 0 && attr(node, "label", attr(node,"outline-id","")) != "" {
+        if i == 0 && attr(node, "label", attr(node, "outline-id", "")) != "" {
             page.anchors.push(
                 Anchor {
-                    label: attr(node, "label", attr(node,"outline-id","")),
+                    label: attr(node, "label", attr(node, "outline-id", "")),
                     x: flow.left() + indent,
                     y: flow.cursor.get(),
                 },
@@ -492,6 +499,7 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
+                    artifact:style.artifact,
                     families: style.families,
                     source_start: node.start,
                     source_end: node.end,
@@ -522,7 +530,7 @@ fn paragraph(
         let end = page.runs.len();
         if end > start {
             if new_span {
-                page.blocks.push(BlockSpan { start, end, role, title, level });
+                page.blocks.push(BlockSpan { cell:None, start, end, role, title, level });
                 title = "";
                 new_span = false;
             } else {
@@ -540,9 +548,11 @@ fn paragraph(
 fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph, indent: f64) {
     let style = Style {
         available: flow.span() - indent,
-        height: flow.room(),
+        height:min_length(flow.room(),max_length(0.0,flow.region_height-flow.cursor.get()+flow.geometry.top)),
+        region_height:flow.region_height,
         ..styled(node, inherited),
     };
+    record_region(node, style);
     let p = paragraph_style(node, style.size, base);
     match node.kind {
         "pdf.attach" | "metadata" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => {
@@ -677,7 +687,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     block(flow, child, style, p, indent);
                     continue;
                 }
-                let key = attr(child, "key", "");
+                let key = attr(child, "bibliography-link", attr(child, "key", ""));
                 let n = attr(child, "number", "");
                 let entry = document::Content { kind: "item", ..child };
                 let marker = if n == "" {
@@ -717,7 +727,9 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "enum" | "list" | "terms" => {
             list(flow, node, style, p, indent);
         },
-        "document" | "sequence" | "align" | "block" | "stack" | "page" => {
+        "figure" | "pad" | "place" => {container_block(flow,node,style,p,indent);},
+        "block" if property(node,"breakable","true")=="false" || property(node,"width","auto")!="auto" || property(node,"height","auto")!="auto" || property(node,"fill","none")!="none" || property(node,"stroke","none")!="none" || property(node,"inset","0pt")!="0pt" => {container_block(flow,node,style,p,indent);},
+        "document" | "sequence" | "layout" | "align" | "block" | "stack" | "page" => {
             for child in document::paragraphs(node.children) {
                 block(flow, child, style, p, indent);
             }
@@ -735,6 +747,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
         geometry: g,
+        region_height:if g.fit_height {1e100} else {max_length(0.0,g.height-g.top-g.bottom)},
         book,
         pages: Vec::new(),
         page: Ref::new(blank_page(g)),
@@ -745,19 +758,20 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         block_gap: Ref::new(false),
         notes: Vec::new(),
         note_height: Ref::new(0.0),
+        first_baseline: Ref::new(None),
         extent_x: Ref::new(0.0),
         extent_y: Ref::new(g.top),
     }
 }
 
 pub fn paginate(doc: document::Document) -> Vec[Page] {
-    paginate_document(doc, None)
+    paginate_document(doc, None, None)
 }
 
-fn paginate_document(doc: document::Document, placements: Option[HashMap[string, string]]) -> Vec[
+fn paginate_document(doc: document::Document, placements: Option[HashMap[string, string]], regions: Option[HashMap[string,(f64,f64)]]) -> Vec[
     Page,
 ] {
-    let paints: HashMap[string, values::Gradient] = HashMap::new();
+    let paints = Paints { sources:Vec::new(),tiles:HashMap::new(),gradients: HashMap::new(), colors: HashMap::new() };
     let doc = document::Document { body: resolve_paints(doc.body, paints) };
     let notes = Footnotes { count: Ref::new(0), labels: HashMap::new(), numbers: HashMap::new() };
     index_notes(doc.body, notes);
@@ -767,7 +781,7 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
     let book = fonts::FontBook::system();
     let s = styled(
         doc.body,
-        Style { dictionaries: hyphenation::load_from(book.asset_dir()), ..regular() },
+        Style { regions, dictionaries: hyphenation::load_from(book.asset_dir()), ..regular() },
     );
     let p = paragraph_style(
         doc.body,
@@ -795,6 +809,10 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
             attrs.set(k, v);
         }
         if child.kind == "page" {
+            if child.attrs.contains("paper") {
+                attrs.set("page.width","paper");
+                attrs.set("page.height","paper");
+            }
             for (k, v) in child.attrs.entries() {
                 if !k.contains(".") {
                     attrs.set("page." + k, v);
@@ -818,7 +836,7 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
             while settings.len() < flow.pages.len() {
                 settings.push(config);
             }
-            flow = Flow { geometry: next, ..flow };
+            flow = Flow { geometry: next, region_height:if next.fit_height {1e100} else {max_length(0.0,next.height-next.top-next.bottom)}, ..flow };
             flow.page.set(blank_page(next));
             flow.extent_x.set(0.0);
             flow.extent_y.set(next.top);
@@ -857,5 +875,6 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
             paints,
         );
     }
+    tile_frames(paints,book,s,p);
     flow.pages
 }

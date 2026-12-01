@@ -1,19 +1,47 @@
 package layout;
 
 use module::document;
+use module::fonts;
 use module::values;
 
-fn frame_paint(v: values::Value, paints: HashMap[string, values::Gradient]) -> Option[string] {
+struct Paints {
+    sources: Vec[values::Tiling],
+    tiles: HashMap[string, Tile],
+    gradients: HashMap[string, values::Gradient],
+    colors: HashMap[string, values::Color],
+}
+
+fn frame_paint(v: values::Value, paints: Paints) -> Option[string] {
     match v {
+        values::Value::Color(c) if c.space == "cmyk" || c.colorant.is_some() => {
+            for (key, known) in paints.colors.entries() {
+                if known.space == c.space && values::equal(v, values::Value::Color(known)) {
+                    return Some(key);
+                }
+            }
+            let id = "@color/" + paints.colors.len().to_string();
+            paints.colors.set(id, c);
+            Some(id)
+        },
         values::Value::Color(_) => Some(values::color_hex(v).unwrap_or("#000000")),
+        values::Value::Tiling(t) => {
+            for i in 0..paints.sources.len() {
+                if values::equal(v, values::Value::Tiling(paints.sources[i])) {
+                    return Some("@tile/" + i.to_string());
+                }
+            }
+            let i = paints.sources.len();
+            paints.sources.push(t);
+            Some("@tile/" + i.to_string())
+        },
         values::Value::Gradient(g) => {
-            for (key, known) in paints.entries() {
+            for (key, known) in paints.gradients.entries() {
                 if values::equal(v, values::Value::Gradient(known)) {
                     return Some(key);
                 }
             }
-            let id = "@gradient/" + paints.len().to_string();
-            paints.set(id, g);
+            let id = "@gradient/" + paints.gradients.len().to_string();
+            paints.gradients.set(id, g);
             Some(id)
         },
         values::Value::Stroke(entries) => {
@@ -30,7 +58,7 @@ fn frame_paint(v: values::Value, paints: HashMap[string, values::Gradient]) -> O
     }
 }
 
-fn resolve_paints(n: document::Content, paints: HashMap[string, values::Gradient]) -> document::Content {
+fn resolve_paints(n: document::Content, paints: Paints) -> document::Content {
     let attrs: HashMap[string, string] = HashMap::new();
     for (k, v) in n.attrs.entries() {
         attrs.set(k, v);
@@ -51,4 +79,48 @@ fn resolve_paints(n: document::Content, paints: HashMap[string, values::Gradient
         children.push(resolve_paints(c, paints));
     }
     document::Content { attrs, children, ..n }
+}
+
+fn tile_frames(paints: Paints, book: fonts::FontBook, style: Style, p: Paragraph) {
+    let mut i = 0;
+    while i < paints.sources.len() {
+        let t = paints.sources[i];
+        let mut body = document::content("block", "", document::from_elements(t.body, 0, 0), 0, 0);
+        let (w, h) = t.size.unwrap_or((1e100, 1e100));
+        if t.size.is_some() {
+            body.attrs.set("width", w.to_string() + "pt");
+            body.attrs.set("height", h.to_string() + "pt");
+        }
+        body = resolve_paints(body, paints);
+        let frame = container_frame(
+            book,
+            body,
+            Style { available: w, height: h, region_height: h, ..style },
+            p,
+        );
+        let size = (frame.width, frame.height);
+        let (dx, dy) = values::tile_offset(t, size);
+        paints.tiles.set(
+            "@tile/" + i.to_string(),
+            Tile {
+                frame: Ref::new(
+                    Page {
+                        paints: paints.gradients,
+                        colors: paints.colors,
+                        tiles: paints.tiles,
+                        ..frame,
+                    },
+                ),
+                width: size.0,
+                height: size.1,
+                gap_x: t.spacing.0,
+                gap_y: t.spacing.1,
+                offset_x: dx,
+                offset_y: dy,
+                angle: t.angle,
+                relative: t.relative,
+            },
+        );
+        i += 1;
+    }
 }

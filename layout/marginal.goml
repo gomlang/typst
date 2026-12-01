@@ -73,7 +73,7 @@ fn decorate_page(
     index: isize,
     total: isize,
     placements: Option[HashMap[string, string]],
-    paints: HashMap[string, values::Gradient],
+    paints: Paints,
 ) -> Page {
     let g = geometry(node);
     let margin = attr(node, "page.margin", "");
@@ -99,7 +99,9 @@ fn decorate_page(
     let align = attr(node, "page.number-align", "center + bottom");
     let result = Page {
         transparent: attr(node, "page.fill", "auto") != "auto",
-        paints,
+        paints: paints.gradients,
+        tiles: paints.tiles,
+        colors: paints.colors,
         ..blank_page(canvas(page.width, page.height)),
     };
     if g.background != "none" && page.shapes.len() > 0 {
@@ -182,7 +184,7 @@ fn decorate_page(
                 _ => "Foreground",
             };
             result.blocks.push(
-                BlockSpan { start, end: result.runs.len(), role, title: "", level: 0 },
+                BlockSpan { cell: None, start, end: result.runs.len(), role, title: "", level: 0 },
             );
         }
     }

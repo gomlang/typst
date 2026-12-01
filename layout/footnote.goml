@@ -169,7 +169,7 @@ fn finish_notes(flow: Flow) {
         insert_frame(page, n.page, flow.left(), y);
         if page.runs.len() > start {
             page.blocks.push(
-                BlockSpan { start, end: page.runs.len(), role: "Note", title: "", level: 0 },
+                BlockSpan { cell:None, start, end: page.runs.len(), role: "Note", title: "", level: 0 },
             );
         }
         y += n.page.height;

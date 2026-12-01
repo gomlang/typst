@@ -1,0 +1,31 @@
+package eval;
+
+use module::values;
+use module::values::{Element, Entry, Value};
+use module::parser::{Node};
+
+pub type FrameMeasurer = (Vec[Element], Vec[Entry], Value, Value) -> Result[Value, string];
+
+impl Vm {
+    pub fn measuring(self: Vm, frame_measurer: FrameMeasurer) -> Vm {
+        Vm { frame_measurer: Some(frame_measurer), ..self }
+    }
+
+    pub fn measured_frame(self: Vm, content: Vec[Element], styles: Vec[Entry], width: Value, height: Value) -> Result[Value, string] {
+        let Some(measure) = self.frame_measurer else { return Err("frame measurement is unavailable"); };
+        measure(content,styles,width,height)
+    }
+}
+
+fn layout_callback(node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+    if args.is_empty() { return Err(error(node,"missing argument: func")); }
+    if args.len() != 1 || !named.is_empty() { return Err(error(node,"unexpected argument")); }
+    match args[0] {
+        Value::Func(_) | Value::Builtin(_) | Value::Type(_) => (),
+        v => return Err(error(node,"expected function, found "+values::type_name(v))),
+    }
+    Ok(Value::Content(Vec::from_array([Element {
+        name:"layout", text:"", children:Vec::new(),
+        fields:Vec::from_array([Entry { key:"func", value:args[0] }]),
+    }])))
+}

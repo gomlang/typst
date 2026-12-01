@@ -5,6 +5,7 @@ use module::values;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub artifact:string,
     pub families:Vec[string],
     pub source_start: isize,
     pub source_end: isize,
@@ -33,7 +34,22 @@ pub struct Rule {
 }
 
 // A block's half-open run range on this page. A split block has one span per page.
+pub struct CellTag {
+    pub table:string,
+    pub summary:string,
+    pub row:isize,
+    pub col:isize,
+    pub rows:isize,
+    pub cols:isize,
+    pub columns:isize,
+    pub table_rows:isize,
+    pub header:bool,
+    pub scope:string,
+    pub level:isize,
+}
+
 pub struct BlockSpan {
+    pub cell:Option[CellTag],
     pub start: isize,
     pub end: isize,
     pub role: string,
@@ -83,8 +99,22 @@ pub struct Anchor {
     pub y: f64,
 }
 
+pub struct Tile {
+    pub frame:Ref[Page],
+    pub width:f64,
+    pub height:f64,
+    pub gap_x:f64,
+    pub gap_y:f64,
+    pub offset_x:f64,
+    pub offset_y:f64,
+    pub angle:f64,
+    pub relative:string,
+}
+
 pub struct Page {
+    pub tiles:HashMap[string,Tile],
     pub transparent:bool,
+    pub colors:HashMap[string,values::Color],
     pub paints:HashMap[string,values::Gradient],
     pub anchors: Vec[Anchor],
     pub images: Vec[Image],

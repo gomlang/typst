@@ -7,7 +7,7 @@ use std::num;
 use std::text;
 
 fn paint(spec: string, fallback: string) -> string {
-    if spec.starts_with("@gradient/") {
+    if spec.starts_with("@gradient/") || spec.starts_with("@color/") || spec.starts_with("@tile/") {
         return spec;
     }
     let mut hex = spec.trim();
@@ -175,9 +175,14 @@ fn inline_line(node: document::Content, style: Style) -> Page {
 }
 
 fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Page {
-    if node.kind=="curve" || node.kind=="polygon" {return inline_path(node,s)}
+    shape_baseline(book,node,s).0
+}
+
+fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (Page,f64) {
+    if node.kind=="curve" || node.kind=="polygon" { let frame = inline_path(node,s); return (frame,frame.height) }
     if node.kind == "line" {
-        return inline_line(node, s)
+        let line = inline_line(node,s);
+        return (line,line.height)
     }
     let round = node.kind == "circle" || node.kind == "ellipse";
     let square = node.kind == "square" || node.kind == "circle";
@@ -260,7 +265,7 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
     );
     let parts: Vec[Inline] = Vec::new();
     for child in node.children {
-        collect_inline(book, child, Style { available: inner, ..s }, parts);
+        collect_inline(book, child, Style { available: inner, height:if h>=0.0 {max_length(0.0,h*(1.0-2.0*ratio)-2.0*inset)} else {s.height},region_height:if h>=0.0 {max_length(0.0,h*(1.0-2.0*ratio)-2.0*inset)} else {s.region_height}, ..s }, parts);
     }
     let lines = break_lines(opportunities(book, parts, s.rtl), inner, s.size);
     let mut natural_width = 0.0;
@@ -342,7 +347,8 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
         }
         local.render(lines[i], left, inner, "left", false);
     }
-    page
+    let baseline = if box { box_baseline(node,h,local.first_baseline.get().unwrap_or(h),s.size) } else { h };
+    return (page,baseline);
 }
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {

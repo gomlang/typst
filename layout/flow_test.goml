@@ -260,3 +260,42 @@ fn outline_fills_available_space_and_links_to_heading() {
     testing::assert_eq(last.x+last.width,148.0);
     testing::assert_eq(page.runs.len()>5,true);
 }
+
+#[test]
+fn pad_consumes_its_inset_and_place_uses_the_parent_region() {
+    let pad=document::content("pad","",Vec::from_array([leaf("text","inside")]),0,6);
+    pad.attrs.set("left","10pt");pad.attrs.set("top","4pt");
+    let placed=document::content("place","",Vec::from_array([leaf("text","far")]),0,3);
+    placed.attrs.set("alignment","right + bottom");
+    let page=paginate(body(Vec::from_array([pad,placed]),"100pt","60pt"))[0];
+    testing::assert_eq(page.runs[0].x,12.0);
+    let last=page.runs[1];
+    testing::assert_eq(last.x+last.width,98.0);
+    testing::assert_eq(last.y,57.0);
+}
+
+#[test]
+fn figure_caption_and_label_survive_the_block_frame() {
+    let figure=document::content("figure","",Vec::from_array([leaf("text","Diagram")]),0,7);
+    figure.attrs.set("number","2");
+    figure.attrs.set("label","chart");
+    figure.fields.push(values::Entry{key:"caption",value:values::Value::Content(Vec::from_array([values::text_element("Caption")]))});
+    let page=paginate(body(Vec::from_array([figure]),"120pt","100pt"))[0];
+    testing::assert_eq(page.anchors[0].label,"chart");
+    testing::assert_eq(page.runs[0].text,"Diagram");
+    testing::assert_eq(page.runs[page.runs.len()-1].text,"Caption");
+    testing::assert_eq(page.runs[page.runs.len()-1].y>page.runs[0].y,true);
+}
+
+#[test]
+fn tiled_paint_carries_its_reusable_content_and_transform() {
+    let tile=values::Tiling{body:Vec::from_array([values::text_element("dot")]),size:Some((24.0,12.0)),spacing:(1.0,2.0),offset:(2.0,3.0),offset_ratio:(0.0,0.0),angle:0.5,relative:"parent"};
+    let shape=leaf("rect","");
+    shape.fields.push(values::Entry{key:"fill",value:values::Value::Tiling(tile)});
+    let page=paginate(body(Vec::from_array([shape]),"100pt","100pt"))[0];
+    let Some(t)=page.tiles.get(page.shapes[0].fill) else {testing::assert_eq(false,true);return;};
+    testing::assert_eq(t.width,24.0);
+    testing::assert_eq(t.height,12.0);
+    testing::assert_eq(t.angle,0.5);
+    testing::assert_eq(t.frame.get().runs[0].text,"dot");
+}

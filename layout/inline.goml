@@ -73,6 +73,7 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
 
 fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Style, output: Vec[Inline]) {
     let mut style = styled(node,inherited);
+    record_region(node,style);
     let label=attr(node,"label","");
     if label!="" {output.push(control(InlineKind::Anchor(label),style,0.0));}
     match node.kind {
@@ -102,7 +103,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "space" => { words(book," ",style,output,false); return },
         "cite" => {
             words(book,attr(node,"link-prefix",""),style,output,false);
-            let linked=Style{link:"#bibliography/"+attr(node,"key",""),..style};
+            let linked=Style{link:"#bibliography/"+attr(node,"bibliography-link",attr(node,"key","")),..style};
             for child in node.children {collect_inline(book,child,linked,output);}
             words(book,attr(node,"link-suffix",""),style,output,false);
             return
@@ -115,6 +116,12 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "metadata" | "pdf.attach" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => return,
+        "pad" | "block" | "figure" => {
+            let p=paragraph_style(node,style.size,Paragraph{align:"start",justify:false,linebreaks:"auto",leading:0.65*style.size,spacing:1.2*style.size});
+            let f=container_frame(book,node,style,p);
+            output.push(Inline{kind:InlineKind::Frame(f),width:f.width,ascent:f.height,descent:0.0,style});
+            return
+        },
         "footnote" => {collect_note(book,node,style,output);return},
         "repeat" => {
             let piece=inline_shape(book,document::Content{kind:"box",..node},style);
@@ -129,8 +136,8 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "curve" | "polygon" | "rect" | "square" | "ellipse" | "circle" | "line" | "box" => {
-            let frame = inline_shape(book,node,style);
-            output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
+            let (frame,baseline) = shape_baseline(book,node,style);
+            output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:baseline,descent:frame.height-baseline});
             return
         },
         "h" => {
