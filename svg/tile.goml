@@ -1,0 +1,84 @@
+package svg;
+
+use module::layout;
+use module::paintgradient;
+use std::bytes;
+use std::math;
+use std::num::{ToFloat,TryToInt};
+use std::text;
+
+struct Texture {w:isize,h:isize,pixels:bytes::Bytes,alpha:bytes::Bytes}
+struct TileInk {texture:Texture,scale:f64,x:f64,y:f64,cos:f64,sin:f64}
+
+fn tile_origin(tile:layout::Tile,bounds:paintgradient::Area,on_text:bool)->(f64,f64) {
+    if tile.relative=="parent" || (tile.relative=="" && on_text) {return (tile.offset_x,tile.offset_y)}
+    return (bounds.x+tile.offset_x,bounds.y+tile.offset_y)
+}
+fn periodic(value:f64,period:f64)->f64 {value-period*math::floor(value/period)}
+
+impl TileInk {
+    fn sample(self:TileInk,px:f64,py:f64)->Paint {
+        let tex=self.texture;
+        let dx=(px-self.x)*self.scale;let dy=(py-self.y)*self.scale;
+        let ix=clamp_coordinate(periodic(dx*self.cos+dy*self.sin,tex.w.to_f64()),tex.w-1);
+        let iy=clamp_coordinate(periodic(dy*self.cos-dx*self.sin,tex.h.to_f64()),tex.h-1);
+        let pixel=iy*tex.w+ix;
+        let a=tex.alpha.get(pixel).to_isize();
+        let channel=|k:isize| {
+            let premul=tex.pixels.get(pixel*3+k).to_isize();
+            let v=if a==0 {0} else {(premul*255+a/2)/a};
+            (if v>255 {255} else {v}).to_u8()
+        };
+        Paint{red:channel(0),green:channel(1),blue:channel(2),alpha:a.to_u8()}
+    }
+}
+
+impl Canvas {
+    fn tile_ink(self:Canvas,key:string,tile:layout::Tile,bounds:paintgradient::Area,on_text:bool,scale:f64)->Result[Option[TileInk],string] {
+        if tile.width+tile.gap_x<=0.0 || tile.height+tile.gap_y<=0.0 {return Ok(None)}
+        let texture=match self.textures[key] {
+            Some(t)=>t,None=>{
+                if self.pending_tiles.contains(key) {return Err("recursive tiling")}
+                self.pending_tiles[key]=true;
+                let frame=layout::Page{width:tile.width+tile.gap_x,height:tile.height+tile.gap_y,transparent:true,..tile.frame.get()};
+                let rendered=render_surface(frame,scale,self.textures,self.pending_tiles,self.fonts);
+                self.pending_tiles.remove(key);
+                let c=rendered?;
+                let t=Texture{w:c.width,h:c.height,pixels:c.pixels,alpha:c.alpha};
+                self.textures[key]=t;t
+            },
+        };
+        let (x,y)=tile_origin(tile,bounds,on_text);
+        Ok(Some(TileInk{texture,scale,x,y,cos:math::cos(tile.angle),sin:math::sin(tile.angle)}))
+    }
+}
+
+impl VectorOutput {
+    fn tile_paint(self:VectorOutput,page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,x:f64,y:f64,sx:f64,sy:f64)->Result[string,string] {
+        let Some(tile)=page.tiles[key] else {return Ok(solid_key(page,key))};
+        let w=tile.width+tile.gap_x;let h=tile.height+tile.gap_y;
+        if w<=0.0 || h<=0.0 {return Ok("none")}
+        let content=match self.tile_frames[key] {
+            Some(id)=>id,None=>{
+                if self.pending_tiles.contains(key) {return Err("recursive tiling")}
+                self.pending_tiles[key]=true;
+                let content_id=self.namespace+f"t{self.next_paint.get()}";
+                self.next_paint.set(self.next_paint.get()+1);
+                let nested=VectorOutput{body:text::StringBuilder::new(),..self};
+                let frame=nested.page(layout::Page{width:w,height:h,..tile.frame.get()},0.0,false);
+                self.pending_tiles.remove(key);
+                frame?;
+                self.defs.write_string(f"<g id=\"{content_id}\">"+nested.body.finish()+"</g>");
+                self.tile_frames[key]=content_id;
+                content_id
+            },
+        };
+        let id=self.namespace+f"p{self.next_paint.get()}";
+        self.next_paint.set(self.next_paint.get()+1);
+        let (px,py)=tile_origin(tile,bounds,on_text);
+        let angle=tile.angle*180.0/math::PI;
+        let transform=f"translate({(px-x)/sx} {(py-y)/sy}) scale({1.0/sx} {1.0/sy}) rotate({angle})";
+        self.defs.write_string(f"<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" patternTransform=\"{transform}\"><use xlink:href=\"#{content}\"/></pattern>");
+        Ok(f"url(#{id})")
+    }
+}

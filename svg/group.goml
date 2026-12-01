@@ -1,0 +1,106 @@
+package svg;
+
+use module::layout;
+use module::paintgradient;
+use std::math;
+use std::num::{ToFloat,TryToInt};
+
+fn lower(a:f64,b:f64)->f64 {if a<b {a} else {b}}
+fn higher(a:f64,b:f64)->f64 {if a>b {a} else {b}}
+fn union(a:paintgradient::Area,b:paintgradient::Area)->paintgradient::Area {
+    let x=lower(a.x,b.x);let y=lower(a.y,b.y);
+    area(x,y,higher(a.x+a.width,b.x+b.width)-x,higher(a.y+a.height,b.y+b.height)-y)
+}
+fn transformed(g:layout::Group,r:paintgradient::Area)->paintgradient::Area {
+    let x=r.x;let y=r.y;
+    let ox=g.a*x+g.c*y+g.e;let oy=g.b*x+g.d*y+g.f;
+    let ax=g.a*r.width;let by=g.b*r.width;let cx=g.c*r.height;let dy=g.d*r.height;
+    area(ox+lower(0.0,ax)+lower(0.0,cx),oy+lower(0.0,by)+lower(0.0,dy),
+        higher(ax,-ax)+higher(cx,-cx),higher(by,-by)+higher(dy,-dy))
+}
+fn group_box(g:layout::Group)->paintgradient::Area {
+    if g.clip_width>=0.0 && g.clip_height>=0.0 {return area(0.0,0.0,g.clip_width,g.clip_height)}
+    let p=g.frame.get();
+    let mut r=area(0.0,0.0,p.width,p.height);
+    for shape in p.shapes {
+        let mut ink=area(shape.x,shape.y,shape.width,shape.height);
+        for s in shape.path {
+            match s {
+                Move(x,y)|Line(x,y)=>{ink=union(ink,area(shape.x+x,shape.y+y,0.0,0.0));},
+                Cubic(a,b,c,d,x,y)=>{
+                    for (u,v) in [(a,b),(c,d),(x,y)] {ink=union(ink,area(shape.x+u,shape.y+v,0.0,0.0));}
+                },Close=>{},
+            }
+        }
+        let h=if shape.stroke=="none" {0.0} else {shape.thickness*0.5};
+        r=union(r,area(ink.x-h,ink.y-h,ink.width+2.0*h,ink.height+2.0*h));
+    }
+    for run in p.runs {r=union(r,area(run.x-run.size*0.3,run.y-run.size*1.3,run.width+0.6*run.size,run.size*1.8));}
+    for child in p.groups {r=union(r,transformed(child,group_box(child)));}
+    r
+}
+
+impl VectorOutput {
+    fn group(self:VectorOutput,g:layout::Group)->Result[(),string] {
+        self.body.write_string(f"<g transform=\"matrix({g.a} {g.b} {g.c} {g.d} {g.e} {g.f})\">");
+        let clip=g.clip_width>=0.0 && g.clip_height>=0.0;
+        if clip {
+            let id=self.namespace+f"clip{self.next_paint.get()}";
+            self.next_paint.set(self.next_paint.get()+1);
+            self.defs.write_string(f"<clipPath id=\"{id}\"><rect width=\"{g.clip_width}\" height=\"{g.clip_height}\"/></clipPath>");
+            self.body.write_string(f"<g clip-path=\"url(#{id})\">");
+        }
+        let frame=layout::Page{anchors:Vec::new(),..g.frame.get()};
+        self.page_inner(frame,0.0,false,true)?;
+        if clip {self.body.write_string("</g>");}
+        self.body.write_string("</g>");
+        Ok(())
+    }
+}
+
+fn channel_at(c:Canvas,x:isize,y:isize,k:isize)->f64 {
+    if x<0 || x>=c.width || y<0 || y>=c.height {return 0.0}
+    let i=y*c.width+x;
+    if k==3 {return c.alpha.get(i).to_f64()}
+    c.pixels.get(i*3+k).to_f64()
+}
+fn filtered(c:Canvas,x:f64,y:f64,k:isize)->f64 {
+    let px=math::floor(x);let py=math::floor(y);
+    let ix=px.try_to_isize().unwrap_or(0);let iy=py.try_to_isize().unwrap_or(0);
+    let dx=x-px;let dy=y-py;
+    (channel_at(c,ix,iy,k)*(1.0-dx)+channel_at(c,ix+1,iy,k)*dx)*(1.0-dy)
+        +(channel_at(c,ix,iy+1,k)*(1.0-dx)+channel_at(c,ix+1,iy+1,k)*dx)*dy
+}
+impl Canvas {
+    fn group(self:Canvas,g:layout::Group,scale:f64)->Result[(),string] {
+        let det=g.a*g.d-g.b*g.c;
+        if det==0.0 {return Ok(())}
+        let local=group_box(g);
+        if local.width<=0.0 || local.height<=0.0 {return Ok(())}
+        let device=transformed(g,local);
+        let x0=clamp_coordinate(math::floor(device.x*scale+self.origin_x),self.width);
+        let x1=clamp_coordinate(math::ceil((device.x+device.width)*scale+self.origin_x),self.width);
+        let y0=clamp_coordinate(math::floor(device.y*scale+self.origin_y),self.height);
+        let y1=clamp_coordinate(math::ceil((device.y+device.height)*scale+self.origin_y),self.height);
+        if x0>=x1 || y0>=y1 {return Ok(())}
+        let density=scale*higher(math::sqrt(g.a*g.a+g.b*g.b),math::sqrt(g.c*g.c+g.d*g.d));
+        let surface=render_scene(layout::Page{transparent:true,..g.frame.get()},density,local,HashMap::new(),self.pending_tiles,self.fonts)?;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dx=(x.to_f64()+0.5-self.origin_x)/scale-g.e;
+                let dy=(y.to_f64()+0.5-self.origin_y)/scale-g.f;
+                let px=(g.d*dx-g.c*dy)/det;let py=(g.a*dy-g.b*dx)/det;
+                if px<local.x || py<local.y || px>=local.x+local.width || py>=local.y+local.height {continue}
+                let u=(px-local.x)*density-0.5;let v=(py-local.y)*density-0.5;
+                let opacity=filtered(surface,u,v,3)/255.0;
+                if opacity<=0.0 {continue}
+                let i=y*self.width+x;self.cover(i,opacity);
+                for k in 0..3 {
+                    let dst=self.pixels.get(i*3+k).to_f64();
+                    self.pixels.set(i*3+k,clamp_coordinate(filtered(surface,u,v,k)+(1.0-opacity)*dst+0.5,255).to_u8());
+                }
+            }
+        }
+        Ok(())
+    }
+}

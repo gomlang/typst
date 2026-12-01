@@ -17,20 +17,22 @@ fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text
     Some(paintgradient::Ramp::new(g,box))
 }
 
-struct Brush { solid:Paint, ramp:Option[paintgradient::Ramp], scale:f64 }
+struct Brush { tile:Option[TileInk],solid:Paint, ramp:Option[paintgradient::Ramp], scale:f64 }
 
 fn solid_key(page:layout::Page,key:string)->string {
     if let Some(c)=page.colors[key] {return values::color_hex(values::Value::Color(c)).unwrap_or("#000000")}
     key
 }
 
-fn brush(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Brush {
-    Brush{solid:paint(solid_key(page,key)),ramp:selected_ramp(page,key,bounds,on_text),scale}
+fn brush(canvas:Canvas,page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Result[Brush,string] {
+    let tile=match page.tiles[key] {Some(t)=>canvas.tile_ink(key,t,bounds,on_text,scale)?,None=>None};
+    Ok(Brush{tile,solid:paint(solid_key(page,key)),ramp:selected_ramp(page,key,bounds,on_text),scale})
 }
 
 impl Brush {
-    fn visible(self:Brush)->bool {self.solid.alpha!=0 || self.ramp.is_some()}
+    fn visible(self:Brush)->bool {self.solid.alpha!=0 || self.ramp.is_some() || self.tile.is_some()}
     fn sample(self:Brush,px:f64,py:f64)->Paint {
+        if let Some(tile)=self.tile {return tile.sample(px/self.scale,py/self.scale)}
         let Some(r)=self.ramp else {return self.solid};
         let (a,b,c,d)=r.sample(r.position(px/self.scale,py/self.scale));
         let channel=|v:f64|clamp_coordinate(v*255.0+0.5,255).to_u8();
@@ -88,8 +90,8 @@ impl VectorOutput {
         result
     }
 
-    fn shape_paint(self:VectorOutput,page:layout::Page,key:string,bounds:paintgradient::Area)->string {
-        let Some(r)=selected_ramp(page,key,bounds,false) else {return solid_key(page,key)};
-        self.ramp(r,0.0,0.0,1.0,1.0)
+    fn shape_paint(self:VectorOutput,page:layout::Page,key:string,bounds:paintgradient::Area)->Result[string,string] {
+        let Some(r)=selected_ramp(page,key,bounds,false) else {return self.tile_paint(page,key,bounds,false,0.0,0.0,1.0,1.0)};
+        Ok(self.ramp(r,0.0,0.0,1.0,1.0))
     }
 }

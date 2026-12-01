@@ -59,14 +59,14 @@ impl Canvas {
         } else {media::decode(data,mime)?};
         let w = img.bounds().width();
         let h = img.bounds().height();
-        let l = scale * if item.x > item.clip_x {item.x} else {item.clip_x};
-        let t = scale * if item.y > item.clip_y {item.y} else {item.clip_y};
-        let r = scale * if item.x + item.width < item.clip_x + item.clip_width {item.x + item.width} else {item.clip_x + item.clip_width};
-        let b = scale * if item.y + item.height < item.clip_y + item.clip_height {item.y + item.height} else {item.clip_y + item.clip_height};
+        let l = self.origin_x + scale * if item.x > item.clip_x {item.x} else {item.clip_x};
+        let t = self.origin_y + scale * if item.y > item.clip_y {item.y} else {item.clip_y};
+        let r = self.origin_x + scale * if item.x + item.width < item.clip_x + item.clip_width {item.x + item.width} else {item.clip_x + item.clip_width};
+        let b = self.origin_y + scale * if item.y + item.height < item.clip_y + item.clip_height {item.y + item.height} else {item.clip_y + item.clip_height};
         for y in clamp_coordinate(math::ceil(t - 0.5),self.height)..clamp_coordinate(math::ceil(b - 0.5),self.height) {
-            let sy = ((y.to_f64()+0.5)/scale - item.y)*h.to_f64()/item.height - 0.5;
+            let sy = ((y.to_f64()+0.5-self.origin_y)/scale - item.y)*h.to_f64()/item.height - 0.5;
             for x in clamp_coordinate(math::ceil(l - 0.5),self.width)..clamp_coordinate(math::ceil(r - 0.5),self.width) {
-                let sx = ((x.to_f64()+0.5)/scale - item.x)*w.to_f64()/item.width - 0.5;
+                let sx = ((x.to_f64()+0.5-self.origin_x)/scale - item.x)*w.to_f64()/item.width - 0.5;
                 let src = resample(img,sx,sy,w,h,item.scaling == "pixelated");
                 let i = 3 * (y*self.width+x);
                 self.cover(i/3,src.a/255.0);

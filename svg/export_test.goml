@@ -9,7 +9,7 @@ use module::layout;
 use module::values;
 
 fn test_page() -> layout::Page {
-    layout::Page { transparent:false,colors:HashMap::new(),paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+    layout::Page { groups:Vec::new(),tiles:HashMap::new(),transparent:false,colors:HashMap::new(),paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 
@@ -89,4 +89,28 @@ fn transparent_page_retains_straight_alpha_png_channels() -> () {
     testing::assert_eq(rows.get(1),255);
     testing::assert_eq(rows.get(4),128);
     testing::assert_eq(rows.get(8),0);
+}
+
+#[test]
+fn affine_group_clips_and_repeats_a_transparent_tile() -> () {
+    let red = layout::Shape {path:Vec::new(),even_odd:false,pen:None,kind:"rect",before:0,
+        x:0.0,y:0.0,width:1.0,height:1.0,fill:"#ff0000",stroke:"none",thickness:0.0};
+    let tile=layout::Page{width:1.0,height:1.0,shapes:Vec::from_array([red]),rules:Vec::new(),..test_page()};
+    let outer=layout::Shape{width:4.0,height:2.0,fill:"@tile/0",..red};
+    let child=layout::Page{shapes:Vec::from_array([outer]),rules:Vec::new(),..test_page()};
+    child.tiles["@tile/0"]=layout::Tile{frame:Ref::new(tile),width:1.0,height:1.0,gap_x:1.0,gap_y:0.0,
+        offset_x:0.0,offset_y:0.0,relative:"self",angle:0.0};
+    let group=layout::Group{frame:Ref::new(child),before:0,a:-1.0,b:0.0,c:0.0,d:1.0,e:4.0,f:0.0,
+        clip_width:3.0,clip_height:1.0};
+    let page=layout::Page{groups:Vec::from_array([group]),rules:Vec::new(),..test_page()};
+    let vector=render(page);
+    testing::assert(vector.contains("<clipPath") && vector.contains("<pattern"));
+    let png=testing::expect_ok(render_png(page,1.0),"group PNG");
+    let len=png.get(36).to_isize();
+    let limits=compress::Limits{max_input_bytes:len,max_output_bytes:26,max_work:100000,max_blocks:1000};
+    let rows=testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(png.slice(41,41+len)),limits),"IDAT");
+    for y in 0..2 {for x in 0..4 {
+        let is_red=y==0 && (x==1 || x==3);
+        testing::assert_eq(rows.get(y*13+1+x*3+1),if is_red {0} else {255});
+    }}
 }

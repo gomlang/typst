@@ -63,21 +63,21 @@ fn boundary(edges: Vec[Edge], x: f64, y: f64, w: f64, h: f64, ellipse: bool, rev
 }
 
 impl Canvas {
-    fn shape(self: Canvas, page:layout::Page, shape: layout::Shape, scale: f64) -> () {
+    fn shape(self: Canvas, page:layout::Page, shape: layout::Shape, scale: f64) -> Result[(),string] {
         let x = shape.x * scale;
         let y = shape.y * scale;
         let w = shape.width * scale;
         let h = shape.height * scale;
         let half = shape.thickness * scale * 0.5;
         let bounds=area(shape.x,shape.y,shape.width,shape.height);
-        let stroke=brush(page,shape.stroke,bounds,false,scale);
+        let stroke=brush(self,page,shape.stroke,bounds,false,scale)?;
         if shape.kind=="path" {
-            self.path(shape,scale,brush(page,shape.fill,bounds,false,scale),stroke);
-            return
+            self.path(shape,scale,brush(self,page,shape.fill,bounds,false,scale)?,stroke);
+            return Ok(())
         }
         if shape.kind == "line" {
             let len = math::sqrt(w * w + h * h);
-            if half <= 0.0 || len <= 0.0 || !stroke.visible() { return }
+            if half <= 0.0 || len <= 0.0 || !stroke.visible() { return Ok(()) }
             let dx = -h * half / len;
             let dy = w * half / len;
             let edges: Vec[Edge] = Vec::new();
@@ -85,11 +85,11 @@ impl Canvas {
                 Vertex { x: x + w + dx, y: y + h + dy }, Vertex { x: x + w - dx, y: y + h - dy },
                 Vertex { x: x - dx, y: y - dy }]), false);
             self.paint(edges, stroke);
-            return
+            return Ok(())
         }
         let ellipse = shape.kind == "ellipse";
-        if !ellipse && shape.kind != "rect" { return }
-        let fill=brush(page,shape.fill,bounds,false,scale);
+        if !ellipse && shape.kind != "rect" { return Ok(()) }
+        let fill=brush(self,page,shape.fill,bounds,false,scale)?;
         if fill.visible() {
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, x, y, w, h, ellipse, false);
@@ -101,6 +101,7 @@ impl Canvas {
             boundary(edges, x + half, y + half, w - 2.0 * half, h - 2.0 * half, ellipse, true);
             self.paint(edges, stroke);
         }
+        Ok(())
     }
 }
 
