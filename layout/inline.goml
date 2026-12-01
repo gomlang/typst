@@ -81,7 +81,8 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
         }
         start = offset+c.to_string().byte_len();
         let space_style = range_style(style,length,offset,start);
-        if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(Inline {kind:InlineKind::Break,..measured(book,"",space_style)}); }
+        if c=='\n' && offset>0 && value.byte_get(offset-1)==13 {continue;}
+        if c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(Inline {kind:InlineKind::Break,..measured(book,"",space_style)}); }
         else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
         else if !preserve { output.push(Inline{kind:InlineKind::Space,..measured(book," ",space_style)}); }
     }

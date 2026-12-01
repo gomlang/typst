@@ -407,3 +407,25 @@ fn divider_uses_full_width_and_symmetric_spacing() {
     testing::assert_eq(page.shapes[0].thickness,0.55);
     testing::assert_eq(page.shapes[0].y-page.runs[0].y,22.0);
 }
+
+#[test]
+fn newlines_inside_a_displayed_string_break_the_line() {
+    for separator in ["\n","\r","\r\n"] {
+        let node=leaf("text","A"+separator+"B");
+        let page=paginate(body(Vec::from_array([node]),"100pt","auto"))[0];
+        testing::assert_eq(page.runs.len(),2);
+        testing::assert(page.runs[1].y>page.runs[0].y);
+        testing::assert_eq(page.runs[1].x,page.runs[0].x);
+    }
+}
+
+#[test]
+fn centered_overfull_line_extends_past_both_margins() {
+    let word=leaf("text","WWWWWW");
+    let para=document::content("par","",Vec::from_array([word]),0,0);
+    para.attrs.set("align.alignment","center");
+    let page=paginate(body(Vec::from_array([para]),"20pt","auto"))[0];
+    let run=page.runs[0];
+    testing::assert(run.x<2.0);
+    testing::assert_eq(run.x,(20.0-run.width)*0.5);
+}

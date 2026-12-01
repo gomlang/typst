@@ -137,11 +137,8 @@ impl Flow {
     }
 
     fn render(self: Flow, line: Line, indent: f64, available: f64, align: string, justify: bool) {
-        let remain = if self.geometry.fit_width {
-            0.0
-        } else {
-            max_length(0.0, available - line.width)
-        };
+        let extra = if self.geometry.fit_width {0.0} else {available - line.width};
+        let remain = max_length(0.0,extra);
         let mut fractions = 0.0;
         for item in line.items {
             match item.kind {
@@ -157,9 +154,9 @@ impl Flow {
         let offset = if self.shrink_width || fractions > 0.0 {
             0.0
         } else if align.contains("center") {
-            remain * 0.5
+            extra * 0.5
         } else if align.contains("right") || align.contains("end") {
-            remain
+            extra
         } else {
             0.0
         };
