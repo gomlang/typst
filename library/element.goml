@@ -91,7 +91,9 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         }
         start = args.len() - 1;
     }
+    if name=="stack" {values::insert_entry(fields,"children",Value::Array(args.copy()));}
     for i in start..args.len() {
+        if name=="stack" {match args[i] {Value::Length(_,_)|Value::Ratio(_)|Value::Relative(_,_,_)|Value::Fraction(_)=>continue,_=>(),}}
         let content = children_of(args[i])?;
         if has("grid table grid.header grid.footer table.header table.footer", name) {
             for item in content {grid_child(name,item)?;}

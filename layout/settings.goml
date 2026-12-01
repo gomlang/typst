@@ -89,6 +89,7 @@ fn dimension(value: string, em: f64, basis: f64, fallback: f64) -> f64 {
 
 #[derive(PartialEq)]
 struct Geometry {
+    rtl_columns:bool,
     background: string,
     width: f64,
     height: f64,
@@ -148,7 +149,10 @@ fn geometry(node: document::Content) -> Geometry {
     let horizontal = sides.get("x").unwrap_or(rest);
     let vertical = sides.get("y").unwrap_or(rest);
     let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
+    let dir=attr(node,"text.dir","auto");
+    let rtl=dir=="rtl" || (dir=="auto" && match attr(node,"text.lang","en") {"ar"|"he"|"fa"|"ur"|"yi"=>true,_=>false});
     Geometry {
+        rtl_columns:columns>1 && rtl,
         background: paint(attr(node, "page.fill", "none"), "none"),
         width,
         height,

@@ -299,3 +299,29 @@ fn tiled_paint_carries_its_reusable_content_and_transform() {
     testing::assert_eq(t.angle,0.5);
     testing::assert_eq(t.frame.get().runs[0].text,"dot");
 }
+
+#[test]
+fn balanced_columns_put_second_half_at_the_next_column_start() {
+    let children:Vec[document::Content]=Vec::new();
+    for value in ["first","next","third","last"] {children.push(document::content("par","",Vec::from_array([leaf("text",value)]),0,4));}
+    let cols=document::content("columns","",children,0,4);
+    cols.attrs.set("balanced","true");cols.attrs.set("count","2");cols.attrs.set("gutter","10pt");
+    let page=paginate(body(Vec::from_array([cols]),"124pt","100pt"))[0];
+    testing::assert_eq(page.runs[0].x,2.0);
+    testing::assert_eq(page.runs[2].x,67.0);
+    testing::assert_eq(page.runs[0].y,page.runs[2].y);
+}
+
+#[test]
+fn horizontal_stack_keeps_argument_boundaries_and_reverse_order() {
+    let args=Vec::from_array([values::Value::Str("L"),values::Value::Length(8.0,0.0),values::Value::Str("R")]);
+    let stack=leaf("stack","");
+    stack.attrs.set("dir","rtl");
+    stack.fields.push(values::Entry{key:"children",value:values::Value::Array(args)});
+    let page=paginate(body(Vec::from_array([stack]),"100pt","100pt"))[0];
+    testing::assert_eq(page.runs[0].text,"L");
+    testing::assert_eq(page.runs[1].text,"R");
+    testing::assert_eq(page.runs[0].y,page.runs[1].y);
+    let distance=page.runs[0].x-page.runs[1].x-page.runs[1].width;
+    testing::assert_eq(distance>7.9999 && distance<8.0001,true);
+}

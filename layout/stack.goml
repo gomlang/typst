@@ -1,0 +1,170 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use module::values;
+use std::num::{ToFloat};
+
+struct StackPart {
+    frame: Option[Page],
+    distance: f64,
+    fraction: f64,
+}
+
+fn stack_space(spec: string, s: Style, basis: f64) -> StackPart {
+    if spec.ends_with("fr") {
+        return StackPart {
+            frame: None,
+            distance: 0.0,
+            fraction: dimension(spec.byte_slice(0, spec.byte_len() - 2), s.size, basis, 0.0),
+        };
+    }
+    StackPart { frame: None, distance: dimension(spec, s.size, basis, 0.0), fraction: 0.0 }
+}
+
+fn stack_frame(book: fonts::FontBook, n: document::Content, s: Style, p: Paragraph) -> Page {
+    let dir = property(n, "dir", "ttb");
+    let horiz = dir == "ltr" || dir == "rtl";
+    let reverse = dir == "rtl" || dir == "btt";
+    let basis = if horiz {
+        s.available
+    } else {
+        s.height
+    };
+    let parts: Vec[StackPart] = Vec::new();
+    let groups: Vec[document::Content] = Vec::new();
+    if let Some(values::Value::Array(args)) = values::lookup(n.fields, "children") {
+        for v in args {
+            match v {
+                values::Value::Content(elems) => groups.push(
+                    document::content(
+                        "block",
+                        "",
+                        document::from_elements(elems, n.start, n.end),
+                        n.start,
+                        n.end,
+                    ),
+                ),
+                values::Value::Str(label) => groups.push(
+                    document::content(
+                        "block",
+                        "",
+                        Vec::from_array(
+                            [document::content("text", label, Vec::new(), n.start, n.end)],
+                        ),
+                        n.start,
+                        n.end,
+                    ),
+                ),
+                _ => groups.push(
+                    document::content("stack.space", values::repr(v), Vec::new(), n.start, n.end),
+                ),
+            }
+        }
+    } else {
+        for c in n.children {
+            groups.push(document::content("block", "", Vec::from_array([c]), c.start, c.end));
+        }
+    }
+    let gap = stack_space(property(n, "spacing", "0pt"), s, basis);
+    let mut previous = false;
+    for item in groups {
+        if item.kind == "stack.space" {
+            parts.push(stack_space(item.text, s, basis));
+            previous = false;
+            continue;
+        }
+        if previous {
+            parts.push(gap);
+        }
+        let f = container_frame(book, item, s, p);
+        parts.push(
+            StackPart {
+                frame: Some(f),
+                distance: if horiz {
+                    f.width
+                } else {
+                    f.height
+                },
+                fraction: 0.0,
+            },
+        );
+        previous = true;
+    }
+    let mut used = 0.0;
+    let mut cross = 0.0;
+    let mut fr = 0.0;
+    for part in parts {
+        used += part.distance;
+        fr += part.fraction;
+        if let Some(f) = part.frame {
+            cross = max_length(
+                cross,
+                if horiz {
+                    f.height
+                } else {
+                    f.width
+                },
+            );
+        }
+    }
+    let total = if fr > 0.0 && basis < 1e99 {
+        max_length(basis, used)
+    } else {
+        used
+    };
+    let result = blank_page(
+        canvas(
+            if horiz {
+                total
+            } else {
+                cross
+            },
+            if horiz {
+                cross
+            } else {
+                total
+            },
+        ),
+    );
+    let mut cursor = if reverse {
+        total
+    } else {
+        0.0
+    };
+    for part in parts {
+        let delta = part.distance
+            + (if fr > 0.0 {
+                part.fraction * (total - used) / fr
+            } else {
+                0.0
+            });
+        if reverse {
+            cursor -= delta;
+        }
+        if let Some(f) = part.frame {
+            let first = result.runs.len();
+            insert_frame(
+                result,
+                f,
+                if horiz {
+                    cursor
+                } else {
+                    0.0
+                },
+                if horiz {
+                    0.0
+                } else {
+                    cursor
+                },
+            );
+            for b in f.blocks {
+                result.blocks.push(BlockSpan { start: first + b.start, end: first + b.end, ..b });
+            }
+        }
+        if !reverse {
+            cursor += delta;
+        }
+    }
+    result
+}

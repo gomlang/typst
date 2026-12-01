@@ -89,6 +89,7 @@ fn point(spec: string, s: Style) -> (f64, f64) {
 
 fn canvas(w: f64, h: f64) -> Geometry {
     Geometry {
+        rtl_columns:false,
         width: w,
         height: h,
         fit_width: false,

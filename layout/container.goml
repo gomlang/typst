@@ -117,7 +117,7 @@ fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: 
         top: insets.top,
         bottom: insets.bottom,
         fit_width: offered > 1e90,
-        fit_height: height < 0.0,
+        fit_height: true,
         ..canvas(
             offered,
             if height < 0.0 {
@@ -191,7 +191,17 @@ fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: 
 }
 
 fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
-    let frame = container_frame(flow.book, node, s, p);
+    place_frame(flow, node, s, p, indent, container_frame(flow.book, node, s, p));
+}
+
+fn place_frame(
+    flow: Flow,
+    node: document::Content,
+    s: Style,
+    p: Paragraph,
+    indent: f64,
+    frame: Page,
+) {
     let align = if node.kind == "place" {
         property(node, "alignment", "start")
     } else {
@@ -235,6 +245,18 @@ fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, 
     let dx = dimension(property(node, "dx", "0pt"), s.size, width, 0.0);
     let dy = dimension(property(node, "dy", "0pt"), s.size, s.height, 0.0);
     let page = flow.page.get();
+    if flow.first_baseline.get().is_none() {
+        flow.first_baseline.set(
+            Some(
+                y
+                    + (if frame.runs.is_empty() {
+                        frame.height
+                    } else {
+                        frame.runs[0].y
+                    }),
+            ),
+        );
+    }
     let left = flow.left() + indent + x + dx;
     let label = attr(node, "label", attr(node, "outline-id", ""));
     if label != "" {

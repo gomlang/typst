@@ -1,0 +1,72 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use std::num;
+
+fn layout_columns(
+    book: fonts::FontBook,
+    blocks: Vec[document::Content],
+    s: Style,
+    p: Paragraph,
+    w: f64,
+    h: f64,
+    count: isize,
+    gutter: f64,
+) -> Flow {
+    let g = Geometry {
+        columns: count,
+        gutter,
+        rtl_columns: s.rtl,
+        fit_width: w >= 1e99,
+        fit_height: h >= 1e99,
+        ..canvas(w, h),
+    };
+    let flow = flow_in(g, book);
+    for b in blocks {
+        block(flow, b, s, p, 0.0);
+    }
+    finish_notes(flow);
+    flow
+}
+
+fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Paragraph) -> Vec[Page] {
+    let w = s.available;
+    let mut count = num::parse_int_structured(property(n, "count", "2")).unwrap_or(2);
+    if count < 1 || w >= 1e99 {
+        count = 1;
+    }
+    let gutter = dimension(property(n, "gutter", "4%"), s.size, w, 0.04 * w);
+    let blocks = document::paragraphs(n.children);
+    let mut h = s.height;
+    if count > 1 && property(n, "balanced", "false") == "true" {
+        let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter);
+        let mut high = min_length(h, natural.extent_y.get());
+        if layout_columns(book, blocks, s, p, w, high, count, gutter).pages.is_empty() {
+            let mut low = 0.0;
+            for _ in 0..20 {
+                let mid = (low + high) * 0.5;
+                let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter);
+                if trial.pages.is_empty() && trial.extent_y.get() <= mid {
+                    high = mid;
+                } else {
+                    low = mid;
+                }
+            }
+            h = high;
+        }
+    }
+    let f = layout_columns(book, blocks, s, p, w, h, count, gutter);
+    f.pages.push(
+        Page {
+            width: if w >= 1e99 {
+                f.extent_x.get()
+            } else {
+                w
+            },
+            height: f.extent_y.get(),
+            ..f.page.get(),
+        },
+    );
+    f.pages
+}

@@ -112,7 +112,8 @@ impl Flow {
     }
 
     fn left(self: Flow) -> f64 {
-        self.geometry.left + self.column.get().to_f64() * (self.span() + self.geometry.gutter)
+        let i=if self.geometry.rtl_columns {self.geometry.columns-self.column.get()-1} else {self.column.get()};
+        self.geometry.left+i.to_f64()*(self.span()+self.geometry.gutter)
     }
 
     fn room(self: Flow) -> f64 {
@@ -727,6 +728,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "enum" | "list" | "terms" => {
             list(flow, node, style, p, indent);
         },
+        "columns" => {
+            let frames=column_frames(flow.book,node,style,p);
+            for i in 0..frames.len() {if i>0 && flow.used.get(){flow.next_region();}place_frame(flow,node,style,p,indent,frames[i]);}
+        },
+        "stack" => {place_frame(flow,node,style,p,indent,stack_frame(flow.book,node,style,p));},
         "figure" | "pad" | "place" => {container_block(flow,node,style,p,indent);},
         "block" if property(node,"breakable","true")=="false" || property(node,"width","auto")!="auto" || property(node,"height","auto")!="auto" || property(node,"fill","none")!="none" || property(node,"stroke","none")!="none" || property(node,"inset","0pt")!="0pt" => {container_block(flow,node,style,p,indent);},
         "document" | "sequence" | "layout" | "align" | "block" | "stack" | "page" => {
