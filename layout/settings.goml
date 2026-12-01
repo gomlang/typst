@@ -1,6 +1,7 @@
 package layout;
 
 use module::document;
+use module::values;
 use module::hyphenation;
 use std::math;
 use std::num;

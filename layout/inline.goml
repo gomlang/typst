@@ -1,6 +1,7 @@
 package layout;
 
 use module::document;
+use module::values;
 use module::bidi;
 use module::fonts;
 use module::math;
