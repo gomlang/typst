@@ -4,6 +4,13 @@ use module::symbols;
 use module::values;
 use module::values::{Value};
 
+fn single_character(s: string) -> bool {
+    if let Some((ch, width)) = s.decode_at(0) {
+        return width == s.byte_len()
+    }
+    false
+}
+
 fn check_delimiter(value: Value) -> Result[(), string] {
     let mut symbol = false;
     let text = match value {
@@ -15,7 +22,7 @@ fn check_delimiter(value: Value) -> Result[(), string] {
         },
         _ => return Err("expected none, string, or symbol, found " + values::type_name(value)),
     };
-    if text.len() != 1 {
+    if !single_character(text) {
         return Err(
             if symbol {
                 "expected a single-codepoint symbol"
@@ -65,7 +72,7 @@ fn accent_character(v: Value) -> Result[string, string] {
     if let Some(accent) = combining_accent(text) {
         return Ok(accent)
     }
-    if text.len() == 1 {
+    if single_character(text) {
         return Ok(text)
     }
     if let Value::Content(_) = v {

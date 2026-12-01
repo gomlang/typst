@@ -1,8 +1,19 @@
 package math;
 
 use ecosystem::typst::symbols;
+use std::num;
 
 pub fn symbol(name: string) -> string {
+    if name.starts_with("\\u{") && name.ends_with("}") {
+        if let Ok(code) = num::parse_uint_bits(name.byte_slice(3, name.byte_len() - 1), 16, 32) {
+            if let Some(c) = char_from_u32(code.to_u32()) {
+                return c.to_string()
+            }
+        }
+    }
+    if name.starts_with("\\") && name.byte_len() > 1 {
+        return name.byte_slice(1, name.byte_len())
+    }
     symbols::symbol(name)
 }
 

@@ -279,7 +279,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             alphabet(v.byte_slice(1, v.byte_len() - 1), s, true),
             size,
         ),
-        "Escape" if v.byte_len() > 1 => glyphs(s, v.byte_slice(1, v.byte_len()), size),
+        "Escape" if v.byte_len() > 1 => glyphs(s, symbol(v), size),
         "MathPrimes" => primes(v.byte_len(), s),
         _ if ignored(n.kind) => empty(),
         _ if n.children.len() > 0 => sequence(src, n.children, s),
