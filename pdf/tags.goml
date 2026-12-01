@@ -321,11 +321,12 @@ impl PageContent {
             while j < end && self.page.runs[j].link == dest
                 && self.page.runs[j].link_position == first.link_position
                 && self.page.runs[j].link_alt == first.link_alt
+                && self.page.runs[j].attrs == first.attrs
                 && self.page.runs[j].semantic == first.semantic
                 && self.page.runs[j].language_tag == first.language_tag
-                && (dest != "" || self.page.runs[j].y == first.y)
+                && (dest != "" || first.attrs.is_some() || self.page.runs[j].y == first.y)
                 && self.page.runs[j].artifact == first.artifact
-                && self.graphics.get(j).is_none() {
+                && (self.graphics.get(j).is_none() || (first.attrs.is_some() && self.page.runs[j].y != self.page.runs[j - 1].y)) {
                 j += 1;
             }
             let destination = match first.link_position {
@@ -356,6 +357,12 @@ impl PageContent {
                     container = wrappers[wrappers.len() - 1];
                 }
             }
+            let properties = if tagged { text_properties(first.attrs) } else { "" };
+            if properties != "" {
+                container = self.writer.reserve();
+                wrappers.push(container);
+                roles.push("Span");
+            }
             let child = if tagged && linked {
                 self.writer.reserve()
             } else {
@@ -376,6 +383,7 @@ impl PageContent {
             let ids: Vec[isize] = Vec::new();
             let mut k = i;
             while k < j {
+                if k != i { self.draw_before(k, parent, kids); }
                 let first_line = self.page.runs[k];
                 let mut left = first_line.x;
                 let mut right = left + first_line.width;
@@ -390,7 +398,7 @@ impl PageContent {
                 let mut next = k;
                 while next < j {
                     let run = self.page.runs[next];
-                    if linked && next > k && run.y != first_line.y {
+                    if (linked || first.attrs.is_some()) && next > k && run.y != first_line.y {
                         break
                     }
                     write_run(
@@ -488,9 +496,10 @@ impl PageContent {
                     } else {
                         ""
                     };
+                    let attrs = if depth == wrappers.len() - 1 { properties } else { "" };
                     self.writer.define(
                         wrapper,
-                        f"<< /Type /StructElem {namespace} /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>",
+                        f"<< /Type /StructElem {namespace} {attrs} /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>",
                     );
                     content = f"{wrapper} 0 R";
                 }
@@ -792,4 +801,26 @@ fn artifact_start(kind: string, version: string) -> string {
         f"/Subtype /{subtype}"
     };
     f"/Artifact << /Type /{category} {sub} >> BDC"
+}
+
+fn rgb_attr(key: string, color: string) -> string {
+    if !color.starts_with("#") { return "" }
+    let c = paint(color);
+    f"/{key} [{component(c.red)} {component(c.green)} {component(c.blue)}]"
+}
+
+fn text_properties(attrs: Option[layout::TextAttributes]) -> string {
+    let Some(attrs) = attrs else { return "" };
+    let props = Vec::new();
+    if attrs.decoration != "" {
+        props.push("/TextDecorationType /" + attrs.decoration);
+        props.push(rgb_attr("TextDecorationColor", attrs.color));
+        if let Some(w) = attrs.thickness { props.push("/TextDecorationThickness " + real(w)); }
+    }
+    if attrs.background.starts_with("#") { props.push(rgb_attr("BackgroundColor", attrs.background)); }
+    if let Some((shift, height)) = attrs.script {
+        props.push("/BaselineShift " + real(shift));
+        props.push("/LineHeight " + real(height));
+    }
+    if props.is_empty() { "" } else { f"/A [<< /O /Layout {props.join(" ")} >>]" }
 }

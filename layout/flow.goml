@@ -228,6 +228,7 @@ impl Flow {
                 page.line_markers.push(LineMarker { x, y: baseline, column: -1, style: rule });
             }
         }
+        let mut decorated_until = 0;
         for i in 0..line.items.len() {
             let item = line.items[i];
             let width = match item.kind {
@@ -240,7 +241,26 @@ impl Flow {
             }
             let baseline = baseline + item.style.shift;
             let half_leading = dimension(item.style.leading_rule,item.style.size,item.style.size,0.65*item.style.size)*0.5;
-            decorate(page, item.style, x, baseline, width);
+            if i >= decorated_until && (item.style.underline || item.style.overline || item.style.strike || item.style.highlight != "none") {
+                let mut painted_width = width;
+                decorated_until = i + 1;
+                if inline_text(item.kind) {
+                    while decorated_until < line.items.len() {
+                        let next = line.items[decorated_until];
+                        if !inline_text(next.kind) || next.style.hidden || next.style.fill != item.style.fill
+                            || next.style.size != item.style.size || next.style.shift != item.style.shift
+                            || next.style.attrs != item.style.attrs || next.style.underline != item.style.underline
+                            || next.style.overline != item.style.overline || next.style.strike != item.style.strike
+                            || next.style.highlight != item.style.highlight { break }
+                        painted_width += match next.kind {
+                            InlineKind::Space => next.width + natural_space_width(line, decorated_until) * ratio + expansion,
+                            _ => next.width,
+                        };
+                        decorated_until += 1;
+                    }
+                }
+                decorate(page, item.style, x, baseline, painted_width);
+            }
             match item.kind {
                 InlineKind::Note(n) => {
                     self.note_height.set(
@@ -321,6 +341,7 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
+                                    attrs: item.style.attrs,
                                     tracking: 0.0,
                                     link_above: item.ascent + half_leading,
                                     link_below: item.descent + half_leading,
@@ -354,6 +375,7 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                attrs: item.style.attrs,
                                 tracking: glyph_tracking(item.style),
                                 link_above: item.ascent + half_leading,
                                 link_below: item.descent + half_leading,
@@ -386,6 +408,7 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
+                            attrs: item.style.attrs,
                             tracking: glyph_tracking(item.style),
                             link_above: item.ascent + half_leading,
                             link_below: item.descent + half_leading,
@@ -679,6 +702,7 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
+                    attrs: style.attrs,
                     tracking: glyph_tracking(style),
                     link_above: line.ascent+p.leading*0.5,
                     link_below: line.descent+p.leading*0.5,
@@ -1284,4 +1308,8 @@ fn paginate_document(
         flow.pages[i] = share_paints(flow.pages[i], paints);
     }
     flow.pages
+}
+
+fn inline_text(kind: InlineKind) -> bool {
+    match kind { InlineKind::Text(_) | InlineKind::Space => true, _ => false }
 }

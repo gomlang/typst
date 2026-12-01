@@ -35,3 +35,14 @@ pub fn decoration_metrics(face: Face, kind: string) -> (f64, f64) {
     };
     (-position.to_f64() / face.units.to_f64(), thickness.to_f64() / face.units.to_f64())
 }
+
+pub fn script_metrics(face: Face, superscript: bool) -> (f64, f64) {
+    let os2 = face.table("OS/2");
+    if os2 == 0 || face.units <= 0 {
+        return (if superscript { -0.5 } else { 0.2 }, 0.6)
+    }
+    let base = if superscript { 18 } else { 10 };
+    let size = signed16(face.data, os2 + base + 2).to_f64() / face.units.to_f64();
+    let offset = signed16(face.data, os2 + base + 6).to_f64() / face.units.to_f64();
+    (if superscript { -offset } else { offset }, size)
+}

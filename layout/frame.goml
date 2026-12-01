@@ -5,7 +5,21 @@ use module::values;
 use module::fonts;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
+#[derive(PartialEq)]
+pub struct TextAttributes {
+    pub decoration: string,
+    pub color: string,
+    pub thickness: Option[f64],
+    pub background: string,
+    pub script: Option[(f64, f64)],
+}
+
+fn empty_text_attrs() -> TextAttributes {
+    TextAttributes { decoration: "", color: "", thickness: None, background: "", script: None }
+}
+
 pub struct TextRun {
+    pub attrs: Option[TextAttributes],
     pub tracking: f64,
     pub link_position: Option[values::PagedPosition],
     pub link_alt: string,

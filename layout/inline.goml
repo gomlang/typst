@@ -118,14 +118,41 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "hide" => { style=Style {hidden:true,..style}; },
-        "strike" => { style=Style {strike:true,..style}; },
-        "overline" => { style=Style {overline:true,..style}; },
-        "underline" => { style=Style {underline:true,..style}; },
-        "highlight" => { style=Style {highlight:paint(property(node,"fill","yellow"),"#ffdc00"),..style}; },
+        "strike" | "overline" | "underline" => {
+            let kind = match node.kind { "strike" => "LineThrough", "overline" => "Overline", _ => "Underline" };
+            let spec = property(node, "stroke", "");
+            let mut color = "";
+            let mut thickness: Option[f64] = None;
+            for part in text::split(spec, "+") {
+                let value = part.trim();
+                let w = dimension(value, style.size, style.size, -1.0);
+                if w >= 0.0 { thickness = Some(w); }
+                else {
+                    let resolved = paint(value, "");
+                    if resolved.starts_with("#") { color = resolved; }
+                }
+            }
+            let attrs = TextAttributes { decoration: kind, color, thickness, ..style.attrs.unwrap_or(empty_text_attrs()) };
+            style = Style {
+                attrs: Some(attrs),
+                underline: style.underline || node.kind == "underline",
+                strike: style.strike || node.kind == "strike",
+                overline: style.overline || node.kind == "overline",
+                ..style
+            };
+        },
+        "highlight" => {
+            let fill = paint(property(node, "fill", "#fffd11a1"), "#fffd11a1");
+            let attrs = TextAttributes { background: fill, ..style.attrs.unwrap_or(empty_text_attrs()) };
+            style = Style { attrs: Some(attrs), highlight: fill, ..style };
+        },
         "sub" | "super" => {
-            let shift=dimension(property(node,"baseline",""),style.size,style.size,style.size*(if node.kind=="super" {-0.4} else {0.2}));
-            let size=dimension(property(node,"size",""),style.size,style.size,0.6*style.size);
-            style=Style {size,shift:style.shift+shift,..style};
+            let face = book.face_with(style.families, style.bold, style.italic, style.mono);
+            let (offset, scale) = fonts::script_metrics(face, node.kind == "super");
+            let shift = dimension(property(node, "baseline", ""), style.size, style.size, offset * style.size);
+            let size = dimension(property(node, "size", ""), style.size, style.size, scale * style.size);
+            let attrs = TextAttributes { script: Some((-shift, size)), ..style.attrs.unwrap_or(empty_text_attrs()) };
+            style = Style { attrs: Some(attrs), size, shift: style.shift + shift, ..style };
         },
         "strong" => { style = Style {bold:true,semantic:style.semantic + "/Strong",..style}; },
         "term" => { style = Style {bold:true,semantic:if style.list_tag.is_some() {"/Lbl/Strong"} else {style.semantic + "/Strong"},..style}; },

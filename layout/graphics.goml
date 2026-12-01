@@ -412,14 +412,16 @@ fn decorate(page: Page, s: Style, x: f64, y: f64, w: f64) {
     if s.highlight != "none" {
         decoration_rect(page, x, y - s.size * 0.8, w, s.size, s.highlight);
     }
-    let t = s.size * 0.05;
+    let attrs = s.attrs.unwrap_or(empty_text_attrs());
+    let ink = if attrs.color != "" { attrs.color } else { s.fill };
+    let t = attrs.thickness.unwrap_or(s.size * 0.05);
     if s.underline {
-        decoration_rect(page, x, y + 0.1 * s.size, w, t, s.fill);
+        decoration_rect(page, x, y + 0.1 * s.size, w, t, ink);
     }
     if s.overline {
-        decoration_rect(page, x, y - 0.75 * s.size, w, t, s.fill);
+        decoration_rect(page, x, y - 0.75 * s.size, w, t, ink);
     }
     if s.strike {
-        decoration_rect(page, x, y - 0.3 * s.size, w, t, s.fill);
+        decoration_rect(page, x, y - 0.3 * s.size, w, t, ink);
     }
 }

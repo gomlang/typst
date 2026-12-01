@@ -217,6 +217,7 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    attrs: Option[TextAttributes],
     line_numbers: LineNumberStyle,
     block_above: string,
     block_below: string,
@@ -281,6 +282,7 @@ fn regular() -> Style {
         list_depth: 0,
         marker_gap: 0.0,
         dictionaries: hyphenation::load_from("fonts/assets"),
+        attrs: None,
         semantic: "",
         region: "",
         language: "en",
