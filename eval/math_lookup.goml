@@ -1,0 +1,12 @@
+package eval;
+
+use module::values::{Value};
+
+pub fn local_binding(vm: Vm, name: string) -> Option[Value] {
+    let mut i = vm.scopes.len();
+    while i > 0 {
+        i -= 1;
+        if let Some(value) = vm.scopes[i].get(name) { return Some(value) }
+    }
+    None
+}

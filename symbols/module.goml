@@ -1,0 +1,14 @@
+package symbols;
+
+pub fn keys(namespace: string) -> Vec[string] {
+    let names = match namespace {
+        "" => "AA Alpha BB Beta CC Chi DD Delta Digamma EE Epsilon Eta FF GG Gamma HH II Im Iota JJ KK Kappa LL Lambda MM Mu NN Nu OO Omega Omicron PP Phi Pi Psi QQ RR Re Rho SS Sha Sigma TT Tau Theta UU Upsilon VV WW XX Xi YY ZZ Zeta acute afghani aleph alpha amp and angle angstrom angzarr approx arrow arrowhead arrows ast asymp at backslash bag baht ballot bar because beta beth bitcoin bot bowtie brace bracket breve bullet caret caron cc cedi ceil cent checkmark chess chevron chi circle co colon comma complement compose control convolve copyleft copyright corner crossmark currency dagger daleth dash degree delta diaer diameter diamond die digamma div divides dollar dong dorome dot dotless dots dram earth ell ellipse emptyset epsilon eq equiv errorbar eta euro excl exists fence flat floor floral forall forces frown gamma gender gimel gradient grave gt guarani harpoon harpoons hash hat hexa hourglass hryvnia hyph image in infinity integral inter interleave interrobang iota jupiter kappa keyboard kip lambda laplace lari lat lira lozenge lrm lt macron maltese manat mapsfrom mapsto mars mercury minus miny models mu multimap mustache nabla naira natural neptune not note nothing nu numero omega omicron oo or ordinal original parallel parallelogram paren partial pataca pee penta percent permille permyriad perp peso phi pi pilcrow planck plus pound power prec prime product prop psi qed quest quote ratio rect refmark rest rho riel riyal rlm ruble rupee saturn section semi sha sharp shekel shell sigma slash smash smile smt som space spacebar square star subset succ suit sum sun supset tack taka taman tau tenge therefore theta tilde times tiny togrog top trademark triangle underscore union upsilon uranus venus without wj won wreath xi xor yen yuan zero zeta zwj zwnj zws",
+        "ordinal" => "feminine masculine",
+        "chess" => "bishop king knight pawn queen rook",
+        "gender" => "female intersex male neuter trans",
+        "control" => "ack bel bs can cr dc del dle em enq eot esc etb etx ff fs gs ht lf nak nl nul rs si so soh sp stx sub syn us vt",
+        "keyboard" => "alt capslock clear cmd enter erase esc option pagedown pageup shift space tab",
+        _ => return Vec::new(),
+    };
+    names.split(" ")
+}

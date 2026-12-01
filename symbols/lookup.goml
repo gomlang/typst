@@ -1,0 +1,39 @@
+package symbols;
+
+// Select the variant with the fewest extra modifiers, preserving source order on ties.
+pub fn resolve(name: string) -> Option[string] {
+    let parts = name.split(".");
+    let mut end = parts.len();
+    while end > 0 {
+        let mut base = parts[0];
+        for i in 1..end { base += "." + parts[i]; }
+        let data = variants(base);
+        if data != "" {
+            let mut score = 100;
+            let mut result: Option[string] = None;
+            for row in data.split("\n") {
+                let pair = row.split("\t");
+                let modifiers = pair[0];
+                let count = modifiers.split(".").len()-1;
+                if count >= score { continue; }
+                let mut matches = true;
+                for i in end..parts.len() {
+                    if !(modifiers+".").contains("."+parts[i]+".") { matches = false; break; }
+                }
+                if matches { result = Some(pair[1]); score = count; }
+            }
+            return result
+        }
+        end -= 1;
+    }
+    None
+}
+
+
+pub fn symbol(name: string) -> string {
+    resolve(name).unwrap_or(shorthand(name))
+}
+
+pub fn has_symbol(name: string) -> bool { resolve(name).is_some() }
+
+pub fn variant_rows(base: string) -> string { variants(base) }

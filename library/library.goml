@@ -27,6 +27,9 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if name == "math" { return Some(math_module()) }
+    if name == "sym" { return Some(symbol_module("")) }
+    if name == "symbol" { return Some(Value::Type("symbol")) }
     if name == "image" { return Some(Value::Builtin(name)) }
     if name=="pdf" {return Some(pdf_module())}
     if name=="pdf.attach" {return Some(Value::Builtin(name))}
@@ -148,6 +151,7 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
     if name == "type" {
         return Ok(Value::Type(values::type_name(v)))
     }
+    if name == "str" { if let Value::Symbol(sym) = v { return Ok(Value::Str(sym.text)) } }
     let base = values::lookup(named, "base");
     if base.is_some() {
         if name == "int" && values::type_name(v) != "str" {
@@ -225,6 +229,8 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if let Some(key) = text::cut_prefix(name,"math.") { return math_builtin(key,args,named) }
+    if name == "symbol" { named_keys(named,"")?; return values::custom_symbol(args) }
     if name == "image" { return image_call(args, named) }
     if name=="pdf.attach" {return pdf_attach(args,named)}
     if name=="numbering" {

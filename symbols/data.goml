@@ -1,4 +1,4 @@
-package math;
+package symbols;
 
 // General symbols from typst/codex 2e43ab9, src/modules/sym.txt.
 fn variants(base: string) -> string {

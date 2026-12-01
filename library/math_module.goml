@@ -1,0 +1,110 @@
+package library;
+
+use module::symbols;
+use module::values;
+use module::values::{Entry,Element,Value};
+
+const MATH_FUNCTIONS: string = "equation text lr mid attach stretch scripts limits accent underline overline underbrace overbrace underbracket overbracket underparen overparen undershell overshell cancel frac binom vec mat cases root class op primes abs norm round sqrt upright bold italic serif sans scr cal frak mono bb display inline script sscript";
+const MATH_OPERATORS: string = "arccos arcsin arctan arg cos cosh cot coth csc csch ctg deg det dim exp gcd lcm hom id im inf ker lg lim liminf limsup ln log max min mod Pr sec sech sin sinc sinh sup tan tanh tg tr dif Dif";
+const MATH_SPACING: string = "thin med thick quad wide";
+
+fn math_fragment(name: string, source: string, fields: Vec[Entry]) -> Value {
+    Value::Content(Vec::from_array([Element {name, text:source,fields,children:Vec::new()}]))
+}
+
+fn symbol_module(namespace: string) -> Value {
+    let fields = Vec::new();
+    for key in symbols::keys(namespace) {
+        let path = if namespace == "" { key } else { namespace+"."+key };
+        let value = match symbols::resolve(path) {
+            Some(glyph) => values::symbol(path,glyph),
+            None => symbol_module(path),
+        };
+        fields.push(Entry{key,value});
+    }
+    Value::Module(if namespace == "" { "sym" } else { namespace },fields)
+}
+
+pub fn math_binding(name: string) -> Option[Value] {
+    if let Some(glyph) = symbols::resolve(name) { return Some(values::symbol(name,glyph)) }
+    if has(MATH_FUNCTIONS,name) { return Some(Value::Builtin("math."+name)) }
+    if has(MATH_OPERATORS,name) || has(MATH_SPACING,name) {
+        return Some(math_fragment("math.fragment",name,Vec::new()))
+    }
+    if symbols::keys(name).len()>0 { return Some(symbol_module(name)) }
+    None
+}
+
+fn math_module() -> Value {
+    let fields = Vec::new();
+    let names = (MATH_OPERATORS+" "+MATH_FUNCTIONS+" "+MATH_SPACING).split(" ");
+    for name in names {
+        if let Some(value) = math_binding(name) { fields.push(Entry{key:name,value}); }
+    }
+    let Value::Module(_,entries) = symbol_module("") else { return Value::Module("math",fields) };
+    for entry in entries { fields.push(entry); }
+    Value::Module("math",fields)
+}
+
+pub fn math_source(v: Value) -> string {
+    match v {
+        Value::None => "",
+        Value::Str(_) | Value::Int(_) | Value::Float(_) => values::repr(v),
+        Value::Symbol(sym) => if sym.name != "" && symbols::resolve(sym.name).is_some() { sym.name } else { sym.text },
+        Value::Content(items) => {
+            let parts = Vec::new();
+            for item in items {
+                if item.name == "equation" || item.name == "math.fragment" || has("attach frac root lr",item.name) { parts.push(item.text); }
+                else if item.name == "symbol" { parts.push(item.text); }
+                else if item.name == "space" { parts.push(" "); }
+                else if item.name == "linebreak" { parts.push("\\ "); }
+                else if item.children.len()>0 { parts.push(math_source(Value::Content(item.children))); }
+                else { parts.push(values::repr(Value::Str(item.text))); }
+            }
+            if parts.len()>1 { "lr("+parts.join(" ")+")" } else { parts.join("") }
+        },
+        _ => values::repr(Value::Str(values::repr(v))),
+    }
+}
+
+fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value,string] {
+    let fields = named.copy();
+    if name == "equation" || name == "text" {
+        arity(args,1,1)?;
+        values::insert_entry(fields,"body",args[0]);
+        return Ok(math_fragment("equation",math_source(args[0]),fields))
+    }
+    if !has(MATH_FUNCTIONS,name) { return Err("unknown math function: "+name) }
+    let mut min = 1;
+    let mut max = 1;
+    match name {
+        "frac" | "class" | "accent" | "root" => { min = 2; max = 2; },
+        "vec" | "mat" | "cases" | "lr" => { min = 0; max = args.len(); },
+        "binom" => { min = 2; max = args.len(); },
+        "underbrace" | "overbrace" | "underbracket" | "overbracket" | "underparen" | "overparen" | "undershell" | "overshell" => { max = 2; },
+        _ => {},
+    }
+    arity(args,min,max)?;
+    let parts = Vec::new();
+    for entry in named {
+        parts.push(entry.key+": #"+values::repr(entry.value));
+    }
+    let rows = Vec::new();
+    for arg in args {
+        if let Value::Array(row) = arg {
+            if name == "mat" {
+                let cells = Vec::new();
+                for cell in row { cells.push(math_source(cell)); }
+                rows.push(cells.join(", "));
+                continue;
+            }
+        }
+        parts.push(math_source(arg));
+    }
+    if rows.len()>0 { parts.push(rows.join("; ")); }
+    if name == "frac" {
+        fields.push(Entry{key:"num",value:args[0]});
+        fields.push(Entry{key:"denom",value:args[1]});
+    } else if args.len()>0 { fields.push(Entry{key:"body",value:args[0]}); }
+    Ok(math_fragment("equation",name+"("+parts.join(", ")+")",fields))
+}

@@ -1,0 +1,31 @@
+package document;
+
+use module::values::{Value};
+use std::testing;
+
+#[test]
+fn math_evaluates_embedded_code_and_math_bindings() {
+    let value = testing::expect_ok(evaluate("{ let foo = 3; $ foo + #(foo + 4) $ }"), "equation");
+    let Value::Content(elements) = value else { testing::assert(false); return; };
+    testing::assert_eq(elements[0].name,"equation");
+    testing::assert_eq(elements[0].text,"3 + 7");
+    let block = testing::expect_ok(evaluate("$ x $.block"), "block");
+    let Value::Bool(display) = block else { testing::assert(false);return; };
+    testing::assert(display);
+}
+
+#[test]
+fn math_calls_capture_numeric_values_and_report_unknown_identifiers() {
+    let value = testing::expect_ok(evaluate("{ let square(x) = x * x; $square(#4)$ }"), "math call");
+    let Value::Content(elements) = value else { testing::assert(false); return; };
+    testing::assert_eq(elements[0].text,"16");
+    let bad = evaluate("$notknown$");
+    testing::assert_err(bad);
+}
+
+#[test]
+fn symbol_module_resolves_nested_modifiers() {
+    let value = testing::expect_ok(evaluate("str(sym.arrow.double.l)"),"symbol");
+    let Value::Str(glyph) = value else { testing::assert(false);return; };
+    testing::assert_eq(glyph,"⇐");
+}
