@@ -138,6 +138,8 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "equation" => {
+            // The equation's built-in text font precedes enclosing text settings.
+            if attr(node,"equation.font-override","false")!="true" {style=Style{families:Vec::new(),..style};}
             let settings=HashMap::new();
             for (key,value) in node.attrs.entries() {settings.set(key,value);}
             settings.set("text.top-edge",style.top_edge);

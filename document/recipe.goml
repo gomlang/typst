@@ -57,6 +57,9 @@ fn apply_show_styles(node:Content,styles:Styles,parent:Vec[values::Entry],top:bo
     }
     if applied.typed.len()==0 {return;}
     values::insert_entry(node.fields,"__show_style",values::Value::Dict(existing));
+    if top && node.kind=="equation" && applied.typed.get("text.font").is_some() {
+        node.attrs.set("equation.font-override","true");
+    }
     for (key,value) in styles.attrs.entries() {
         for (k,_) in applied.typed.entries(){
             if key==k || key.starts_with(k+"."){node.attrs.set(key,value);applied.attrs.set(key,value);break;}
