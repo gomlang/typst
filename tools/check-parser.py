@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare GoML parser node kinds and UTF-8 byte spans to upstream typst-syntax."""
+"""Compare GoML parser syntax trees and diagnostics to upstream typst-syntax."""
 import argparse
 import json
 import os
@@ -26,14 +26,26 @@ fn main() {
     for i in 1..files.len() {
         let Ok(source) = fs::read_file_structured(files[i]) else { return; };
         let parts = Vec::new();
-        dump(parser::parse(source), parts);
+        let root = parser::parse(source);
+        dump(root, parts);
+        let diags = parser::diagnostics(source,root);
+        for severity in [true,false] {
+            for d in diags {
+                if d.is_error == severity {
+                    parts.push(if severity {"Error:"} else {"Warning:"});
+                    parts.push(d.start.to_string()+"-"+d.end.to_string());
+                    parts.push(d.message);
+                    for h in d.hints {parts.push("Hint:"+h.start.to_string()+"-"+h.end.to_string()); parts.push(h.message);}
+                }
+            }
+        }
         println(parts.join(" "));
     }
 }
 """
 RUST = """
 use std::fmt::Write;
-use typst_syntax::{parse, SyntaxNode};
+use typst_syntax::{FileId, Source, SyntaxNode, DiagSpan, DiagSpanKind};
 
 fn dump(n: &SyntaxNode, start: usize, output: &mut String) {
     write!(output, "{:?}:{}-{} ", n.kind(), start, start + n.len()).unwrap();
@@ -44,10 +56,26 @@ fn dump(n: &SyntaxNode, start: usize, output: &mut String) {
     }
     output.push_str(") ");
 }
+fn span(source: &Source, s: DiagSpan) -> String {
+    match s.get() {
+        DiagSpanKind::Number {num, sub_range, ..} => {
+            let r = source.range(num, sub_range).unwrap();
+            format!("{}-{}",r.start,r.end)
+        },
+        DiagSpanKind::Detached => "-1--1".to_owned(),
+        DiagSpanKind::Range {range, ..} => format!("{}-{}",range.start,range.end),
+    }
+}
 fn main() {
     for file in std::env::args_os().skip(1) {
         let mut output = String::new();
-        dump(&parse(&std::fs::read_to_string(file).unwrap()), 0, &mut output);
+        let source = Source::new(FileId::new_for_test("fixture.typ"), std::fs::read_to_string(file).unwrap());
+        dump(source.root(), 0, &mut output);
+        let (errors,warnings) = source.root().errors_and_warnings();
+        for d in errors.into_iter().chain(warnings) {
+            write!(output,"{}: {} {} ",if d.is_error {"Error"} else {"Warning"},span(&source,d.span),d.message).unwrap();
+            for h in d.hints {write!(output,"Hint:{} {} ",span(&source,h.span),h.v).unwrap();}
+        }
         println!("{}", output.trim_end());
     }
 }
@@ -116,7 +144,7 @@ def compare(paths, local, upstream, folder):
                              if wanted[i:i+1] != found[i:i+1])
                 print(f"{name}\texpected {' '.join(wanted[where:where+4])}"
                       f"\tgot {' '.join(found[where:where+4])}")
-    print(f"Matched {passed}/{len(cases)} syntax trees", file=sys.stderr)
+    print(f"Matched {passed}/{len(cases)} syntax trees and diagnostics", file=sys.stderr)
     return bool(cases) and passed == len(cases)
 
 

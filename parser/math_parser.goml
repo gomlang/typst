@@ -179,7 +179,7 @@ fn math_expr(p: State, prec: isize, stop: string, depth: isize) -> Node {
             node = group("MathRoot",out,first.start);
         },
         _ if math_invalid(first.kind) => {
-            return Node{kind:"Error",start:first.start,end:first.end,children:Vec::new(),message:"unexpected "+p.source.byte_slice(first.start,first.end)}
+            return Node{kind:"Error",start:first.start,end:first.end,children:Vec::new(),message:"unexpected "+kind_name(first.kind)}
         },
         _ => {},
     }

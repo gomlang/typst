@@ -108,7 +108,7 @@ fn numeric_suffix(suffix: string) -> bool {
     }
 }
 
-fn fits_nondecimal(value: string, base: string) -> bool {
+fn nondecimal_value(value: string, base: string) -> Option[isize] {
     let radix: isize = match base {
         "hexadecimal" => 16,
         "octal" => 8,
@@ -118,11 +118,11 @@ fn fits_nondecimal(value: string, base: string) -> bool {
     for ch in value.chars() {
         let digit = "0123456789abcdef".find(ch.to_string().to_ascii_lowercase()).unwrap_or(16);
         if digit >= radix || n > (9223372036854775807 - digit) / radix {
-            return false;
+            return None;
         }
         n = n * radix + digit;
     }
-    true
+    Some(n)
 }
 
 fn number(s: Scan, c: char, after: isize) -> Token {
@@ -183,7 +183,7 @@ fn number(s: Scan, c: char, after: isize) -> Token {
             );
         }
         if end != i {
-            if fits_nondecimal(s.source.byte_slice(digits, i), base) {
+            if nondecimal_value(s.source.byte_slice(digits, i), base).is_some() {
                 return s.fail(end, base + " numbers cannot have a suffix");
             }
             if !numeric_suffix(suffix) {
@@ -208,4 +208,29 @@ fn number(s: Scan, c: char, after: isize) -> Token {
             "Int"
         },
     )
+}
+
+// A literal can contain independent errors in its numeric part and suffix.
+pub fn numeric_hint(text: string, message: string) -> Option[string] {
+    if text == "" || !(digit(text.decode_at(0).unwrap_or((' ', 0)).0) || text.starts_with(".")) {
+        return None;
+    }
+    let scan = Scan { source: text, start: 0 };
+    let base = if text.starts_with("0x") { "hexadecimal" }
+        else if text.starts_with("0o") { "octal" }
+        else if text.starts_with("0b") { "binary" } else { "" };
+    let stop = if base != "" {
+        if base == "hexadecimal" { scan.take(2, ascii_alnum) } else { scan.take(2, digit) }
+    } else if message.starts_with("invalid floating point number: `") {
+        message.byte_len() - "invalid floating point number: ``".byte_len()
+    } else { return None; };
+    let suffix = text.byte_slice(stop, text.byte_len());
+    if suffix == "" || message.starts_with("invalid number suffix:") { return None; }
+    if !numeric_suffix(suffix) { return Some("invalid number suffix: `" + suffix + "`"); }
+    if message.ends_with("numbers cannot have a suffix") {
+        if let Some(value) = nondecimal_value(text.byte_slice(2,stop),base) {
+            return Some(f"try using a decimal number: `{value}{suffix}`");
+        }
+    }
+    None
 }

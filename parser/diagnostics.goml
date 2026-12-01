@@ -1,0 +1,220 @@
+package parser;
+
+use std::unicode;
+use module::syntax;
+
+pub struct Hint {
+    pub message: string,
+    // Negative offsets indicate a hint that does not select source text.
+    pub start: isize,
+    pub end: isize,
+}
+
+pub struct Diagnostic {
+    pub is_error: bool,
+    pub message: string,
+    pub start: isize,
+    pub end: isize,
+    pub hints: Vec[Hint],
+}
+
+fn hint(hints: Vec[Hint], message: string) {
+    hints.push(Hint { message, start: -1, end: -1 });
+}
+
+fn error_hints(source: string, node: Node, parent: Node, index: isize) -> Vec[Hint] {
+    let hints: Vec[Hint] = Vec::new();
+    let text = source.byte_slice(node.start, node.end);
+    let message = node.message;
+    if let Some(why) = syntax::numeric_hint(text, message) {
+        hint(hints, why);
+    } else if message == "expected semicolon or line break" && parent.kind == "Code" {
+        for i in index + 1..parent.children.len() {
+            let kind = parent.children[i].kind;
+            if kind == "Label" {
+                hint(hints, "labels can only be applied in markup mode");
+                hint(hints, "try wrapping your code in a markup block (`[ ]`)");
+            }
+            if !trivia(kind) { break; }
+        }
+    } else if message == "unexpected closing bracket" && !(index > 0 && parent.children[index - 1].kind == "Hash") {
+        hint(hints, "try using a backslash escape: \\]");
+    } else if message == "unexpected end of block comment" {
+        hint(
+            hints,
+            "consider escaping the `*` with a backslash or opening the block comment with `/*`",
+        );
+    } else if message.starts_with("the character ") && node.start > 0
+        && source.byte_get(node.start - 1) == b'#' {
+        hint(hints, "the preceding hash is causing this to parse in code mode");
+        hint(hints, "try escaping the preceding hash: `\\#`");
+    } else if message.starts_with("the character ") || message.ends_with("is not valid in code") {
+        match text {
+            "#" => {
+                hint(hints, "you are already in code mode");
+                hint(hints, "try removing the `#`");
+            },
+            "&&" => hint(hints, "in Typst, `and` is used for logical AND"),
+            "||" => hint(hints, "in Typst, `or` is used for logical OR"),
+            "!" => {
+                hint(hints, "in Typst, `not` is used for negation");
+                hint(hints, "or did you mean to write `!=` for not-equal?");
+            },
+            "~=" => hint(hints, "in Typst, `!=` is used for not-equal"),
+            _ => (),
+        }
+    } else if (message.starts_with("expected pattern, found ")
+        || message.starts_with("expected identifier, found "))
+        && (message.contains("keyword") || text == "auto" || text == "none" || text == "and"
+            || text == "or"
+            || text == "not") {
+        hint(hints, f"keyword `{text}` is not allowed as an identifier; try `{text}_` instead");
+    } else if parent.kind == "ForLoop" && text == "," {
+        hint(hints, "destructuring patterns must be wrapped in parentheses");
+    } else if message == "expected argument list" && parent.kind == "SetRule" {
+        for i in index + 1..parent.children.len() {
+            let child = parent.children[i];
+            if child.kind == "Args" && child.children.len() > 0 {
+                hint(hints, "there may not be any spaces before the argument list");
+            }
+        }
+    } else if message == "unexpected plus" || message == "unexpected minus"
+        || message == "unexpected operator `not`" {
+        if parent.kind == "Contextual" || (index > 0 && parent.children[index - 1].kind == "Hash") {
+            hint(hints, "to use a unary operator here, wrap the entire expression in parentheses");
+        }
+    }
+    hints
+}
+
+fn raw_warning(source: string, node: Node) -> Option[Diagnostic] {
+    let opening = node.children[0];
+    let ticks = opening.end - opening.start;
+    if ticks < 3 {
+        return None;
+    }
+    let limit = node.end - ticks;
+    let mut stop = opening.end;
+    while stop < limit {
+        let ch = source.decode_at(stop).unwrap_or((' ', 1));
+        if unicode::is_whitespace(ch.0) || ch.0 == '`' {
+            break;
+        }
+        stop += ch.1;
+    }
+    if stop == opening.end {
+        return None;
+    }
+    let tag_end = if node.children[1].kind == "RawLang" {
+        node.children[1].end
+    } else {
+        opening.end
+    };
+    let tag = source.byte_slice(opening.end, tag_end);
+    let hints: Vec[Hint] = Vec::new();
+    if stop != tag_end {
+        let message = if tag == "" {
+            hint(
+                hints,
+                "in the next version of Typst, this text will be treated as the language tag for this element",
+            );
+            hint(hints, "to avoid this, add a space after the initial backticks");
+            "no whitespace before raw text"
+        } else {
+            hint(hints, f"currently, Typst is treating `{tag}` as the language tag");
+            hint(
+                hints,
+                "in the next version of Typst, this will change and we will treat all text until the first whitespace as the language tag",
+            );
+            hints.push(
+                Hint {
+                    message: f"if the current behavior is correct, please add a space after `{tag}`",
+                    start: opening.end,
+                    end: tag_end,
+                },
+            );
+            hints.push(
+                Hint {
+                    message: "otherwise, add a space or newline after the initial backticks",
+                    start: opening.end,
+                    end: tag_end,
+                },
+            );
+            "no whitespace between language tag and raw text"
+        };
+        return Some(Diagnostic { is_error: false, message, start: opening.end, end: stop, hints });
+    }
+    if tag_end == limit {
+        hint(hints, f"Typst is treating `{tag}` as the language tag");
+        hints.push(
+            Hint {
+                message: "to treat this as text, add a space after the initial backticks",
+                start: opening.end,
+                end: tag_end,
+            },
+        );
+        return Some(
+            Diagnostic {
+                is_error: false,
+                message: "empty raw text",
+                start: node.start,
+                end: node.end,
+                hints,
+            },
+        );
+    }
+    None
+}
+
+fn collect_diagnostics(source: string, node: Node, parent: Node, index: isize, out: Vec[Diagnostic]) {
+    if node.kind == "Error" {
+        out.push(
+            Diagnostic {
+                is_error: true,
+                message: node.message,
+                start: node.start,
+                end: node.end,
+                hints: error_hints(source, node, parent, index),
+            },
+        );
+        return;
+    }
+    if node.kind == "Raw" && node.children.len() > 0 {
+        if let Some(d) = raw_warning(source, node) {
+            out.push(d);
+        }
+    } else if (node.kind == "Strong" || node.kind == "Emph") && node.end - node.start == 2
+        && node.children.len() == 3
+        && node.children[0].kind != "Error" {
+        let name = if node.kind == "Strong" {
+            "stars"
+        } else {
+            "underscores"
+        };
+        let example = if node.kind == "Strong" {
+            "**"
+        } else {
+            "__"
+        };
+        let hints: Vec[Hint] = Vec::new();
+        hint(hints, f"using multiple consecutive {name} (e.g. {example}) has no additional effect");
+        out.push(
+            Diagnostic {
+                is_error: false,
+                message: "no text within " + name,
+                start: node.start,
+                end: node.end,
+                hints,
+            },
+        );
+    }
+    for i in 0..node.children.len() {
+        collect_diagnostics(source, node.children[i], node, i, out);
+    }
+}
+
+pub fn diagnostics(source: string, node: Node) -> Vec[Diagnostic] {
+    let out: Vec[Diagnostic] = Vec::new();
+    collect_diagnostics(source, node, node, 0, out);
+    out
+}

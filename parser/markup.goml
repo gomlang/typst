@@ -78,26 +78,7 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
                 );
             },
             "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" if at_start => {
-                let name = match t.kind {
-                    "HeadingMarker" => "Heading",
-                    "ListMarker" => "ListItem",
-                    "EnumMarker" => "EnumItem",
-                    _ => "TermItem",
-                };
-                if name == "TermItem" {
-                    delimited_body(children, markup(p, "Colon", true, false));
-                    close(p, "markup", "Colon", children);
-                }
-                let body = if name == "Heading" {
-                    markup(p, "End", true, false)
-                } else {
-                    markup_indented(p, "End", false, true, column(p, t.start))
-                };
-                let rest = split_body(children, body);
-                if rest.len() > 0 {
-                    p.pos.set(rest[0].start);
-                }
-                nodes.push(group(name, children, t.start));
+                nodes.push(marked_item(p,t,children));
             },
             "RefMarker" => {
                 if peek(p, "markup").kind == "LeftBracket" {
@@ -164,7 +145,11 @@ fn embedded(parent: State, nodes: Vec[Node]) {
         return;
     }
     let first = peek(p, "code").kind;
-    let node = expr(p, 0, true);
+    let node = if first == "Underscore" {
+        invalid(take(p, "code"), "unexpected underscore")
+    } else {
+        expr(p, 0, true)
+    };
     nodes.push(node);
     let stmt = first == "Let" || first == "Set" || first == "Show" || first == "Import"
         || first == "Include"
@@ -194,4 +179,27 @@ fn indentation_after_trivia(p: State, pos: isize) -> isize {
         }
         probe = token.end;
     }
+}
+
+fn marked_item(p: State, t: syntax::Token, children: Vec[Node]) -> Node {
+    let name = match t.kind {
+        "HeadingMarker" => "Heading",
+        "ListMarker" => "ListItem",
+        "EnumMarker" => "EnumItem",
+        _ => "TermItem",
+    };
+    if name == "TermItem" {
+        delimited_body(children, markup(p, "Colon", true, false));
+        close(p, "markup", "Colon", children);
+    }
+    let body = if name == "Heading" {
+        markup(p, "End", true, false)
+    } else {
+        markup_indented(p, "End", false, true, column(p, t.start))
+    };
+    let rest = split_body(children, body);
+    if rest.len() > 0 {
+        p.pos.set(rest[0].start);
+    }
+    group(name,children,t.start)
 }
