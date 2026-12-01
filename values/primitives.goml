@@ -245,7 +245,7 @@ pub fn display_text(value: Value) -> Option[string] {
         Value::Decimal(d) => Some(text::replace(d.to_fixed(), "-", "−")),
         Value::Version(parts) => Some(format_version(parts, ".")),
         Value::Str(s) => Some(s),
-        _ => None,
+        _ => Option::None,
     }
 }
 
