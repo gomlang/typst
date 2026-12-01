@@ -458,19 +458,10 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
             Value::Module(_) | Value::Symbol(_) | Value::Builtin(_) | Value::Func(_) | Value::PluginFunc(_) | Value::Type(_) => (),
             _ => {
                 let member = values::field(receiver, field);
-                if member.is_ok() {
-                    if let Value::Dict(_) = receiver {
-                        return Err(
-                            math_error(target, "cannot directly call dictionary keys as functions"),
-                        )
-                    }
-                    if let Value::Args(_) = receiver {
-                        return Err(
-                            math_error(
-                                target,
-                                "cannot directly call named argument fields as functions",
-                            ),
-                        )
+                if let Ok(value)=member {
+                    match receiver {
+                        Value::Dict(_)|Value::Args(_)=>return Err(eval::stored_call_error(target,name,field,receiver,value,true)),
+                        _=>(),
                     }
                 }
                 let (kind, type_name) = if let Value::Content(items) = receiver {
@@ -515,6 +506,7 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
             let rendered = vm.invoke(n, v, args.pos, args.named)?;
+            if builtin=="math.cancel" {record_cancel_source(vm,src,n.children[1],rendered);}
             let mut source=builtin.byte_slice(5, builtin.byte_len()) + args.source;
             if builtin=="math.mat" {
                 for child in n.children[1].children {

@@ -60,7 +60,7 @@ pub fn math_rebuilt_source(old:Element,updated:Element)->string {
     let positional=args.join(if name=="mat" {"; "} else {", "});
     let fields=Vec::new();
     for entry in updated.fields {
-        if has(keys,entry.key) {continue;}
+        if has(keys,entry.key) || entry.key.starts_with("__site.") {continue;}
         let text=match entry.value {
             Value::Content(_) => math_body_text(entry.value),
             _ => "#"+math_argument_source(entry.value),

@@ -49,6 +49,23 @@ impl MathContext {
                     changed=true;
                     continue;
                 }
+                if !library::math_element_name(element.name) && element.name!="equation" && values::lookup(self.origin.fields,"__show").is_some() {
+                    let original=Value::Content(Vec::from_array([element]));
+                    let nodes=from_elements(Vec::from_array([element]),self.origin.start,self.origin.end);
+                    let shown=apply_deferred(self.vm,self.origin,nodes)?;
+                    let replacement=Value::Content(to_elements(shown));
+                    if !values::equal(original,replacement) {
+                        if self.depth>=64 {return Err(show_recursion(self.origin));}
+                        let built=expand(self.vm,shown,self.styles,self.depth+1,p,self.timeline,self.reads,self.errors)?;
+                        for item in built {
+                            if item.kind!="context.anchor" {
+                                for elem in to_elements(Vec::from_array([item])){copy.push(elem);}
+                            }
+                        }
+                        changed=true;
+                        continue;
+                    }
+                }
                 let fields=Vec::new();
                 let mut modified=false;
                 for f in element.fields {
@@ -57,6 +74,7 @@ impl MathContext {
                     modified=modified || did;
                 }
                 let (body,altered)=self.value(Value::Content(element.children),p+"/children")?;
+                if element.name=="math.cancel" && resolve_cancel_angle(self,element,fields,modified || altered)? {modified=true;}
                 if modified || altered {
                     let children=match body {Value::Content(elems)=>elems,_=>element.children};
                     let next=Element{fields,children,..element};

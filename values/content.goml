@@ -9,8 +9,9 @@ fn content_name(nodes: Vec[Element]) -> string {
 }
 
 fn internal_element_field(key:string) -> bool {
+    if key.starts_with("__site.") {return true}
     match key {
-        "__location" | "__source" | "__show" | "__anchor_kind" | "__original" => true,
+        "__location" | "__source" | "__show" | "__show_guard" | "__show_origin" | "__anchor_kind" | "__original" => true,
         _ => false,
     }
 }

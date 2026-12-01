@@ -21,7 +21,7 @@ NOTE = re.compile(r'^\s*// Error: (?:"[^"\n]+" )?(?:(?:\d+:)?\d+(?:-(?:\d+:)?\d+
 
 ANNOTATION = re.compile(
     r'^ *// (Error|Warning|Hint|Trace): (?:\"([^\"]+)\" )?'
-    r'((?:\d+:)?\d+(?:-(?:\d+:)?\d+)?) (?:\(\d+\) )?(.*)$'
+    r'((?:\d+:)?\d+(?:-(?:\d+:)?\d+)?) (?:\((\d+)\) )?(.*)$'
 )
 
 
@@ -34,7 +34,7 @@ def parse_annotations(body, root, target, mode):
         else:
             lines.append(line)
     wanted = []
-    for offset, (kind, external, bounds, message) in notes:
+    for offset, (kind, external, bounds, rank, message) in notes:
         if mode == "external" and not external:
             continue
         file = root / external.lstrip("/") if external else target
@@ -47,21 +47,25 @@ def parse_annotations(body, root, target, mode):
 
         lo, _, hi = bounds.partition("-")
         severity = "help" if kind == "Trace" else kind.lower()
-        wanted.append((str(file.resolve()), byte_at(lo), byte_at(hi or lo), severity, message))
+        wanted.append((str(file.resolve()), byte_at(lo), byte_at(hi or lo), severity, message, int(rank or 0)))
     return "".join(lines), wanted
 
 
 def check_annotations(stderr, root, wanted, mode):
     actual = []
+    rank = 0
     for line in stderr.splitlines():
         match = re.match(r"^(.*?):\d+:\d+: (error|help|hint|warning): \[(\d+)\.\.(\d+)\] (.*)$", line)
         if match:
             path, kind, start, end, msg = match.groups()
             if mode == "external" and kind != "error":
                 continue
-            actual.append((str((root / path).resolve()), int(start), int(end), kind, msg))
-    # Help frames are emitted from the inner call outwards. The annotation
-    # rank is implicit in the fixture even when comments appear on earlier lines.
+            if kind=="error":
+                rank = 0
+            if kind=="help":
+                rank += 1
+            actual.append((str((root / path).resolve()), int(start), int(end), kind, msg, rank if kind=="help" else 0))
+    # Compare frame ranks even when fixture comments appear in source order.
     if sorted(actual) != sorted(wanted):
         missing = [x for x in wanted if x not in actual]
         extra = [x for x in actual if x not in wanted]
@@ -89,25 +93,34 @@ def sections(path, errors, stage, modifiers, annotations=None):
                "pdf": "pdf", "eval": "html" if "html" in features else "pdf"}[stage]
         notes = [m.replace("VERSION", "0.15.1") for m in NOTE.findall(body)]
         if (errors or annotations) and notes:
-            yield match[1], body, path, notes, fmt, features
+            yield match[1], body, path, notes, fmt, features, stage
         elif not errors and not re.search(r"^[ \t]*// (?:Error|Warning):", body, re.M):
-            yield match[1], body, path, [], fmt, features
+            yield match[1], body, path, [], fmt, features, stage
 
 
 def run(case, binary, root, upstream, annotations=None):
-    name, body, path, notes, fmt, features = case
+    name, body, path, notes, fmt, features, stage = case
     target = root / path.resolve().relative_to(upstream)
     body = body.removeprefix("\n")
     wanted = None
     if annotations:
         body, wanted = parse_annotations(body, root, target, annotations)
+    # The Rust fixture runner supplies an otherwise missing document title before PDF export.
+    if stage in {"pdf", "pdftags"}:
+        prefix = f'#set document(title: "{name}")\n'
+        if wanted is not None:
+            shift = len(prefix.encode())
+            wanted = [(p, lo + shift, hi + shift, kind, msg, rank) if p == str(target.resolve())
+                      else (p, lo, hi, kind, msg, rank) for p, lo, hi, kind, msg, rank in wanted]
+        body = prefix + body
     target.write_text(body)
     output = root / (".out-" + name)
     try:
         result = subprocess.run(
             [binary, "compile", "--creation-timestamp", "43200", "--root", root, "-f", fmt, target, output],
             text=True, capture_output=True, cwd=root,
-            env={**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages"),
+            env={"TYPST_ASSET_DIR": str(pathlib.Path(__file__).resolve().parents[1] / "fonts/assets"),
+                 **os.environ, "TYPST_PACKAGE_PATH": str(root / "packages"),
                  "TYPST_TEST_RANGES": "1" if annotations else "0", "TYPST_TEST_LIBRARY": "1", "TYPST_DIAGNOSTIC_FORMAT": "short", "TYPST_FEATURES": features},
             timeout=10, check=False,
         )
