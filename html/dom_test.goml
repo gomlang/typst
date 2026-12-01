@@ -247,3 +247,13 @@ fn html_math_fraction_operand_styles() {
         encode(equation_for("(a+b)/(c+d)", false), false).unwrap_or("error"),
     );
 }
+
+#[test]
+fn html_math_spacing_across_alignment_points() {
+    let table = equation_for("vec(\"a\" & \"b\", \"c\")", true).children[0].children[1];
+    let cells = table.children[0].children;
+    testing::assert_eq(cells.len(), 2);
+    testing::assert_eq(cells[0].children.len(), 2);
+    testing::assert_eq(cells[0].children[1].tag, "mspace");
+    testing::assert_eq(cells[1].children.len(), 1);
+}

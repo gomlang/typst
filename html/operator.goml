@@ -184,33 +184,42 @@ fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
     let classes: Vec[string] = Vec::new();
     let ls: Vec[isize] = Vec::new();
     let rs: Vec[isize] = Vec::new();
+    let mut previous = -1;
     for i in 0..nodes.len() {
         let mut kind = math_class(nodes[i]);
-        if i > 0 && kind == "v" && " nacf ".contains(classes[i - 1]) {
+        if nodes[i].tag != "#align" && previous >= 0 && kind == "v" && "nacf".contains(classes[previous]) {
             kind = "b";
         }
         classes.push(kind);
         ls.push(0);
         rs.push(0);
-        if i > 0 {
-            let (prev, next) = inter_space(classes[i - 1], kind, level >= 2);
-            rs.set(i - 1, prev);
+        if nodes[i].tag == "#align" { continue }
+        if previous >= 0 {
+            let (prev, next) = inter_space(classes[previous], kind, level >= 2);
+            rs.set(previous, prev);
             ls.set(i, next);
         }
+        previous = i;
     }
+    let mut column = 0;
     for i in 0..nodes.len() {
+        if nodes[i].tag == "#align" {
+            column += 1;
+            continue
+        }
         if let Some(op) = core_operator(nodes[i]) {
-            let form = if nodes.len() == 1 {
-                "infix"
-            } else if i == 0 {
+            let start = i == 0 || nodes[i-1].tag == "#align";
+            let end = i+1 == nodes.len() || nodes[i+1].tag == "#align";
+            let form = if start && !end {
                 "prefix"
-            } else if i + 1 == nodes.len() {
+            } else if end && !start {
                 "postfix"
             } else {
                 "infix"
             };
-            let fenced = delimited && (i == 0 || i + 1 == nodes.len());
-            tune_operator(op, classes[i], form, ls[i], rs[i], false, fenced);
+            let fenced = delimited && (i == 0 || i+1 == nodes.len());
+            let align_infix = start && column % 2 == 1 && (classes[i] == "r" || classes[i] == "b");
+            tune_operator(op, classes[i], form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, fenced);
         }
     }
     // An explicit class on a sequence, for example class("binary", a b),

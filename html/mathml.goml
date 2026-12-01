@@ -128,11 +128,21 @@ fn skip_math(kind: string) -> bool {
 }
 
 fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited: bool) -> Vec[Node] {
+    collect_math(style, src, input, delimited, false)
+}
+
+// Alignment divides the finished row into cells. Whitespace and binary
+// operators still depend on the preceding item, including across a boundary.
+fn collect_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited: bool, aligned: bool) -> Vec[Node] {
     let nodes = Vec::new();
     let mut space = false;
     for child in input {
         if child.kind.starts_with("Space") {
             space = true;
+            continue
+        }
+        if child.kind == "MathAlignPoint" && aligned {
+            nodes.push(element("#align"));
             continue
         }
         if skip_math(child.kind) || child.kind == "MathAlignPoint" || child.kind == "Linebreak" {
@@ -147,14 +157,18 @@ fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited:
         } else {
             Vec::from_array([math_node(style, src, child)])
         };
-        if space && nodes.len() > 0 && added.len() > 0
-            && (nodes[nodes.len() - 1].tag == "mtext" || added[0].tag == "mtext"
-                || nodes[nodes.len() - 1].tag == "mo" && math_class(nodes[nodes.len() - 1]) == "f"
+        let mut boundary = nodes.len();
+        while boundary > 0 && nodes[boundary - 1].tag == "#align" {
+            boundary -= 1;
+        }
+        if space && boundary > 0 && added.len() > 0
+            && (nodes[boundary - 1].tag == "mtext" || added[0].tag == "mtext"
+                || nodes[boundary - 1].tag == "mo" && math_class(nodes[boundary - 1]) == "f"
                 || added[0].tag == "mo" && math_class(added[0]) == "f") {
-            let before = math_class(nodes[nodes.len() - 1]);
+            let before = math_class(nodes[boundary - 1]);
             let after = math_class(added[0]);
             if !"sbvrolp".contains(before) && !"sbvrlcp".contains(after) {
-                nodes.push(mspace("0.2222em"));
+                nodes.insert(boundary, mspace("0.2222em"));
             }
         }
         space = false;
@@ -174,49 +188,16 @@ fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited:
 
 fn aligned_row(style: MathStyle, src: string, input: Vec[parser::Node]) -> Node {
     let row = element("mtr");
-    let mut nodes: Vec[parser::Node] = Vec::new();
-    for n in input {
-        if n.kind == "MathAlignPoint" {
-            row.children.push(
-                Node { children: flat_math(style, src, nodes, false), ..element("mtd") },
-            );
-            nodes = Vec::new();
+    let mut cell = element("mtd");
+    for node in collect_math(style, src, input, false, true) {
+        if node.tag == "#align" {
+            row.children.push(cell);
+            cell = element("mtd");
         } else {
-            nodes.push(n);
+            cell.children.push(node);
         }
     }
-    row.children.push(Node { children: flat_math(style, src, nodes, false), ..element("mtd") });
-    for i in 1..row.children.len() {
-        let cell = row.children[i];
-        if cell.children.len() == 0 {
-            continue
-        }
-        if let Some(op) = core_operator(cell.children[0]) {
-            let k = math_class(op);
-            if k == "r" || k == "b" || k == "v" {
-                let right = if style.level >= 2 {
-                    0
-                } else if k == "r" {
-                    5
-                } else {
-                    4
-                };
-                tune_operator(
-                    op,
-                    if k == "r" {
-                        "r"
-                    } else {
-                        "b"
-                    },
-                    "prefix",
-                    right,
-                    right,
-                    false,
-                    false,
-                );
-            }
-        }
-    }
+    row.children.push(cell);
     row
 }
 
