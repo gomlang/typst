@@ -1,0 +1,15 @@
+package values;
+use std::testing;
+
+#[test]
+fn matching_colorants_interpolate_tint_and_keep_fallback() {
+    let red=named_color("red").unwrap_or(Value::None);
+    let ink=testing::expect_ok(spot_colorant(Vec::from_array([Value::Str("test ink"),red]),Vec::new()),"colorant");
+    let low=testing::expect_ok(method(ink,"tint",Vec::from_array([Value::Ratio(0.25)]),Vec::new()),"tint");
+    let high=testing::expect_ok(method(ink,"tint",Vec::from_array([Value::Ratio(0.75)]),Vec::new()),"tint");
+    let g=testing::expect_ok(construct_gradient("linear",Vec::from_array([low,high]),Vec::new()),"spot gradient");
+    let mid=testing::expect_ok(method(g,"sample",Vec::from_array([Value::Ratio(0.5)]),Vec::new()),"sample");
+    let comps=testing::expect_ok(method(mid,"components",Vec::new(),Vec::new()),"components");
+    testing::assert(equal(comps,Value::Array(Vec::from_array([Value::Ratio(0.5)]))));
+    testing::assert(equal(testing::expect_ok(method(mid,"space",Vec::new(),Vec::new()),"space"),ink));
+}

@@ -57,6 +57,7 @@ pub fn equal(a: Value, b: Value) -> bool {
         (Value::Alignment(x, y), Value::Alignment(u, v)) => x == u && y == v,
         (Value::Direction(x), Value::Direction(y)) => x == y,
         (Value::Gradient(a), Value::Gradient(b)) => gradient_equal(a,b),
+        (Value::Spot(a),Value::Spot(b))=>same_colorant(a,b),
         (Value::Color(a), Value::Color(b)) => color_equal(a, b),
         (Value::Symbol(s), Value::Symbol(t)) => s.text == t.text,
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
@@ -120,7 +121,7 @@ fn order(less: bool, same: bool) -> isize {
 
 fn compare_numbers(a: f64, b: f64) -> Result[isize, string] {
     if a != a || b != b {
-        Result::Err("cannot compare NaN")
+        Result::Err(f"cannot compare {repr_float(a)} with {repr_float(b)}")
     } else {
         Result::Ok(order(a < b, a == b))
     }
@@ -167,5 +168,8 @@ pub fn compare(a: Value, b: Value) -> Result[isize, string] {
             }
         }
     }
-    Result::Err(f"cannot compare {type_name(a)} and {type_name(b)}")
+    if type_name(a)==type_name(b) && relative(type_name(a)) {
+        return Err(f"cannot compare {repr(a)} with {repr(b)}")
+    }
+    Result::Err(f"cannot compare {describe_type(a)} and {describe_type(b)}")
 }

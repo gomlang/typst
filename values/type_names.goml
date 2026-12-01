@@ -5,6 +5,7 @@ pub fn long_name(name: string) -> string {
         "bool" => "boolean",
         "int" => "integer",
         "str" => "string",
+        "color.spot" => "spot colorant",
         "relative" => "relative length",
         _ => name,
     }

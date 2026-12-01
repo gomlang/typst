@@ -1,0 +1,70 @@
+package values;
+
+pub struct SpotColorant {
+    pub name: Option[string],
+    pub fallback: Color,
+}
+
+fn spot_repr(s:SpotColorant)->string {
+    let name=match s.name {Some(n)=>repr(Value::Str(n)),Option::None=>"none"};
+    "color.spot("+name+", "+color_repr(s.fallback)+")"
+}
+
+pub fn spot_colorant(args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
+    Call{args,named}.check(2,2,"")?;
+    let name=match args[0] {Value::None=>Option::None, Value::Str(n)=>Some(n),_=>return Err("expected string or none")};
+    let Value::Color(fallback)=args[1] else {return Err(f"expected color, found {type_name(args[1])}")};
+    if fallback.colorant.is_some() {return Err("spot color found where process color is required")}
+    Ok(Value::Spot(Ref::new(SpotColorant{name,fallback})))
+}
+
+fn tint(s:Ref[SpotColorant],t:f64)->Color {
+    let base=channels("spot",t,0.0,0.0,1.0);
+    Color{colorant:Some(s),..base}
+}
+fn color_space_value(c:Color)->Value {
+    match c.colorant {Some(s)=>Value::Spot(s),Option::None=>Value::Builtin(c.space)}
+}
+fn spot_method(s:Ref[SpotColorant],name:string,c:Call)->Result[Value,string] {
+    if name!="tint" {return Err("spot colorant does not have method "+name)}
+    c.check(1,1,"")?;
+    let t=gradient_ratio(c.args[0])?;
+    if t<0.0 {return Err("spot color tint must be positive")}
+    if t>1.0 {return Err("spot color tint must not exceed 100%")}
+    Ok(Value::Color(tint(s,t)))
+}
+fn same_colorant(a:Ref[SpotColorant],b:Ref[SpotColorant])->bool {
+    let a=a.get();
+    let b=b.get();
+    a.name==b.name && color_equal(a.fallback,b.fallback)
+}
+fn color_to_space(c:Color,space:Value)->Result[Color,string] {
+    match space {
+        Value::Builtin(s)=>convert_color(c,s),
+        Value::Spot(wanted)=>match c.colorant {
+            Some(found) if same_colorant(found,wanted)=>Ok(c),
+            Some(_)=>Err("cannot convert spot color to different spot colorant"),
+            Option::None=>Err("cannot convert process color to spot colorant"),
+        },
+        _=>Err("expected color space"),
+    }
+}
+fn mixing_space(c:Call)->Result[Value,string] {
+    let selected=lookup(c.named,"space").unwrap_or(Value::Auto);
+    match selected {
+        Value::Spot(_)=>return Ok(selected),
+        Value::Builtin(s) if (" rgb luma cmyk color.linear-rgb color.hsl color.hsv oklab oklch ").contains(" "+s+" ")=>return Ok(selected),
+        Value::Auto=>(),
+        _=>return Err("expected color space"),
+    }
+    let fallback=Value::Builtin("oklab");
+    let mut common:Option[Ref[SpotColorant]]=Option::None;
+    for arg in c.args {
+        let v=match arg {Value::Array(pair) if pair.len()>0=>pair[0],_=>arg};
+        let Value::Color(col)=v else {return Ok(fallback)};
+        let Some(s)=col.colorant else {return Ok(fallback)};
+        if let Some(first)=common {if !same_colorant(first,s) {return Ok(fallback)}}
+        common=Some(s);
+    }
+    match common {Some(s)=>Ok(Value::Spot(s)),Option::None=>Ok(fallback)}
+}

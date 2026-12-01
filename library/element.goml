@@ -13,6 +13,8 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    for field in named {validate_setting(name,field.key,field.value)?;}
+    if name=="link" && !args.is_empty() {if let Value::Str("")=args[0] {return Err("URL must not be empty")}}
     if name=="title" && args.len()==1 {
         if let Value::Auto=args[0] {return element("title",Vec::new(),named)}
     }
@@ -33,6 +35,11 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         }
     }
     let fields = named.copy();
+    if has("rect square ellipse circle line polygon curve", name) {
+        if let Some(stroke)=values::lookup(fields,"stroke") {
+            values::insert_entry(fields,"stroke",shape_stroke(stroke)?);
+        }
+    }
     let children: Vec[Element] = Vec::new();
     let mut literal = "";
     let mut start = 0;
@@ -100,4 +107,20 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     }
     let node = Element { name: name, fields: fields, children: children, text: literal };
     Ok(Value::Content(Vec::from_array([node])))
+}
+
+fn shape_stroke(value:Value) -> Result[Value,string] {
+    if let Value::Dict(entries)=value {
+        let mut sides=false;
+        for e in entries {if has("top bottom left right x y rest",e.key) {sides=true;break;}}
+        if sides {
+            let out=Vec::new();
+            for e in entries {out.push(Entry{key:e.key,value:shape_stroke(e.value)?});}
+            return Ok(Value::Dict(out))
+        }
+    }
+    match value {
+        Value::None|Value::Auto=>Ok(value),
+        _=>values::make_stroke(Vec::from_array([value]),Vec::new()),
+    }
 }

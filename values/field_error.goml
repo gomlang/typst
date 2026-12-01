@@ -1,0 +1,23 @@
+package values;
+
+fn missing_field(value: Value, key: string) -> string {
+    let ty = describe_type(value);
+    let quoted = repr(Value::Str(key));
+    match value {
+        Value::Dict(_) => "dictionary does not contain key " + quoted,
+        Value::Module(module) => if module.get().name == "" {
+            "module does not contain `" + key + "`"
+        } else {
+            "module `" + module.get().name + "` does not contain `" + key + "`"
+        },
+        Value::Func(_) | Value::PluginFunc(_) => "cannot access fields on user-defined functions",
+        Value::Builtin(name) => "function `" + name + "` does not contain field `" + key + "`",
+        Value::Type(name) => "type " + long_name(name) + " does not contain field `" + key + "`",
+        Value::Content(nodes) => content_name(nodes) + " does not have field " + quoted,
+        Value::Version(_) => "unknown version component",
+        Value::Alignment(_, _) | Value::Stroke(_) | Value::Length(_, _) | Value::Relative(_, _, _) => ty
+            + " does not contain field "
+            + quoted,
+        _ => "cannot access fields on type " + ty,
+    }
+}

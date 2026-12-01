@@ -41,7 +41,7 @@ fn gradient_axes(v: Value) -> Result[(f64, f64), string] {
     Err("expected a pair of ratios")
 }
 
-fn gradient_stops(args: Vec[Value], space: string) -> Result[Vec[GradientStop], string] {
+fn gradient_stops(args: Vec[Value], space: Value) -> Result[Vec[GradientStop], string] {
     if args.len() < 2 {
         return Err("a gradient must have at least two stops")
     }
@@ -70,7 +70,7 @@ fn gradient_stops(args: Vec[Value], space: string) -> Result[Vec[GradientStop], 
         let Value::Color(c) = v else {
             return Err("expected color")
         };
-        stops.push(GradientStop { color: convert_color(c, space)?, offset: r });
+        stops.push(GradientStop { color: color_to_space(c, space)?, offset: r });
     }
     if stops[0].offset != 0.0 {
         return Err("first stop must have an offset of 0")
@@ -93,13 +93,9 @@ pub fn construct_gradient(kind: string, args: Vec[Value], named: Vec[Entry]) -> 
     };
     let c = Call { args, named };
     c.check(0, args.len(), " space relative " + extra)?;
-    let space = named_space(c)?;
-    if !(" rgb luma cmyk color.linear-rgb color.hsl color.hsv oklab oklch ").contains(
-        " " + space + " ",
-    ) {
-        return Err("expected color space")
-    }
-    let stops = gradient_stops(args, space)?;
+    let requested=mixing_space(c)?;
+    let space=match requested {Value::Builtin(s)=>s,_=>"spot"};
+    let stops=gradient_stops(args,requested)?;
     let relative = match lookup(named, "relative") {
         Option::None | Some(Value::Auto) => "",
         Some(Value::Str(s)) if s == "self" || s == "parent" => s,
@@ -192,7 +188,7 @@ pub fn gradient_sample(g: Gradient, position: f64) -> Result[Color, string] {
     let mix = color_mix(
         Call {
             args: Vec::from_array([weighted(a.color, 1.0 - w), weighted(b.color, w)]),
-            named: Vec::from_array([Entry { key: "space", value: Value::Builtin(g.space) }]),
+            named: Vec::from_array([Entry { key: "space", value: color_space_value(g.stops[0].color) }]),
         },
     )?;
     let Value::Color(col) = mix else {
@@ -307,7 +303,7 @@ fn gradient_method(g: Gradient, name: string, c: Call) -> Result[Value, string] 
     Ok(
         match name {
             "kind" => Value::Builtin("gradient." + g.kind),
-            "space" => Value::Builtin(g.space),
+            "space" => color_space_value(g.stops[0].color),
             "relative" => if g.relative == "" {
                 Value::Auto
             } else {
@@ -390,7 +386,7 @@ fn gradient_repr(g: Gradient) -> string {
         }
     }
     if g.space != "oklab" {
-        fields.push("space: " + g.space);
+        fields.push("space: " + repr(color_space_value(g.stops[0].color)));
     }
     if g.relative != "" {
         fields.push("relative: " + repr(Value::Str(g.relative)));
