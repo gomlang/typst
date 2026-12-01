@@ -39,6 +39,16 @@ fn float_height(flow: Flow, top: bool) -> f64 {
     reserved_floats(plan.entries, flow.pages.len(), flow.column.get(), top)
 }
 
+fn float_region_base(flow: Flow) -> f64 {
+    if flow.column.get() == 0 { return flow.region_height; }
+    let Some(plan) = flow.floats else { return flow.region_height };
+    let mut height = flow.region_height;
+    for e in plan.entries {
+        if e.parent && e.page == flow.pages.len() { height -= e.frame.height + e.clearance; }
+    }
+    max_length(0.0, height)
+}
+
 fn float_width(flow: Flow) -> f64 {
     let Some(plan) = flow.floats else { return 0.0 };
     let mut width = 0.0;
@@ -101,7 +111,7 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
         need = frame.height;
     }
     let top = if align == "auto" {
-        !g.fit_height && base - remaining + 0.5 * need <= 0.5 * base
+        g.fit_height || base - remaining + 0.5 * need <= 0.5 * base
     } else { align.contains("top") };
     let realign_body = g.fit_width && flow.used.get() && frame.width > max_length(flow.extent_x.get(), float_width(flow));
     plan.entries.push(FloatEntry {

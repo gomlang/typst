@@ -172,7 +172,17 @@ fn shape_block_body(book: fonts::FontBook, node: document::Content, s: Style, ex
         },
     );
     let blocks = document::paragraphs(node.children);
-    let local = callback_flow(book, blocks, s, p, s.height, !expand);
+    let mut local = callback_flow(book, blocks, s, p, s.height, !expand);
+    for part in blocks {
+        if part.kind == "place" && property(part, "float", "false") != "true" {
+            // Relative offsets and end alignment use the frame's resolved size.
+            let width = if property(node, "width", "auto") == "auto" { local.extent_x.get() } else { s.available };
+            let height = if expand { s.height } else { local.extent_y.get() };
+            let resolved = Style { available: width, height, region_height: height, ..s };
+            local = callback_flow(book, blocks, resolved, p, height, false);
+            break;
+        }
+    }
     let frame = Page {
         width: local.extent_x.get(),
         height: local.extent_y.get(),

@@ -26,7 +26,27 @@ fn vertical_cut(p: Page, share: f64) -> VSpace {
     }
 }
 
+fn record_vertical_alignment(flow: Flow, align: string) {
+    if flow.geometry.fit_height { return; }
+    let fraction = if align.contains("bottom") { 1.0 } else if align.contains("horizon") { 0.5 } else { 0.0 };
+    if fraction > 0.0 && (flow.vertical_alignments.is_empty()
+        || flow.vertical_alignments[flow.vertical_alignments.len() - 1].share < fraction) {
+        flow.vertical_alignments.push(vertical_cut(flow.page.get(), fraction));
+    }
+}
+
 fn finish_vspace(flow: Flow) {
+    let rulers = flow.vertical_alignments;
+    if !rulers.is_empty() {
+        if flow.flexes.is_empty() && flow.room() > 0.0 {
+            let page = flow.page.get();
+            for i in 0..rulers.len() {
+                let end = if i + 1 < rulers.len() { rulers[i + 1] } else { vertical_cut(page, 0.0) };
+                translate_range(page, rulers[i], end, rulers[i].share * flow.room());
+            }
+        }
+        rulers.clear();
+    }
     if flow.flexes.is_empty() {
         return;
     }

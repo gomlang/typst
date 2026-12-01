@@ -183,6 +183,7 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
         ),
     };
     let local = Flow {
+        shrink_width: node.kind == "place" || g.fit_width,
         region_height: max_length(0.0, offered_height - insets.top - insets.bottom),
         ..flow_in(g, book),
     };
@@ -458,7 +459,8 @@ fn place_frame(
         p.align
     };
     let width = s.available;
-    let x = if flow.shrink_width {
+    let out_of_flow = node.kind == "place" && property(node, "float", "false") != "true";
+    let x = if flow.shrink_width && (!out_of_flow || flow.geometry.fit_width) {
         0.0
     } else if align.contains("center") {
         (width - frame.width) * 0.5
@@ -467,17 +469,17 @@ fn place_frame(
     } else {
         0.0
     };
-    let floating = node.kind == "place" && property(node, "float", "false") != "true";
     let (above, below) = frame_spacing(flow, node, s, p);
-    let gap = if floating { 0.0 } else { frame_gap(flow, above) };
-    if !floating && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && (gap + frame.height > flow.room() || flow.exceeds_column_target(gap)) {
+    let gap = if out_of_flow { flow.gap.get() } else { frame_gap(flow, above) };
+    if !out_of_flow && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && (gap + frame.height > flow.room() || flow.exceeds_column_target(gap)) {
         flow.next_region();
     }
-    let y = if floating && align.contains("bottom") && !flow.geometry.fit_height {
+    if !out_of_flow { record_vertical_alignment(flow, align); }
+    let y = if out_of_flow && align.contains("bottom") && !flow.geometry.fit_height {
         flow.geometry.height - flow.geometry.bottom - frame.height
-    } else if floating && align.contains("horizon") && !flow.geometry.fit_height {
+    } else if out_of_flow && align.contains("horizon") && !flow.geometry.fit_height {
         (flow.geometry.height - flow.geometry.bottom + flow.geometry.top - frame.height) * 0.5
-    } else if floating && align.contains("top") {
+    } else if out_of_flow && align.contains("top") {
         flow.geometry.top
     } else {
         flow.cursor.get()
@@ -490,7 +492,7 @@ fn place_frame(
     let dx = dimension(property(node, "dx", "0pt"), s.size, width, 0.0);
     let dy = dimension(property(node, "dy", "0pt"), s.size, s.height, 0.0);
     let page = flow.page.get();
-    if !floating && flow.first_baseline.get().is_none() {
+    if !out_of_flow && flow.first_baseline.get().is_none() {
         flow.first_baseline.set(
             Some(
                 y
@@ -502,7 +504,7 @@ fn place_frame(
             ),
         );
     }
-    let deferred = floating && flow.root_columns && flow.geometry.fit_height
+    let deferred = out_of_flow && flow.root_columns && flow.geometry.fit_height
         && (align.contains("bottom") || align.contains("horizon"));
     let start = vertical_cut(page, 0.0);
     let left = flow.left() + indent + x + dx;
@@ -521,7 +523,7 @@ fn place_frame(
             center: align.contains("horizon"),
         });
     }
-    if !floating {
+    if !out_of_flow {
         flow.cursor.set(y + frame.height);
         flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
         flow.extent_x.set(max_length(flow.extent_x.get(), left - flow.geometry.left + frame.width));

@@ -30,6 +30,7 @@ fn blank_page(g: Geometry) -> Page {
 }
 
 struct Flow {
+    vertical_alignments: Vec[VSpace],
     float_origin: Ref[Option[VSpace]],
     floats: Option[FloatPlan],
     deferred_places: Vec[DeferredPlacement],
@@ -690,7 +691,7 @@ fn paragraph(
                 keep += p.leading + lines[j].ascent + lines[j].descent
                     + added_note_height(lines[j], false);
             }
-            if keep - gap <= flow.region_height {
+            if keep - gap <= flow.region_height - float_height(flow, true) - float_height(flow, false) {
                 required = keep;
             }
         }
@@ -700,9 +701,12 @@ fn paragraph(
             }
             required += below + style.size * 0.67;
         }
-        if (flow.has_content() || flow.cursor.get() > flow.geometry.top) && (required > flow.room() || flow.exceeds_column_target(gap)) {
+        if (flow.has_content() || float_height(flow, false) > 0.0 || flow.cursor.get() > flow.geometry.top) && (required > flow.room() || flow.exceeds_column_target(gap)) {
             let old_count = flow.pages.len();
             flow.next_region();
+            while float_height(flow, true) + float_height(flow, false) > 0.0 && line.ascent + line.descent > flow.room() {
+                flow.next_region();
+            }
             if flow.pages.len() != old_count {
                 if !new_span {
                     paragraph.set(true);
@@ -710,6 +714,7 @@ fn paragraph(
                 new_span = true;
             }
         }
+        record_vertical_alignment(flow, p.align);
         let page = flow.page.get();
         let start = page.runs.len();
         if flow.used.get() {
@@ -848,6 +853,16 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     Anchor { label, x: flow.left() + indent, y: flow.cursor.get() },
                 );
             }
+        },
+        "rect" | "ellipse" | "box" if property(node, "height", "auto").contains("%")
+            && float_height(flow, true) + float_height(flow, false) > 0.0 => {
+            let mut base_height = float_region_base(flow);
+            let height = dimension(property(node, "height", "auto"), style.size, base_height, 0.0);
+            if height + frame_gap(flow, p.spacing) > flow.room() {
+                flow.next_region();
+                base_height = float_region_base(flow);
+            }
+            paragraph(flow, node, Style { height: base_height, ..style }, p, indent, p.spacing, p.spacing, false, None);
         },
         "place.flush" => flush_floats(flow),
         "pagebreak" => {
@@ -1171,6 +1186,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
+        vertical_alignments: Vec::new(),
         float_origin: Ref::new(None),
         floats: None,
         deferred_places: Vec::new(),
