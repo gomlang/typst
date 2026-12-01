@@ -256,6 +256,7 @@ fn empty_page() -> layout::Page {
 fn table_spans_include_empty_cells_and_header_associations() {
     let page = empty_page();
     let tag = layout::CellTag {
+        frame: None,
         table: "one",
         summary: "Measurements",
         row: 0,
@@ -289,7 +290,7 @@ fn table_spans_include_empty_cells_and_header_associations() {
         "/S /TD",
         "/Scope /Column",
         "/ColSpan 2",
-        "/Headers [(TH",
+        "/Headers [(U1x0y0)",
         "/IDTree",
         "/Summary <FEFF",
     ] {

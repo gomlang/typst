@@ -136,7 +136,7 @@ fn stack_frame(book: fonts::FontBook, n: document::Content, s: Style, p: Paragra
                 },
             );
             for b in f.blocks {
-                result.blocks.push(BlockSpan { start: first + b.start, end: first + b.end, ..b });
+                result.blocks.push(offset_block(b,if horiz {cursor} else {0.0},if horiz {0.0} else {cursor},first));
             }
         }
         if !reverse {

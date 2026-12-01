@@ -39,7 +39,12 @@ pub struct Rule {
 }
 
 // A block's half-open run range on this page. A split block has one span per page.
+pub struct CellFrame {
+    pub x: f64, pub y: f64, pub width: f64, pub height: f64,
+    pub border_color: string, pub border_width: f64, pub section: string,
+}
 pub struct CellTag {
+    pub frame: Option[CellFrame],
     pub table:string,
     pub summary:string,
     pub row:isize,
@@ -70,6 +75,17 @@ pub struct BlockSpan {
     pub role: string,
     pub title: string,
     pub level: isize,
+}
+
+fn offset_block(span: BlockSpan, dx:f64, dy:f64, runs:isize) -> BlockSpan {
+    let cell: Option[CellTag] = match span.cell {
+        Some(cell) => match cell.frame {
+            Some(f) => Option::Some(CellTag{frame:Option::Some(CellFrame{x:f.x+dx,y:f.y+dy,..f}),..cell}),
+            None => span.cell,
+        },
+        None => None,
+    };
+    BlockSpan{start:runs+span.start,end:runs+span.end,cell,..span}
 }
 
 pub enum Segment {

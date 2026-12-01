@@ -407,13 +407,15 @@ impl PageContent {
             return
         }
         let id = self.writer.reserve();
-        let body = if role == "LI" {
+        let body = if role == "LI" || role == "BlockQuote" {
             self.writer.reserve()
         } else {
             id
         };
         let actual = if role == "LI" {
             "LBody"
+        } else if role == "BlockQuote" {
+            "Span"
         } else {
             role
         };
@@ -430,7 +432,16 @@ impl PageContent {
             ""
         };
         let children = self.runs(start, end, body, actual, block_lang);
-        if role == "LI" {
+        if role == "BlockQuote" {
+            self.writer.define(
+                body,
+                f"<< /Type /StructElem /S /Span /P {id} 0 R /Pg {self.id} 0 R /A [<< /O /Layout /Placement /Block >>] /K [{children}] >>",
+            );
+            self.writer.define(
+                id,
+                f"<< /Type /StructElem /S /BlockQuote {lang} /P {parent} 0 R /K [{body} 0 R] >>",
+            );
+        } else if role == "LI" {
             self.writer.define(
                 body,
                 f"<< /Type /StructElem /S /LBody {lang} /P {id} 0 R /Pg {self.id} 0 R /K [{children}] >>",
@@ -472,7 +483,8 @@ impl PageContent {
         let items = text::StringBuilder::new();
         for span in self.page.blocks {
             if span.start < cursor || span.end > self.page.runs.len()
-                || (span.end < span.start || (span.end == span.start && span.cell.is_none())) {
+                || (span.end < span.start
+                    || (span.end == span.start && span.cell.is_none() && span.role != "Table")) {
                 continue
             }
             if list != 0 && (span.role != "LI" || span.start > cursor) {
@@ -485,13 +497,26 @@ impl PageContent {
             }
             self.block(cursor, span.start, "P", "", parent, siblings);
             if self.tags.enabled {
+                if span.role == "Table" && span.start == span.end {
+                    let summary = if span.title == "" {
+                        ""
+                    } else {
+                        f"/A [<< /O /Table /Summary {pdf_text(span.title)} >>]"
+                    };
+                    let table = self.writer.object(
+                        f"<< /Type /StructElem /S /Table /P {parent} 0 R /K [] {summary} >>",
+                    );
+                    siblings.write_string(f" {table} 0 R");
+                    cursor = span.end;
+                    continue
+                }
                 if let Some(item) = span.list {
                     self.list_item(item, span, parent, siblings);
                     cursor = span.end;
                     continue
                 }
                 if let Some(cell) = span.cell {
-                    self.table_cell(cell, span);
+                    self.table_cell(cell, span, parent, siblings);
                     cursor = span.end;
                     continue
                 }
@@ -509,7 +534,8 @@ impl PageContent {
                 } else {
                     "H"
                 }
-            } else if span.role == "Note" || span.role == "LI" || span.role == "Formula"
+            } else if span.role == "Note" || span.role == "BlockQuote" || span.role == "LI"
+                || span.role == "Formula"
                 || span.role == "Header"
                 || span.role == "Footer"
                 || span.role == "Background"

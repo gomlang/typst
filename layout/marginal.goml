@@ -113,7 +113,7 @@ fn decorate_page(
             insert_frame(result, page, offset, 0.0);
             for b in page.blocks {
                 result.blocks.push(
-                    BlockSpan { start: b.start + first_run, end: b.end + first_run, ..b },
+                    offset_block(b,offset,0.0,first_run),
                 );
             }
             continue;

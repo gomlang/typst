@@ -12,28 +12,62 @@ struct TaggedCell {
 
 struct TableTree {
     id: isize,
+    serial: isize,
+    parent: isize,
+    first_page: isize,
+    multipage: Ref[bool],
+    points: Vec[(f64, f64)],
     cells: HashMap[isize, TaggedCell],
     headers: Vec[TaggedCell],
     tag: layout::CellTag,
 }
 
-fn header_name(id: isize) -> string {
-    "TH" + hex_number(id, 8)
+fn header_name(t: TableTree, cell: layout::CellTag) -> string {
+    f"U{t.serial}x{cell.col}y{cell.row}"
 }
 
 impl PageContent {
-    fn table_cell(self: PageContent, tag: layout::CellTag, span: layout::BlockSpan) {
+    fn table_cell(
+        self: PageContent,
+        tag: layout::CellTag,
+        span: layout::BlockSpan,
+        parent: isize,
+        siblings: text::StringBuilder,
+    ) {
         let table = match self.tags.tables.get(tag.table) {
             Some(t) => t,
             None => {
                 let id = self.writer.reserve();
-                let table = TableTree { id, cells: HashMap::new(), headers: Vec::new(), tag };
+                let table = TableTree {
+                    id,
+                    parent,
+                    serial: self.tags.table_order.len() + 1,
+                    first_page: self.id,
+                    multipage: Ref::new(false),
+                    points: Vec::new(),
+                    cells: HashMap::new(),
+                    headers: Vec::new(),
+                    tag,
+                };
                 self.tags.tables.set(tag.table, table);
                 self.tags.table_order.push(tag.table);
-                self.tags.children.write_string(f" {id} 0 R");
+                siblings.write_string(f" {id} 0 R");
                 table
             },
         };
+        if self.id != table.first_page {
+            table.multipage.set(true);
+        }
+        if let Some(f) = tag.frame {
+            let half = f.border_width * 0.5;
+            let left = f.x - half;
+            let right = f.x + f.width + half;
+            let top = f.y - half;
+            let bottom = f.y + f.height + half;
+            for (x, y) in[(left, top), (left, bottom), (right, top), (right, bottom)] {
+                table.points.push(self.coordinates.point(x, y));
+            }
+        }
         let pos = tag.row * tag.columns + tag.col;
         let cell = match table.cells.get(pos) {
             Some(c) => c,
@@ -51,42 +85,179 @@ impl PageContent {
                 c
             },
         };
-        self.block(span.start, span.end, "P", "", cell.id, cell.children);
+        cell.children.write_string(
+            self.runs(span.start, span.end, cell.id, "Span", self.tags.language),
+        );
     }
 }
 
 fn cell_headers(table: TableTree, cell: TaggedCell) -> string {
     let c = cell.tag;
     let ids = Vec::new();
-    for header in table.headers {
-        let h = header.tag;
-        if h.row == c.row && h.col == c.col {
-            continue
+    for columnwise in[true, false] {
+        let mut best = -1;
+        let mut association = "";
+        for header in table.headers {
+            let h = header.tag;
+            let same_axis = if columnwise {
+                c.scope != "row"
+            } else {
+                c.scope != "column"
+            };
+            if c.header && same_axis && h.level >= c.level {
+                continue
+            }
+            let applicable = if columnwise {
+                h.scope != "row" && h.col <= c.col && c.col < h.col + h.cols && h.row < c.row
+            } else {
+                h.scope != "column" && h.row <= c.row && c.row < h.row + h.rows && h.col < c.col
+            };
+            let pos = if columnwise {
+                h.row
+            } else {
+                h.col
+            };
+            if applicable && pos > best {
+                best = pos;
+                association = header_name(table, h);
+            }
         }
-        if c.header && h.level >= c.level {
-            continue
-        }
-        let above = h.row < c.row && h.col < c.col + c.cols && c.col < h.col + h.cols
-            && h.scope != "row";
-        let left = h.col < c.col && h.row < c.row + c.rows && c.row < h.row + h.rows
-            && h.scope != "column";
-        if above || left {
-            ids.push("(" + header_name(header.id) + ")");
+        if association != "" && !ids.contains("(" + association + ")") {
+            ids.push("(" + association + ")");
         }
     }
-    if ids.is_empty() {
-        ""
-    } else {
-        f"/Headers [{ids.join(" ")}]"
-    }
+    f"/Headers [{ids.join(" ")}]"
 }
 
 impl TableTree {
+    fn fill_missing(self: TableTree, writer: Writer) {
+        let width = self.tag.columns;
+        let occupied: HashMap[isize, bool] = HashMap::new();
+        for (_, c) in self.cells.entries() {
+            for dy in 0..c.tag.rows {
+                for dx in 0..c.tag.cols {
+                    occupied.set((c.tag.row + dy) * width + c.tag.col + dx, true);
+                }
+            }
+        }
+        for row in 0..self.tag.table_rows {
+            let mut exemplar = self.tag;
+            let mut uniform = true;
+            let mut found = false;
+            for col in 0..width {
+                if let Some(cell) = self.cells.get(row * width + col) {
+                    if !found {
+                        exemplar = cell.tag;
+                        found = true;
+                    } else if cell.tag.header != exemplar.header {
+                        uniform = false;
+                    }
+                }
+            }
+            for col in 0..width {
+                let key = row * width + col;
+                if occupied.contains(key) {
+                    continue
+                }
+                let tag = layout::CellTag {
+                    header: found && uniform && exemplar.header,
+                    row,
+                    col,
+                    rows: 1,
+                    cols: 1,
+                    ..exemplar,
+                };
+                let cell = TaggedCell {
+                    id: writer.reserve(),
+                    page: self.first_page,
+                    children: text::StringBuilder::new(),
+                    tag,
+                };
+                self.cells.set(key, cell);
+                if tag.header {
+                    self.headers.push(cell);
+                }
+            }
+        }
+    }
+
     fn emit(self: TableTree, writer: Writer, tags: Tags) {
         let tag = self.tag;
         let kids = text::StringBuilder::new();
         let covered: HashMap[isize, bool] = HashMap::new();
+        self.fill_missing(writer);
+        let mut has_body = false;
+        let mut has_groups = false;
+        let mut mixed = false;
+        let mut row_sections: Vec[string] = Vec::new();
+        let mut common_color = "";
+        let mut common_width: f64 = -1.0;
         for row in 0..tag.table_rows {
+            let mut section = "";
+            for col in 0..tag.columns {
+                if let Some(cell) = self.cells.get(row * tag.columns + col) {
+                    let kind = if cell.tag.header {
+                        "THead"
+                    } else if let Some(f) = cell.tag.frame {
+                        f.section
+                    } else {
+                        "TBody"
+                    };
+                    if section == "" {
+                        section = kind;
+                    } else if section != kind {
+                        mixed = true;
+                    }
+                    if cell.tag.header && cell.tag.scope != "column" {
+                        mixed = true;
+                    }
+                    if let Some(f) = cell.tag.frame {
+                        if common_color == "" {
+                            common_color = f.border_color;
+                        } else if common_color != f.border_color {
+                            common_color = "mixed";
+                        }
+                        if common_width == -1.0 {
+                            common_width = f.border_width;
+                        } else if common_width != f.border_width {
+                            common_width = -2.0;
+                        }
+                    }
+                }
+            }
+            row_sections.push(section);
+            has_body = has_body || section == "TBody";
+            has_groups = has_groups || section == "THead" || section == "TFoot";
+        }
+        let grouped = has_groups && has_body && !mixed;
+        let mut band = 0;
+        let mut band_role = "";
+        let mut band_output = "";
+        let members = text::StringBuilder::new();
+        for row in 0..tag.table_rows {
+            let section = row_sections[row];
+            if grouped && section != band_role {
+                if band != 0 {
+                    writer.define(
+                        band,
+                        f"<< /Type /StructElem /S /{band_output} /P {self.id} 0 R /K [{members.finish()}] >>",
+                    );
+                }
+                members.clear();
+                band = writer.reserve();
+                band_role = section;
+                band_output = if section == "THead" && row != 0 {
+                    "TBody"
+                } else {
+                    section
+                };
+                kids.write_string(f" {band} 0 R");
+            }
+            let row_parent = if grouped {
+                band
+            } else {
+                self.id
+            };
             let row_id = writer.reserve();
             let entries = text::StringBuilder::new();
             for col in 0..tag.columns {
@@ -102,7 +273,7 @@ impl TableTree {
                         }
                     }
                     let (kind, identity, scope) = if c.header {
-                        let name = header_name(cell.id);
+                        let name = header_name(self, c);
                         tags.ids.set(name, cell.id);
                         let scope = if c.scope == "row" {
                             "Row"
@@ -115,12 +286,39 @@ impl TableTree {
                     } else {
                         ("TD", "", "")
                     };
-                    let spans = if c.rows == 1 && c.cols == 1 {
-                        ""
+                    let rows = if c.rows > 1 {
+                        f"/RowSpan {c.rows}"
                     } else {
-                        f"/RowSpan {c.rows} /ColSpan {c.cols}"
+                        ""
                     };
-                    let attributes = f"/A [<< /O /Table {scope} {spans} {cell_headers(self,cell)} >>]";
+                    let cols = if c.cols > 1 {
+                        f"/ColSpan {c.cols}"
+                    } else {
+                        ""
+                    };
+                    let layout = match c.frame {
+                        Some(f) => {
+                            let style = if f.border_color == "none" {
+                                "/None"
+                            } else {
+                                "/Solid"
+                            };
+                            let color = if f.border_color != common_color
+                                && f.border_color != "none" {
+                                border_rgb(f.border_color)
+                            } else {
+                                ""
+                            };
+                            let thickness = if f.border_width != common_width {
+                                f"/BorderThickness {real(f.border_width)}"
+                            } else {
+                                ""
+                            };
+                            f"<< /O /Layout /BorderStyle {style} {color} {thickness} >>"
+                        },
+                        None => "",
+                    };
+                    let attributes = f"/A [<< /O /Table {scope} {rows} {cols} {cell_headers(self,cell)} >> {layout}]";
                     writer.define(
                         cell.id,
                         f"<< /Type /StructElem /S /{kind} /P {row_id} 0 R /Pg {cell.page} 0 R {identity} {attributes} /K [{cell.children.finish()}] >>",
@@ -135,18 +333,48 @@ impl TableTree {
             }
             writer.define(
                 row_id,
-                f"<< /Type /StructElem /S /TR /P {self.id} 0 R /K [{entries.finish()}] >>",
+                f"<< /Type /StructElem /S /TR /P {row_parent} 0 R /K [{entries.finish()}] >>",
             );
-            kids.write_string(f" {row_id} 0 R");
+            if grouped {
+                members.write_string(f" {row_id} 0 R");
+            } else {
+                kids.write_string(f" {row_id} 0 R");
+            }
+        }
+        if band != 0 {
+            writer.define(
+                band,
+                f"<< /Type /StructElem /S /{band_output} /P {self.id} 0 R /K [{members.finish()}] >>",
+            );
         }
         let summary = if tag.summary == "" {
             ""
         } else {
-            f"/A [<< /O /Table /Summary {pdf_text(tag.summary)} >>]"
+            f"<< /O /Table /Summary {pdf_text(tag.summary)} >>"
+        };
+        let bbox = if !self.multipage.get() && !self.points.is_empty() {
+            f"/BBox [{bounds(self.points)}]"
+        } else {
+            ""
+        };
+        let color = if common_color != "" && common_color != "mixed" && common_color != "none" {
+            border_rgb(common_color)
+        } else {
+            ""
+        };
+        let thick = if common_width > 0.0 {
+            f"/BorderThickness {real(common_width)}"
+        } else {
+            ""
         };
         writer.define(
             self.id,
-            f"<< /Type /StructElem /S /Table /P {tags.document} 0 R {summary} /K [{kids.finish()}] >>",
+            f"<< /Type /StructElem /S /Table /P {self.parent} 0 R /Pg {self.first_page} 0 R /A [{summary} << /O /Layout {bbox} {color} {thick} >>] /K [{kids.finish()}] >>",
         );
     }
+}
+
+fn border_rgb(hex: string) -> string {
+    let c = paint(hex);
+    f"/BorderColor [{component(c.red)} {component(c.green)} {component(c.blue)}]"
 }

@@ -220,7 +220,14 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let row_gutters=track_list(property(node,"row-gutter",gutter));
     let gx=grid_gutters(col_gutters,tracks.len(),s.size,basis);
     let cells = resolve_grid(node);
-    if cells.is_empty() { return }
+    if cells.is_empty() {
+        if node.kind=="table" {
+            let frame=flow.page.get();
+            let i=frame.runs.len();
+            frame.blocks.push(BlockSpan{role:"Table",list:None,cell:None,start:i,end:i,title:attr(node,"pdf-summary",""),level:0});
+        }
+        return
+    }
     let input:Vec[PreparedCell] = Vec::new();
     let mut rows = 0;
     for c in cells {
@@ -301,8 +308,10 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             } else if node.kind=="table" {
                 let kind=attr(c.node,"pdf-kind","");
                 let header=kind=="header" || (c.header && kind!="data");
-                let cell=CellTag{table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
-                    columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",1)};
+                let section=if c.header {"THead"} else if c.footer {"TFoot"} else {"TBody"};
+                let frame=cell_frame(flow.left()+x,y,w,h,stroke,s.size,section);
+                let cell=CellTag{frame:Some(frame),table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
+                    columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",c.level)};
                 page.blocks.push(BlockSpan{list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});
             } else if page.runs.len()>first {
                 page.blocks.push(BlockSpan {list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
@@ -374,4 +383,10 @@ fn validate_assets_and_grids(node: document::Content) -> Result[(),string] {
 pub fn paginate_checked(doc: document::Document) -> Result[Vec[Page],string] {
     validate_assets_and_grids(doc.body)?;
     Ok(paginate(doc))
+}
+
+
+fn cell_frame(x:f64,y:f64,width:f64,height:f64,spec:string,size:f64,section:string) -> CellFrame {
+    let (border_color,border_width)=stroke(spec,"#000000",size);
+    CellFrame{x,y,width,height,border_color,border_width,section}
 }

@@ -267,7 +267,7 @@ fn place_frame(
     let offset = page.runs.len();
     insert_frame(page, frame, left, y + dy);
     for b in frame.blocks {
-        page.blocks.push(BlockSpan { start: b.start + offset, end: b.end + offset, ..b });
+        page.blocks.push(offset_block(b,left,y+dy,offset));
     }
     if !floating {
         flow.cursor.set(y + frame.height);
