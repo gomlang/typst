@@ -10,17 +10,21 @@ fn table_rows(table: Node, c: document::Content, ctx: Context) -> Result[(), str
     let cells = layout::resolve_grid_checked(c)?;
     let rows: Vec[Node] = Vec::new();
     let headers: HashMap[isize, bool] = HashMap::new();
-    let body_order = cells.copy();
-    cells.sort_by(
-        |a, b| if a.row == b.row {
-            a.col - b.col
-        } else {
-            a.row - b.row
-        },
-    );
+    let count = layout::grid_column_count(c);
+    let occupied: HashMap[isize, bool] = HashMap::new();
+    let origins: HashMap[isize, Node] = HashMap::new();
+    let mut foot_start = -1;
     for cell in cells {
         while rows.len() < cell.row + cell.rows {
             rows.push(element("tr"));
+        }
+        if cell.footer && (foot_start < 0 || cell.row < foot_start) {
+            foot_start = cell.row;
+        }
+        for row in cell.row..cell.row + cell.rows {
+            for col in cell.col..cell.col + cell.cols {
+                occupied.set(row * count + col, true);
+            }
         }
         let td = element(
             if cell.header {
@@ -41,19 +45,31 @@ fn table_rows(table: Node, c: document::Content, ctx: Context) -> Result[(), str
             }
         }
         convert_children(cell.node, td.children, ctx)?;
-        rows[cell.row].children.push(located(td, cell.node));
+        origins.set(cell.row * count + cell.col, located(td, cell.node));
     }
-    let mut foot = 0;
-    if c.children.len() > 0 {
-        let last = c.children[c.children.len() - 1];
-        if last.kind == "table.footer" && last.children.len() > 0 {
-            let skip = cells.len() - last.children.len();
-            let original = body_order;
-            if skip >= 0 && skip < original.len() {
-                foot = rows.len() - original[skip].row;
+    for r in 0..rows.len() {
+        for col in 0..count {
+            let pos = r * count + col;
+            if let Some(cell) = origins.get(pos) {
+                rows[r].children.push(cell);
+            } else if !occupied.contains(pos) {
+                rows[r].children.push(
+                    element(
+                        if headers.contains(r) {
+                            "th"
+                        } else {
+                            "td"
+                        },
+                    ),
+                );
             }
         }
     }
+    let foot = if foot_start < 0 {
+        0
+    } else {
+        rows.len() - foot_start
+    };
     let thead = element("thead");
     let mut i = 0;
     while i < rows.len() - foot && headers.contains(i) {

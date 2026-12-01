@@ -44,7 +44,7 @@ fn heading(c: document::Content) -> Node {
 fn breaks_adjacent_space(c: document::Content) -> bool {
     if c.kind == "html.elem" {
         let tag = property(c, "tag", "");
-        return tag == "br" || pretty_inside(tag)
+        return whitespace_boundary(tag)
     }
     c.kind == "linebreak" || c.kind == "par" || c.kind == "block"
 }
@@ -157,7 +157,7 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
             out.push(located(note_marker(c, ctx)?, c));
             return Ok(())
         },
-        "raw" => raw(c),
+        "raw" => raw(c, ctx)?,
         "image" => web_image(c)?,
         "html.frame" => embedded_frame(c, ctx)?,
         "equation" => styled_equation(c.text, property(c, "block", "false") == "true", c.attrs),

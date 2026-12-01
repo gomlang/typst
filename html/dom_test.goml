@@ -191,3 +191,15 @@ fn html_math_size_overrides() {
         "<!DOCTYPE html><math><mi scriptlevel=\"1\" style=\"math-shift: compact\">𝑎</mi></math>",
     );
 }
+
+#[test]
+fn html_spaces_across_list_items() {
+    let list = element("ul");
+    list.children.push(wrapped_node("li", characters("One ")));
+    list.children.push(wrapped_node("li", characters("Two ")));
+    preserve_whitespace(list);
+    testing::assert_eq(
+        testing::expect_ok(encode(list, false), "list"),
+        "<!DOCTYPE html><ul><li>One </li><li>Two<span style=\"white-space: pre-wrap\">&#x20;</span></li></ul>",
+    );
+}

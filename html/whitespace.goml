@@ -183,6 +183,24 @@ fn normalize_run(out: Vec[Node], run: Vec[Node]) {
     run.clear();
 }
 
+fn whitespace_boundary(tag: string) -> bool {
+    match tag {
+        "html" | "body" | "address" | "blockquote" | "dialog" | "div" | "figure" | "figcaption" |
+        "footer" | "form" | "header" | "hr" | "legend" | "main" | "p" | "pre" | "search" |
+        "article" | "aside" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hgroup" | "nav" |
+        "section" | "dd" | "dl" | "dt" | "menu" | "ol" | "ul" | "fieldset" | "details" |
+        "summary" | "br" => true,
+        _ => false,
+    }
+}
+
+fn replaced_tag(tag: string) -> bool {
+    match tag {
+        "audio" | "canvas" | "embed" | "iframe" | "img" | "input" | "object" | "video" => true,
+        _ => false,
+    }
+}
+
 fn normalize_spaces(node: Node, state: SpaceState) {
     if node.tag == "pre" || node.tag == "script" || node.tag == "style" || node.tag == "textarea"
         || node.tag == "title"
@@ -221,10 +239,10 @@ fn normalize_spaces(node: Node, state: SpaceState) {
             }
         } else if child.tag == "br" {
             line_boundary(state);
-        } else if child.tag == "img" || child.tag == "input" || child.tag == "math"
+        } else if replaced_tag(child.tag) || child.frame.is_some() || child.tag == "math"
             || child.tag == "span" && attr(child, "style").unwrap_or("") == "white-space: pre-wrap" {
             support(state);
-        } else if pretty_inside(child.tag) || child.tag == "pre" {
+        } else if whitespace_boundary(child.tag) {
             line_boundary(state);
             normalize_spaces(child, state);
             line_boundary(state);

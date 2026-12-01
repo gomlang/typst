@@ -22,18 +22,31 @@ fn raw_leaf(run: rawcode::Run) -> Node {
     node
 }
 
-fn raw(c: document::Content) -> Node {
+fn raw(c: document::Content, ctx: Context) -> Result[Node, string] {
     let code = element("code");
     let lang = model_field(c, "lang", "");
     if lang != "" && lang != "none" {
         code.attrs.push(("data-lang", lang));
     }
-    for run in document::raw_runs(c) {
-        code.children.push(raw_leaf(run));
-    }
-    if model_field(c, "block", "false") == "true" {
-        wrapped_node("pre", code)
+    let block = model_field(c, "block", "false") == "true";
+    if c.children.is_empty() {
+        for run in document::raw_runs(c) {
+            code.children.push(raw_leaf(run));
+        }
     } else {
-        code
+        for child in c.children {
+            if block && child.kind == "linebreak" {
+                code.children.push(characters("\n"));
+            } else {
+                append(child, code.children, ctx)?;
+            }
+        }
     }
+    Ok(
+        if block {
+            wrapped_node("pre", code)
+        } else {
+            code
+        },
+    )
 }
