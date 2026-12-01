@@ -100,11 +100,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                     _ => {},
                 }
             }
-            let base_text = lexeme(src,n.children[0]);
-            let limits = match base_text {
-                "sum" | "product" | "prod" | "lim" | "min" | "max" | "sup" | "inf" | "union.big" | "inter.big" => s.level == 0,
-                _ => false,
-            };
+            let limits = takes_limits(src,n.children[0],s);
             attachments(base,top,bottom,s,limits)
         },
         "MathRoot" => {

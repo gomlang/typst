@@ -90,21 +90,33 @@ fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {
     with_width(place(out,den,(width-den.width)/2.0,down),width)
 }
 
-fn attachments(base: Formula, top: Formula, bottom: Formula, s: Style, limits: bool) -> Formula {
-    let size = points(s);
-    let has_top = top.items.len()>0;
-    let has_bottom = bottom.items.len()>0;
+fn kern_value(f:Formula,s:Style,corner:isize,height:f64)->f64 {
+    if f.items.len()!=1 {return 0.0}
+    let item=f.items[0];
+    if item.glyph==0 || item.size==0.0 {return 0.0}
+    s.font.kern_at(item.glyph,corner,height/item.size)*item.size
+}
+
+fn script_kern(base:Formula,script:Formula,s:Style,corner:isize,shift:f64)->f64 {
+    let (hi,lo)=if corner<2 {(base.ascent-shift,shift-script.descent)}
+        else {(script.ascent-shift,shift-base.descent)};
+    maximum(kern_value(base,s,corner,hi)+kern_value(script,s,3-corner,hi),
+            kern_value(base,s,corner,lo)+kern_value(script,s,3-corner,lo))
+}
+
+fn attachments(base:Formula,t:Formula,b:Formula,s:Style,limits:bool)->Formula {
+    if limits {six_scripts(base,t,b,empty(),empty(),empty(),empty(),s)}
+    else {six_scripts(base,empty(),empty(),empty(),empty(),t,b,s)}
+}
+
+fn six_scripts(base:Formula,t:Formula,b:Formula,tl:Formula,bl:Formula,tr:Formula,br:Formula,s:Style)->Formula {
+    let size=points(s);
+    let top=place(place(empty(),tl,0.0,0.0),tr,0.0,0.0);
+    let bottom=place(place(empty(),bl,0.0,0.0),br,0.0,0.0);
+    let has_top=top.items.len()>0;
+    let has_bottom=bottom.items.len()>0;
     let mut up = maximum((if s.cramped {s.font.factor(12,0.289)} else {s.font.factor(11,0.363)})*size,top.descent+s.font.factor(13,0.108)*size);
     let mut down = maximum(s.font.factor(8,0.247)*size,bottom.ascent-s.font.factor(9,0.344)*size);
-    if limits {
-        up = maximum(s.font.factor(19,0.111)*size,base.ascent+s.font.factor(18,0.2)*size+top.descent);
-        down = maximum(s.font.factor(21,0.6)*size,base.descent+s.font.factor(20,0.167)*size+bottom.ascent);
-        let width = maximum(base.width,maximum(top.width,bottom.width));
-        let mut out = place(empty(),base,(width-base.width)/2.0,0.0);
-        if has_top { out = place(out,top,(width-top.width)/2.0,-up); }
-        if has_bottom { out = place(out,bottom,(width-bottom.width)/2.0,down); }
-        return out
-    }
     if base.items.len()>1 {
         up = maximum(up,base.ascent-s.font.factor(14,0.25)*size);
         down = maximum(down,base.descent+s.font.factor(10,0.2)*size);
@@ -118,10 +130,38 @@ fn attachments(base: Formula, top: Formula, bottom: Formula, s: Style, limits: b
         up += extra+rest;
         down += rest;
     }
-    let mut out = base;
-    if has_top { out = place(out,top,base.width,-up); }
-    if has_bottom { out = place(out,bottom,base.width,down); }
-    with_width(out,out.width+s.font.factor(17,0.056)*size)
+    let after=s.font.factor(17,0.056)*size;
+    let italic=if base.items.len()==1 {s.font.italics(base.items[0].glyph)*base.items[0].size} else {0.0};
+    let mut pre=0.0;
+    let mut post=0.0;
+    let mut pos=Vec::new();
+    for (f,corner,shift) in [(tl,1,up),(bl,3,down),(tr,0,up),(br,2,down)] {
+        let mut x=0.0;
+        if !f.items.is_empty() {
+            let kern=script_kern(base,f,s,corner,shift)-(if corner==2 {italic} else {0.0});
+            if corner==1 || corner==3 {x = -kern-f.width; pre=maximum(pre,after-x);}
+            else {x=base.width+kern; post=maximum(post,after+kern+f.width);}
+        }
+        pos.push(x);
+    }
+    let tx=(base.width-t.width+italic)/2.0;
+    let bx=(base.width-b.width-italic)/2.0;
+    for (limit,x) in [(t,tx),(b,bx)] {
+        if !limit.items.is_empty() {pre=maximum(pre,-x);post=maximum(post,x+limit.width-base.width);}
+    }
+    let mut out=place(empty(),base,pre,0.0);
+    for (f,x,y) in [(tl,pos[0],-up),(bl,pos[1],down),(tr,pos[2],-up),(br,pos[3],down)] {
+        if !f.items.is_empty() {out=place(out,f,pre+x,y);}
+    }
+    if !t.items.is_empty() {
+        let rise=base.ascent+maximum(s.font.factor(19,0.111)*size,s.font.factor(18,0.2)*size+t.descent);
+        out=place(out,t,pre+tx,-rise);
+    }
+    if !b.items.is_empty() {
+        let drop=base.descent+maximum(s.font.factor(21,0.6)*size,s.font.factor(20,0.167)*size+b.ascent);
+        out=place(out,b,pre+bx,drop);
+    }
+    with_width(out,pre+base.width+post)
 }
 
 fn radical(body: Formula, degree: Formula, s: Style) -> Formula {

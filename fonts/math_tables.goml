@@ -155,3 +155,22 @@ impl MathFont {
         Some(signed16(self.face.data,table+4+4*i).to_f64()/self.face.units.to_f64())
     }
 }
+
+impl MathFont {
+    // Corners are indexed in OpenType MathKernInfoRecord order.
+    pub fn kern_at(self:MathFont,glyph:isize,corner:isize,height:f64)->f64 {
+        let face=self.face;
+        let table=offset16(face,self.info,6);
+        let coverage=offset16(face,table,0);
+        if coverage==0 {return 0.0}
+        let index=coverage_index(face.data,coverage,glyph);
+        if index<0 || index>=unsigned16(face.data,table+2) {return 0.0}
+        let kern=offset16(face,table,4+8*index+2*corner);
+        if kern==0 {return 0.0}
+        let count=unsigned16(face.data,kern);
+        let units=face.units.to_f64();
+        let mut i=0;
+        while i<count && height*units>=signed16(face.data,kern+2+4*i).to_f64() {i+=1;}
+        signed16(face.data,kern+2+4*(count+i)).to_f64()/units
+    }
+}

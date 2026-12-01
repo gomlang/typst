@@ -17,7 +17,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
                     "\"[\"" => { left = "["; right = "]"; },
                     "\"{\"" => { left = "{"; right = "}"; },
                     "\"|\"" => { left = "|"; right = "|"; },
-                    "#none" => { left = ""; right = ""; },
+                    "#none" | "none" => { left = ""; right = ""; },
                     _ => {},
                 }
             }
@@ -61,6 +61,45 @@ fn arg(src: string, args: Vec[parser::Node], i: isize, s: Style) -> Formula {
     if i>=args.len() { empty() } else { render(src,args[i],s) }
 }
 
+fn named_node(src:string,group:parser::Node,key:string)->Option[parser::Node] {
+    for n in group.children {
+        if n.kind!="Named" || n.children.len()<3 || lexeme(src,n.children[0])!=key {continue;}
+        let mut i=n.children.len();
+        while i>0 {i-=1;let c=n.children[i];if !ignored(c.kind) {return Some(c)}}
+    }
+    None
+}
+
+fn takes_limits(src:string,n:parser::Node,s:Style)->bool {
+    if n.kind=="MathCall" && n.children.len()==2 {
+        let name=lexeme(src,n.children[0]);
+        if name=="limits" {
+            if let Some(inline)=named_node(src,n.children[1],"inline") {return lexeme(src,inline)!="false" || s.level==0}
+            return true
+        }
+        if name=="op" {
+            if let Some(limits)=named_node(src,n.children[1],"limits") {return lexeme(src,limits)=="true" && s.level==0}
+        }
+        return false
+    }
+    if s.level!=0 {return false}
+    let name=lexeme(src,n);
+    match name {
+        "lim" | "liminf" | "limsup" | "min" | "max" | "sup" | "inf" | "det" | "gcd" => true,
+        _ => {
+            let value=symbol(name);
+            if value=="" {return false}
+            let cp=value.get(0).to_u32();
+            class(value.get(0))=="l" && !(cp>=0x222b && cp<=0x2233) && !(cp>=0x2a0b && cp<=0x2a1c)
+        },
+    }
+}
+
+fn named_script(src:string,group:parser::Node,key:string,s:Style)->Formula {
+    if let Some(n)=named_node(src,group,key) {if n.kind!="None" {return render(src,n,s)}}
+    empty()
+}
+
 fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     let size = points(s);
     if name == "mat" || name == "vec" || name == "cases" { return matrix(src,name,group,s) }
@@ -70,12 +109,12 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     }
     match name {
         "frac" | "binom" => {
-            let f = fraction(arg(src,args,0,fraction_style(s)),arg(src,args,1,fraction_style(s)),s,name=="frac");
+            let f = fraction(arg(src,args,0,fraction_style(s)),arg(src,args,1,cramped(fraction_style(s))),s,name=="frac");
             if name=="frac" { f } else { fence(f,"(",")",s) }
         },
         "root" | "sqrt" => {
             let index = if name == "root" { arg(src,args,0,at_level(s,3)) } else { empty() };
-            radical(arg(src,args,if name=="root" { 1 } else { 0 },s),index,s)
+            radical(arg(src,args,if name=="root" { 1 } else { 0 },cramped(s)),index,s)
         },
         "floor" | "ceil" | "round" | "abs" | "norm" => {
             let (left,right) = match name { "floor" => ("⌊","⌋"), "ceil" => ("⌈","⌉"),
@@ -102,29 +141,77 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             let mark = match name { "underbrace" => "⏟", "overbrace" => "⏞", "underbracket" => "⎵",
                 "overbracket" => "⎴", "underparen" => "⏝", "overparen" => "⏜", "undershell" => "⏡", _ => "⏠" };
             let body = arg(src,args,0,s);
-            let glyph = glyphs(s,mark,size);
+            let glyph = stretch_glyph(s,mark,size,body.width,0.0,false);
             let label = arg(src,args,1,script(s));
             let decoration = if lower { attachments(glyph,empty(),label,s,true) } else { attachments(glyph,label,empty(),s,true) };
             if lower { attachments(body,empty(),decoration,s,true) } else { attachments(body,decoration,empty(),s,true) }
         },
-        "op" | "limits" | "scripts" | "lr" | "mid" | "stretch" => arg(src,args,0,s),
-        _ => {
-            let accent = match name {
-                "hat" => "ˆ", "tilde" => "˜", "bar" | "macron" => "¯", "arrow" => "→", "dot" => "˙",
-                "dot.double" | "diaer" => "¨", "breve" => "˘", "caron" => "ˇ", "acute" => "´", "grave" => "`",
-                "circle" => "˚", _ => "",
-            };
-            if accent != "" {
-                let body = arg(src,args,0,s);
-                let top = glyphs(s,accent,size);
-                let width = maximum(body.width,top.width);
-                let out = place(empty(),body,(width-body.width)/2.0,0.0);
-                return place(out,top,(width-top.width)/2.0,-body.ascent-top.descent)
+        "lr" => {
+            let nodes = Vec::new();
+            for n in group.children {
+                if !ignored(n.kind) && n.kind!="Named" {nodes.push(n);}
             }
+            sequence(src,nodes,s)
+        },
+        "attach" if args.len()>0 => {
+            let base=arg(src,args,0,s);
+            let sup=script(s);
+            let sub=cramped(sup);
+            let mut t=named_script(src,group,"t",sup);
+            let mut b=named_script(src,group,"b",sub);
+            let mut tr=named_script(src,group,"tr",sup);
+            let mut br=named_script(src,group,"br",sub);
+            if !takes_limits(src,args[0],s) {
+                if tr.items.is_empty() {tr=t;t=empty();}
+                if br.items.is_empty() {br=b;b=empty();}
+            }
+            six_scripts(base,t,b,named_script(src,group,"tl",sup),named_script(src,group,"bl",sub),tr,br,s)
+        },
+        "class" => arg(src,args,1,s),
+        "accent" if args.len()>=2 => {
+            let key=lexeme(src,args[1]);
+            let mark=symbol(if key.starts_with("\"") && key.ends_with("\"") && key.byte_len()>=2 {key.byte_slice(1,key.byte_len()-1)} else {key});
+            accent_on(arg(src,args,0,cramped(s)),mark,s)
+        },
+        "op" | "limits" | "scripts" | "mid" | "stretch" | "cancel" => arg(src,args,0,s),
+        _ => {
+            let accent = accent_mark(symbol(name));
+            if accent != "" {return accent_on(arg(src,args,0,cramped(s)),accent,s)}
             let mut out = glyphs(s,symbol(name),size);
             let inner = sequence(src,group.children,s);
             out = place(out,fence(inner,"(",")",s),out.width,0.0);
             out
         },
     }
+}
+
+fn accent_mark(glyph:string)->string {
+    match glyph {
+        "̀" | "`" => "̀", "́" | "´" => "́", "̂" | "^" | "ˆ" => "̂",
+        "̃" | "~" | "∼" | "˜" => "̃", "̄" | "¯" => "̄",
+        "̅" | "-" | "–" | "‾" | "−" => "̅", "̆" | "˘" => "̆",
+        "̇" | "." | "˙" | "⋅" => "̇", "̈" | "¨" => "̈",
+        "⃛" => "⃛", "⃜" => "⃜", "̊" | "∘" | "○" => "̊",
+        "̋" | "˝" => "̋", "̌" | "ˇ" => "̌", "⃖" | "←" => "⃖",
+        "⃗" | "→" | "⟶" => "⃗", "⃡" | "↔" | "↔︎" | "⟷" => "⃡",
+        "⃐" | "↼" => "⃐", "⃑" | "⇀" => "⃑", _ => "",
+    }
+}
+
+fn attach_point(f:Formula,s:Style)->f64 {
+    if f.items.len()==1 && f.items[0].kind=="text" {
+        let item=f.items[0];
+        if let Some(x)=s.font.accent_attachment(item.glyph) {return item.x+x*item.size}
+    }
+    f.width/2.0
+}
+
+fn accent_on(body:Formula,mark:string,s:Style)->Formula {
+    if mark=="" {return body}
+    let size=points(s);
+    let normalized=accent_mark(mark);
+    let accent=stretch_glyph(s,if normalized=="" {mark} else {normalized},size,body.width,0.1*size,false);
+    let x=attach_point(body,s)-attach_point(accent,s);
+    let y = -maximum(0.0,body.ascent-s.font.factor(6,0.45)*size);
+    with_width(place(body,accent,x,y),body.width)
 }
