@@ -1,0 +1,24 @@
+package layout;
+
+use module::values;
+use std::testing;
+
+#[test]
+fn place_image_with_fit_and_clipping() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"></svg>";
+    let image = leaf("image", "");
+    image.fields.push(values::Entry { key: "data", value: values::Value::Bytes(svg.to_bytes()) });
+    image.attrs.set("width", "20pt");
+    image.attrs.set("height", "20pt");
+    image.attrs.set("alt", "wide mark");
+    let doc = body(Vec::from_array([image]), "100pt", "auto");
+    let placed = testing::expect_ok(paginate_checked(doc), "resolve image")[0].images[0];
+    testing::assert_eq(placed.width, 40.0);
+    testing::assert_eq(placed.clip_width, 20.0);
+    testing::assert_eq(placed.x, placed.clip_x - 10.0);
+    testing::assert_eq(placed.alt, "wide mark");
+    image.attrs.set("fit", "contain");
+    let small = paginate(doc)[0].images[0];
+    testing::assert_eq(small.height, 10.0);
+    testing::assert_eq(small.y, small.clip_y + 5.0);
+}

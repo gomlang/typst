@@ -1,0 +1,60 @@
+package layout;
+
+use module::document;
+use module::media;
+use module::values;
+use std::bytes;
+
+fn identify_image(node: document::Content) -> Result[(bytes::Bytes, media::Info), string] {
+    let Some(values::Value::Bytes(raw)) = values::lookup(node.fields, "data") else {
+        return Err("missing image data")
+    };
+    let data = bytes::Bytes::from_vec(raw);
+    let info = media::identify(data)?;
+    Ok((data, info))
+}
+
+fn image_frame(node: document::Content, style: Style) -> Result[Page, string] {
+    let (data, info) = identify_image(node)?;
+    let ratio = info.width / info.height;
+    let w = dimension(property(node, "width", ""), style.size, style.available, -1.0);
+    let h = dimension(property(node, "height", ""), style.size, style.height, -1.0);
+    let (width, height) = if w >= 0.0 && h >= 0.0 {
+        (w, h)
+    } else if w >= 0.0 {
+        (w, min_length(style.height, w / ratio))
+    } else if h >= 0.0 {
+        (min_length(style.available, h * ratio), h)
+    } else {
+        let natural = info.width * 72.0 / info.ppi;
+        let capped = min_length(natural, min_length(style.available, style.height * ratio));
+        (capped, capped / ratio)
+    };
+    let fit = property(node, "fit", "cover");
+    let (iw, ih) = if fit == "stretch" || width == 0.0 || height == 0.0 {
+        (width, height)
+    } else if (ratio > width / height) == (fit == "contain") {
+        (width, width / ratio)
+    } else {
+        (height * ratio, height)
+    };
+    let page = blank_page(canvas(width, height));
+    page.images.push(
+        Image {
+            alt:property(node,"alt",""),
+            before: 0,
+            x: (width - iw) * 0.5,
+            y: (height - ih) * 0.5,
+            width: iw,
+            height: ih,
+            clip_x: 0.0,
+            clip_y: 0.0,
+            clip_width: width,
+            clip_height: height,
+            scaling: property(node, "scaling", "auto"),
+            mime: info.mime,
+            data,
+        },
+    );
+    Ok(page)
+}

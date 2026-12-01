@@ -4,6 +4,8 @@ use std::bytes;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub source_start: isize,
+    pub source_end: isize,
     pub text: string,
     pub x: f64,
     // Baseline.
@@ -14,6 +16,8 @@ pub struct TextRun {
     pub italic: bool,
     pub mono: bool,
     pub math: bool,
+    pub rtl: bool,
+    pub math_glyph: isize,
     pub fill: string,
     pub link: string,
 }
@@ -48,6 +52,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub alt: string,
     pub before: isize,
     pub x: f64,
     pub y: f64,

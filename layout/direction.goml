@@ -1,0 +1,86 @@
+package layout;
+
+use module::bidi;
+use module::fonts;
+use std::text;
+
+fn controls(c:char)->bool {
+    let n=c.to_u32();
+    n==0x061c || n==0x200e || n==0x200f || (n>=0x202a && n<=0x202e) || (n>=0x2066 && n<=0x2069)
+}
+
+fn embed_paragraph(book:fonts::FontBook,items:Vec[Inline],start:isize,end:isize,rtl:bool,out:Vec[Inline]) {
+    let source=text::StringBuilder::new();
+    let offsets:Vec[isize]=Vec::new();
+    let mut cursor=0;
+    let mut override=false;
+    for i in start..end {
+        let item=items[i];
+        if item.style.rtl!=rtl && !override {
+            source.write_char(if item.style.rtl {'\u2067'} else {'\u2066'});
+            cursor+=1;override=true;
+        } else if item.style.rtl==rtl && override {
+            source.write_char('\u2069');cursor+=1;override=false;
+        }
+        offsets.push(cursor);
+        let value=item_source(item);
+        source.write_string(value);
+        cursor+=text::char_count(value);
+    }
+    if override {source.write_char('\u2069');}
+    let paragraph=bidi::resolve(source.finish(),if rtl {1} else {0});
+    for i in start..end {
+        let item=items[i];
+        let pos=offsets[i-start];
+        let level=if pos<paragraph.levels.len() {paragraph.levels[pos]} else {paragraph.base};
+        let style=Style {level,..item.style};
+        if let InlineKind::Text(value)=item.kind {
+            if value!="" {
+                let length=value.byte_len();
+                let mut current=level;
+                let mut k=pos;
+                let mut first=0;
+                for (byte_pos,c) in value.char_indices() {
+                    let control=controls(c);
+                    if paragraph.levels[k]!=current || control {
+                        if byte_pos>first {
+                            let part=range_style(Style {level:current,..style},length,first,byte_pos);
+                            out.push(measured(book,value.byte_slice(first,byte_pos),part));
+                        }
+                        current=paragraph.levels[k];
+                        first=if control {byte_pos+c.to_string().byte_len()} else {byte_pos};
+                    }
+                    k+=1;
+                }
+                if first<length {
+                    let part=range_style(Style {level:current,..style},length,first,length);
+                    out.push(measured(book,value.byte_slice(first,length),part));
+                }
+                continue
+            }
+        }
+        out.push(Inline {style,..item});
+    }
+}
+
+fn embedding_runs(book:fonts::FontBook,items:Vec[Inline],rtl:bool)->Vec[Inline] {
+    if !rtl {
+        let mut ascii=true;
+        for item in items {
+            if item.style.rtl {ascii=false;break;}
+            for b in item_source(item).to_bytes() {if b>=128 {ascii=false;break;}}
+            if !ascii {break;}
+        }
+        if ascii {return items}
+    }
+    let out:Vec[Inline]=Vec::new();
+    let mut start=0;
+    for i in 0..items.len() {
+        if let InlineKind::Break=items[i].kind {
+            embed_paragraph(book,items,start,i,rtl,out);
+            out.push(items[i]); start=i+1;
+        }
+    }
+    embed_paragraph(book,items,start,items.len(),rtl,out);
+    out
+}

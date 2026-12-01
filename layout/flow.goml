@@ -169,6 +169,7 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
+                                    source_start: item.style.source_start, source_end: item.style.source_end,
                                     text: glyph.text,
                                     x: x + glyph.x,
                                     y: baseline + glyph.y,
@@ -177,7 +178,7 @@ impl Flow {
                                     bold: item.style.bold,
                                     italic: item.style.italic,
                                     mono: false,
-                                    math: true,
+                                    math: true, math_glyph:glyph.glyph, rtl:false,
                                     link: item.style.link,
                                     fill: item.style.fill,
                                 },
@@ -189,6 +190,7 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                source_start: item.style.source_start, source_end: item.style.source_end,
                                 text: value,
                                 x,
                                 y: baseline,
@@ -197,7 +199,7 @@ impl Flow {
                                 bold: item.style.bold,
                                 italic: item.style.italic,
                                 mono: item.style.mono,
-                                math: false,
+                                math: false, math_glyph:0, rtl:item.style.level%2==1,
                                 link: item.style.link,
                                 fill: item.style.fill,
                             },
@@ -208,6 +210,7 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
+                            source_start: item.style.source_start, source_end: item.style.source_end,
                             text: " ",
                             x,
                             y: baseline,
@@ -216,7 +219,7 @@ impl Flow {
                             bold: item.style.bold,
                             italic: item.style.italic,
                             mono: item.style.mono,
-                            math: false,
+                            math: false, math_glyph:0, rtl:item.style.level%2==1,
                             link: item.style.link,
                             fill: item.style.fill,
                         },
@@ -288,7 +291,7 @@ fn paragraph(
     } else {
         collect_inline(flow.book, node, style, items);
     }
-    let lines = break_lines(items, flow.span() - indent, style.size);
+    let lines = break_lines(opportunities(flow.book,items,style.rtl), flow.span() - indent, style.size);
     let role = match node.kind {
         "heading" => "H",
         "item" => "LI",
@@ -354,6 +357,7 @@ fn paragraph(
             let w = flow.book.measure(marker, style.size, style.bold, style.italic, style.mono);
             flow.page.get().runs.push(
                 TextRun {
+                    source_start: node.start, source_end: node.end,
                     text: marker,
                     x: flow.left() + indent - style.size * 0.5 - w,
                     y: flow.cursor.get() + line.ascent,
@@ -362,13 +366,14 @@ fn paragraph(
                     bold: style.bold,
                     italic: style.italic,
                     mono: style.mono,
-                    math: false,
+                    math: false, math_glyph:0, rtl:style.rtl,
                     link: "",
                     fill: style.fill,
                 },
             );
         }
-        flow.render(line, indent, flow.span() - indent, p.align, p.justify);
+        let align=if style.rtl && p.align=="start" {"right"} else if style.rtl && p.align=="end" {"left"} else {p.align};
+        flow.render(line, indent, flow.span()-indent, align, p.justify);
         let end = page.runs.len();
         if end > start {
             if new_span {
@@ -501,7 +506,7 @@ pub fn paginate(doc: document::Document) -> Vec[Page] {
     let p = paragraph_style(
         doc.body,
         s.size,
-        Paragraph { align: "left", justify: false, leading: s.size * 0.65, spacing: s.size * 1.2 },
+        Paragraph { align: "start", justify: false, leading: s.size * 0.65, spacing: s.size * 1.2 },
     );
     let mut flow = flow_in(g, fonts::FontBook::system());
     for child in doc.body.children {

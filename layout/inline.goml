@@ -1,9 +1,11 @@
 package layout;
 
 use module::document;
+use module::bidi;
 use module::fonts;
 use module::math;
 use std::text;
+use ecosystem::unicode_text;
 
 enum InlineKind {
     Text(string),
@@ -24,9 +26,12 @@ struct Inline {
 }
 
 fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
+    let mut width=0.0;
+    for glyph in book.shape_direction(value,style.size,style.bold,style.italic,style.mono,style.level%2==1) {
+        width+=glyph.advance;
+    }
     Inline {
-        kind:InlineKind::Text(value), style,
-        width:book.measure(value,style.size,style.bold,style.italic,style.mono),
+        kind:InlineKind::Text(value),style,width,
         ascent:book.face(style.bold,style.italic,style.mono).cap_height() * style.size, descent:0.0,
     }
 }
@@ -35,44 +40,30 @@ fn control(kind: InlineKind, style: Style, width: f64) -> Inline {
     Inline { kind,style,width,ascent:style.size*0.67,descent:0.0 }
 }
 
-fn ideograph(c: char) -> bool {
-    let n = c.to_u32();
-    (n >= 0x3400 && n <= 0x9fff) || (n >= 0x20000 && n <= 0x323af)
-        || (n >= 0x3041 && n <= 0x30fa) || (n >= 0xac00 && n <= 0xd7a3)
-}
-
-fn flush_word(book: fonts::FontBook, value: text::StringBuilder, style: Style, output: Vec[Inline]) {
-    if value.len() > 0 {
-        output.push(measured(book,value.finish(),style));
-        value.clear();
+fn range_style(style: Style, length: isize, first: isize, end: isize) -> Style {
+    if style.source_start >= 0 && style.source_end-style.source_start == length {
+        return Style {source_start: style.source_start+first, source_end: style.source_start+end, ..style};
     }
+    style
 }
 
 fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline], preserve: bool) {
-    let word = text::StringBuilder::new();
-    for c in value.chars() {
-        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-            flush_word(book,word,style,output);
-            if preserve && c == '\n' { output.push(control(InlineKind::Break,style,0.0)); }
-            else if preserve && c != '\r' {
-                output.push(measured(book,if c == '\t' { "    " } else { " " },style));
-            } else if !preserve {
-                output.push(control(InlineKind::Space,style,book.measure(" ",style.size,style.bold,style.italic,style.mono)));
-            }
-        } else if ideograph(c) {
-            flush_word(book,word,style,output);
-            output.push(control(InlineKind::Opportunity,style,0.0));
-            output.push(measured(book,c.to_string(),style));
-            output.push(control(InlineKind::Opportunity,style,0.0));
-        } else {
-            word.write_char(c);
-            if c == '-' || c == '‐' {
-                flush_word(book,word,style,output);
-                output.push(control(InlineKind::Opportunity,style,0.0));
-            }
+    let length = value.byte_len();
+    let mut start = 0;
+    for (offset,c) in value.char_indices() {
+        if !(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029') { continue; }
+        if offset > start {
+            output.push(measured(book,value.byte_slice(start,offset),range_style(style,length,start,offset)));
         }
+        start = offset+c.to_string().byte_len();
+        let space_style = range_style(style,length,offset,start);
+        if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(control(InlineKind::Break,space_style,0.0)); }
+        else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
+        else if !preserve { output.push(control(InlineKind::Space,space_style,book.measure(" ",style.size,style.bold,style.italic,style.mono))); }
     }
-    flush_word(book,word,style,output);
+    if length > start {
+        output.push(measured(book,value.byte_slice(start,length),range_style(style,length,start,length)));
+    }
 }
 
 fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Style, output: Vec[Inline]) {
@@ -98,7 +89,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "equation" => {
-            let f = math::equation(node.text,style.size,attr(node,"block","false") == "true");
+            let f = math::equation_in(book.math_face(),node.text,style.size,attr(node,"block","false") == "true");
             output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
             return
         },
@@ -112,6 +103,12 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "metadata" | "pdf.attach" => return,
+        "image" => {
+            if let Ok(frame)=image_frame(node,style) {
+                output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
+            }
+            return
+        },
         "rect" | "square" | "ellipse" | "circle" | "line" | "box" => {
             let frame = inline_shape(book,node,style);
             output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
@@ -128,6 +125,49 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         words(book,node.text,style,output,false);
     }
     for child in node.children { collect_inline(book,child,style,output); }
+}
+
+fn item_source(item:Inline) -> string {
+    match item.kind {
+        InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
+        InlineKind::Space => " ",
+        InlineKind::Break => "\n",
+        InlineKind::Anchor(_) | InlineKind::Opportunity => "",
+        _ => "\ufffc",
+    }
+}
+
+// Segment the full paragraph so that changing style inside a word or adjacent
+// to a closing punctuation mark cannot introduce a spurious line break.
+fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline] {
+    let source=text::StringBuilder::new();
+    for item in items { source.write_string(item_source(item)); }
+    let breaks=unicode_text::line_breaks(source.finish());
+    let out:Vec[Inline]=Vec::new();
+    let mut i=0;
+    let mut offset=0;
+    for item in items {
+        let value=item_source(item);
+        let end=offset+value.byte_len();
+        let mut start=0;
+        while i<breaks.len() && breaks[i].offset<end {
+            let at=breaks[i].offset-offset;
+            if at>start {
+                out.push(measured(book,value.byte_slice(start,at),range_style(item.style,value.byte_len(),start,at)));
+                out.push(control(InlineKind::Opportunity,item.style,0.0));
+                start=at;
+            }
+            i+=1;
+        }
+        if start==0 {out.push(item);}
+        else if start<value.byte_len() {out.push(measured(book,value.byte_slice(start,value.byte_len()),range_style(item.style,value.byte_len(),start,value.byte_len())));}
+        if i<breaks.len() && breaks[i].offset==end && value!="" {
+            if !breaks[i].mandatory {out.push(control(InlineKind::Opportunity,item.style,0.0));}
+            i+=1;
+        }
+        offset=end;
+    }
+    embedding_runs(book,out,rtl)
 }
 
 // Legally break only at spaces, explicit opportunities, or mandatory breaks.
@@ -153,7 +193,11 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
         descent = max_length(descent,item.descent);
         visible.push(item);
     }
-    Line {items:visible,width,ascent,descent,justify}
+    let levels:Vec[isize]=Vec::new();
+    for item in visible {levels.push(item.style.level);}
+    let ordered:Vec[Inline]=Vec::new();
+    for i in bidi::reorder(levels) {ordered.push(visible[i]);}
+    Line {items:ordered,width,ascent,descent,justify}
 }
 
 fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
@@ -171,13 +215,13 @@ fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
                 lines.push(make_line(items,start,if trailing >= 0 { trailing } else { cursor },size,false));
                 start = cursor+1; split = -1; width = 0.0; trailing = -1; mandatory = true;
             },
-            InlineKind::Space | InlineKind::Opportunity => {
-                if cursor == start { start += 1; }
-                else {
-                    if trailing < 0 { trailing = cursor; }
-                    split = trailing;
-                    width += item.width;
-                }
+            InlineKind::Space => {
+                if cursor==start {start+=1;}
+                else {if trailing<0 {trailing=cursor;} width+=item.width;}
+            },
+            InlineKind::Opportunity => {
+                if cursor==start {start+=1;}
+                else { if trailing<0 { trailing=cursor; } split=trailing; }
             },
             _ => {
                 mandatory = false;

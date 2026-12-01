@@ -1,6 +1,7 @@
 package layout;
 
 use module::document;
+use module::fonts;
 use std::testing;
 
 fn leaf(kind: string, value: string) -> document::Content {
@@ -62,4 +63,38 @@ fn custom_units_and_alignment() {
     let run = pages[0].runs[0];
     testing::assert_eq(run.x + run.width, 198.0);
     testing::assert_eq(pages[0].height, 72.0);
+}
+
+#[test]
+fn line_breaks_respect_cjk_closing_punctuation_across_styles() {
+    let book = fonts::FontBook::system();
+    let s = regular();
+    let out: Vec[Inline] = Vec::new();
+    words(book, "中漢", s, out, false);
+    words(book, "。文", Style { bold: true, ..s }, out, false);
+    let lines = break_lines(
+        opportunities(book,out,false),
+        book.measure("中漢", s.size, false, false, false) + 0.01,
+        s.size,
+    );
+    for line in lines {
+        if let InlineKind::Text(v) = line.items[0].kind {
+            testing::assert_eq(v.starts_with("。"), false);
+        }
+    }
+}
+
+#[test]
+fn directional_runs_keep_source_order_and_paint_position() {
+    let mixed=leaf("text","ABC אב(12)");
+    let doc=body(Vec::from_array([mixed]),"200pt","auto");
+    doc.body.attrs.set("text.lang","he");
+    let page=paginate(doc)[0];
+    testing::assert_eq(page.runs[0].rtl,true);
+    testing::assert_eq(page.runs[0].text,")");
+    testing::assert_eq(page.runs[1].text,"12");
+    testing::assert_eq(page.runs[1].rtl,false);
+    let last=page.runs[page.runs.len()-1];
+    testing::assert_eq(last.text,"ABC");
+    testing::assert_eq(last.x+last.width,198.0);
 }

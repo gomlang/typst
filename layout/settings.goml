@@ -167,6 +167,10 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    source_start: isize,
+    source_end: isize,
+    rtl:bool,
+    level:isize,
     hidden: bool,
     underline: bool,
     strike: bool,
@@ -186,6 +190,8 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        source_start: -1, source_end: -1,
+        rtl:false,level:0,
         hidden: false,
         underline: false,
         strike: false,
@@ -216,7 +222,14 @@ fn styled(node: document::Content, style: Style) -> Style {
     } else {
         inherited
     };
+    let lang = attr(node,"text.lang",if node.kind=="text" {attr(node,"lang","")} else {""});
+    let dir = attr(node,"text.dir",if node.kind=="text" {attr(node,"dir","")} else {""});
+    let rtl = if dir == "rtl" { true } else if dir == "ltr" {false} else if lang == "" {style.rtl} else {
+        match lang { "ar" | "dv" | "fa" | "he" | "ks" | "pa" | "ps" | "sd" | "ug" | "ur" | "yi" => true, _ => false }
+    };
     Style {
+        source_start: node.start, source_end: node.end,
+        rtl,
         fill: paint(
             attr(
                 node,
