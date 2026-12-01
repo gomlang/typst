@@ -1,0 +1,92 @@
+package document;
+
+use module::values;
+use module::values::{Value,Element,Entry};
+
+struct QueryRow { elem:Element, limit:isize, path:string }
+
+fn flatten_query(items:Vec[Element], rows:Vec[QueryRow]) {
+    for elem in items {
+        let path = match values::lookup(elem.fields,"__location") {Some(Value::Location(p))=>p, _=>""};
+        let i=rows.len();
+        let row=QueryRow{elem,limit:i+1,path};
+        rows.push(row);
+        flatten_query(elem.children,rows);
+        if elem.name == "figure" {
+            if let Some(Value::Content(caption)) = values::lookup(elem.fields,"caption") {
+                let body=if caption.len()==1 && caption[0].name=="figure.caption"{caption[0].children}else{caption};
+                let nodes = seed_points(from_elements(body,0,0),path+"/caption");
+                let item=Element{name:"figure.caption",text:"",fields:Vec::from_array([
+                    Entry{key:"__location",value:Value::Location(path+"/caption")}, Entry{key:"body",value:Value::Content(to_elements(nodes))}
+                ]), children:query_elements(nodes)};
+                flatten_query(Vec::from_array([item]),rows);
+            }
+        }
+        rows.set(i,QueryRow{limit:rows.len(),..row});
+    }
+}
+
+fn locatable(name:string)->bool {
+    match name {
+        "math.equation" | "equation" | "figure" | "figure.caption" | "footnote" | "footnote.entry" | "bibliography" | "terms" | "document" | "list" | "strong" | "quote" | "cite" | "outline" | "outline.entry" | "par" | "par.line" | "title" | "enum" | "heading" | "table" | "ref" | "emph" | "link" | "underline" | "overline" | "strike" | "highlight" | "raw" | "layout" | "metadata" | "counter.update" | "state.update" | "context" | "image" | "pdf.attach" => true,
+        _=>false,
+    }
+}
+
+fn selected_rows(rows:Vec[QueryRow], sel:Value)->Result[Vec[bool],string] {
+    if let Value::Selector(op,fs)=sel {
+        if op.starts_with("~") {
+            let Some(Value::Array(args))=values::lookup(fs,"args") else {return Err("invalid selector")};
+            let result=selected_rows(rows,args[0])?;
+            if op=="~base" {return Ok(result);}
+            if op=="~or" || op=="~and" {
+                for j in 1..args.len() {
+                    let other=selected_rows(rows,args[j])?;
+                    for i in 0..rows.len() {
+                        result.set(i,if op=="~or"{result[i]||other[i]}else{result[i]&&other[i]});
+                    }
+                }
+                return Ok(result)
+            }
+            let anchor=selected_rows(rows,args[1])?;
+            let marker=match args[1] {Value::Location(s)=>s,_=>""};
+            if op=="~within" {
+                let mut until=0;
+                for i in 0..rows.len() {
+                    let inside = i<until || marker!="" && rows[i].path.starts_with(marker+"/");
+                    result.set(i,result[i] && inside);
+                    if anchor[i] && rows[i].limit>until {until=rows[i].limit;}
+                }
+            } else {
+                let mut pivot=rows.len();
+                let mut exact=false;
+                for i in 0..rows.len() {
+                    if anchor[i] {pivot=i;exact=true;break;}
+                    if marker!="" && rows[i].path!="" && rows[i].path>marker {pivot=i;break;}
+                }
+                if pivot<rows.len() || marker!="" {
+                    let inclusive=match values::lookup(fs,"inclusive"){Some(Value::Bool(b))=>b,_=>true};
+                    for i in 0..rows.len() {
+                        let keep=if op=="~before"{i<pivot || i==pivot && exact && inclusive}else{i>pivot || i==pivot && (!exact || inclusive)};
+                        result.set(i,result[i]&&keep);
+                    }
+                }
+            }
+            return Ok(result)
+        }
+    }
+    match sel {
+        Value::Builtin(n) | Value::Selector(n,_) if !locatable(n) => return Err(n + " is not locatable"),
+        Value::Str(_) | Value::Regex(_,_) => return Err("text is not locatable"),
+        _=>(),
+    }
+    let result=Vec::new();
+    for row in rows {
+        let yes = match sel {
+            Value::Location(path)=>row.path==path,
+            _ => matches(row.elem,sel)?,
+        };
+        result.push(yes);
+    }
+    Ok(result)
+}

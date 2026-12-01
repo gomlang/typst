@@ -33,6 +33,7 @@ fn realize_marginals(doc: Document, t: Timeline, index: RefIndex) -> Result[(), 
     }
     let first: HashMap[isize, Content] = HashMap::new();
     for p in t.points {
+        if p.path.contains("!") { continue; }
         if let Some(place) = t.places.locations.get(p.path) {
             if !first.contains(place.page) {
                 first.set(place.page, p.node);

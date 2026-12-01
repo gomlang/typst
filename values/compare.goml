@@ -25,6 +25,12 @@ fn has_math_fields(element: Element) -> bool {
     }
 }
 
+fn intrinsic_fields(fields: Vec[Entry]) -> Vec[Entry] {
+    let result=Vec::new();
+    for f in fields { if f.key!="__location" && f.key!="label" {result.push(f);} }
+    result
+}
+
 fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
     if x.len() != y.len() {
         return false
@@ -32,7 +38,7 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
     for i in 0..x.len() {
         let a = x[i];
         let b = y[i];
-        if a.name != b.name || (a.text != b.text && !has_math_fields(a)) || !entries_equal(visible_element_fields(a.fields), visible_element_fields(b.fields))
+        if a.name != b.name || (a.text != b.text && !has_math_fields(a)) || !entries_equal(intrinsic_fields(a.fields), intrinsic_fields(b.fields))
             || !elements_equal(a.children, b.children) {
             return false
         }

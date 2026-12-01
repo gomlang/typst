@@ -88,6 +88,7 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
         let matches = match r.selector {
             values::Value::Builtin(name) => n.kind == name,
             values::Value::Label(name) => attribute(n, "label", "") == name,
+            values::Value::Selector(name, _) if name.starts_with("~") => matches(to_elements(Vec::from_array([n]))[0],r.selector).unwrap_or(false),
             values::Value::Selector(name, filters) => {
                 let mut matched = name == n.kind;
                 for f in filters {
@@ -121,6 +122,23 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
     Ok(out)
 }
 
+fn show_selector(v:values::Value, nested:bool) -> Result[values::Value,string] {
+    match v {
+        values::Value::Selector(op,fs) if op.starts_with("~") => {
+            let Some(values::Value::Array(args))=values::lookup(fs,"args") else {return Err("invalid selector")};
+            if op=="~base" {return show_selector(args[0],nested);}
+            if op=="~within" {return Err("this selector cannot currently be used with show");}
+            if op!="~or" && op!="~and" {return Err("this selector cannot be used with show");}
+            for arg in args {let _=show_selector(arg,true)?;}
+            Ok(v)
+        },
+        values::Value::Location(_) => Err("this selector cannot be used with show"),
+        values::Value::Regex(_,_) | values::Value::Str(_) if nested => Err("this selector cannot be used with show"),
+        values::Value::Symbol(s)=>Ok(values::Value::Str(s.text)),
+        _=>Ok(v),
+    }
+}
+
 fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recipe, eval::Error] {
     let mut selector = values::Value::None;
     let mut after = false;
@@ -133,7 +151,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
             continue;
         }
         if !after {
-            selector = vm.eval(source, c)?;
+            selector = show_selector(vm.eval(source, c)?,false).map_err(|s|eval::diagnostic(c.start,c.end,s))?;
             let msg = match selector {
                 values::Value::Str(s) if s == "" => "text selector is empty",
                 values::Value::Regex(p, _) if p == "" => "regex selector is empty",

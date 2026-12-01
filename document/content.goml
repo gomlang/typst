@@ -42,7 +42,7 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
     node
 }
 
-fn block_node(node: Content) -> bool {
+pub fn block_node(node: Content) -> bool {
     if node.kind=="html.elem" {
         return match attribute(node,"tag","") {
             "a" | "abbr" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "embed" | "i" | "iframe" | "img" | "input" | "ins" | "kbd" | "label" | "map" | "mark" | "math" | "meter" | "noscript" | "object" | "output" | "picture" | "progress" | "q" | "ruby" | "s" | "samp" | "select" | "slot" | "small" | "span" | "strong" | "sub" | "sup" | "textarea" | "time" | "u" | "var" | "video" | "wbr" => false,

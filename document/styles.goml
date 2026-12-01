@@ -236,11 +236,12 @@ fn fold_html_attributes(item: Content, styles: Styles) {
     let Some(values::Value::Dict(inherited)) = styles.typed.get("html.elem.attrs") else {
         return;
     };
-    let merged = inherited.copy();
-    if let Some(values::Value::Dict(explicit)) = values::lookup(item.fields, "attrs") {
-        for entry in explicit {
-            values::insert_entry(merged, entry.key, entry.value);
-        }
+    let merged = match values::lookup(item.fields, "attrs") {
+        Some(values::Value::Dict(explicit)) => explicit.copy(),
+        _ => Vec::new(),
+    };
+    for entry in inherited {
+        if values::lookup(merged, entry.key).is_none() {merged.push(entry);}
     }
     for i in 0..merged.len() {
         let key = "html.attr." + i.to_string();

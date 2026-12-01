@@ -236,3 +236,19 @@ fn expression_queries_use_layout_without_source_bindings() {
     testing::assert(evaluate_query(vm, "secret", doc).is_err());
     testing::assert(evaluate_query(vm, "here()", doc).is_err());
 }
+
+#[test]
+fn compound_queries_keep_document_order_and_nesting() {
+    let source = "= First <a>\nOne *inner*.\n= Last <b>";
+    let vm=document_vm(Vec::new());
+    let doc=testing::expect_ok(compile_measured(source,vm,"paged",None),"selector doc");
+    for (expr,expected) in [
+        ("query(heading.where(level:1).after(<a>,inclusive:false)).first().body","[Last]"),
+        ("query(selector(strong).within(par)).len()","1"),
+        ("query(selector(heading).and(heading.where(level:1)).before(<b>)).len()","2"),
+        ("query(selector.or(heading,heading,strong)).len()","3")
+    ] {
+        let value=testing::expect_ok(evaluate_query(vm,expr,doc),expr);
+        testing::assert_eq(values::repr(value),expected);
+    }
+}

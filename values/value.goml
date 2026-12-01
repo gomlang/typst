@@ -245,7 +245,11 @@ fn content_repr(nodes: Vec[Element]) -> string {
                 parts.push("[ ]");
                 continue;
             }
-            let es = content_fields(Vec::from_array([node]));
+            if node.name == "sequence" {
+                parts.push(content_repr(node.children));
+                continue;
+            }
+            let es = intrinsic_fields(content_fields(Vec::from_array([node])));
             parts.push(node.name + pretty(entries_repr(es), false));
         }
     }
@@ -286,7 +290,7 @@ pub fn repr(v: Value) -> string {
         },
         Value::PluginFunc(f) => f.get().name,
         Value::Builtin(s) => s,
-        Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
+        Value::Selector(s, es) => selector_repr(s, es),
         Value::Module(m) => if m.get().name == "" { "<module>" } else { "<module " + m.get().name + ">" },
         Value::Args(items) => arguments_repr(items),
         Value::Func(f) => if f.name=="" {"(..) => .."} else {f.name},

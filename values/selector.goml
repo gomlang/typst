@@ -1,0 +1,63 @@
+package values;
+
+fn selector_operand(v: Value) -> Result[Value,string] {
+    match v {
+        Value::Selector("~base", fields) => match lookup(fields,"args") {Some(Value::Array(args)) if args.len()==1=>Ok(args[0]),_=>Err("invalid selector")},
+        Value::Builtin(_) | Value::Label(_) | Value::Location(_) | Value::Selector(_,_) | Value::Regex(_,_) => Ok(v),
+        Value::Str(s) if s != "" => {
+            let mut escaped = "";
+            for c in s.chars() {
+                if "\\.^$|?*+()[]{}#&~-".contains(c.to_string()) { escaped+="\\"; }
+                escaped+=c.to_string();
+            }
+            construct_regex(Value::Str(escaped))
+        },
+        Value::Str(_) => Err("text selector is empty"),
+        Value::Func(_) => Err("only element functions can be used as selectors"),
+        _ => Err("expected string, function, label, regex, location, or selector, found " + describe_type(v)),
+    }
+}
+
+pub fn selector_create(op: string, operands: Vec[Value], named: Vec[Entry]) -> Result[Value,string] {
+    if operands.len() == 0 {return Err("missing argument: self");}
+    let args = Vec::new();
+    for arg in operands { args.push(selector_operand(arg)?); }
+    let fields = Vec::new();
+    if op == "selector" {
+        if args.len() != 1 || named.len() != 0 { return Err("unexpected argument"); }
+        if let Value::Selector(_,_) = args[0] { return Ok(args[0]); }
+        fields.push(Entry{key:"args",value:Value::Array(args)});
+        return Ok(Value::Selector("~base",fields))
+    }
+    if op == "or" || op == "and" {
+        if named.len() != 0 { return Err("unexpected argument"); }
+        // The variadic arguments precede the receiver in Typst's selector repr.
+        let receiver = args[0];
+        let _ = args.remove(0);
+        args.push(receiver);
+    } else {
+        if args.len() != 2 {return Err(if args.len() < 2 {"missing argument"} else {"unexpected argument"});}
+        for field in named {
+            if op == "within" || field.key != "inclusive" {return Err("unexpected argument: "+field.key);}
+            if let Value::Bool(_) = field.value { fields.push(field); }
+            else { return Err("expected boolean, found "+describe_type(field.value)); }
+        }
+    }
+    fields.push(Entry{key:"args",value:Value::Array(args)});
+    Ok(Value::Selector("~"+op,fields))
+}
+
+fn selector_repr(name:string, fields:Vec[Entry]) -> string {
+    if !name.starts_with("~") {return name + ".where" + repr(Value::Dict(fields));}
+    let Some(Value::Array(args)) = lookup(fields,"args") else { return "selector(..)" };
+    if args.is_empty(){ return "selector(..)"; }
+    if name=="~base"{return repr(args[0]);}
+    let op = name.byte_slice(1,name.len());
+    if name=="~or" || name=="~and" {
+        let parts=Vec::new();
+        for arg in args {parts.push(repr(arg));}
+        return "selector."+op+"("+parts.join(", ")+")"
+    }
+    let suffix=match lookup(fields,"inclusive") { Some(Value::Bool(false))=>", inclusive: false", _=>"" };
+    repr(args[0])+"."+op+"("+repr(args[1])+suffix+")"
+}

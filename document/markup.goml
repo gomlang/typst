@@ -304,8 +304,13 @@ fn sequence(
             }
             break;
         } else {
-            for item in evaluate_node(vm, source, c, styles)? {
-                add(result, item, styles);
+            let items = evaluate_node(vm, source, c, styles)?;
+            let mut next = i + 1;
+            while next < n.children.len() && (spaces(n.children[next].kind) || n.children[next].kind == "BlockComment") {next += 1;}
+            if items.len() > 1 && next < n.children.len() && n.children[next].kind == "Label" {
+                add(result,content("sequence","",items,c.start,c.end),styles);
+            } else {
+                for item in items {add(result, item, styles);}
             }
         }
     }

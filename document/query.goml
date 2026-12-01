@@ -11,9 +11,19 @@ fn matches(node:Element,selector:Value) -> Result[bool,string] {
         Value::Label(label)=>Ok(match values::lookup(node.fields,"label") {
             Some(Value::Label(s))|Some(Value::Str(s))=>s==label, _=>false,
         }),
-        Value::Builtin(name)=>Ok(node.name==name),
+        Value::Builtin(name)=>Ok(node.name==name || name=="math.equation" && node.name=="equation"),
+        Value::Selector(op,fs) if op.starts_with("~") => {
+            let Some(Value::Array(args))=values::lookup(fs,"args") else {return Ok(false)};
+            if op=="~base" {return matches(node,args[0]);}
+            for arg in args {
+                let yes=matches(node,arg)?;
+                if op=="~or" && yes {return Ok(true);}
+                if op=="~and" && !yes {return Ok(false);}
+            }
+            Ok(op=="~and")
+        },
         Value::Selector(name,filters)=>{
-            if node.name!=name {return Ok(false)}
+            if node.name!=name && !(name=="math.equation" && node.name=="equation") {return Ok(false)}
             for filter in filters {
                 let Some(field)=values::lookup(node.fields,filter.key) else {return Ok(false)};
                 if !values::equal(filter.value,field) {return Ok(false)}
@@ -24,17 +34,14 @@ fn matches(node:Element,selector:Value) -> Result[bool,string] {
     }
 }
 
-fn visit(nodes:Vec[Element],selector:Value,out:Vec[Value]) -> Result[(),string] {
-    for node in nodes {
-        if matches(node,selector)? {out.push(Value::Content(Vec::from_array([node])));}
-        visit(node.children,selector,out)?;
-    }
-    Ok(())
-}
-
 pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
+    let rows=Vec::new();
+    flatten_query(query_elements(doc.body.children),rows);
+    let selected=selected_rows(rows,selector)?;
     let out=Vec::new();
-    visit(query_elements(doc.body.children),selector,out)?;
+    for i in 0..rows.len() {
+        if selected[i] { out.push(Value::Content(Vec::from_array([rows[i].elem]))); }
+    }
     Ok(Value::Array(out))
 }
 
