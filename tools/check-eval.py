@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 HEADER = re.compile(r"^--- ([\w-]+) ([^\n]*?) ---\s*$", re.M)
-PRELUDE = "#let test = assert.eq\n#let test-repr(a,b) = assert.eq(repr(a),repr(b))\n"
+PRELUDE = '#import "/check.typ"\n#let conifer = rgb("#9feb52")\n' + "#let test = assert.eq\n#let test-repr(a,b) = assert.eq(repr(a),repr(b))\n"
 
 
 def sections(path):
@@ -36,7 +36,7 @@ def run(case, binary, root, upstream):
     target.write_text(PRELUDE + body)
     try:
         result = subprocess.run(
-            [binary, "compile", "--root", root, "-f", "html", target, "-"],
+            [binary, "compile", "--creation-timestamp", "43200", "--root", root, "--creation-timestamp", "43200", "-f", "html", target, "-"],
             text=True, capture_output=True, cwd=root,
             env={**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages")},
             timeout=10, check=False,
@@ -62,6 +62,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         shutil.copytree(upstream / "tests/suite", root / "tests/suite")
+        (root / "check.typ").write_text("#let deprecated = none\n#let gated = none\n#let red = rgb(255, 65, 54)\n")
+        module = root / "tests/suite/scripting/module.typ"
+        module.write_text('#let conifer = rgb("#9feb52")\n' + module.read_text())
         for pkg in (upstream / "tests/packages").iterdir():
             name, version = pkg.name.rsplit("-", 1)
             shutil.copytree(pkg, root / "packages/test" / name / version)

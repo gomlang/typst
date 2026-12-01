@@ -1,0 +1,33 @@
+# Typst in GoML
+
+This repository implements the Typst language, compiler, and exporters in GoML. The compatibility target is Typst 0.15.1 at upstream commit `c3c2ef8561d03412137b688fdd99fae4e3776acd`. The port is in development.
+
+## Build and run
+
+Use the stage 3 toolchain from `~/git/goml`. The paths in [goml.toml](goml.toml) refer to sibling directories in the GoML ecosystem checkout.
+
+```sh
+~/git/goml/stage3/bin/goml build
+_artifact/bin/typst eval 'range(1, 5).map(x => x * x)'
+_artifact/bin/typst compile example.typ example.pdf
+_artifact/bin/typst compile example.typ example.html
+_artifact/bin/typst compile example.typ 'page-{p}.svg'
+_artifact/bin/typst query example.typ heading --field body
+_artifact/bin/typst watch example.typ example.pdf --deps deps.json
+```
+
+The binary looks for the bundled fonts in `fonts/assets` relative to its ancestors or the working directory. Set `TYPST_ASSET_DIR` to the absolute path of that directory when running a relocated binary.
+
+## Verification
+
+```sh
+~/git/goml/stage3/bin/goml test
+python3 tools/check-parser.py --help
+python3 tools/check-eval.py _artifact/bin/typst --upstream ~/git/typst \
+    --assets /path/to/typst-dev-assets/files \
+    ~/git/typst/tests/suite/{foundations,loading,scripting,syntax}
+python3 tools/check-html.py _artifact/bin/typst ~/git/typst \
+    --assets /path/to/typst-dev-assets/files
+```
+
+The evaluation runner checks selected positive upstream sections. The parser and HTML runners compare against the Rust parser and stored HTML hashes respectively. Passing one comparison establishes compatibility only for the cases and properties it checks.
