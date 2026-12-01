@@ -42,7 +42,7 @@ fn core_operator(n: Node) -> Option[Node] {
     if n.children.len() > 0
         && (n.tag == "msup" || n.tag == "msub" || n.tag == "msubsup" || n.tag == "mover"
             || n.tag == "munder"
-            || n.tag == "munderover") {
+            || n.tag == "munderover" || n.tag == "mmultiscripts" || n.tag == "mfrac") {
         return core_operator(n.children[0])
     }
     None
@@ -55,6 +55,7 @@ fn math_class(n: Node) -> string {
     if n.operator_kind != "" {
         return n.operator_kind
     }
+    if n.tag == "mfrac" { return "n" }
     if let Some(op) = core_operator(n) {
         if op.operator_kind != "" {
             return math_class(op)
@@ -219,7 +220,8 @@ fn operator_spacing(nodes: Vec[Node], level: isize, delimited: bool) {
             };
             let fenced = delimited && (i == 0 || i+1 == nodes.len());
             let align_infix = start && column % 2 == 1 && (classes[i] == "r" || classes[i] == "b");
-            tune_operator(op, classes[i], form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, fenced);
+            let kind = if nodes[i].tag == "mfrac" { math_class(op) } else { classes[i] };
+            tune_operator(op, kind, form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, fenced);
         }
     }
     // An explicit class on a sequence, for example class("binary", a b),

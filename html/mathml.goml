@@ -269,6 +269,12 @@ fn horizontal_fraction(top: Node, bottom: Node) -> Node {
     Node { flatten_math: true, ..grouped(Vec::from_array([top, slash, bottom])) }
 }
 
+fn math_operand(style: MathStyle, src: string, node: parser::Node) -> Node {
+    let item = math_node(style, src, node);
+    operator_spacing(Vec::from_array([item]), style.level, false);
+    item
+}
+
 fn fraction_style(style: MathStyle, denominator: bool) -> MathStyle {
     MathStyle {
         level: if style.level < 3 { style.level + 1 } else { 3 },
@@ -342,7 +348,11 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         } else if name == "root" || name == "sqrt" {
             MathStyle { cramped: true, ..style }
         } else {style};
-        let body = math_node(body_style, src, arg);
+        let body = if name == "frac" || name == "binom" || name == "root" || name == "sqrt" {
+            math_operand(body_style, src, arg)
+        } else {
+            math_node(body_style, src, arg)
+        };
         args.push(body);
     }
     if args.len() == 0 {
@@ -476,6 +486,7 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             for argument in arguments {
                 children.push(argument);
             }
+            operator_spacing(children, style.level, false);
             Node { flatten_math: true, ..grouped(children) }
         },
     }
@@ -516,7 +527,7 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
                     } else {
                         fraction_style(style, !result.children.is_empty())
                     };
-                    let mut arg = math_node(arg_style, src, c);
+                    let mut arg = math_operand(arg_style, src, c);
                     if mode == "skewed" {
                         return size_attributes(arg, style, arg_style)
                     }
@@ -535,7 +546,7 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
         },
         "MathRoot" => {
             let inner = MathStyle { cramped: true, ..style };
-            let body = math_node(inner, src, n.children[n.children.len() - 1]);
+            let body = math_operand(inner, src, n.children[n.children.len() - 1]);
             let root = src.byte_slice(n.children[0].start, n.children[0].end);
             radical_node(body, match root {
                 "√" => None,
