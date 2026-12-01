@@ -1,0 +1,217 @@
+package parser;
+
+use ecosystem::typst::syntax;
+
+fn math_push(nodes: Vec[Node], node: Node) {
+    if node.kind == "EmbeddedExpr" {
+        for child in node.children { nodes.push(child); }
+    } else { nodes.push(node); }
+}
+
+fn math_invalid(k: string) -> bool {
+    k == "Hat" || k == "Slash" || k == "Underscore" || k == "End" || k == "Dollar"
+}
+
+fn math_mark(p: State, first: Node, kind: string) -> Node {
+    let text = p.source.byte_slice(first.start,first.end);
+    if text == "[|" || text == "|]" {
+        return group(kind,Vec::from_array([reclassify(first,"MathShorthand")]),first.start)
+    }
+    reclassify(first,kind)
+}
+
+fn math_at(p: State) -> syntax::Token {
+    let mut t = peek(p, "math");
+    while trivia(t.kind) { t = syntax::next_token(p.source, t.end, "math"); }
+    t
+}
+
+fn math_space(p: State, out: Vec[Node]) {
+    while trivia(peek(p, "math").kind) { out.push(take(p, "math")); }
+}
+
+fn math_end(kind: string, stop: string) -> bool {
+    kind == "End" || kind == "Dollar" || (stop == "delim" && (kind == "RightParen" || kind == "MathClosing")) ||
+        (stop == "arg" && (kind == "RightParen" || kind == "Semicolon" || kind == "Comma"))
+}
+
+fn math(p: State, stop: string) -> Node {
+    let nodes: Vec[Node] = Vec::new();
+    let start = p.pos.get();
+    loop {
+        math_space(p, nodes);
+        if math_end(peek(p,"math").kind, stop) { break; }
+        math_push(nodes,math_expr(p, 0, "", 0));
+    }
+    group("Math", nodes, start)
+}
+
+fn reclassify(node: Node, kind: string) -> Node {
+    Node { kind, start: node.start, end: node.end, message: node.message, children: node.children }
+}
+
+fn unparen(p: State, node: Node) -> Node {
+    if node.kind == "MathDelimited" && node.children.len() == 3 &&
+        p.source.byte_slice(node.start,node.start+1) == "(" && p.source.byte_slice(node.end-1,node.end) == ")" {
+        return group("Math", Vec::from_array([reclassify(node.children[0], "LeftParen"), node.children[1], reclassify(node.children[2], "RightParen")]), node.start)
+    }
+    node
+}
+
+fn math_delimited(p: State, first: Node, depth: isize) -> Node {
+    let nodes = Vec::from_array([math_mark(p,first, "MathOpening")]);
+    let start = p.pos.get();
+    let body: Vec[Node] = Vec::new();
+    loop {
+        math_space(p, body);
+        if math_end(peek(p,"math").kind, "delim") { break; }
+        math_push(body,math_expr(p, 0, "", depth+1));
+    }
+    let k = peek(p,"math").kind;
+    if k == "MathClosing" || k == "RightParen" {
+        nodes.push(group("Math", body, start));
+        nodes.push(math_mark(p,take(p,"math"), "MathClosing"));
+        return group("MathDelimited",nodes,first.start)
+    }
+    for child in body { nodes.push(child); }
+    group("Math", nodes, first.start)
+}
+
+fn math_args(p: State, depth: isize) -> Node {
+    let open = take(p,"math");
+    let nodes = Vec::from_array([open]);
+    let seen: HashMap[string,bool] = HashMap::new();
+    loop {
+        math_space(p, nodes);
+        let k = peek(p,"math").kind;
+        if k == "Dollar" || k == "End" || k == "RightParen" { break; }
+        let start = p.pos.get();
+        let args: Vec[Node] = Vec::new();
+        let prefix: Vec[Node] = Vec::new();
+        let mut wrapper = "";
+        let source = p.source;
+        let first = source.get(start);
+        if syntax::is_id_start(first) {
+            let mut end = start + first.to_string().byte_len();
+            while end < source.byte_len() && syntax::is_id_continue(source.get(end)) {
+                end += source.get(end).to_string().byte_len();
+            }
+            if end < source.byte_len() && source.get(end) == ':' {
+                let t = syntax::next_token(source,end,"math");
+                if t.text == ":" {
+                    let name = source.byte_slice(start,end);
+                    let duplicate = seen.get(name).is_some();
+                    seen.set(name,true);
+                    let message = if duplicate { "duplicate argument: "+name } else if name == "_" { "expected identifier, found underscore" } else { "" };
+                    prefix.push(Node{kind:if message == "" { "Ident" } else { "Error" },start,end,message,children:Vec::new()});
+                    p.pos.set(end);
+                    prefix.push(reclassify(take(p,"math"),"Colon"));
+                    wrapper = "Named";
+                }
+            }
+        } else if source.byte_len()-start >= 2 && source.byte_slice(start,start+2) == ".." {
+            let next = syntax::next_token(source,start+2,"math");
+            if !trivia(next.kind) && !math_end(next.kind,"arg") && !next.text.starts_with(".") {
+                prefix.push(Node{kind:"Dots",start,end:start+2,children:Vec::new(),message:""});
+                p.pos.set(start+2);
+                wrapper = "Spread";
+            }
+        }
+        math_space(p,prefix);
+        let arg_start = p.pos.get();
+        let mut count = 0;
+        while !math_end(math_at(p).kind, "arg") {
+            math_space(p,args);
+            math_push(args,math_expr(p,0,"",depth+1));
+            count += 1;
+        }
+        if count == 0 && wrapper == "Named" { prefix.push(missing(p,"expression")); }
+        if count == 1 {
+            for child in args { prefix.push(child); }
+        } else { prefix.push(group("Math",args,arg_start)); }
+        if wrapper == "" { for child in prefix { nodes.push(child); } }
+        else { nodes.push(group(wrapper,prefix,start)); }
+        math_space(p,nodes);
+        let sep = peek(p,"math").kind;
+        if sep == "Comma" || sep == "Semicolon" { nodes.push(take(p,"math")); }
+    }
+    close(p,"math","RightParen",nodes);
+    group("MathArgs", nodes, open.start)
+}
+
+fn math_operand(p: State, prec: isize, stop: string, depth: isize, nodes: Vec[Node]) {
+    math_space(p,nodes);
+    let k = peek(p,"math").kind;
+    if math_invalid(k) { nodes.push(missing(p,"expression")); }
+    else { math_push(nodes,unparen(p, math_expr(p,prec,stop,depth+1))); }
+}
+
+fn math_expr(p: State, prec: isize, stop: string, depth: isize) -> Node {
+    let first = take(p,"math");
+    if depth > 120 { return Node { kind:"Error", start:first.start, end:first.end, children:Vec::new(), message:"maximum nesting depth exceeded" } }
+    let mut node = first;
+    let mut continuable = false;
+    match first.kind {
+        "Hash" => { let out = Vec::from_array([first]); embedded(p,out); node = group("EmbeddedExpr",out,first.start); },
+        "MathIdent" | "MathFieldAccess" => {
+            if prec <= 2 && peek(p,"math").kind == "LeftParen" {
+                node = group("MathCall",Vec::from_array([first,math_args(p,depth)]),first.start);
+            } else { continuable = true; }
+        },
+        "MathOpening" | "LeftParen" => { node = math_delimited(p,first,depth); },
+        "RightParen" => { node = reclassify(first,"MathClosing"); },
+        "Bang" | "Comma" | "Semicolon" => { node = reclassify(first,"MathSymbol"); },
+        "MathLetter" | "MathPrimes" | "Escape" | "Str" => { continuable = true; },
+        "Root" => {
+            let out = Vec::from_array([first]);
+            math_operand(p,2,"",depth,out);
+            node = group("MathRoot",out,first.start);
+        },
+        _ if math_invalid(first.kind) => {
+            return Node{kind:"Error",start:first.start,end:first.end,children:Vec::new(),message:"unexpected "+p.source.byte_slice(first.start,first.end)}
+        },
+        _ => {},
+    }
+    let next = peek(p,"math").kind;
+    if continuable && prec <= 2 && (next == "LeftParen" || next == "MathOpening") {
+        node = group("Math",Vec::from_array([node,math_delimited(p,take(p,"math"),depth)]),first.start);
+    }
+    loop {
+        let operator = math_at(p);
+        let direct = operator.start == p.pos.get();
+        let k = operator.kind;
+        let level = match k {
+            "Slash" => 1,
+            "Hat" | "Underscore" => 2,
+            "MathPrimes" if direct => 2,
+            "Bang" if direct => 3,
+            _ => -1,
+        };
+        if level < prec || k == stop { break; }
+        let out: Vec[Node] = Vec::new();
+        math_push(out,if k == "Slash" { unparen(p,node) } else { node });
+        math_space(p,out);
+        let op = take(p,"math");
+        out.push(if k == "Bang" { reclassify(op,"MathSymbol") } else { op });
+        if k == "Slash" {
+            math_operand(p,2,"",depth,out);
+            node = group("MathFrac",out,node.start);
+        } else if k == "Bang" {
+            node = group("Math",out,node.start);
+        } else {
+            let mut has_hat = k == "Hat";
+            let mut has_sub = k == "Underscore";
+            if k != "MathPrimes" { math_operand(p,2,if has_hat { "Underscore" } else { "Hat" },depth,out); }
+            loop {
+                let following = math_at(p).kind;
+                if (k == "MathPrimes" && following == stop) || !((following == "Hat" && !has_hat) || (following == "Underscore" && !has_sub)) { break; }
+                math_space(p,out);
+                out.push(take(p,"math"));
+                if following == "Hat" { has_hat = true; } else { has_sub = true; }
+                math_operand(p,2,if following == "Hat" { "Underscore" } else { "Hat" },depth,out);
+            }
+            node = group("MathAttach",out,node.start);
+        }
+    }
+    node
+}
