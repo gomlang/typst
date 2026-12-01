@@ -133,10 +133,15 @@ fn includes_point(t: Timeline, path: string, point: Point) -> bool {
     point.path <= path
 }
 
-fn physical_page_counter(t: Timeline, path: string) -> Result[Value, string] {
+fn physical_page_counter(t: Timeline, path: string) -> Result[Value, eval::Error] {
     let mut state = Value::Array(Vec::from_array([Value::Int(1)]));
     let mut previous = 1;
+    let mut docpath="";
+    for p in t.points {
+        if p.node.kind=="document" && path.starts_with(p.path+"/"){docpath=p.path+"/";break;}
+    }
     for point in t.points {
+        if docpath!="" && !point.path.starts_with(docpath){continue;}
         let n = point.node;
         if !includes_point(t, path, point) {
             continue;
@@ -156,7 +161,7 @@ fn physical_page_counter(t: Timeline, path: string) -> Result[Value, string] {
         if n.kind == "counter.update" {
             state = update_value(t.vm, n, state, true)?;
         } else {
-            state = step_value(state, 1)?;
+            state = step_value(state, 1).map_err(|msg| at(n,msg))?;
         }
     }
     let page = if path == "" && t.places.pages > 0 {
@@ -257,7 +262,7 @@ fn span_for(n: Content) -> parser::Node {
     parser::Node { kind: "Element", start: n.start, end: n.end, message: "", children: Vec::new() }
 }
 
-fn update_value(vm: eval::Vm, n: Content, old: Value, counter: bool) -> Result[Value, string] {
+fn update_value(vm: eval::Vm, n: Content, old: Value, counter: bool) -> Result[Value, eval::Error] {
     let v = values::lookup(n.fields, "value").unwrap_or(Value::None);
     let result = match v {
         Value::Func(_) | Value::Builtin(_) => {
@@ -265,7 +270,7 @@ fn update_value(vm: eval::Vm, n: Content, old: Value, counter: bool) -> Result[V
                 Value::Array(parts) if counter => parts,
                 _ => Vec::from_array([old]),
             };
-            vm.invoke(span_for(n), v, args, Vec::new()).map_err(|e| e.message)?
+            vm.invoke(span_for(n), v, args, Vec::new())?
         },
         _ => v,
     };
@@ -275,15 +280,15 @@ fn update_value(vm: eval::Vm, n: Content, old: Value, counter: bool) -> Result[V
     let nums = match result {
         Value::Array(xs) => xs,
         Value::Int(_) => Vec::from_array([result]),
-        _ => return Err("expected integer or array"),
+        _ => return Err(at(n,"expected integer or array")),
     };
     for x in nums {
         if let Value::Int(i) = x {
             if i < 0 {
-                return Err("number must be at least zero");
+                return Err(at(n,"number must be at least zero"));
             }
         } else {
-            return Err("expected integer");
+            return Err(at(n,"expected integer"));
         }
     }
     Ok(Value::Array(nums))
@@ -319,9 +324,9 @@ fn step_value(old: Value, level: isize) -> Result[Value, string] {
     Ok(Value::Array(next))
 }
 
-fn read_state(t: Timeline, receiver: Value, path: string) -> Result[Value, string] {
+fn read_state(t: Timeline, receiver: Value, path: string) -> Result[Value, eval::Error] {
     let Value::State(key, init) = receiver else {
-        return Err("expected state")
+        return Err(detached("expected state"))
     };
     let mut state = if init.len() > 0 {
         init[0]
@@ -341,12 +346,12 @@ fn read_state(t: Timeline, receiver: Value, path: string) -> Result[Value, strin
     Ok(state)
 }
 
-fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] {
+fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, eval::Error] {
     if page_counter(key) {
         return physical_page_counter(t, path);
     }
     let mut result = Value::Array(Vec::from_array([Value::Int(0)]));
-    let selected=timeline_selection(t,key)?;
+    let selected=timeline_selection(t,key).map_err(|msg| detached(msg))?;
     for i in 0..t.points.len() {
         let point=t.points[i];
         if !includes_point(t, path, point) {
@@ -367,7 +372,7 @@ fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] 
                     Some(Value::Int(number)) => number.to_isize(),
                     _ => 1,
                 };
-                result = step_value(result, level)?;
+                result = step_value(result, level).map_err(|msg| detached(msg))?;
             }
         } else if selected[i] {
             if (n.kind == "heading" || n.kind == "equation")
@@ -379,7 +384,7 @@ fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] 
             } else {
                 1
             };
-            result = step_value(result, level)?;
+            result = step_value(result, level).map_err(|msg| detached(msg))?;
         }
     }
     Ok(result)
@@ -392,15 +397,15 @@ fn display_counter(
     counter: Value,
     args: Vec[Value],
     named: Vec[Entry],
-) -> Result[Value, string] {
+) -> Result[Value, eval::Error] {
     let Value::Array(xs) = counter else {
-        return Err("expected counter");
+        return Err(detached("expected counter"));
     };
     let both = values::lookup(named, "both").unwrap_or(Value::Bool(false));
     let mut numbers = xs;
     if let Value::Bool(true) = both {
         let Value::Array(last) = read_counter(t, key, "")? else {
-            return Err("expected counter");
+            return Err(detached("expected counter"));
         };
         numbers = Vec::from_array(
             [
@@ -446,7 +451,7 @@ fn display_counter(
                 dims.push(i.to_isize());
             }
         }
-        return Ok(Value::Str(numbering::format(s, dims, false)?))
+        return Ok(Value::Str(numbering::format(s, dims, false).map_err(|msg| detached(msg))?))
     }
     let span = parser::Node {
         kind: "CounterDisplay",
@@ -455,7 +460,7 @@ fn display_counter(
         message: "",
         children: Vec::new(),
     };
-    t.vm.invoke(span, pattern, numbers, Vec::new()).map_err(|e| e.message)
+    t.vm.invoke(span, pattern, numbers, Vec::new())
 }
 
 fn introspect(
@@ -465,7 +470,7 @@ fn introspect(
     receiver: Value,
     args: Vec[Value],
     named: Vec[Entry],
-) -> Result[Value, string] {
+) -> Result[Value, eval::Error] {
     if name == "measure-location" || name == "measure-citation" {return Ok(measurement_match(t,here,name,receiver));}
     if name == "region-size" { return Ok(region_size(t,here)); }
     if name == "here" {
@@ -473,31 +478,31 @@ fn introspect(
     }
     if name == "locate" {
         if args.is_empty() {
-            return Err("missing selector");
+            return Err(detached("missing selector"));
         }
-        return Ok(Value::Location(selected_path(t, args[0])?));
+        return Ok(Value::Location(selected_path(t, args[0]).map_err(|msg| detached(msg))?));
     }
     if name == "location" {
         if let Value::Content(xs) = receiver {
             if xs.len() == 1 {
                 return values::lookup(xs[0].fields, "__location").ok_or(
-                    "content does not have a location",
+                    detached("content does not have a location"),
                 );
             }
         }
-        return Err("content does not have a location");
+        return Err(detached("content does not have a location"));
     }
     let path = if name == "final" {
         ""
     } else if name == "at" {
         if args.is_empty() {
-            return Err("missing selector");
+            return Err(detached("missing selector"));
         }
-        selected_path(t, args[0])?
+        selected_path(t, args[0]).map_err(|msg| detached(msg))?
     } else if let Some(selector) = values::lookup(named, "at") {
         match selector {
             Value::Auto => here,
-            _ => selected_path(t, selector)?,
+            _ => selected_path(t, selector).map_err(|msg| detached(msg))?,
         }
     } else {
         here
@@ -544,9 +549,11 @@ fn introspect(
                         Value::None
                     },
                 ),
-                _ => Err("unsupported location method " + name),
+                _ => Err(detached("unsupported location method " + name)),
             }
         },
-        _ => Err("unsupported introspection " + name),
+        _ => Err(detached("unsupported introspection " + name)),
     }
 }
+
+fn detached(message: string) -> eval::Error { eval::diagnostic(-1,-1,message) }

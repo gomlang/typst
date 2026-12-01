@@ -119,6 +119,11 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             let field = if (target=="bibliography" || target=="cite") && field.key=="style" {
                 values::Entry {value:vm.citation_style_source(span, field.value)?, ..field}
             } else {field};
+            if target=="grid" || target=="table" {
+                if let values::Value::Func(_) = field.value {
+                    styles.typed.set("__site."+target+"."+field.key, vm.source_span(span).value);
+                }
+            }
             set_field(styles, target, field, span)?;
         }
         for v in pos {
@@ -377,8 +382,7 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
         start: tree.start,
         end: tree.end,
     };
-    let doc=contextual_document(vm, nodes, body, target, measure)?;
-    if target=="bundle" {realized_bundle(vm,doc,measure)}else{Ok(doc)}
+    contextual_document(vm, nodes, body, target, measure)
 }
 
 pub fn compile_detailed(source: string) -> Result[Document, eval::Error] {

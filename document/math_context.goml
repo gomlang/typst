@@ -1,0 +1,81 @@
+package document;
+
+use module::eval;
+use module::library;
+use module::values;
+use module::values::{Value,Entry,Element};
+
+// Math arguments such as attachment slots and matrix cells live in typed
+// fields. They share the same contextual scope as ordinary element children.
+struct MathContext {
+    vm:eval::Vm,
+    styles:Vec[Entry],
+    origin:Content,
+    depth:isize,
+    timeline:Timeline,
+    reads:Vec[Reading],
+    errors:Vec[eval::Error],
+}
+
+impl MathContext {
+    fn value(self:MathContext,v:Value,path:string)->Result[(Value,bool),eval::Error] {
+        let mut changed=false;
+        if let Value::Array(items)=v {
+            let copy=Vec::new();
+            for i in 0..items.len(){
+                let (item,did)=self.value(items[i],child_path(path,i))?;
+                changed=changed || did;
+                copy.push(item);
+            }
+            if changed {return Ok((Value::Array(copy),true));}
+        } else if let Value::Content(items)=v {
+            let copy=Vec::new();
+            for i in 0..items.len(){
+                let element=items[i];
+                let p=child_path(path,i);
+                if element.name=="mat" {
+                    let rows=values::lookup(element.fields,"rows").unwrap_or(Value::None);
+                    let augment=values::lookup(element.fields,"augment").unwrap_or(values::lookup(self.styles,"math.mat.augment").unwrap_or(Value::None));
+                    library::check_matrix_offsets(rows,augment).map_err(|s| at(self.origin,s))?;
+                }
+                if element.name=="context" || element.name=="layout" || element.name=="show.transform" || element.name=="counter.display" {
+                    let nodes=from_elements(Vec::from_array([element]),self.origin.start,self.origin.end);
+                    let built=expand(self.vm,nodes,self.styles,self.depth+1,p,self.timeline,self.reads,self.errors)?;
+                    for out in built {
+                        if out.kind!="context.anchor" {
+                            for item in to_elements(Vec::from_array([out])) {copy.push(item);}
+                        }
+                    }
+                    changed=true;
+                    continue;
+                }
+                let fields=Vec::new();
+                let mut modified=false;
+                for f in element.fields {
+                    let (value,did)=self.value(f.value,p+"/"+f.key)?;
+                    fields.push(Entry{value,..f});
+                    modified=modified || did;
+                }
+                let (body,altered)=self.value(Value::Content(element.children),p+"/children")?;
+                if modified || altered {
+                    let children=match body {Value::Content(elems)=>elems,_=>element.children};
+                    let next=Element{fields,children,..element};
+                    copy.push(Element{text:library::math_rebuilt_source(element,next),..next});
+                    changed=true;
+                } else {copy.push(element);}
+            }
+            if changed{return Ok((Value::Content(copy),true));}
+        }
+        Ok((v,false))
+    }
+}
+
+fn expand_equation(ctx:MathContext,path:string)->Result[Content,eval::Error] {
+    let n=ctx.origin;
+    let Some(v)=values::lookup(n.fields,"body") else {return Ok(n)};
+    let (body,changed)=ctx.value(v,path+"/body")?;
+    if !changed{return Ok(n);}
+    let fields=n.fields.copy();
+    values::insert_entry(fields,"body",body);
+    Ok(Content{fields,text:library::math_source(body),..n})
+}

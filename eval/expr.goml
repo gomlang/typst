@@ -48,14 +48,6 @@ impl Vm {
                 let parts = significant(node);
                 let receiver = self.expr(source, parts[0])?;
                 let key = spelling(source, parts[2]);
-                if library::pdf_extra_disabled(receiver, key) {
-                    return Err(
-                        error(
-                            parts[2],
-                            f"cannot access field `{key}` because the `a11y-extras` feature is not enabled",
-                        ),
-                    )
-                }
                 self.field_value(receiver, key, parts[2].start, parts[2].end)
             },
             "DestructAssignment" => {
@@ -87,7 +79,7 @@ impl Vm {
             },
             "Contextual" => {
                 let parts = significant(node);
-                let func = self.capture(source, "", Vec::new(), parts[1], true);
+                let func = self.capture(source, "", Vec::new(), parts[1], parts[1], true);
                 Ok(
                     Value::Content(
                         Vec::from_array(
@@ -96,7 +88,7 @@ impl Vm {
                                     name: "context",
                                     text: "",
                                     children: Vec::new(),
-                                    fields: Vec::from_array([Entry { key: "func", value: func }, self.context_span(node,func)]),
+                                    fields: Vec::from_array([Entry { key: "func", value: func }, self.context_span(parts[1],func)]),
                                 },
                             ],
                         ),
@@ -228,6 +220,7 @@ impl Vm {
 
 fn builtin_field(receiver: Value, key: string) -> Option[Value] {
     match receiver {
+        Value::Builtin("__test") if key == "deprecated" || (key == "gated" && library::has_feature("html")) => Some(Value::Builtin("__test." + key)),
         Value::Type(name) if static_method(name, key) => Some(Value::Builtin(name + "." + key)),
         Value::Type(name) | Value::Builtin(name) => library::lookup(name + "." + key),
         _ => Option::None,

@@ -90,7 +90,11 @@ fn apply_deferred(vm: eval::Vm, node: Content, body: Vec[Content]) -> Result[
 }
 
 fn pending_transform(r:Recipe,nodes:Vec[Content])->Vec[Content] {
-    let result=content("show.transform","",Vec::new(),r.span.start,r.span.end);
+    let result=if nodes.len()==1 {
+        content("show.transform",nodes[0].kind,Vec::new(),nodes[0].start,nodes[0].end)
+    } else {content("show.transform","",Vec::new(),r.span.start,r.span.end)};
+    result.fields.push(Entry{key:"call-start",value:Value::Int(r.span.start.to_i64())});
+    result.fields.push(Entry{key:"call-end",value:Value::Int(r.span.end.to_i64())});
     result.fields.push(Entry{key:"func",value:r.transform});
     result.fields.push(Entry{key:"input",value:Value::Content(to_elements(nodes))});
     if !values::equal(r.selector,Value::None) && nodes.len()==1 {
@@ -131,4 +135,10 @@ fn keep_transform_location(nodes:Vec[Content],path:string) {
         if let Some(Value::Location(p))=values::lookup(n.fields,"__location"){if p==path {n.attrs.set("__measure-location",path);}}
         keep_transform_location(n.children,path);
     }
+}
+
+fn original_call(n:Content)->parser::Node {
+    let start=match values::lookup(n.fields,"call-start"){Some(Value::Int(i))=>i.to_isize(),_=>n.start};
+    let end=match values::lookup(n.fields,"call-end"){Some(Value::Int(i))=>i.to_isize(),_=>n.end};
+    parser::Node {start,end,..span_for(n)}
 }

@@ -27,7 +27,7 @@ fn members(node: document::Content, files: Vec[document::Content]) -> Result[(),
                 members(child, files)?;
             }
         },
-        "parbreak" | "space" | "metadata" | "context.anchor" => (),
+        "parbreak" | "space" | "metadata" | "context.anchor" | "counter.step" | "counter.update" | "state.update" => (),
         _ => return Err(f"{node.kind} is not allowed at the top-level in bundle export"),
     }
     Ok(())

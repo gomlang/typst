@@ -30,7 +30,7 @@ fn flatten_query(items:Vec[Element], rows:Vec[QueryRow]) {
 fn locatable(name:string)->bool {
     match name {
         "divider" => true,
-        "math.equation" | "equation" | "figure" | "figure.caption" | "footnote" | "footnote.entry" | "bibliography" | "terms" | "document" | "list" | "strong" | "quote" | "cite" | "outline" | "outline.entry" | "par" | "par.line" | "title" | "enum" | "heading" | "table" | "ref" | "emph" | "link" | "underline" | "overline" | "strike" | "highlight" | "raw" | "layout" | "metadata" | "counter.update" | "state.update" | "context" | "image" | "pdf.attach" => true,
+        "math.equation" | "equation" | "figure" | "figure.caption" | "footnote" | "footnote.entry" | "bibliography" | "terms" | "asset" | "document" | "list" | "strong" | "quote" | "cite" | "outline" | "outline.entry" | "par" | "par.line" | "title" | "enum" | "heading" | "table" | "ref" | "emph" | "link" | "underline" | "overline" | "strike" | "highlight" | "raw" | "layout" | "metadata" | "counter.update" | "state.update" | "context" | "image" | "pdf.attach" => true,
         _=>false,
     }
 }

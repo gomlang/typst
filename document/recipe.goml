@@ -28,8 +28,7 @@ fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Conte
             let ctx=if nodes.len()==1 {vm.styled(contextual_fields(nodes[0],Vec::new())).contextual()}else{vm.contextual()};
             match ctx.invoke(r.span,r.transform,Vec::from_array([body]),Vec::new()) {
                 Ok(value)=>value,
-                Err(e) if e.message=="query requires a document context" || e.message=="can only be used when context is known" => return Ok(pending_transform(r,nodes)),
-                Err(e)=>return Err(e),
+                Err(_)=>return Ok(pending_transform(r,nodes)),
             }
         },
         _ => r.transform,
@@ -253,7 +252,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
                 ),
             ),
         }
-        return Ok(Recipe { selector, transform, styles, styled, span: c });
+        return Ok(Recipe { selector, transform, styles, styled, span: rule });
     }
     Err(eval::diagnostic(rule.start, rule.end, "expected show rule transformation"))
 }

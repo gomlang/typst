@@ -344,3 +344,29 @@ fn relative_text_sizes_follow_the_enclosing_font() {
         "#{set text(20pt); set text(2em); context assert.eq(text.size,40pt)}"
     ] {let _=testing::expect_ok(compile(s),"relative contextual text size");}
 }
+
+#[test]
+fn show_errors_keep_every_element_trace() {
+    let s="#show heading: _ => panic(\"one\")\n#show strong: _ => panic(\"two\")\n= Heading\n*Strong*";
+    let err=testing::expect_err(compile_detailed(s),"show diagnostics");
+    testing::assert_eq(err.message,"panicked with: one");
+    testing::assert_eq(err.related.len(),1);
+    testing::assert_eq(err.trace[err.trace.len()-1].message,"while showing heading element");
+    let other=err.related[0];
+    testing::assert_eq(other.trace[other.trace.len()-1].message,"while showing strong element");
+}
+
+#[test]
+fn bundle_queries_include_realized_members_in_logical_order() {
+    let source="#metadata(1)\n#document(\"hi.html\")[#context metadata(2)]\n#asset(\"a.txt\",\"a\")\n#document(\"hi.pdf\")[#metadata(3)]\n#context {assert.eq(query(metadata).map(x=>x.value),(1,2,3));assert.eq(query(selector.or(document,asset)).map(x=>x.path),(\"/hi.html\",\"/a.txt\",\"/hi.pdf\"))}";
+    let vm=document_vm(Vec::new()).targeting("bundle");
+    let _=testing::expect_ok(compile_measured(source,vm,"bundle",None),"bundle query");
+}
+
+#[test]
+fn contextual_math_attachment_diagnostics_reach_realization() {
+    let err=testing::expect_err(compile_detailed("$ attach(A, t: #context oops) $"),"missing math context variable");
+    testing::assert_eq(err.message,"unknown variable `oops`");
+    let doc=testing::expect_ok(compile("$ attach(A, t: #context [Z]) $"),"context attachment result");
+    testing::assert(flat(doc.body).contains("Z"));
+}
