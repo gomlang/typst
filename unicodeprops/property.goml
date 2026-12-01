@@ -1,0 +1,83 @@
+package unicodeprops;
+use std::text;
+
+fn canonical(name:string)->string {
+    let name=text::replace(text::replace(text::to_ascii_lowercase(name),"_",""),"-","");
+    match name {
+        "alpha"=>"alphabetic", "xids"=>"xidstart","xidc"=>"xidcontinue",
+        "ids"=>"idstart","idc"=>"idcontinue","lower"=>"lowercase","upper"=>"uppercase",
+        "di"=>"defaultignorablecodepoint","ci"=>"caseignorable","grbase"=>"graphemebase",
+        "grext"=>"graphemeextend","grlink"=>"graphemelink",_=>name,
+    }
+}
+
+fn code(data:string,offset:isize)->isize {
+    let mut n=0;
+    for i in offset..offset+6 {
+        let b=data.byte_get(i).to_isize();
+        n=n*16+(if b<=57 {b-48} else {b-87});
+    }
+    n
+}
+
+fn atom(n:isize)->string {
+    let s=char_from_u32(n.to_u32()).unwrap_or('�').to_string();
+    if "[]^-\\".contains(s) {"\\"+s} else {s}
+}
+fn push_range(chunks:Vec[string],a:isize,b:isize)->() {
+    if a>b {return ()}
+    if a<=0xdfff && b>=0xd800 {
+        if a<0xd800 {push_range(chunks,a,0xd7ff);}
+        if b>0xdfff {push_range(chunks,0xe000,b);}
+        return ()
+    }
+    chunks.push(atom(a));
+    if b>a {chunks.push("-");chunks.push(atom(b));}
+}
+fn expansion(name:string, invert:bool)->Option[string] {
+    let ranges=table(canonical(name));
+    if ranges=="" {return None}
+    let out=Vec::new();
+    let mut next=0;
+    for i in 0..ranges.byte_len()/12 {
+        let a=code(ranges,i*12);
+        let b=code(ranges,i*12+6);
+        if invert {push_range(out,next,a-1);} else {push_range(out,a,b);}
+        next=b+1;
+    }
+    if invert {push_range(out,next,0x10ffff);}
+    Some(out.join(""))
+}
+
+pub fn expand_regex(pattern:string)->string {
+    if !pattern.contains("\\p{") && !pattern.contains("\\P{") {return pattern}
+    let out=Vec::new();
+    let mut in_class=false;
+    let mut i=0;
+    while i<pattern.byte_len() {
+        let (ch,n)=pattern.decode_at(i).unwrap_or(('�',1));
+        if ch=='\\' && i+n<pattern.byte_len() {
+            let (esc,m)=pattern.decode_at(i+n).unwrap_or(('�',1));
+            if (esc=='p' || esc=='P') && i+n+m<pattern.byte_len() && pattern.byte_get(i+n+m)==123 {
+                let start=i+n+m+1;
+                if let Some(end)=text::find(pattern.byte_slice(start,pattern.byte_len()),"}") {
+                    if let Some(ranges)=expansion(pattern.byte_slice(start,start+end),in_class && esc=='P') {
+                        if !in_class {out.push(if esc=='P' {"[^"} else {"["});}
+                        out.push(ranges);
+                        if !in_class {out.push("]");}
+                        i=start+end+1;
+                        continue;
+                    }
+                }
+            }
+            out.push(pattern.byte_slice(i,i+n+m));
+            i+=n+m;
+            continue;
+        }
+        if ch=='[' {in_class=true;}
+        if ch==']' {in_class=false;}
+        out.push(ch.to_string());
+        i+=n;
+    }
+    out.join("")
+}

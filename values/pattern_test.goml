@@ -47,3 +47,12 @@ fn regexp_suffix_search_includes_overlapping_matches() -> () {
     );
     testing::assert_eq(equal(found, Value::Bool(true)), true);
 }
+
+#[test]
+fn unicode_identifier_and_alphabetic_properties_are_distinct() {
+    let xid=testing::expect_ok(construct_regex(Value::Str("\\p{xids}")),"XID_Start");
+    let alpha=testing::expect_ok(construct_regex(Value::Str("[\\p{alpha}]")),"Alphabetic");
+    for (pattern,word,wanted) in [(xid,"℘",true),(alpha,"℘",false),(xid,"ⓟ",false),(alpha,"ⓟ",true)] {
+        testing::assert_eq(testing::expect_ok(contains(Value::Str(word),pattern),"contains"),wanted);
+    }
+}

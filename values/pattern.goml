@@ -1,11 +1,12 @@
 package values;
 
 use ecosystem::regexp;
+use module::unicodeprops;
 use std::text;
 
 pub fn construct_regex(pattern: Value) -> Result[Value, string] {
     let source = string_value(pattern)?;
-    Ok(Value::Regex(source, regexp::Regex::compile(source).map_err(|e| e.to_string())?))
+    Ok(Value::Regex(source, regexp::Regex::compile(unicodeprops::expand_regex(source)).map_err(|e| e.to_string())?))
 }
 
 struct Hit {
