@@ -1,0 +1,54 @@
+package html;
+
+use module::parser;
+
+fn explicit_size(name: string, style: MathStyle, src: string, call: parser::Node) -> Option[
+    MathStyle,
+] {
+    let level = match name {
+        "display" => 0,
+        "inline" => 1,
+        "script" => 2,
+        "sscript" => 3,
+        _ => return None,
+    };
+    let mut cramped = level >= 2;
+    for arg in call.children {
+        if arg.kind == "Named" && arg.children.len() >= 3 {
+            let key = arg.children[0];
+            if src.byte_slice(key.start, key.end) == "cramped" {
+                let value = arg.children[arg.children.len() - 1];
+                cramped = src.byte_slice(value.start, value.end) == "true";
+            }
+        }
+    }
+    Some(MathStyle { level, cramped, ..style })
+}
+
+fn size_attributes(n: Node, outer: MathStyle, inner: MathStyle) -> Node {
+    let base = if outer.level == 0 {
+        0
+    } else {
+        outer.level - 1
+    };
+    let depth = if inner.level == 0 {
+        0
+    } else {
+        inner.level - 1
+    };
+    if depth != base {
+        n.attrs.push(("scriptlevel", depth.to_string()));
+    }
+    if (inner.level == 0) != (outer.level == 0) {
+        n.attrs.push(("displaystyle", (inner.level == 0).to_string()));
+    }
+    if outer.cramped != inner.cramped {
+        let shift = if inner.cramped {
+            "compact"
+        } else {
+            "normal"
+        };
+        n.attrs.push(("style", "math-shift: " + shift));
+    }
+    n
+}

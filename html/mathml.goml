@@ -10,6 +10,7 @@ struct MathStyle {
     bold: bool,
     posture: string,
     level: isize,
+    cramped: bool,
 }
 
 fn script_style(style: MathStyle) -> MathStyle {
@@ -287,7 +288,7 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
         if n.kind == "MathPrimes" {
             sup = Some(primes(n.end - n.start));
         } else if next == "Underscore" {
-            sub = Some(math_node(script_style(style), src, n));
+            sub = Some(math_node(MathStyle { cramped: true, ..script_style(style) }, src, n));
         } else {
             let exp = math_node(script_style(style), src, n);
             if let Some(p) = sup {
@@ -319,7 +320,9 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
     }
     let script_fields: HashMap[string, Node] = HashMap::new();
     let mut base_source = "";
-    let mut style = style;
+    let outer = style;
+    let sizing = explicit_size(name, style, src, node.children[1]);
+    let mut style = sizing.unwrap_or(style);
     match name {
         "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" => {
             style = MathStyle { variant: name, ..style };
@@ -363,6 +366,9 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         return grouped(Vec::new());
     }
     let first = args[0];
+    if sizing.is_some() {
+        return size_attributes(first, outer, style)
+    }
     match name {
         "sqrt" => {
             if first.tag == "mrow" {
@@ -520,7 +526,10 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             let result = element("mfrac");
             for c in n.children {
                 if !skip_math(c.kind) {
-                    let mut arg = math_node(if horizontal {style} else {inner}, src, c);
+                    let arg_style = if horizontal {style} else if result.children.len() == 1 {
+                        MathStyle { cramped: true, ..inner }
+                    } else {inner};
+                    let mut arg = math_node(arg_style, src, c);
                     if horizontal && c.kind == "Math" && c.children.len() > 1
                         && c.children[0].kind == "LeftParen" {
                         arg = fence("(", Vec::from_array([arg]), ")");
@@ -593,6 +602,7 @@ fn styled_equation(source: string, block: bool, settings: HashMap[string, string
         variant: "serif",
         bold: false,
         posture: "auto",
+        cramped: false,
         level: if block {
             0
         } else {

@@ -182,3 +182,12 @@ fn html_trim_markup_spaces_after_hidden_content() {
     testing::assert_eq(children.len(), 1);
     testing::assert_eq(children[0].value, " ");
 }
+
+#[test]
+fn html_math_size_overrides() {
+    let node = styled_equation("script(a)", false, HashMap::new());
+    testing::assert_eq(
+        encode(node, false).unwrap_or("error"),
+        "<!DOCTYPE html><math><mi scriptlevel=\"1\" style=\"math-shift: compact\">𝑎</mi></math>",
+    );
+}

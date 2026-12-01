@@ -147,6 +147,7 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     };
     let dr=if cat=="M" {3} else if cat=="L" {0} else {dl};
     if cat=="M" {dl=0;}
+    let custom = op.attrs.copy();
     op.attrs.clear();
     if explicit && !inert {op.attrs.push(("form",form));}
     let fenced=kind=="o" || kind=="c" || kind=="f";
@@ -166,6 +167,11 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     // Named operators like sin are represented by <mo> but aren't large glyphs.
     let large_glyph=kind=="l" && glyph.char_count()==1 && (op.operator_kind=="l" || math::class(glyph.decode_at(0).unwrap_or((' ',1)).0)=="l");
     if large_glyph!=large_default {op.attrs.push(("largeop",large_glyph.to_string()));}
+    for (key, value) in custom {
+        if key == "style" || key == "displaystyle" || key == "scriptlevel" {
+            op.attrs.push((key, value));
+        }
+    }
 }
 
 // Compute Typst's inter-item spacing before applying MathML dictionary defaults.
