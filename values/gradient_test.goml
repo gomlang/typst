@@ -9,6 +9,8 @@ fn gradient_samples_and_mirrored_repetitions_preserve_stops() {
     let g=testing::expect_ok(construct_gradient("linear",Vec::from_array([red,green,blue]),Vec::from_array([Entry{key:"space",value:Value::Builtin("rgb")}])), "gradient");
     let mixed=testing::expect_ok(method(g,"sample",Vec::from_array([Value::Ratio(0.25)]),Vec::new()),"sample");
     testing::assert_eq(testing::expect_ok(color_hex(mixed),"rgb"),"#97873b");
+    let upper=testing::expect_ok(method(g,"sample",Vec::from_array([Value::Ratio(0.75)]),Vec::new()),"sample");
+    testing::assert_eq(testing::expect_ok(color_hex(upper),"rgb"),"#17a08c");
     let repeated=testing::expect_ok(method(g,"repeat",Vec::from_array([Value::Int(2)]),Vec::from_array([Entry{key:"mirror",value:Value::Bool(true)}])),"mirror");
     let Value::Gradient(v)=repeated else {testing::fail("expected gradient");return ()};
     testing::assert_eq(v.stops.len(),5);

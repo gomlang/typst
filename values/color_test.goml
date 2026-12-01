@@ -49,3 +49,12 @@ fn symbols_select_the_first_variant_with_fewest_extra_modifiers() -> () {
     testing::assert_err(field(pen, "unknown"));
     testing::assert_eq(repr(symbol("amp", "&")), "symbol(\"&\", (\"inv\", \"⅋\"))");
 }
+
+#[test]
+fn luma_and_oklab_convert_directly_to_polar_components() {
+    let neutral=testing::expect_ok(construct_color("luma",Vec::from_array([Value::Int(40)]),Vec::new()),"neutral");
+    let lab=testing::expect_ok(construct_color("oklab",Vec::from_array([Value::Ratio(0.4),Value::Float(0.2),Value::Float(0.2)]),Vec::new()),"lab");
+    let convert=|v| repr(testing::expect_ok(construct_color("oklch",Vec::from_array([v]),Vec::new()),"oklch"));
+    testing::assert_eq(convert(neutral),"oklch(27.68%, 0, 72.49deg)");
+    testing::assert_eq(convert(lab),"oklch(40%, 0.283, 45deg)");
+}
