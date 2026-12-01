@@ -45,11 +45,13 @@ fn side_lengths(n: document::Content, key: string, default: string) -> SideLengt
 
 impl SideLengths {
     fn resolve(self: SideLengths, em: f64, width: f64, height: f64) -> Insets {
+        let x = if width >= 1e99 { 0.0 } else { width };
+        let y = if height >= 1e99 { 0.0 } else { height };
         Insets {
-            left: dimension(self.left, em, width, 0.0),
-            right: dimension(self.right, em, width, 0.0),
-            top: dimension(self.top, em, height, 0.0),
-            bottom: dimension(self.bottom, em, height, 0.0),
+            left: dimension(self.left, em, x, 0.0),
+            right: dimension(self.right, em, x, 0.0),
+            top: dimension(self.top, em, y, 0.0),
+            bottom: dimension(self.bottom, em, y, 0.0),
         }
     }
 }
