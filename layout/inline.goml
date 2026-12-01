@@ -310,15 +310,37 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
     embedding_runs(book,discretionaries(book,out,urls),rtl)
 }
 
-// Word splitting introduces internal run boundaries that were absent during
-// shaping. Apply their tracking only while both clusters occupy the same line.
-fn boundary_tracking(items: Vec[Inline]) -> Vec[f64] {
-    let gaps: Vec[f64] = Vec::new();
-    let mut tracked = false;
-    for item in items {
-        if item.style.tracking_rule != "" { tracked = true; break; }
+fn typographic_quote(item: Inline) -> bool {
+    match item.kind {
+        InlineKind::Text("‘" | "’" | "“" | "”" | "„" | "‚" | "«" | "»" | "‹" | "›") => true,
+        _ => false,
     }
-    if !tracked { return gaps }
+}
+
+// Smart quotes are realized as separate nodes. Keep their source positions
+// while recovering the pair adjustment with the neighboring text.
+fn quote_kerning(book: fonts::FontBook, left: Inline, right: Inline) -> f64 {
+    let InlineKind::Text(a) = left.kind else { return 0.0 };
+    let InlineKind::Text(b) = right.kind else { return 0.0 };
+    let mut last = 0;
+    for (i, _) in a.char_indices() { last = i; }
+    let Some((_, len)) = b.decode_at(0) else { return 0.0 };
+    let edge_a = a.byte_slice(last, a.byte_len());
+    let edge_b = b.byte_slice(0, len);
+    let plain = Style { tracking_rule: "", ..left.style };
+    measured(book, edge_a + edge_b, plain).width
+        - measured(book, edge_a, plain).width - measured(book, edge_b, plain).width
+}
+
+// Word splitting introduces run boundaries that were absent during shaping.
+// Recover their spacing only while both clusters occupy the same line.
+fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
+    let gaps: Vec[f64] = Vec::new();
+    let mut adjust = false;
+    for item in items {
+        if item.style.tracking_rule != "" || typographic_quote(item) { adjust = true; break; }
+    }
+    if !adjust { return gaps }
     let mut previous = -1;
     for i in 0..items.len() {
         gaps.push(0.0);
@@ -332,12 +354,15 @@ fn boundary_tracking(items: Vec[Inline]) -> Vec[f64] {
         if previous >= 0 {
             let a = items[previous].style;
             let b = item.style;
-            if a.tracking_rule != "" && a.tracking_rule == b.tracking_rule
+            if a.tracking_rule == b.tracking_rule
                 && a.level == b.level && a.size == b.size && a.shift == b.shift
                 && a.bold == b.bold && a.italic == b.italic && a.mono == b.mono
                 && a.fill == b.fill && a.semantic == b.semantic && a.link == b.link
                 && a.families == b.families {
-                gaps[previous] = glyph_tracking(a);
+                let kern = if a.level % 2 == 0 && (typographic_quote(items[previous]) || typographic_quote(item)) {
+                    quote_kerning(book, items[previous], item)
+                } else { 0.0 };
+                gaps[previous] = glyph_tracking(a) + kern;
             }
         }
         previous = i;
@@ -440,7 +465,7 @@ fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isiz
     for item in visible {levels.push(item.style.level);}
     let ordered:Vec[Inline]=Vec::new();
     for i in bidi::reorder(levels) {ordered.push(visible[i]);}
-    let gaps = boundary_tracking(ordered);
+    let gaps = boundary_spacing(book, ordered);
     for i in 0..gaps.len() {
         let item = ordered[i];
         ordered[i] = Inline { width: item.width + gaps[i], ..item };

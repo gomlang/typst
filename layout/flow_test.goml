@@ -503,3 +503,15 @@ fn paragraph_line_functions_count_in_column_order_and_reset_by_page() {
     testing::assert_eq(labels[0], "L1L2");
     testing::assert_eq(labels[1], "L1");
 }
+
+#[test]
+fn smart_quotes_preserve_kerning_and_source_runs() {
+    let book = fonts::FontBook::system();
+    let plain = regular();
+    let items = Vec::new();
+    for s in ["Here", "’", "s"] { items.push(measured(book, s, plain)); }
+    let line = make_line(book, items, 0, items.len(), plain.size, false, false, None, None);
+    let expected = measured(book, "Here’s", plain).width;
+    testing::assert(line.width > expected - 0.000001 && line.width < expected + 0.000001);
+    testing::assert_eq(line.items.len(), 3);
+}

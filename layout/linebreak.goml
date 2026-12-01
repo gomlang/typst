@@ -112,8 +112,8 @@ struct Estimates {
     negative: bool,
 }
 
-fn estimate(items: Vec[Inline]) -> Estimates {
-    let gaps = boundary_tracking(items);
+fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
+    let gaps = boundary_spacing(book, items);
     let trailing_tracking: Vec[f64] = Vec::new();
     let width = Vec::from_array([0.0]);
     let spaces = Vec::from_array([0]);
@@ -302,7 +302,7 @@ fn compose_with_costs(book: fonts::FontBook, items: Vec[Inline], available: f64,
     if items.is_empty() {
         return result
     }
-    let e = estimate(items);
+    let e = estimate(book, items);
     let mut first = 0;
     for i in 0..items.len() + 1 {
         let justify_end = if i < items.len() {
