@@ -30,15 +30,34 @@ struct Inline {
     descent: f64,
 }
 
+fn vertical_edge(face:fonts::Face,rule:string,size:f64,glyph_bound:f64)->f64 {
+    if rule=="bounds" {return glyph_bound*size}
+    if let Some(metric)=face.vertical_metric(rule) {return metric*size}
+    dimension(rule,size,size,0.0)
+}
+
 fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
+    let glyphs=book.shape_with(style.families,value,style.size,style.bold,style.italic,style.mono,style.level%2==1);
     let mut width=0.0;
-    for glyph in book.shape_with(style.families,value,style.size,style.bold,style.italic,style.mono,style.level%2==1) {
+    let mut ascent=0.0;
+    let mut descent=0.0;
+    let bounds=style.top_edge=="bounds" || style.bottom_edge=="bounds";
+    let mut previous="";
+    for glyph in glyphs {
         width+=glyph.advance;
+        if !bounds && previous==glyph.face.name && previous!="" {continue;}
+        let (_,top,bottom)=if bounds {glyph.face.glyph_dimensions(glyph.glyph)} else {(0.0,0.0,0.0)};
+        ascent=max_length(ascent,vertical_edge(glyph.face,style.top_edge,style.size,top));
+        descent=max_length(descent,-vertical_edge(glyph.face,style.bottom_edge,style.size,-bottom));
+        previous=glyph.face.name;
     }
-    Inline {
-        kind:InlineKind::Text(value),style,width,
-        ascent:book.face_with(style.families,style.bold,style.italic,style.mono).cap_height() * style.size, descent:0.0,
+    if glyphs.is_empty() {
+        let face=book.face_with(style.families,style.bold,style.italic,style.mono);
+        ascent=max_length(0.0,vertical_edge(face,style.top_edge,style.size,0.0));
+        descent=max_length(0.0,-vertical_edge(face,style.bottom_edge,style.size,0.0));
     }
+    if value==" " {width=dimension(style.word_spacing,style.size,width,width);}
+    Inline {kind:InlineKind::Text(value),style,width,ascent,descent}
 }
 
 fn control(kind: InlineKind, style: Style, width: f64) -> Inline {
@@ -64,7 +83,7 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
         let space_style = range_style(style,length,offset,start);
         if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(control(InlineKind::Break,space_style,0.0)); }
         else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
-        else if !preserve { output.push(control(InlineKind::Space,space_style,measured(book," ",space_style).width)); }
+        else if !preserve { output.push(Inline{kind:InlineKind::Space,..measured(book," ",space_style)}); }
     }
     if length > start {
         output.push(measured(book,value.byte_slice(start,length),range_style(style,length,start,length)));
@@ -97,6 +116,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
                 for child in node.children {collect_inline(book,child,raw,output);}
                 return
             }
+            if node.text=="" {output.push(measured(book,"",raw));return}
             let mut offset=0;
             for run in document::raw_runs(node) {
                 let end=offset+run.text.byte_len();

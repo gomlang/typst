@@ -63,38 +63,8 @@ impl MathFont {
     }
 
     pub fn dimensions(self: MathFont, glyph: isize) -> (f64,f64,f64) {
-        if glyph < 0 || glyph >= self.face.count { return (0.0,0.0,0.0) }
-        let face = self.face;
-        let units = face.units.to_f64();
         if let Some(dimensions)=self.dimensions_cache.get(glyph) {return dimensions}
-        let mut ascent=0.0;
-        let mut descent=0.0;
-        if face.is_cff() {
-            let mut low = 32767.0;
-            let mut high = -32768.0;
-            for curve in face.glyph_curves(glyph) {
-                let (a,b,c,d) = match curve {
-                    Straight(a,b) => (a,b,b,b),
-                    Quadratic(a,b,c) => (a,b,c,c),
-                    Cubic(a,b,c,d) => (a,b,c,d),
-                };
-                for point in [a,b,c,d] {
-                    if point.y < low {low=point.y;}
-                    if point.y > high {high=point.y;}
-                }
-            }
-            if low <= high {
-                ascent=high;
-                descent = -low;
-            }
-        } else {
-            let offset=face.location(glyph);
-            if face.location(glyph+1)>=offset+10 {
-                ascent=signed16(face.data,offset+8).to_f64();
-                descent = -signed16(face.data,offset+4).to_f64();
-            }
-        }
-        let dimensions=(face.advance(glyph).to_f64()/units,ascent/units,descent/units);
+        let dimensions=self.face.glyph_dimensions(glyph);
         self.dimensions_cache.set(glyph,dimensions);
         dimensions
     }
@@ -212,6 +182,40 @@ impl MathFont {
 }
 
 impl Face {
+    pub fn glyph_dimensions(self:Face,glyph:isize)->(f64,f64,f64) {
+        if glyph < 0 || glyph >= self.count { return (0.0,0.0,0.0) }
+        let face = self;
+        let units = face.units.to_f64();
+        let mut ascent=0.0;
+        let mut descent=0.0;
+        if face.is_cff() {
+            let mut low = 32767.0;
+            let mut high = -32768.0;
+            for curve in face.glyph_curves(glyph) {
+                let (a,b,c,d) = match curve {
+                    Straight(a,b) => (a,b,b,b),
+                    Quadratic(a,b,c) => (a,b,c,c),
+                    Cubic(a,b,c,d) => (a,b,c,d),
+                };
+                for point in [a,b,c,d] {
+                    if point.y < low {low=point.y;}
+                    if point.y > high {high=point.y;}
+                }
+            }
+            if low <= high {
+                ascent=high;
+                descent = -low;
+            }
+        } else {
+            let offset=face.location(glyph);
+            if face.location(glyph+1)>=offset+10 {
+                ascent=signed16(face.data,offset+8).to_f64();
+                descent = -signed16(face.data,offset+4).to_f64();
+            }
+        }
+        return (face.advance(glyph).to_f64()/units,ascent/units,descent/units)
+    }
+
     pub fn vertical_metric(self: Face, key: string) -> Option[f64] {
         let os2 = self.table("OS/2");
         let hhea = self.table("hhea");

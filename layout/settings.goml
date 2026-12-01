@@ -183,6 +183,8 @@ fn geometry(node: document::Content) -> Geometry {
 
 struct Style {
     expand_layout_height:bool,
+    word_spacing:string,
+    baseline_rule:string,
     top_edge: string,
     bottom_edge: string,
     leading_rule: string,
@@ -224,7 +226,7 @@ fn regular() -> Style {
     Style {
         expand_layout_height:false,
         artifact:"",
-        top_edge:"cap-height",bottom_edge:"baseline",leading_rule:"",
+        baseline_rule:"0pt",word_spacing:"100%",top_edge:"cap-height",bottom_edge:"baseline",leading_rule:"",
         regions:None,
         source_start: -1,
         source_end: -1,
@@ -289,6 +291,19 @@ fn font_list(node: document::Content, inherited: Vec[string]) -> Vec[string] {
     result
 }
 
+fn text_property(node:document::Content,key:string,fallback:string)->string {
+    let setting=attr(node,"text."+key,fallback);
+    if node.kind=="text" {attr(node,key,setting)} else {setting}
+}
+
+fn bold_weight(raw:string,previous:bool)->bool {
+    match raw {
+        "semibold"|"bold"|"extrabold"|"ultrabold"|"black"|"heavy"=>true,
+        "thin"|"extralight"|"light"|"regular"|"medium"=>false,
+        _=>num::parse_int_structured(raw).map(|w| w>=600).unwrap_or(previous),
+    }
+}
+
 fn styled(node: document::Content, style: Style) -> Style {
     let rule = attr(node, "text.size", style.size_rule);
     let inherited = if rule == style.size_rule {
@@ -331,9 +346,13 @@ fn styled(node: document::Content, style: Style) -> Style {
             _ => false,
         }
     };
+    let baseline=text_property(node,"baseline",style.baseline_rule);
     Style {
-        top_edge:attr(node,"text.top-edge",style.top_edge),
-        bottom_edge:attr(node,"text.bottom-edge",style.bottom_edge),
+        shift: style.shift+dimension(baseline,size,size,0.0)-dimension(style.baseline_rule,style.size,style.size,0.0),
+        baseline_rule:baseline,
+        word_spacing:text_property(node,"spacing",style.word_spacing),
+        top_edge:text_property(node,"top-edge",style.top_edge),
+        bottom_edge:text_property(node,"bottom-edge",style.bottom_edge),
         leading_rule:attr(node,"par.leading",style.leading_rule),
         artifact:if node.kind=="pdf.artifact" {attr(node,"kind","other")} else {style.artifact},
         source_start: node.start,
@@ -375,12 +394,8 @@ fn styled(node: document::Content, style: Style) -> Style {
         ),
         size_rule: rule,
         size: max_length(size, 0.0),
-        bold: match attr(node, "text.weight", "") {
-            "bold" | "semibold" | "black" => true,
-            "regular" => false,
-            _ => style.bold,
-        },
-        italic: match attr(node, "text.style", "") {
+        bold:bold_weight(text_property(node,"weight",""),style.bold),
+        italic: match text_property(node,"style","") {
             "italic" | "oblique" => true,
             "normal" => false,
             _ => style.italic,

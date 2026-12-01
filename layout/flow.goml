@@ -668,6 +668,16 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     );
                 }
             } else {
+        "divider" => {
+            let settings=HashMap::new();
+            for (key,value) in node.attrs.entries() {settings.set(key,value);}
+            settings.set("above",attr(node,"block.above","2em"));
+            settings.set("below",attr(node,"block.below","2em"));
+            settings.set("length",attr(node,"line.length","100%"));
+            settings.set("stroke",attr(node,"line.stroke","0.05em"));
+            let line=document::Content{kind:"line",attrs:settings,..node};
+            place_frame(flow,line,style,p,indent,inline_line(line,style));
+        },
                 if spec.ends_with("fr") {
                     let share = dimension(
                         spec.byte_slice(0, spec.byte_len() - 2),
