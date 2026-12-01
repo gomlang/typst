@@ -118,3 +118,27 @@ fn matrix_rows(args: Vec[Value]) -> Result[Value, string] {
     }
     Ok(Value::Array(converted))
 }
+
+pub fn check_matrix_offsets(rows:Value,augment:Value)->Result[(),string] {
+    let Value::Array(matrix)=rows else {return Ok(())};
+    let nrows=matrix.len().to_i64();
+    let ncols=if matrix.is_empty() {0} else {
+        match matrix[0] {Value::Array(row)=>row.len().to_i64(),_=>0}
+    };
+    for (key,dimension,axis,label) in [("hline",nrows,"horizontal","rows"),("vline",ncols,"vertical","columns")] {
+        let offset=match augment {
+            Value::Dict(entries)=>values::lookup(entries,key).unwrap_or(Value::None),
+            _ if key=="vline"=>augment,
+            _=>Value::None,
+        };
+        let offsets=match offset {Value::Array(list)=>list,_=>Vec::from_array([offset])};
+        for item in offsets {
+            if let Value::Int(i)=item {
+                if i < -dimension || i > dimension {
+                    return Err(f"cannot draw a {axis} line at offset {i} in a matrix with {dimension} {label}")
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -116,7 +116,9 @@ pub fn math_source(v: Value) -> string {
         Value::Content(items) => {
             let parts = Vec::new();
             for item in items {
-                if item.name == "equation" || math_element_name(item.name) {
+                if item.name == "math.alignpoint" {
+                    parts.push("&");
+                } else if item.name == "equation" || math_element_name(item.name) {
                     parts.push(item.text);
                 } else if item.name == "symbol" {
                     parts.push(item.text);

@@ -1,0 +1,72 @@
+package library;
+
+use module::values;
+use module::values::{Element,Value};
+
+fn math_body_text(value:Value)->string {
+    if let Value::Content(items)=value {
+        let parts=Vec::new();
+        for item in items {
+            match item.name {
+                "math.alignpoint" => parts.push("&"),
+                "linebreak" => parts.push("\\ "),
+                "space" => parts.push(" "),
+                "sequence" => parts.push(math_body_text(Value::Content(item.children))),
+                _ => parts.push(math_source(Value::Content(Vec::from_array([item])))),
+            }
+        }
+        return parts.join(" ")
+    }
+    math_source(value)
+}
+
+// Reconstruct math source from the realized fields of an expression. Its
+// evaluator may have replaced contextual fields after the original call.
+pub fn math_rebuilt_source(old:Element,updated:Element)->string {
+    let mut name=updated.name;
+    if name.starts_with("math.") {name=name.byte_slice(5,name.byte_len());}
+    if name=="equation" {
+        return math_body_text(values::lookup(updated.fields,"body").unwrap_or(Value::Content(updated.children)))
+    }
+    let mut keys=match name {
+        "frac"=>"num denom", "attach"=>"base", "root"=>"index radicand",
+        "binom"=>"upper lower", "mat"=>"rows", "cases" | "vec"=>"children",
+        "op"=>"text", "primes"=>"count", "accent"=>"base accent", "class"=>"class body",
+        _=>"body annotation",
+    };
+    if name=="root" && values::lookup(updated.fields,"index").is_none() {
+        name="sqrt";keys="radicand";
+    }
+    let args=Vec::new();
+    let mut found=false;
+    for key in keys.split(" ") {
+        let Some(v)=values::lookup(updated.fields,key) else {continue};
+        found=true;
+        if let Value::Array(items)=v {
+            for item in items {
+                if key=="rows" {
+                    if let Value::Array(row)=item {
+                        let cells=Vec::new();
+                        for c in row {cells.push(math_body_text(c));}
+                        args.push(cells.join(", "));
+                        continue;
+                    }
+                }
+                args.push(math_body_text(item));
+            }
+        } else {args.push(math_body_text(v));}
+    }
+    if !found {return old.text}
+    let positional=args.join(if name=="mat" {"; "} else {", "});
+    let fields=Vec::new();
+    for entry in updated.fields {
+        if has(keys,entry.key) {continue;}
+        let text=match entry.value {
+            Value::Content(_) => math_body_text(entry.value),
+            _ => "#"+math_argument_source(entry.value),
+        };
+        fields.push(entry.key+": "+text);
+    }
+    if positional!="" {fields.push(positional);}
+    name+"("+fields.join(", ")+")"
+}

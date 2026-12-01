@@ -515,9 +515,18 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
             let rendered = vm.invoke(n, v, args.pos, args.named)?;
+            let mut source=builtin.byte_slice(5, builtin.byte_len()) + args.source;
+            if builtin=="math.mat" {
+                for child in n.children[1].children {
+                    if child.kind=="Spread" || child.kind=="Hash" {
+                        source=library::math_source(rendered);
+                        break;
+                    }
+                }
+            }
             return Ok(
                 MathValue {
-                    source: builtin.byte_slice(5, builtin.byte_len()) + args.source,
+                    source,
                     value: rendered,
                 },
             )
