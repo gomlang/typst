@@ -247,3 +247,12 @@ fn attached_groups_preserve_text_metrics_and_take_normal_operator_spacing() {
     testing::assert_eq(simple.items[2].x, attached.items[2].x);
     testing::assert_eq(simple.items[2].x, called.items[2].x);
 }
+
+#[test]
+fn invisible_symbols_do_not_change_fence_selection_or_spacing() {
+    let single = equation("lr(size: #3em, |)_a^b x", 10.0, true);
+    let hidden = equation("lr(size: #3em, zws|)_a^b x", 10.0, true);
+    testing::assert_eq(hidden.items.len(), single.items.len());
+    testing::assert_eq(hidden.items[0].glyph, single.items[0].glyph);
+    testing::assert_eq(hidden.width, single.width);
+}

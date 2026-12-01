@@ -137,7 +137,16 @@ fn direct_symbol(src: string, n: parser::Node) -> bool {
     }
 }
 
+pub fn ignorable_symbol_node(src: string, n: parser::Node) -> bool {
+    match n.kind {
+        "MathIdent" | "MathFieldAccess" | "MathLetter" | "MathSymbol" | "Escape" =>
+            !syntax::has_non_ignorable(symbol(lexeme(src, n))),
+        _ => false,
+    }
+}
+
 fn symbol_frame(value:string,s:Style,text:bool)->Formula {
+    if !syntax::has_non_ignorable(value) { return empty() }
     let size=points(s);
     let (source, style) = if s.font.has_dotless() {
         match value {

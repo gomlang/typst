@@ -172,3 +172,28 @@ fn alphabetic(c: char) -> bool {
 fn numeric(c: char) -> bool {
     (properties(c) & 8192) != 0
 }
+
+// True if the string contains a character outside Default_Ignorable_Code_Point.
+pub fn has_non_ignorable(s: string) -> bool {
+    for c in s.chars() {
+        let n = c.to_u32();
+        if n == 0xad || n == 0x34f || n == 0x61c || n >= 0x115f && n <= 0x1160
+            || n >= 0x17b4 && n <= 0x17b5
+            || n >= 0x180b && n <= 0x180f
+            || n >= 0x200b && n <= 0x200f
+            || n >= 0x202a && n <= 0x202e
+            || n >= 0x2060 && n <= 0x206f
+            || n == 0x3164
+            || n >= 0xfe00 && n <= 0xfe0f
+            || n == 0xfeff
+            || n == 0xffa0
+            || n >= 0xfff0 && n <= 0xfff8
+            || n >= 0x1bca0 && n <= 0x1bca3
+            || n >= 0x1d173 && n <= 0x1d17a
+            || n >= 0xe0000 && n <= 0xe0fff {
+            continue
+        }
+        return true
+    }
+    false
+}

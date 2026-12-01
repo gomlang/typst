@@ -146,7 +146,7 @@ fn collect_math(style: MathStyle, src: string, input: Vec[parser::Node]) -> Vec[
             space = false;
             continue
         }
-        if skip_math(child.kind) {
+        if skip_math(child.kind) || math::ignorable_symbol_node(src, child) {
             continue
         }
         let raw = src.byte_slice(child.start, child.end);
@@ -164,8 +164,8 @@ fn collect_math(style: MathStyle, src: string, input: Vec[parser::Node]) -> Vec[
         }
         if space && boundary > 0 && nodes[boundary-1].tag != "#line" && added.len() > 0
             && (nodes[boundary - 1].tag == "mtext" || added[0].tag == "mtext"
-                || nodes[boundary - 1].tag == "mo" && math_class(nodes[boundary - 1]) == "f"
-                || added[0].tag == "mo" && math_class(added[0]) == "f") {
+                || core_operator(nodes[boundary - 1]).is_some() && math_class(nodes[boundary - 1]) == "f"
+                || core_operator(added[0]).is_some() && math_class(added[0]) == "f") {
             let before = math_class(nodes[boundary - 1]);
             let after = math_class(added[0]);
             if !"sbvrolp".contains(before) && !"sbvrlcp".contains(after) {

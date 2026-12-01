@@ -1,5 +1,7 @@
 package html;
 
+use module::syntax;
+
 // Empty realization output can follow markup spaces at the end of a custom
 // HTML element. Literal whitespace in strings retains its original meaning.
 fn trim_markup_space(nodes: Vec[Node]) {
@@ -102,32 +104,6 @@ fn normalize_text(nodes:Vec[Node],value:string) {
         start=i;
     }
     if i>start {nodes.push(characters(value.byte_slice(start,i)));}
-}
-
-// Unicode Default_Ignorable_Code_Point ranges. Such characters do not
-// provide a visible neighbor for CSS white-space collapsing.
-fn visible_text(s: string) -> bool {
-    for c in s.chars() {
-        let n = c.to_u32();
-        if n == 0xad || n == 0x34f || n == 0x61c || n >= 0x115f && n <= 0x1160
-            || n >= 0x17b4 && n <= 0x17b5
-            || n >= 0x180b && n <= 0x180f
-            || n >= 0x200b && n <= 0x200f
-            || n >= 0x202a && n <= 0x202e
-            || n >= 0x2060 && n <= 0x206f
-            || n == 0x3164
-            || n >= 0xfe00 && n <= 0xfe0f
-            || n == 0xfeff
-            || n == 0xffa0
-            || n >= 0xfff0 && n <= 0xfff8
-            || n >= 0x1bca0 && n <= 0x1bca3
-            || n >= 0x1d173 && n <= 0x1d17a
-            || n >= 0xe0000 && n <= 0xe0fff {
-            continue
-        }
-        return true
-    }
-    false
 }
 
 fn normalize_run(out: Vec[Node], run: Vec[Node]) {
@@ -234,7 +210,7 @@ fn normalize_spaces(node: Node, state: SpaceState) {
                     node.children.set(i, protected_space(child));
                     state.supportive.set(true);
                 }
-            } else if visible_text(child.value) {
+            } else if syntax::has_non_ignorable(child.value) {
                 support(state);
             }
         } else if child.tag == "br" {
