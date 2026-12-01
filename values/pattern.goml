@@ -180,7 +180,7 @@ fn pattern_split(s: string, pattern: Value) -> Result[Value, string] {
     Ok(Value::Array(out))
 }
 
-fn regex_trim(s: string, pattern: Value, repeat: bool) -> Result[Value, string] {
+fn regex_trim(s: string, pattern: Value, repeat: bool, side:string) -> Result[Value, string] {
     let start = Ref::new(0);
     let end = Ref::new(s.byte_len());
     let previous_end = Ref::new(-1);
@@ -189,10 +189,10 @@ fn regex_trim(s: string, pattern: Value, repeat: bool) -> Result[Value, string] 
         pattern,
         |h| {
             let connected = h.start == previous_end.get();
-            if h.start == start.get() && (h.start == 0 || repeat) {
+            if side!="end" && h.start == start.get() && (h.start == 0 || repeat) {
                 start.set(h.end);
             }
-            if !connected || !repeat {
+            if side!="start" && (!connected || !repeat) {
                 end.set(h.start);
             }
             previous_end.set(h.end);

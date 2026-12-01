@@ -1,6 +1,7 @@
 package values;
 
 use ecosystem::unicode_text;
+use module::normalize;
 use std::text;
 
 fn boundary(s: string, i: isize) -> bool {
@@ -82,23 +83,48 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
             }
             return Result::Ok(Value::Str(chunks.join("")))
         },
+        "normalize" => {
+            c.check(0, 0, " form ")?;
+            let form = string_value(lookup(c.named, "form").unwrap_or(Value::Str("nfc")))?;
+            return Ok(Value::Str(normalize::normalize(s, form)?))
+        },
         "trim" => {
-            c.check(0, 1, " repeat ")?;
-            if c.args.len() == 0 {
-                return Result::Ok(Value::Str(text::trim_space(s)))
+            c.check(0, 1, " at repeat ")?;
+            let side = match lookup(c.named, "at") {
+                Option::None | Some(Value::None) => "",
+                Some(Value::Alignment(k, "")) if k == "start" || k == "end" => k,
+                _ => return Err("expected either `start` or `end`"),
+            };
+            let pattern = if c.args.len() == 0 {
+                Value::None
+            } else {
+                c.args[0]
+            };
+            let repeat = c.named_bool("repeat", true)?;
+            if let Value::None = pattern {
+                return Ok(
+                    Value::Str(
+                        match side {
+                            "start" => text::trim_start(s),
+                            "end" => text::trim_end(s),
+                            _ => text::trim_space(s),
+                        },
+                    ),
+                )
             }
-            let repeat=c.named_bool("repeat",true)?;
-            if let Value::Regex(_,_)=c.args[0] {return regex_trim(s,c.args[0],repeat)}
-            let pat=string_value(c.args[0])?;
+            if let Value::Regex(_, _) = pattern {
+                return regex_trim(s, pattern, repeat, side)
+            }
+            let pat = string_value(pattern)?;
             let mut value = s;
             if pat != "" {
-                while value.starts_with(pat) {
+                while side != "end" && value.starts_with(pat) {
                     value = value.byte_slice(pat.byte_len(), value.byte_len());
                     if !repeat {
                         break;
                     }
                 }
-                while value.ends_with(pat) {
+                while side != "start" && value.ends_with(pat) {
                     value = value.byte_slice(0, value.byte_len() - pat.byte_len());
                     if !repeat {
                         break;
@@ -115,22 +141,24 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
                     parts.push(Value::Str(part));
                 }
             } else {
-                return pattern_split(s,c.args[0])
+                return pattern_split(s, c.args[0])
             }
             return Result::Ok(Value::Array(parts))
         },
         "replace" => {
             c.check(2, 2, " count ")?;
-            let replacement=string_value(c.args[1])?;
-            let count=integer(lookup(c.named,"count").unwrap_or(Value::Int(9223372036854775807)))?;
-            return replace_with(s,c.args[0],count,|_|Ok(Value::Str(replacement)))
+            let replacement = string_value(c.args[1])?;
+            let count = integer(lookup(c.named, "count").unwrap_or(Value::Int(9223372036854775807)))?;
+            return replace_with(s, c.args[0], count, |_| Ok(Value::Str(replacement)))
         },
         "contains" | "starts-with" | "ends-with" | "find" | "position" | "match" | "matches" => {
-            c.check(1,1,"")?;
-            if let Value::Str(p)=c.args[0] {
-                if name=="ends-with" {return Ok(Value::Bool(s.ends_with(p)))}
+            c.check(1, 1, "")?;
+            if let Value::Str(p) = c.args[0] {
+                if name == "ends-with" {
+                    return Ok(Value::Bool(s.ends_with(p)))
+                }
             }
-            return pattern_search(s,c.args[0],name)
+            return pattern_search(s, c.args[0], name)
         },
         _ => Result::Err(f"str does not have method {name}"),
     }

@@ -1,0 +1,147 @@
+package normalize;
+
+use std::text;
+
+fn digits(table: string, start: isize, count: isize) -> isize {
+    let mut n = 0;
+    for i in start..start + count {
+        let b = table.byte_get(i).to_isize();
+        n = n * 16
+            + (if b <= 57 {
+                b - 48
+            } else {
+                b - 87
+            });
+    }
+    n
+}
+
+fn row(table: string, width: isize, key: isize) -> isize {
+    let mut low = 0;
+    let mut high = table.byte_len() / width;
+    while low < high {
+        let mid = (low + high) / 2;
+        if digits(table, mid * width, 6) < key {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let pos = low * width;
+    if pos < table.byte_len() && digits(table, pos, 6) == key {
+        pos
+    } else {
+        -1
+    }
+}
+
+pub fn ccc(code: isize) -> isize {
+    let r = row(CLASSES, 8, code);
+    if r < 0 {
+        0
+    } else {
+        digits(CLASSES, r + 6, 2)
+    }
+}
+
+fn decompose(code: isize, compat: bool, out: Vec[isize]) -> () {
+    let hangul = code - 0xac00;
+    if hangul >= 0 && hangul < 11172 {
+        out.push(0x1100 + hangul / 588);
+        out.push(0x1161 + hangul % 588 / 28);
+        if hangul % 28 != 0 {
+            out.push(0x11a7 + hangul % 28);
+        }
+        return ()
+    }
+    let r = row(DECOMPS, 13, code);
+    if r < 0 || (!compat && DECOMPS.byte_get(r + 12) == 49) {
+        out.push(code);
+        return ()
+    }
+    let start = digits(DECOMPS, r + 6, 4);
+    let n = digits(DECOMPS, r + 10, 2);
+    for i in start..start + n {
+        decompose(digits(POOL, 6 * i, 6), compat, out);
+    }
+}
+
+pub fn compose_pair(a: isize, b: isize) -> isize {
+    if a >= 0x1100 && a <= 0x1112 && b >= 0x1161 && b <= 0x1175 {
+        return 0xac00 + (a - 0x1100) * 588 + (b - 0x1161) * 28
+    }
+    if a >= 0xac00 && a < 0xac00 + 11172 && (a - 0xac00) % 28 == 0 && b > 0x11a7 && b <= 0x11c2 {
+        return a + b - 0x11a7
+    }
+    let mut low = 0;
+    let mut high = PAIRS.byte_len() / 18;
+    while low < high {
+        let mid = (low + high) / 2;
+        let pos = mid * 18;
+        let x = digits(PAIRS, pos, 6);
+        let y = digits(PAIRS, pos + 6, 6);
+        if x == a && y == b {
+            return digits(PAIRS, pos + 12, 6)
+        }
+        if x < a || (x == a && y < b) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return -1
+}
+
+fn reorder(items: Vec[isize]) -> () {
+    let mut start = 0;
+    for i in 0..items.len() {
+        let code = items[i];
+        let rank = ccc(code);
+        if rank == 0 {
+            start = i + 1;
+            continue;
+        }
+        let mut p = i;
+        while p > start && ccc(items[p - 1]) > rank {
+            items[p] = items[p - 1];
+            p -= 1;
+        }
+        items[p] = code;
+    }
+}
+
+pub fn normalize(s: string, form: string) -> Result[string, string] {
+    if form != "nfc" && form != "nfd" && form != "nfkc" && form != "nfkd" {
+        return Err("invalid Unicode normalization form")
+    }
+    let items = Vec::new();
+    let compat = form == "nfkc" || form == "nfkd";
+    for (_, ch) in text::char_indices(s) {
+        decompose(ch.to_u32().to_isize(), compat, items);
+    }
+    reorder(items);
+    let out = Vec::new();
+    let compose = form == "nfc" || form == "nfkc";
+    let mut starter = -1;
+    let mut previous = 0;
+    for code in items {
+        let rank = ccc(code);
+        if compose && starter >= 0 && (previous == 0 || previous < rank) {
+            let combined = compose_pair(out[starter], code);
+            if combined >= 0 {
+                out[starter] = combined;
+                continue;
+            }
+        }
+        if rank == 0 {
+            starter = out.len();
+        }
+        out.push(code);
+        previous = rank;
+    }
+    let parts = Vec::new();
+    for code in out {
+        parts.push(char_from_u32(code.to_u32()).unwrap_or('�').to_string());
+    }
+    Ok(parts.join(""))
+}
