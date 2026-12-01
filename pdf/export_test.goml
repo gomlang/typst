@@ -508,3 +508,29 @@ fn cmyk_jpeg_keeps_its_dct_stream_and_inverts_samples() {
     testing::assert(bytes::contains(stream, b"/Decode [1 0 1 0 1 0 1 0] /Filter /DCTDecode".as_slice()));
     testing::assert(bytes::contains(stream, data.as_slice()));
 }
+
+#[test]
+fn attachment_names_and_relationships_follow_the_pdf_version() {
+    let data = bytes::Bytes::from_string("test file");
+    let file = Attachment {
+        name: "résumé.txt",
+        mime: "text/plain",
+        description: Some("Notes"),
+        relationship: "Supplement",
+        data,
+    };
+    let key = "<72C3A973756DC3A92E747874>";
+    let files = HashMap::new();
+    files.set(key, file);
+    for version in ["1.5", "1.7", "2.0"] {
+        let writer = Writer { version, ..Writer::new() };
+        let (_, af) = embedded_files(writer, files, HashMap::new());
+        let spec = writer.objects[1].as_slice();
+        testing::assert(bytes::contains(spec, ("/F " + key).to_bytes().as_slice()));
+        testing::assert_eq(bytes::contains(spec, b"/UF ".as_slice()), version != "1.5");
+        testing::assert_eq(bytes::contains(spec, b"/AFRelationship".as_slice()), version == "2.0");
+        testing::assert_eq(af != "", version == "2.0");
+    }
+    testing::assert(!media_type("text/pl@in"));
+    testing::assert(media_type("application/vnd.test+json"));
+}

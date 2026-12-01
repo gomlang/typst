@@ -284,11 +284,7 @@ fn export_with_settings(
             )
         }
     }
-    if files.len() > 0
-        && (profile.archival.starts_with("a-1") || profile.archival.starts_with("a-2")
-            || profile.archival == "a-4") {
-        return Err(f"{pdfformat::display(profile.archival)} error: embedded files are not allowed")
-    }
+    check_files(files, attrs, profile)?;
     let pages = if range == "none" || range == "selected" {
         pages
     } else {
