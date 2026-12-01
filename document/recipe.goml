@@ -21,7 +21,11 @@ fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Conte
         }
         return Ok(nodes)
     }
-    let body = values::Value::Content(to_elements(nodes));
+    let elements = to_elements(nodes);
+    for i in 0..elements.len() {
+        elements[i] = materialized_element(elements[i], elements[i].fields);
+    }
+    let body = values::Value::Content(elements);
     let output = match r.transform {
         values::Value::Func(_) | values::Value::Builtin(_) => {
             if vm.target_name()=="bundle" {return Ok(pending_transform(r,nodes));}
@@ -120,10 +124,10 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
     Vec[Content],
     eval::Error,
 ] {
-    apply_generated(vm,r,nodes,selector_name,vm.source_span(r.span).value,Ref::new(0),0)
+    apply_generated(vm,r,nodes,selector_name,vm.source_span(r.span).value,Ref::new(0),0,Vec::new())
 }
 
-fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,guard:values::Value,serial:Ref[isize],depth:isize)->Result[Vec[Content],eval::Error] {
+fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,guard:values::Value,serial:Ref[isize],depth:isize,inherited:Vec[values::Entry])->Result[Vec[Content],eval::Error] {
     let out = Vec::new();
     let text_match = match r.selector {
         values::Value::Str(_) | values::Value::Regex(_, _) => true,
@@ -153,9 +157,11 @@ fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,
         if (n.kind=="grid" || n.kind=="table") && selector_name==n.kind+".cell" {
             out.push(defer_recipe(n,r));continue;
         }
-        let kids = apply_generated(vm,r,n.children,selector_name,guard,serial,depth)?;
+        let styles = contextual_fields(n, inherited);
+        let child_styles = if n.kind == "footnote" && vm.target_name() == "html" { endnote_child_styles(n, styles) } else { styles };
+        let kids = apply_generated(vm,r,n.children,selector_name,guard,serial,depth,child_styles)?;
         let item = Content { children: kids, ..n };
-        let input=recipe_input(vm,item,r,selector_name)?;
+        let input=recipe_input(vm,with_element_styles(item,styles),r,selector_name)?;
         let matches = match r.selector {
             values::Value::Builtin(name) => n.kind == name || name=="math.equation" && n.kind=="equation",
             values::Value::Label(name) => attribute(n, "label", "") == name,
@@ -200,7 +206,7 @@ fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,
             }
             let results=if r.styled || shown.len()==1 && shown[0].kind=="show.transform" {shown} else {
                 let next=if selector_name=="par" && regroup(shown){paragraphs(shown)}else{shown};
-                apply_generated(vm,r,next,selector_name,guard,serial,depth+1)?
+                apply_generated(vm,r,next,selector_name,guard,serial,depth+1,inherited)?
             };
             for result in results {out.push(result);}
         } else if n.kind=="footnote" && selector_name=="footnote.entry" && vm.target_name()=="html"

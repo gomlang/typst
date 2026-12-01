@@ -17,8 +17,14 @@ fn contextual_fields(n:Content,inherited:Vec[Entry])->Vec[Entry] {
     let fields=inherited.copy();
     for f in n.fields {
         if f.key.contains("."){values::insert_entry(fields,f.key,f.value);}
-        if n.kind=="text" && !f.key.contains(".") && f.key!="body" && f.key!="text" && !f.key.starts_with("__"){
-            values::insert_entry(fields,"text."+f.key,f.value);
+    }
+    // An explicit argument on a text element overrides the surrounding set rule,
+    // independently of their insertion order in the evaluated field list.
+    if n.kind == "text" {
+        for f in n.fields {
+            if !f.key.contains(".") && f.key != "body" && f.key != "text" && !f.key.starts_with("__") {
+                values::insert_entry(fields, "text." + f.key, f.value);
+            }
         }
     }
     let mut size=values::lookup(inherited,"text.size").unwrap_or(Value::Length(11.0,0.0));

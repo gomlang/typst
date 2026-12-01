@@ -8,12 +8,22 @@ use module::values::{Value, Entry, Element};
 // carries inherited styles and preformatted strings for the exporters.
 
 fn projected(e: Element) -> Element {
+    let (_, indexed) = query_projections(e);
+    return indexed
+}
+
+// The indexed element exposes its own set fields, while a parent's body keeps
+// the original child values. For example, a heading body still equals [Title].
+fn query_projections(e: Element) -> (Element, Element) {
     if e.name=="context.anchor" {
         if let Some(Value::Content(items))=values::lookup(e.fields,"__original") {
             if items.len()==1 {
-                let original=projected(items[0]);
-                if let Some(loc)=values::lookup(e.fields,"__location"){values::insert_entry(original.fields,"__location",loc);}
-                return Element {children:Vec::new(),..original}
+                let (plain, indexed) = query_projections(items[0]);
+                if let Some(loc) = values::lookup(e.fields, "__location") {
+                    values::insert_entry(plain.fields, "__location", loc);
+                    values::insert_entry(indexed.fields, "__location", loc);
+                }
+                return (Element {children:Vec::new(),..plain}, Element {children:Vec::new(),..indexed})
             }
         }
     }
@@ -22,8 +32,11 @@ fn projected(e: Element) -> Element {
     } else {e.name};
     let fields = Vec::new();
     let kids = Vec::new();
+    let indexed_kids = Vec::new();
     for k in e.children {
-        kids.push(projected(k));
+        let (plain, indexed) = query_projections(k);
+        kids.push(plain);
+        indexed_kids.push(indexed);
     }
     for f in e.fields {
         if f.key=="__show" || f.key=="__show_style" || f.key=="__show_guard" || f.key=="__show_origin" || f.key=="__anchor_kind" || f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
@@ -42,7 +55,9 @@ fn projected(e: Element) -> Element {
             fields.push(f);
         }
     }
-    Element { name, fields, children: kids, ..e }
+    let plain = Element { name, fields, children: kids, ..e };
+    let indexed = materialized_element(plain, e.fields);
+    return (plain, Element { children: indexed_kids, ..indexed })
 }
 
 fn query_elements(nodes: Vec[Content]) -> Vec[Element] {

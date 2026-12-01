@@ -451,3 +451,19 @@ fn inherited_page_and_type_size_apply_before_any_set_rule() {
     testing::assert_eq(attribute(doc.body, "text.size", ""), "14pt");
     testing::assert_eq(attribute(doc.body, "page.width", ""), "250pt");
 }
+
+#[test]
+fn set_fields_are_visible_to_show_rules_and_queries() {
+    for source in [
+        "#set table(columns: (10pt, auto))\n#show table: it => assert.eq(it.columns, (10pt, auto))\n#table[A][B]",
+        "#set rect(width: 20pt)\n#show rect: it => assert.eq(it.width, 20pt)\n#box(rect())",
+        "#set rect(width: 20pt)\n#show rect: it => assert.eq(it.width, 30pt)\n#box(rect(width: 30pt))",
+        "#set raw(lang: \"rust\")\n#context assert.eq(query(<target>).first().lang, \"rust\")\n#box[`x` <target>]",
+        "#set text(10pt)\n= Beta\n#context assert.eq(query(heading).first().body, [Beta])",
+        "#set text(dir: rtl)\n#text(dir: ltr)[#context assert.eq(text.dir, ltr)]",
+    ] {
+        let _ = testing::expect_ok(compile(source), "materialized element fields");
+    }
+    let show = "#set rect(width: 20pt)\n#show rect: it => if it.has(\"width\") { [present] } else { [missing] }\n#box(rect())";
+    testing::assert_eq(flat(testing::expect_ok(compile(show), "nested show").body), "present");
+}

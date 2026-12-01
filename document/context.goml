@@ -54,7 +54,7 @@ fn expand(
                 } else { Ok(values::Value::None) }
             } else if n.kind=="show.transform" {
                 let func=values::lookup(n.fields,"func").ok_or(at(n,"missing show transform"))?;
-                ctx.invoke(original_call(n),func,Vec::from_array([transform_input(n,path)]),Vec::new())
+                ctx.invoke(original_call(n),func,Vec::from_array([transform_input(n,path,fields)]),Vec::new())
             } else if n.kind == "context" {
                 let func = values::lookup(n.fields, "func").ok_or(
                     at(n, "missing context expression"),
@@ -105,7 +105,7 @@ fn expand(
                 result.push(Content {kind:"context.anchor",text:"",children:Vec::new(),fields:anchor_fields,..n});
             }
             let output=displayed(v,n.start,n.end);
-            let output=if n.kind=="show.transform"{finish_transform(n,path,output)}else{output};
+            let output=if n.kind=="show.transform"{finish_transform(n,path,fields,output)}else{output};
             let built = expand(
                 ctx,
                 apply_deferred(ctx,n,output)?,
@@ -129,11 +129,7 @@ fn expand(
                 result.push(c);
             }
         } else {
-            let attrs = HashMap::new();
-            for (k, v) in n.attrs.entries() {
-                attrs.set(k, v);
-            }
-            let prop=Content{attrs,..n};
+            let prop = with_element_styles(n, fields);
             let mut prepared=prop;
             if n.kind == "footnote" && vm.target_name() == "html"
                 && values::lookup(n.fields, "__show").is_some() && attribute(n, "body", "") == "" {
@@ -153,7 +149,8 @@ fn expand(
                     Err(e)=>errors.push(e),
                 }
             }
-            result.push(Content{children:expand(vm,prepared.children,fields,depth,path,timeline,readings,errors)?,..prepared});
+            let child_styles = if n.kind == "footnote" && vm.target_name() == "html" { endnote_child_styles(n, fields) } else { fields };
+            result.push(Content{children:expand(vm,prepared.children,child_styles,depth,path,timeline,readings,errors)?,..prepared});
         }
     }
     Ok(result)

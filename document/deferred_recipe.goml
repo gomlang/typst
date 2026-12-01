@@ -105,21 +105,22 @@ fn pending_transform(r:Recipe,nodes:Vec[Content])->Vec[Content] {
     Vec::from_array([result])
 }
 
-fn transform_input(n:Content,path:string)->Value {
+fn transform_input(n:Content,path:string,styles:Vec[Entry])->Value {
     let input=values::lookup(n.fields,"input").unwrap_or(Value::None);
     if let Value::Content(elems)=input {
         if elems.len()==1 && values::lookup(n.fields,"tag").is_some() {
-            let fields=elems[0].fields.copy();
+            let input = materialized_element(materialized_element(elems[0], elems[0].fields), styles);
+            let fields=input.fields;
             values::insert_entry(fields,"__location",Value::Location(path));
-            return Value::Content(Vec::from_array([values::Element{fields,..elems[0]}]))
+            return Value::Content(Vec::from_array([values::Element{fields,..input}]))
         }
     }
     input
 }
 
-fn finish_transform(n:Content,path:string,output:Vec[Content])->Vec[Content] {
+fn finish_transform(n:Content,path:string,styles:Vec[Entry],output:Vec[Content])->Vec[Content] {
     if values::lookup(n.fields,"tag").is_none(){return output;}
-    let Value::Content(inputs)=transform_input(n,path) else {return output};
+    let Value::Content(inputs)=transform_input(n,path,styles) else {return output};
     let item=from_elements(inputs,n.start,n.end)[0];
     if let Some(marker)=preserved_tag(item,output) {
         marker.attrs.set("__measure-location",path);

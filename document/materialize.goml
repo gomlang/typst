@@ -1,0 +1,45 @@
+package document;
+
+use module::values;
+use module::values::{Element, Entry, Value};
+
+// An exported element exposes its own settable fields by their unqualified
+// names. Its style chain also contains settings for other element types.
+fn materialized_element(elem: Element, styles: Vec[Entry]) -> Element {
+    let fields = elem.fields.copy();
+    let name = if elem.name == "equation" { "math.equation" } else { elem.name };
+    let prefix = name + ".";
+    for style in styles {
+        if !style.key.starts_with(prefix) { continue }
+        let key = style.key.byte_slice(prefix.byte_len(), style.key.byte_len());
+        if key.contains(".") || values::lookup(fields, key).is_some() { continue }
+        if values::field_is_declared(elem.name, key) == Option::Some(true) {
+            fields.push(Entry { key, value: style.value });
+        }
+    }
+    Element { fields, ..elem }
+}
+
+// Ordinary layout properties are resolved on the element that consumes them.
+// Text size already follows its own relative-length folding in contextual_fields.
+fn with_element_styles(n: Content, styles: Vec[Entry]) -> Content {
+    let attrs = HashMap::new();
+    for (key, value) in n.attrs.entries() { attrs.set(key, value); }
+    let fields = n.fields.copy();
+    let prefix = n.kind + ".";
+    for style in styles {
+        if style.key == "text.size" || !style.key.starts_with(prefix) || values::lookup(fields, style.key).is_some() { continue }
+        fields.push(style);
+        if !attrs.contains(style.key) { attrs.set(style.key, scalar(style.value)); }
+    }
+    Content { attrs, fields, ..n }
+}
+
+fn endnote_child_styles(note: Content, styles: Vec[Entry]) -> Vec[Entry] {
+    let Some(Value::Dict(applied)) = values::lookup(note.fields, "__show_style") else { return styles };
+    let result = Vec::new();
+    for field in styles {
+        if values::lookup(applied, field.key).is_none() { result.push(field); }
+    }
+    result
+}
