@@ -2,7 +2,11 @@ package svg;
 
 use module::layout;
 use module::media;
-use ecosystem::image::{Image};
+use ecosystem::image::{Image,Rect};
+use ecosystem::color::{Rgba8};
+use module::svgscene;
+use module::fonts;
+use std::bytes;
 use std::math;
 use std::num::{ToFloat, TryToInt};
 use std::encoding::base64;
@@ -55,7 +59,9 @@ impl Canvas {
         if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
         let (data,mime)=media::web_data(item.data,item.mime,item.page)?;
         let img=if mime=="image/svg+xml" {
-            media::render_svg(data,raster_dimension(item.width*scale)?,raster_dimension(item.height*scale)?)?
+            let width=raster_dimension(item.width*scale)?;
+            let height=raster_dimension(item.height*scale)?;
+            match raster_svg(data,width,height) {Ok(img)=>img,Err(_)=>media::render_svg(data,width,height)?}
         } else {media::decode(data,mime)?};
         let w = img.bounds().width();
         let h = img.bounds().height();
@@ -78,4 +84,20 @@ impl Canvas {
         }
         Ok(())
     }
+}
+
+pub fn raster_svg(data:bytes::Bytes,width:isize,height:isize)->Result[Image,string] {
+    let scene=svgscene::read(data)?;
+    let frame=layout::Group{before:0,frame:Ref::new(scene),a:width.to_f64()/scene.width,b:0.0,c:0.0,
+        d:height.to_f64()/scene.height,e:0.0,f:0.0,clip_width:-1.0,clip_height:-1.0};
+    let page=layout::Page{width:width.to_f64(),height:height.to_f64(),groups:Vec::from_array([frame]),..scene};
+    let surface=render_surface(page,1.0,HashMap::new(),HashMap::new(),fonts::FontBook::system())?;
+    let pixels:Vec[Rgba8]=Vec::with_capacity(width*height);
+    for i in 0..width*height {
+        let alpha=surface.alpha.get(i);
+        let channel=|index:isize|{let v=surface.pixels.get(3*i+index);if v>alpha {alpha} else {v}};
+        pixels.push(Rgba8::new(channel(0),channel(1),channel(2),alpha).map_err(|_|"invalid SVG pixel")?);
+    }
+    let bounds=Rect::new(0,0,width,height).map_err(|_|"invalid SVG surface dimensions")?;
+    Image::from_pixels(bounds,pixels).map_err(|_|"invalid SVG surface")
 }

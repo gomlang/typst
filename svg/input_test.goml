@@ -1,0 +1,16 @@
+package svg;
+
+use std::bytes;
+use std::testing;
+
+#[test]
+fn native_svg_reuses_transformed_path_with_css_and_transparency() -> () {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4' viewBox='0 0 8 4'><style>.tile{fill:#f00}</style><defs><path id='p' class='tile' d='M0,0h2v2h-2z'/></defs><g transform='translate(2 1)'><use href='#p'/></g></svg>";
+    let img = testing::expect_ok(raster_svg(bytes::Bytes::from_string(source), 16, 8), "SVG scene");
+    let filled = testing::expect_some(img.at(5, 3), "pixel");
+    testing::assert_eq(filled.red(), 255);
+    testing::assert_eq(filled.green(), 0);
+    testing::assert_eq(filled.alpha(), 255);
+    testing::assert_eq(testing::expect_some(img.at(0, 0), "pixel").alpha(), 0);
+    testing::assert_eq(testing::expect_some(img.at(8, 3), "pixel").alpha(), 0);
+}

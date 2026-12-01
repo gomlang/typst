@@ -73,6 +73,10 @@ fn filtered(c:Canvas,x:f64,y:f64,k:isize)->f64 {
 }
 impl Canvas {
     fn group(self:Canvas,g:layout::Group,scale:f64)->Result[(),string] {
+        if g.clip_width<0.0 && g.clip_height<0.0 && g.a>0.0 && g.a==g.d && g.b==0.0 && g.c==0.0 {
+            let target=Canvas{origin_x:self.origin_x+g.e*scale,origin_y:self.origin_y+g.f*scale,textures:HashMap::new(),..self};
+            return paint_page(target,g.frame.get(),scale*g.a,self.fonts)
+        }
         let det=g.a*g.d-g.b*g.c;
         if det==0.0 {return Ok(())}
         let local=group_box(g);
