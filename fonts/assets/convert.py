@@ -29,6 +29,15 @@ def convert(source, destination):
     builder.isTTF = True
     builder.setupMaxp()
     builder.setupGlyf(glyphs)
+    if source.name == "NewCMMath-Regular.otf":
+        for record in font["name"].names:
+            if record.nameID in (1, 3, 4, 6, 16):
+                name = "Typst CM Math"
+                if record.nameID == 6:
+                    name = "TypstCMMath-Regular"
+                elif record.nameID in (3, 4):
+                    name += " Regular"
+                record.string = name.encode(record.getEncoding())
     font.save(destination)
 
 
@@ -36,3 +45,4 @@ if __name__ == "__main__":
     for style in ["Regular", "Bold", "Italic", "BoldItalic"]:
         name = f"LibertinusSerif-{style}"
         convert(Path(sys.argv[1], name + ".otf"), Path(__file__).with_name(name + ".ttf"))
+    convert(Path(sys.argv[1], "NewCMMath-Regular.otf"), Path(__file__).with_name("TypstCMMath-Regular.ttf"))

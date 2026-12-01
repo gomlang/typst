@@ -1,0 +1,7 @@
+package fonts;
+
+impl FontBook {
+    pub fn math_face(self: FontBook) -> Face {
+        self.at(9)
+    }
+}
