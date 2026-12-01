@@ -1,0 +1,217 @@
+package fonts;
+
+use std::bytes;
+
+fn tag_at(d: bytes::Bytes, p: isize, tag: string) -> bool {
+    if p < 0 || p + 4 > d.len() { return false }
+    for i in 0..4 {
+        if d.get(p + i) != tag.byte_get(i) { return false }
+    }
+    true
+}
+
+fn script_record(d: bytes::Bytes, list: isize, script: string) -> isize {
+    let mut fallback = 0;
+    for i in 0..unsigned16(d, list) {
+        let rec = list + 2 + 6 * i;
+        if tag_at(d, rec, script) { return list + unsigned16(d, rec + 4) }
+        if tag_at(d, rec, "DFLT") { fallback = list + unsigned16(d, rec + 4); }
+    }
+    fallback
+}
+
+// Find lookups enabled for the script's default language system. Lookup
+// indices define the application order, independent of the feature order.
+fn feature_lookups(face: Face, table: string, script: string, feature: string) -> Vec[isize] {
+    let out: Vec[isize] = Vec::new();
+    let pos = face.table(table);
+    if pos == 0 { return out }
+    let d = face.data;
+    let system = script_record(d, pos + unsigned16(d, pos + 4), script);
+    if system == 0 || unsigned16(d, system) == 0 { return out }
+    let lang = system + unsigned16(d, system);
+    let features = pos + unsigned16(d, pos + 6);
+    let lookups = pos + unsigned16(d, pos + 8);
+    let n = unsigned16(d, lookups);
+    let selected: HashMap[isize, bool] = HashMap::new();
+    for i in 0..unsigned16(d, lang + 4) {
+        let idx = unsigned16(d, lang + 6 + 2 * i);
+        let rec = features + 2 + 6 * idx;
+        if tag_at(d, rec, feature) {
+            let entry = features + unsigned16(d, rec + 4);
+            for j in 0..unsigned16(d, entry + 2) {
+                selected[unsigned16(d, entry + 4 + 2 * j)] = true;
+            }
+        }
+    }
+    for i in 0..n {
+        if selected.contains(i) { out.push(lookups + unsigned16(d, lookups + 2 + 2 * i)); }
+    }
+    out
+}
+
+fn range_index(d: bytes::Bytes, pos: isize, count: isize, glyph: isize) -> isize {
+    let mut lo = 0;
+    let mut hi = count;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let rec = pos + 6 * mid;
+        if glyph < unsigned16(d, rec) { hi = mid; }
+        else if glyph > unsigned16(d, rec + 2) { lo = mid + 1; }
+        else { return rec }
+    }
+    0
+}
+
+fn coverage_index(d: bytes::Bytes, pos: isize, glyph: isize) -> isize {
+    let count = unsigned16(d, pos + 2);
+    match unsigned16(d, pos) {
+        1 => {
+            let mut lo = 0;
+            let mut hi = count;
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let value = unsigned16(d, pos + 4 + 2 * mid);
+                if glyph < value { hi = mid; } else if glyph > value { lo = mid + 1; }
+                else { return mid }
+            }
+            return -1
+        },
+        2 => {
+            let rec = range_index(d, pos + 4, count, glyph);
+            if rec == 0 { -1 } else { unsigned16(d, rec + 4) + glyph - unsigned16(d, rec) }
+        },
+        _ => -1,
+    }
+}
+
+fn glyph_class(d: bytes::Bytes, pos: isize, glyph: isize) -> isize {
+    match unsigned16(d, pos) {
+        1 => {
+            let i = glyph - unsigned16(d, pos + 2);
+            if i < 0 || i >= unsigned16(d, pos + 4) { 0 } else { unsigned16(d, pos + 6 + i * 2) }
+        },
+        2 => {
+            let rec = range_index(d, pos + 4, unsigned16(d, pos + 2), glyph);
+            if rec == 0 { 0 } else { unsigned16(d, rec + 4) }
+        },
+        _ => 0,
+    }
+}
+
+struct Features { liga: Vec[isize], kern: Vec[isize] }
+
+fn script_for(c: isize, prior: string) -> string {
+    if (c >= 0x370 && c <= 0x3ff) || (c >= 0x1f00 && c <= 0x1fff) { return "grek" }
+    if (c >= 0x400 && c <= 0x52f) || (c >= 0xa640 && c <= 0xa69f) { return "cyrl" }
+    if c >= 0x590 && c <= 0x5ff { return "hebr" }
+    if c >= 0x600 && c <= 0x8ff { return "arab" }
+    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xc0 && c <= 0x24f) { return "latn" }
+    prior
+}
+
+struct Cluster { glyph: isize, text: string }
+
+fn substitute(d: bytes::Bytes, lookup: isize, input: Vec[Cluster]) -> Vec[Cluster] {
+    let output: Vec[Cluster] = Vec::new();
+    let mut i = 0;
+    while i < input.len() {
+        let initial = input[i];
+        let mut replacement = initial.glyph;
+        let mut consumed = 1;
+        for k in 0..unsigned16(d, lookup + 4) {
+            let mut sub = lookup + unsigned16(d, lookup + 6 + 2 * k);
+            let mut kind = unsigned16(d, lookup);
+            if kind == 7 {
+                kind = unsigned16(d, sub + 2);
+                sub += unsigned32(d, sub + 4);
+            }
+            if kind != 4 || unsigned16(d, sub) != 1 { continue }
+            let c = coverage_index(d, sub + unsigned16(d, sub + 2), initial.glyph);
+            if c < 0 || c >= unsigned16(d, sub + 4) { continue }
+            let set = sub + unsigned16(d, sub + 6 + 2 * c);
+            for l in 0..unsigned16(d, set) {
+                let lig = set + unsigned16(d, set + 2 + 2 * l);
+                let count = unsigned16(d, lig + 2);
+                if count <= 1 || count > input.len() - i { continue }
+                let mut matched = true;
+                for j in 1..count {
+                    if input[i + j].glyph != unsigned16(d, lig + 2 + 2 * j) { matched = false; break }
+                }
+                if matched {
+                    replacement = unsigned16(d, lig);
+                    consumed = count;
+                    break
+                }
+            }
+            if consumed > 1 { break }
+        }
+        let mut cluster = initial.text;
+        for j in 1..consumed { cluster += input[i + j].text; }
+        output.push(Cluster { glyph: replacement, text: cluster });
+        i += consumed;
+    }
+    output
+}
+
+fn value_size(format: isize) -> isize {
+    let mut width = 0;
+    for i in 0..8 { if format & (1 << i) != 0 { width += 2; } }
+    width
+}
+
+struct Adjustment { x: isize, y: isize, advance: isize }
+
+fn value_record(d: bytes::Bytes, pos: isize, format: isize) -> Adjustment {
+    let mut p = pos;
+    let mut x = 0;
+    let mut y = 0;
+    let mut advance = 0;
+    if format & 1 != 0 { x = signed16(d, p); p += 2; }
+    if format & 2 != 0 { y = signed16(d, p); p += 2; }
+    if format & 4 != 0 { advance = signed16(d, p); }
+    Adjustment { x, y, advance }
+}
+
+fn pair_adjustments(d: bytes::Bytes, lookup: isize, a: isize, b: isize) -> Option[(Adjustment, Adjustment)] {
+    for k in 0..unsigned16(d, lookup + 4) {
+        let mut sub = lookup + unsigned16(d, lookup + 6 + 2 * k);
+        let mut kind = unsigned16(d, lookup);
+        if kind == 9 {
+            kind = unsigned16(d, sub + 2);
+            sub += unsigned32(d, sub + 4);
+        }
+        if kind != 2 { continue }
+        let c = coverage_index(d, sub + unsigned16(d, sub + 2), a);
+        if c < 0 { continue }
+        let f1 = unsigned16(d, sub + 4);
+        let f2 = unsigned16(d, sub + 6);
+        let w1 = value_size(f1);
+        let size = w1 + value_size(f2);
+        let mut p = 0;
+        match unsigned16(d, sub) {
+            1 => {
+                if c >= unsigned16(d, sub + 8) { continue }
+                let set = sub + unsigned16(d, sub + 10 + 2 * c);
+                let mut lo = 0;
+                let mut hi = unsigned16(d, set);
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    let rec = set + 2 + mid * (2 + size);
+                    let value = unsigned16(d, rec);
+                    if value < b { lo = mid + 1; } else if value > b { hi = mid; }
+                    else { p = rec + 2; break }
+                }
+            },
+            2 => {
+                let c1 = glyph_class(d, sub + unsigned16(d, sub + 8), a);
+                let c2 = glyph_class(d, sub + unsigned16(d, sub + 10), b);
+                let n = unsigned16(d, sub + 14);
+                if c1 < unsigned16(d, sub + 12) && c2 < n { p = sub + 16 + (c1 * n + c2) * size; }
+            },
+            _ => {},
+        }
+        if p > 0 { return Some((value_record(d, p, f1), value_record(d, p + w1, f2))) }
+    }
+    None
+}

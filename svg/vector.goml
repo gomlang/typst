@@ -57,18 +57,20 @@ impl VectorOutput {
             if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
             out.write_string("<g class=\"typst-text\" aria-label=\"" + xml(run.text) + "\">");
             let mut x = run.x;
-            for c in run.text.chars() {
-                let code = c.to_u32().to_isize();
-                let face = self.book.select(code, run.bold, run.italic, run.mono);
-                let glyph = face.glyph_id(code);
+            let shaped_run = if run.math { self.book.shape_face(self.book.math_face(), run.text, run.size) }
+                else { self.book.shape(run.text, run.size, run.bold, run.italic, run.mono) };
+            for shaped in shaped_run {
+                let face = shaped.face;
+                let px = x + shaped.x_offset;
+                let py = run.y - shaped.y_offset;
                 let scale = run.size / face.units.to_f64();
                 if face.data.is_empty() {
-                    out.write_string(f"<text x=\"{x}\" y=\"{run.y}\" font-size=\"{run.size}\">" + xml(c.to_string()) + "</text>");
+                    out.write_string(f"<text x=\"{px}\" y=\"{py}\" font-size=\"{run.size}\">" + xml(shaped.text) + "</text>");
                 } else {
-                    let id = self.glyph(face, glyph);
-                    out.write_string(f"<use xlink:href=\"#{id}\" transform=\"translate({x} {run.y}) scale({scale} {-scale})\"/>");
+                    let id = self.glyph(face, shaped.glyph);
+                    out.write_string(f"<use xlink:href=\"#{id}\" transform=\"translate({px} {py}) scale({scale} {-scale})\"/>");
                 }
-                x += scale * face.advance(glyph).to_f64();
+                x += shaped.advance;
             }
             out.write_string("</g>");
             if run.link != "" { out.write_string("</a>"); }

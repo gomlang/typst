@@ -1,0 +1,18 @@
+package fonts;
+
+use std::testing;
+
+#[test]
+fn default_ligatures_and_pair_positioning() -> () {
+    // HarfBuzz reference positions, in the bundled face's 1000 units per em.
+    let book = FontBook::system();
+    let face = book.face(false, false, false);
+    testing::assert_eq(face.name, "LibertinusSerif-Regular");
+    let glyphs = book.shape_face(face, "office", 1000.0);
+    testing::assert_eq(glyphs.len(), 4);
+    testing::assert_eq(glyphs[1].text, "ffi");
+    testing::assert_eq(glyphs[1].glyph, 2400);
+    testing::assert(glyphs[1].advance == 829.0);
+    testing::assert(book.measure("AV", 1000.0, false, false, false) == 1235.0);
+    testing::assert(book.measure("To", 1000.0, false, false, false) == 1038.0);
+}

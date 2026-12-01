@@ -167,14 +167,16 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
     }
     for run in page.runs {
         let mut x = run.x * pixels_per_pt;
-        for c in run.text.chars() {
-            let code = c.to_u32().to_isize();
-            let face = book.select(code, run.bold, run.italic, run.mono);
+        let shaped_run = if run.math { book.shape_face(book.math_face(), run.text, run.size) }
+            else { book.shape(run.text, run.size, run.bold, run.italic, run.mono) };
+        for shaped in shaped_run {
+            let face = shaped.face;
             if face.data.is_empty() { return Err("no TrueType font available for raster export") }
-            let glyph = face.glyph_id(code);
             let scale = run.size * pixels_per_pt / face.units.to_f64();
-            canvas.paint(glyph_edges(face.outline(glyph), scale, x, run.y * pixels_per_pt));
-            x += face.advance(glyph).to_f64() * scale;
+            let px = x + shaped.x_offset * pixels_per_pt;
+            let py = (run.y - shaped.y_offset) * pixels_per_pt;
+            canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py));
+            x += shaped.advance * pixels_per_pt;
         }
     }
     Ok(encode_png(width, height, pixels))

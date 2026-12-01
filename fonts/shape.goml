@@ -1,0 +1,94 @@
+package fonts;
+
+use std::num::{ToFloat};
+
+pub struct ShapedGlyph {
+    pub face: Face,
+    pub glyph: isize,
+    pub text: string,
+    pub advance: f64,
+    pub x_offset: f64,
+    // Positive offsets raise the glyph above its baseline.
+    pub y_offset: f64,
+}
+
+impl ShapedGlyph {
+    fn adjusted(self: ShapedGlyph, value: Adjustment, scale: f64) -> ShapedGlyph {
+        ShapedGlyph { advance: self.advance + scale * value.advance.to_f64(),
+            x_offset: self.x_offset + scale * value.x.to_f64(),
+            y_offset: self.y_offset + scale * value.y.to_f64(), ..self }
+    }
+}
+
+impl FontBook {
+    fn features(self: FontBook, face: Face, script: string) -> Features {
+        let key = face.name + script;
+        if let Some(features) = self.features[key] { return features }
+        let features = Features {
+            liga: feature_lookups(face, "GSUB", script, "liga"),
+            kern: feature_lookups(face, "GPOS", script, "kern"),
+        };
+        self.features[key] = features;
+        features
+    }
+
+    fn shape_run(self: FontBook, face: Face, script: string, size: f64, input: Vec[Cluster], output: Vec[ShapedGlyph]) -> () {
+        if input.is_empty() { return }
+        let features = self.features(face, script);
+        let mut clusters = input;
+        for lookup in features.liga { clusters = substitute(face.data, lookup, clusters); }
+        let start = output.len();
+        let scale = size / face.units.to_f64();
+        for cluster in clusters {
+            output.push(ShapedGlyph { face, glyph: cluster.glyph, text: cluster.text, advance: face.advance(cluster.glyph).to_f64() * scale,
+                x_offset: 0.0, y_offset: 0.0 });
+        }
+        for lookup in features.kern {
+            for i in start..output.len() - 1 {
+                if let Some((a,b)) = pair_adjustments(face.data, lookup, output[i].glyph, output[i + 1].glyph) {
+                    output[i] = output[i].adjusted(a, scale);
+                    output[i + 1] = output[i + 1].adjusted(b, scale);
+                }
+            }
+        }
+    }
+
+    pub fn shape_face(self: FontBook, face: Face, value: string, size: f64) -> Vec[ShapedGlyph] {
+        let out: Vec[ShapedGlyph] = Vec::new();
+        let mut clusters: Vec[Cluster] = Vec::new();
+        let mut script = "latn";
+        for c in value.chars() {
+            let code = c.to_u32().to_isize();
+            let next = script_for(code, script);
+            if next != script {
+                self.shape_run(face, script, size, clusters, out);
+                clusters = Vec::new();
+                script = next;
+            }
+            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string() });
+        }
+        self.shape_run(face, script, size, clusters, out);
+        out
+    }
+
+    pub fn shape(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool) -> Vec[ShapedGlyph] {
+        let out: Vec[ShapedGlyph] = Vec::new();
+        let mut clusters: Vec[Cluster] = Vec::new();
+        let mut face = self.face(bold, italic, mono);
+        let mut script = "latn";
+        for c in value.chars() {
+            let code = c.to_u32().to_isize();
+            let selected = self.select(code, bold, italic, mono);
+            let next_script = script_for(code, script);
+            if face.name != selected.name || script != next_script {
+                self.shape_run(face, script, size, clusters, out);
+                clusters = Vec::new();
+                face = selected;
+                script = next_script;
+            }
+            clusters.push(Cluster { glyph: face.glyph_id(code), text: c.to_string() });
+        }
+        self.shape_run(face, script, size, clusters, out);
+        out
+    }
+}

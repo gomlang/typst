@@ -10,6 +10,7 @@ use std::utf8::{BytesUtf8};
 pub struct FontBook {
     cache: Vec[Option[Face]],
     assets: string,
+    features: HashMap[string, Features],
 }
 
 fn system_face(family: string, style: string) -> Option[Face] {
@@ -57,6 +58,7 @@ fn bundled_face(dir: string, index: isize) -> Option[Face] {
         5 => "DejaVuSansMono-Bold.ttf",
         6 => "DejaVuSansMono-Oblique.ttf",
         7 => "DejaVuSansMono-BoldOblique.ttf",
+        9 => "TypstCMMath-Regular.ttf",
         _ => return None,
     };
     match fs::read_bytes_structured(path::join(dir, name)) {
@@ -68,8 +70,8 @@ fn bundled_face(dir: string, index: isize) -> Option[Face] {
 impl FontBook {
     pub fn system() -> FontBook {
         let cache: Vec[Option[Face]] = Vec::new();
-        for _ in 0..9 { cache.push(None); }
-        FontBook { cache, assets: locate_assets() }
+        for _ in 0..10 { cache.push(None); }
+        FontBook { cache, assets: locate_assets(), features: HashMap::new() }
     }
 
     fn at(self: FontBook, index: isize) -> Face {
@@ -77,10 +79,10 @@ impl FontBook {
             Some(face) => return face,
             None => {},
         }
-        let family = if index == 8 { "DejaVu Sans" } else if index >= 4 {
+        let family = if index == 9 { "New Computer Modern Math,Latin Modern Math,math" } else if index == 8 { "DejaVu Sans" } else if index >= 4 {
             "DejaVu Sans Mono,Courier New,monospace"
         } else { "Libertinus Serif,Liberation Serif,Times New Roman,serif" };
-        let style = match index % 4 {
+        let style = match (if index == 9 { 0 } else { index % 4 }) {
             1 => "Bold",
             2 => "Italic,Oblique",
             3 => "Bold Italic,Bold Oblique",
@@ -112,11 +114,7 @@ impl FontBook {
 
     pub fn measure(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool) -> f64 {
         let mut width = 0.0;
-        for scalar in value.chars() {
-            let code = scalar.to_u32().to_isize();
-            let face = self.select(code, bold, italic, mono);
-            width += size * face.advance(face.glyph_id(code)).to_f64() / face.units.to_f64();
-        }
+        for glyph in self.shape(value, size, bold, italic, mono) { width += glyph.advance; }
         width
     }
 }
