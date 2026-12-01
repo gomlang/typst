@@ -1,0 +1,31 @@
+package document;
+
+use module::eval;
+
+fn placement_error(n:Content,message:string,hint:string)->eval::Error {
+    let e=at(n,message);
+    if hint!=""{e.hints.push(eval::Diagnostic{start:n.start,end:n.end,message:hint});}
+    e
+}
+
+fn validate_placement(n:Content)->Result[(),eval::Error] {
+    let parent=node_property(n,"scope","column")=="parent";
+    if n.kind=="figure" {
+        if parent && node_property(n,"placement","none")=="none"{
+            return Err(placement_error(n,"parent-scoped placement is only available for floating figures",
+                "you can enable floating placement with `figure(placement: auto, ..)`"))
+        }
+    } else if n.kind=="place" {
+        let floating=node_property(n,"float","false")=="true";
+        let alignment=node_property(n,"alignment","start");
+        if floating && alignment!="auto" && !alignment.contains("top") && !alignment.contains("bottom") {
+            return Err(at(n,"vertical floating placement must be `auto`, `top`, or `bottom`"))
+        }
+        if !floating {
+            let hint="you can enable floating placement with `place(float: true, ..)`";
+            if alignment=="auto" {return Err(placement_error(n,"automatic positioning is only available for floating placement",hint));}
+            if parent {return Err(placement_error(n,"parent-scoped positioning is currently only available for floating placement",hint));}
+        }
+    }
+    Ok(())
+}

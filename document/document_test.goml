@@ -370,3 +370,24 @@ fn contextual_math_attachment_diagnostics_reach_realization() {
     let doc=testing::expect_ok(compile("$ attach(A, t: #context [Z]) $"),"context attachment result");
     testing::assert(flat(doc.body).contains("Z"));
 }
+
+#[test]
+fn invalid_pagebreaks_and_footnote_targets() {
+    for (s,msg) in [
+        ("#box[#pagebreak()]","pagebreaks are not allowed inside of containers"),
+        ("#footnote(<fn>) <fn>","footnote cannot reference itself"),
+        ("= Heading <h>\n#footnote(<h>)","referenced element should be a footnote")
+    ] {
+        let err=testing::expect_err(compile_detailed(s),"invalid nested element");
+        testing::assert_eq(err.message,msg);
+    }
+}
+
+#[test]
+fn bibliography_keys_and_document_labels_remain_distinct() {
+    let bib="\n#bibliography(bytes(\"@book{x,title={Book}}\"))";
+    let ambiguous=testing::expect_err(compile_detailed("= Heading <x>\n@x"+bib),"ambiguous reference");
+    testing::assert_eq(ambiguous.message,"label `<x>` occurs both in the document and a bibliography");
+    let page=testing::expect_err(compile_detailed("#ref(<x>,form:\"page\")"+bib),"bibliography page reference");
+    testing::assert_eq(page.message,"label `<x>` does not exist in the document");
+}

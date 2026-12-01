@@ -69,6 +69,12 @@ fn collect_configuration(nodes:Vec[Content], shell:Content, target:string, insid
             }
             continue;
         }
+        if target=="paged" && (n.kind=="place" || n.kind=="figure"){validate_placement(n)?;}
+        if inside && n.kind=="pagebreak" {
+            let err=at(n,"pagebreaks are not allowed inside of containers");
+            err.hints.push(eval::Diagnostic{start:n.start,end:n.end,message:"try using a `#colbreak()` instead"});
+            return Err(err)
+        }
         if n.kind=="asset" || n.kind=="document" {
             if target!="bundle" || inside {
                 return Err(at(n,if n.kind=="asset" {"assets are only supported in the bundle target"}else{"constructing a document is only supported in the bundle target"}))

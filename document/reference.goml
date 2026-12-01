@@ -90,9 +90,7 @@ fn update_numbered_counter(vm: eval::Vm, node: Content, index: RefIndex) -> Resu
         for n in index.counters.get(key).unwrap_or(Vec::from_array([0])) {
             old.push(values::Value::Int(n.to_i64()));
         }
-        let updated = update_value(vm, node, values::Value::Array(old), true).map_err(
-            |msg| at(node, msg),
-        )?;
+        let updated = update_value(vm, node, values::Value::Array(old), true)?;
         if let values::Value::Array(numbers) = updated {
             let counts = Vec::new();
             for n in numbers {
@@ -209,7 +207,29 @@ fn number_element(vm: eval::Vm, node: Content, index: RefIndex, recurse: bool) -
     Ok(())
 }
 
+fn footnote_reference(node:Content,index:RefIndex,label:string)->Result[Content,eval::Error] {
+    let seen=HashMap::new();
+    let mut key=label;
+    loop {
+        if seen.contains(key) {return Err(at(node,"footnote cannot reference itself"));}
+        seen.set(key,true);
+        let target=index.labels.get(key).ok_or(at(node,f"label `<{key}>` does not exist in the document"))?;
+        if index.duplicates.contains(key) {return Err(at(node,f"label `<{key}>` occurs multiple times in the document"));}
+        if target.kind!="footnote" {return Err(at(node,"referenced element should be a footnote"));}
+        if let Some(values::Value::Label(next))=values::lookup(target.fields,"body") {
+            key=next;
+        } else {break;}
+    }
+    let fields=node.fields.copy();
+    values::insert_entry(fields,"body",values::Value::Label(key));
+    node.attrs.set("body",key);
+    Ok(Content{kind:"footnote",text:"",fields,children:Vec::new(),..node})
+}
+
 fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, eval::Error] {
+    if node.kind=="footnote" {
+        if let Some(values::Value::Label(body))=values::lookup(node.fields,"body"){return footnote_reference(node,index,body);}
+    }
     if node.kind == "ref" {
         let label = attribute(node, "target", node.text);
         let target = index.labels.get(label).ok_or(
@@ -226,7 +246,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             if numbering == "none" || numbering == "" {
                 return Err(at(node, "cannot reference without page numbering"));
             }
-            let page = physical_page_counter(t, path).map_err(|msg| at(node, msg))?;
+            let page = physical_page_counter(t, path).map_err(|e| e.at_site(node.start,node.end))?;
             let label = display_counter(
                 t,
                 values::Value::Builtin("page"),
@@ -234,7 +254,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
                 page,
                 Vec::from_array([values::Value::Str(numbering)]),
                 Vec::new(),
-            ).map_err(|msg| at(node, msg))?;
+            ).map_err(|e| e.at_site(node.start,node.end))?;
             let fallback = localized_name(
                 "page",
                 attribute(target, "text.lang", "en"),
@@ -261,10 +281,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             )
         }
         if target.kind == "footnote" {
-            let fields = node.fields.copy();
-            values::insert_entry(fields, "body", values::Value::Label(label));
-            node.attrs.set("body", label);
-            return Ok(Content { kind: "footnote", text: "", fields, children: Vec::new(), ..node })
+            return footnote_reference(node,index,label);
         }
         if target.kind != "heading" && target.kind != "figure" && target.kind != "equation" {
             return Err(at(node, "cannot reference " + target.kind));

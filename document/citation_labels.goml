@@ -1,0 +1,27 @@
+package document;
+
+use module::eval;
+
+fn citation_labels(nodes:Vec[Content],labels:HashMap[string,bool],refs:Vec[Content]) {
+    for n in nodes {
+        let source=tag_content(n).unwrap_or(n);
+        if let Some(label)=source.attrs.get("label"){labels.set(label,true);}
+        if n.kind=="ref" && node_property(n,"form","normal")!="page" {refs.push(n);}
+        citation_labels(n.children,labels,refs);
+    }
+}
+
+fn check_ambiguous_citations(nodes:Vec[Content],w:Works)->Result[(),eval::Error] {
+    let labels=HashMap::new();
+    let refs=Vec::new();
+    citation_labels(nodes,labels,refs);
+    for r in refs {
+        let key=cite_key(r);
+        if labels.contains(key) && w.keys.contains(key) {
+            let err=at(r,f"label `<{key}>` occurs both in the document and a bibliography");
+            err.hints.push(eval::Diagnostic{start:r.start,end:r.end,message:"change either the heading's label or the bibliography key to resolve the ambiguity"});
+            return Err(err)
+        }
+    }
+    Ok(())
+}
