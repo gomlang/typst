@@ -130,7 +130,7 @@ fn replace_path(node: Node, old: Value, path: Vec[Step], i: isize, op: string, v
             };
             let v = replace_path(step.node, prev, path, i + 1, op, value)?;
             let copy = entries.slice(0, entries.len()).to_vec();
-            insert_named(copy, key, v);
+            values::insert_entry(copy, key, v);
             Ok(Value::Dict(copy))
         },
         _ => Err(error(step.node, "cannot mutate field of " + values::describe_type(old))),

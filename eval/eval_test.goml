@@ -83,3 +83,14 @@ fn integer_and_flow_errors() {
         testing::assert_eq(err.message, expected);
     }
 }
+
+#[test]
+fn literal_collection_diagnostics() {
+    let bad = testing::expect_err(eval_code("(true: false, 42: 3)"), "dictionary keys");
+    testing::assert_eq(bad.message, "expected string, found boolean");
+    testing::assert_eq(bad.secondary.len(), 1);
+    testing::assert_eq(bad.secondary[0].message, "expected string, found integer");
+    let empty = testing::expect_err(eval_code("(..(:),)"), "empty dictionary spread");
+    testing::assert_eq(empty.message, "cannot spread dictionary into array");
+    expect("(sym.alpha: 1).at(\"α\")", "1");
+}

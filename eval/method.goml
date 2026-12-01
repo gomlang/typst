@@ -67,7 +67,7 @@ impl Vm {
                 Value::Type(_) | Value::PluginFunc(_) | Value::Func(_) | Value::Builtin(_) => {
                     let index = self.partials.len();
                     self.partials.push(Partial { func: receiver, items: args.items });
-                    return Ok(values::function(-1-index,""))
+                    return Ok(values::function(-1 - index, ""))
                 },
                 _ => (),
             }
@@ -222,7 +222,7 @@ fn mutating(node: Node, receiver: Value, name: string, args: Arguments) -> Resul
             };
             let copy = entries.slice(0, entries.len()).to_vec();
             if name == "insert" {
-                insert_named(copy, key, args.pos[1]);
+                values::insert_entry(copy, key, args.pos[1]);
                 return Ok(Some((Value::Dict(copy), Value::None)))
             }
             for i in 0..copy.len() {

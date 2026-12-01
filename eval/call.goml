@@ -16,16 +16,6 @@ fn make_arguments(items: Vec[Argument]) -> Arguments {
     Arguments { items, pos, named }
 }
 
-fn insert_named(entries: Vec[Entry], key: string, value: Value) {
-    for i in 0..entries.len() {
-        if entries[i].key == key {
-            entries[i] = Entry { key, value };
-            return;
-        }
-    }
-    entries.push(Entry { key, value });
-}
-
 impl Vm {
     pub fn eval_args(self: Vm, source: string, node: Node) -> Result[
         (Vec[Value], Vec[Entry]),
@@ -40,17 +30,14 @@ impl Vm {
         for child in significant(node) {
             match child.kind {
                 "Colon" => (),
-                "Named" | "Keyed" => {
+                "Named" => {
                     let pair = significant(child);
-                    let key = if child.kind == "Named" {
-                        spelling(source, pair[0])
-                    } else {
-                        let Value::Str(s) = self.expr(source, pair[0])? else {
-                            return Result::Err(error(pair[0], "expected string key"))
-                        };
-                        s
-                    };
-                    items.push(Argument { key: Some(key), value: self.expr(source, pair[2])? });
+                    items.push(
+                        Argument {
+                            key: Some(spelling(source, pair[0])),
+                            value: self.expr(source, pair[2])?,
+                        },
+                    );
                 },
                 "Spread" => {
                     let parts = significant(child);
@@ -60,9 +47,6 @@ impl Vm {
                             items.push(Argument { key: None, value: x });
                         },
                         Value::Args(xs) => {
-                            if node.kind == "Dict" || node.kind == "Array" {
-                                return Err(error(child, "cannot spread arguments into collection"))
-                            }
                             for x in xs {
                                 items.push(x);
                             }
@@ -201,6 +185,7 @@ impl Vm {
         let pos = args.pos;
         let named = args.named;
         match name {
+            "bibliography" => self.bibliography(node,pos,named),
             "plugin" => self.load_plugin(node, pos, named),
             "plugin.transition" => plugin_transition(node, pos, named),
             "state" => {
@@ -316,7 +301,7 @@ impl Vm {
         if id < 0 || id >= self.closures.len() {
             return Result::Err(error(node, "invalid closure handle"))
         }
-        if self.depth >= 128 {
+        if self.depth >= 80 {
             return Result::Err(error(node, "maximum function call depth exceeded"))
         }
         let closure = self.closures[id];
@@ -364,7 +349,15 @@ impl Vm {
             } else {
                 if i >= pos.len() {
                     return Result::Err(
-                        error(node, "missing argument: " + spelling(closure.source, param.pattern)),
+                        error(
+                            node,
+                            "missing argument: "
+                                + if param.pattern.kind == "Ident" {
+                                    spelling(closure.source, param.pattern)
+                                } else {
+                                    "pattern parameter"
+                                },
+                        ),
                     )
                 }
                 child.bind(closure.source, param.pattern, pos[i])?;
@@ -372,7 +365,7 @@ impl Vm {
             }
         }
         if i < pos.len() {
-            return Result::Err(error(node, "unexpected positional argument"))
+            return Result::Err(error(node, "unexpected argument"))
         }
         for entry in named {
             if !used.contains(entry.key) {

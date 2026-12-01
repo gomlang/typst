@@ -66,20 +66,8 @@ impl Vm {
                 at(node, values::unary(op, self.expr(source, parts[1])?))
             },
             "Binary" => self.binary_expr(source, node),
-            "Array" | "Dict" => {
-                let args = self.arguments(source, node)?;
-                if node.kind == "Array" {
-                    if args.named.len() > 0 {
-                        return Result::Err(error(node, "cannot spread dictionary into array"))
-                    }
-                    Result::Ok(Value::Array(args.pos))
-                } else {
-                    if args.pos.len() > 0 {
-                        return Result::Err(error(node, "cannot spread array into dictionary"))
-                    }
-                    Result::Ok(Value::Dict(args.named))
-                }
-            },
+            "Array" => self.array_literal(source, node),
+            "Dict" => self.dict_literal(source, node),
             "ModuleImport" | "ModuleInclude" => self.module_expr(source, node),
             "Closure" => self.closure(source, node),
             "FuncCall" => self.call_expr(source, node),

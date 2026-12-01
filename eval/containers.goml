@@ -1,0 +1,90 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+
+impl Vm {
+    fn array_literal(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let items = Vec::new();
+        for child in significant(node) {
+            if child.kind == "Spread" {
+                let spread = self.expr(source, significant(child)[1])?;
+                match spread {
+                    Value::None => (),
+                    Value::Array(more) => for item in more {
+                        items.push(item)
+                    },
+                    _ => return Err(
+                        error(
+                            child,
+                            "cannot spread " + values::describe_type(spread) + " into array",
+                        ),
+                    ),
+                }
+            } else {
+                items.push(self.expr(source, child)?);
+            }
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn dict_literal(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let entries: Vec[Entry] = Vec::new();
+        let invalid: Vec[Diagnostic] = Vec::new();
+        for child in significant(node) {
+            if child.kind == "Colon" {
+                continue
+            }
+            let parts = significant(child);
+            if child.kind == "Spread" {
+                let spread = self.expr(source, parts[1])?;
+                match spread {
+                    Value::None => (),
+                    Value::Dict(more) => for entry in more {
+                        values::insert_entry(entries, entry.key, entry.value)
+                    },
+                    _ => return Err(
+                        error(
+                            child,
+                            "cannot spread " + values::describe_type(spread) + " into dictionary",
+                        ),
+                    ),
+                }
+            } else {
+                let key = if child.kind == "Named" {
+                    spelling(source, parts[0])
+                } else {
+                    let raw = self.expr(source, parts[0])?;
+                    match raw {
+                        Value::Str(s) => s,
+                        Value::Symbol(sym) => sym.text,
+                        _ => {
+                            invalid.push(
+                                Diagnostic {
+                                    start: parts[0].start,
+                                    end: parts[0].end,
+                                    message: "expected string, found " + values::describe_type(raw),
+                                },
+                            );
+                            ""
+                        },
+                    }
+                };
+                values::insert_entry(entries, key, self.expr(source, parts[2])?);
+            }
+        }
+        if invalid.len() > 0 {
+            let first = invalid[0];
+            return Err(
+                Error {
+                    start: first.start,
+                    end: first.end,
+                    message: first.message,
+                    secondary: invalid.slice(1, invalid.len()).to_vec(),
+                },
+            )
+        }
+        Ok(Value::Dict(entries))
+    }
+}
