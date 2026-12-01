@@ -137,7 +137,9 @@ impl Canvas {
                 let color=fill.sample(col.to_f64()+0.5-self.origin_x,y0+0.5-self.origin_y);
                 let alpha=color.alpha.to_isize();
                 let pixel=line*self.width+col;
-                if coverage==255 && alpha==255 {
+                // Upstream tests the low byte of its packed premultiplied RGBA
+                // color before bypassing the integer source-over operation.
+                if coverage == 255 && color.red == 255 && alpha == 255 {
                     self.pixels.set(3*pixel,color.red);
                     self.pixels.set(3*pixel+1,color.green);
                     self.pixels.set(3*pixel+2,color.blue);
