@@ -119,7 +119,6 @@ fn collect_display_regions(book: fonts::FontBook, node: document::Content, inher
     let fragments = math::display_fragments(book, style.families, node.text, style.size,
                                             math_settings(node, style), first_height, region_height);
     for fragment in fragments {
-        if !metrics.is_empty() { output.push(control(InlineKind::Break(false), style, 0.0)); }
         let frame = fragment.frame;
         output.push(Inline {kind: InlineKind::Equation(frame), style, width: frame.width,
                             ascent: frame.ascent, descent: frame.descent});

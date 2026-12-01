@@ -570,17 +570,27 @@ fn paragraph(
         stream.insert(0, Inline{kind:InlineKind::Text(""),width:first-hang,ascent:0.0,descent:0.0,style:Style{level:if style.rtl {1} else {0},..style}});
     }
     let defaults = default_break_costs();
-    let lines = compose_with_costs(
-        flow.book, stream,
-        flow.span() - indent - hang,
-        style.size,
-        p.linebreaks == "optimized" || (p.linebreaks == "auto" && p.justify),
-        p.justify,
-        BreakCosts {
-            hyphenation: defaults.hyphenation * dimension(attr(node, "text.costs.hyphenation", "100%"), 0.0, 1.0, 1.0),
-            runt: defaults.runt * dimension(attr(node, "text.costs.runt", "100%"), 0.0, 1.0, 1.0),
-        },
-    );
+    let lines = if !equation_regions.is_empty() {
+        let display: Vec[Line] = Vec::new();
+        for item in items {
+            display.push(Line { items: Vec::from_array([item]), width: item.width,
+                ascent: item.ascent, descent: item.descent, boundary_spacing: Vec::new(),
+                justify: false, force_justify: false });
+        }
+        display
+    } else {
+        compose_with_costs(
+            flow.book, stream,
+            flow.span() - indent - hang,
+            style.size,
+            p.linebreaks == "optimized" || (p.linebreaks == "auto" && p.justify),
+            p.justify,
+            BreakCosts {
+                hyphenation: defaults.hyphenation * dimension(attr(node, "text.costs.hyphenation", "100%"), 0.0, 1.0, 1.0),
+                runt: defaults.runt * dimension(attr(node, "text.costs.runt", "100%"), 0.0, 1.0, 1.0),
+            },
+        )
+    };
     let role = match node.kind {
         "heading" => "H",
         "title" => "Title",
@@ -639,6 +649,10 @@ fn paragraph(
         }
         let original = lines[i];
         let number_align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
+        let number_left = number_align.contains("left") || number_align.contains("start") && !style.rtl
+            || !number_align.contains("left") && !number_align.contains("right")
+                && !number_align.contains("start") && style.rtl;
+        let number_space = number_width + 0.5 * style.size;
         let number_y = if number != "" && i < equation_regions.len() && equation_regions[i].0 {
             if number_align.contains("top") { original.ascent }
             else if number_align.contains("bottom") { original.ascent + original.descent - equation_regions[i].1 }
@@ -717,14 +731,12 @@ fn paragraph(
         };
         if (i == 0 || !equation_regions.is_empty()) && annotation != "" {
             let w = if number != "" { number_width } else { measured(flow.book, annotation, style).width };
-            let align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
             let x = if number == "" {
                 flow.left() + indent - style.marker_gap - w
-            } else if align.contains("left") || (align.contains("start") && !style.rtl)
-                || (align.contains("end") && style.rtl) {
+            } else if number_left {
                 flow.left() + indent
             } else if flow.geometry.fit_width {
-                flow.left() + indent + line.width + style.size * 1.2
+                flow.left() + indent + line.width + 2.0 * number_space - w
             } else {
                 flow.left() + flow.span() - w
             };
@@ -766,9 +778,21 @@ fn paragraph(
         } else {
             p.align
         };
+        let equation_shift = if number == "" { 0.0 } else {
+            let right = align == "right" || align == "end";
+            let left = align == "left" || align == "start";
+            let offset = if flow.geometry.fit_width {
+                let width = indent + line.width + 2.0 * number_space;
+                flow.extent_x.set(max_length(flow.extent_x.get(), width));
+                if right { 2.0 * number_space } else if left { 0.0 } else { number_space }
+            } else { 0.0 };
+            if left && number_left { offset + number_space }
+            else if right && !number_left { offset - number_space }
+            else { offset }
+        };
         flow.render(
             line,
-            indent
+            indent + equation_shift
                 + (if style.rtl {
                     0.0
                 } else {
@@ -1131,7 +1155,12 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "equation" => {
-            let equation_style = Paragraph { align: "center", ..p };
+            let align = match values::lookup(node.fields, "__show_style") {
+                Some(values::Value::Dict(fields)) if values::lookup(fields, "align.alignment").is_some() =>
+                    attr(node, "align.alignment", "center"),
+                _ => "center",
+            };
+            let equation_style = Paragraph { align, ..p };
             paragraph(Flow { mark_lines: false, ..flow }, node, style, equation_style, indent, p.spacing, p.spacing, false, None);
         },
         _ => {
