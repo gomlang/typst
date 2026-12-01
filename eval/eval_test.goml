@@ -47,3 +47,18 @@ fn sinks_and_mutation_order() {
     );
     expect("\"aabb\".replace(regex(\"a+\"), m => upper(m.text))", "\"AAbb\"");
 }
+
+#[test]
+fn nested_closures_capture_only_external_bindings() {
+    expect("let outer = 4; let f = (x: outer) => (x => x + outer)(x); outer = 8; f()", "8");
+    expect("let a = 2; let f() = { let a = a+1; let nested(y) = a+y; nested }; f()(4)", "7");
+    expect("let f(x) = x; repr((f, f.with(1), y=>y))", "\"(f, (..) => .., (..) => ..)\"");
+    expect("repr(arguments(x: 1, 2, y: 3, 4))", "\"arguments(x: 1, 2, y: 3, 4)\"");
+    expect("let f(..xs) = repr(xs); f(1, 2, three: true)", "\"arguments(three: true, 1, 2)\"");
+}
+
+#[test]
+fn standard_module_survives_shadowing_and_dynamic_eval() {
+    expect("let int = true; (std.int(\"33\"), eval(\"x + 1\",scope:(x: 3)))", "(33, 4)");
+    expect("import std: array.pop as pop; pop((1,2,3))", "3");
+}

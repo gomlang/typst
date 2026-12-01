@@ -1,0 +1,145 @@
+package eval;
+
+use module::parser::{Node};
+
+struct Captures {
+    vm: Vm,
+    source: string,
+    bound: Vec[HashMap[string, bool]],
+    external: Scope,
+}
+
+impl Captures {
+    fn mark(self: Captures, name: string) {
+        self.bound[self.bound.len() - 1].set(name, true);
+    }
+
+    fn pattern(self: Captures, node: Node) {
+        if node.kind == "Ident" {
+            self.mark(spelling(self.source, node));
+        } else if node.kind == "Named" {
+            let parts = significant(node);
+            self.pattern(parts[2]);
+        } else {
+            for child in node.children {
+                self.pattern(child);
+            }
+        }
+    }
+
+    fn read(self: Captures, name: string) {
+        if self.external.table.contains(name) {
+            return;
+        }
+        for scope in self.bound {
+            if scope.contains(name) {
+                return;
+            }
+        }
+        if let Some(v) = local_binding(self.vm, name) {
+            self.external.set(name, v);
+        }
+    }
+
+    fn visit(self: Captures, node: Node) {
+        match node.kind {
+            "Ident" | "MathIdent" => self.read(spelling(self.source, node)),
+            "MathFieldAccess" => self.read(spelling(self.source, node).split(".")[0]),
+            "FieldAccess" => self.visit(significant(node)[0]),
+            "Named" => self.visit(significant(node)[2]),
+            "CodeBlock" | "ContentBlock" => {
+                self.bound.push(HashMap::new());
+                for child in node.children {
+                    self.visit(child);
+                }
+                let _ = self.bound.pop();
+            },
+            "Closure" => {
+                let parts = significant(node);
+                let named = parts[0].kind == "Ident" && parts.len() > 2 && parts[1].kind == "Params";
+                let params = significant(
+                    if named {
+                        parts[1]
+                    } else {
+                        parts[0]
+                    },
+                );
+                for p in params {
+                    if p.kind == "Named" {
+                        self.visit(significant(p)[2]);
+                    }
+                }
+                self.bound.push(HashMap::new());
+                if named {
+                    self.pattern(parts[0]);
+                }
+                for p in params {
+                    self.pattern(
+                        if p.kind == "Named" {
+                            significant(p)[0]
+                        } else {
+                            p
+                        },
+                    );
+                }
+                self.visit(parts[parts.len() - 1]);
+                let _ = self.bound.pop();
+            },
+            "LetBinding" => {
+                let parts = significant(node);
+                if parts[1].kind == "Closure" {
+                    self.visit(parts[1]);
+                    self.pattern(significant(parts[1])[0]);
+                } else {
+                    if parts.len() > 2 {
+                        self.visit(parts[parts.len() - 1]);
+                    }
+                    self.pattern(parts[1]);
+                }
+            },
+            "ForLoop" => {
+                let parts = significant(node);
+                self.visit(parts[3]);
+                self.bound.push(HashMap::new());
+                self.pattern(parts[1]);
+                self.visit(parts[4]);
+                let _ = self.bound.pop();
+            },
+            "ModuleImport" => {
+                let parts = significant(node);
+                self.visit(parts[1]);
+                for i in 2..parts.len() {
+                    if parts[i].kind == "As" {
+                        self.pattern(parts[i + 1]);
+                    }
+                    if parts[i].kind == "ImportItems" {
+                        for item in significant(parts[i]) {
+                            let bindings = significant(item);
+                            self.pattern(bindings[bindings.len() - 1]);
+                        }
+                    }
+                }
+            },
+            _ => for child in node.children {
+                self.visit(child);
+            },
+        }
+    }
+}
+
+fn capture_scope(vm: Vm, source: string, name: string, params: Vec[Parameter], body: Node) -> Scope {
+    let scan = Captures {
+        vm,
+        source,
+        bound: Vec::from_array([HashMap::new()]),
+        external: Scope::new(),
+    };
+    if name != "" {
+        scan.mark(name);
+    }
+    for param in params {
+        scan.pattern(param.pattern);
+    }
+    scan.visit(body);
+    scan.external
+}

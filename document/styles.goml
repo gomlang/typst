@@ -132,7 +132,7 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
         return Ok(())
     }
     if let values::Value::Func(id) = field.value {
-        styles.attrs.set(key + ".func", id.to_string());
+        styles.attrs.set(key + ".func", id.id.to_string());
     } else {
         styles.attrs.remove(key + ".func");
     }

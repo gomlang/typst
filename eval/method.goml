@@ -35,7 +35,7 @@ impl Vm {
         if let Value::Str(s) = receiver {
             if name == "replace" && args.pos.len() == 2 {
                 match args.pos[1] {
-                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => {
+                    Value::PluginFunc(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => {
                         let mut count: i64 = 9223372036854775807;
                         for entry in args.named {
                             if entry.key != "count" {
@@ -64,10 +64,10 @@ impl Vm {
         }
         if name == "with" {
             match receiver {
-                Value::Type(_) | Value::Func(_) | Value::Builtin(_) => {
+                Value::Type(_) | Value::PluginFunc(_) | Value::Func(_) | Value::Builtin(_) => {
                     let index = self.partials.len();
                     self.partials.push(Partial { func: receiver, items: args.items });
-                    return Ok(Value::Func(-1 - index))
+                    return Ok(values::function(-1-index,""))
                 },
                 _ => (),
             }

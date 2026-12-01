@@ -82,11 +82,12 @@ pub fn symbol_call(sym: Symbol, args: Vec[Value], named: Vec[Entry]) -> Result[V
     if let Some(right) = paired_delimiter(sym.text) {
         arity(args, 1, 1)?;
         named_keys(named, "size")?;
-        return math_builtin(
-            "lr",
-            Vec::from_array([values::symbol("", sym.text), args[0], values::symbol("", right)]),
-            named,
-        )
+        let body = math_fragment(
+            "math.fragment",
+            sym.text + " " + math_source(args[0]) + " " + right,
+            Vec::new(),
+        );
+        return math_builtin("lr", Vec::from_array([body]), named)
     }
     Err("symbol " + sym.text + " is not callable")
 }

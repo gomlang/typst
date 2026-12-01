@@ -1,0 +1,10 @@
+package values;
+
+pub struct Function {
+    pub id: isize,
+    pub name: string,
+}
+
+pub fn function(id: isize, name: string) -> Value {
+    Value::Func(Function { id, name })
+}
