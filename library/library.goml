@@ -8,7 +8,7 @@ use std::num::{ToFloat};
 use std::text;
 use std::unicode;
 
-const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction bytes version";
+const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction bytes version duration datetime";
 
 const ELEMENTS: string = "text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid table columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
@@ -217,6 +217,11 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     }
     if has(ELEMENTS, name) {
         return element(name, args, named)
+    }
+    if name=="datetime" || name=="duration" {
+        arity(args,0,0)?;
+        if name=="datetime" {return values::construct_datetime(named)}
+        return values::construct_duration(named)
     }
     if name=="version" {named_keys(named,"")?;return values::construct_version(args)}
     if has(TYPES, name) {
