@@ -272,7 +272,7 @@ impl Vm {
                     return Err(error(node, "query requires a document context"))
                 };
                 let result=at(node,query(pos[0]))?;
-                if let Some(trace)=self.query_trace {trace(self,node,pos[0],result);}
+                self.record_query(self,node,pos[0],result);
                 Ok(result)
             },
             "path" => self.construct_path(node, pos, named),

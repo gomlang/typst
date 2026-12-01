@@ -228,6 +228,10 @@ impl Vm {
 
     pub fn tracking_queries(self:Vm,trace:(Vm,Node,Value,Value)->())->Vm {Vm{query_trace:Some(trace),..self}}
 
+    pub fn record_query(self: Vm, caller: Vm, site: Node, selector: Value, value: Value) {
+        if let Some(trace) = self.query_trace { trace(caller, site, selector, value); }
+    }
+
     pub fn contextual(self: Vm) -> Vm {
         Vm { has_context: true, ..self }
     }

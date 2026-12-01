@@ -167,12 +167,12 @@ fn contextual_document(
 }
 
 fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: string,
-                     measure: Option[Measure], bundle_points: Option[Vec[Point]]) -> Result[Document, eval::Error] {
+                     measure: Option[Measure], bundle: Option[Document]) -> Result[Document, eval::Error] {
     let prefix=match values::lookup(shell.fields,"__location") {Some(values::Value::Location(p))=>p,_=>""};
     let mut previous = unformatted(Content { children: Vec::new(), ..shell });
     let points = Vec::new();
     let history=Vec::from_array([previous]);
-    let mut timeline = Timeline { bundle_points, points, vm, places: unmeasured(), paged: target != "html" };
+    let mut timeline = Timeline { bundle_points: None, points, vm, places: unmeasured(), paged: target != "html" };
     let timeline_history=Vec::from_array([timeline]);
     let mut prior_refs:Option[RefIndex]=None;
     for pass in 0..5 {
@@ -181,12 +181,9 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         let shell=Content{attrs,fields:shell.fields.copy(),..shell};
         let before = previous;
         let observed:Vec[QueryRead]=Vec::new();
-        let contextual = if bundle_points.is_some() {
-            vm
-        } else {
-            vm.querying(|selector| query(before,selector)).tracking_queries(
-                |caller,site,selector,value| observed.push(QueryRead{caller,site,selector,value}))
-        };
+        let previous_view = member_view(bundle, before);
+        let contextual = vm.querying(|selector| query(previous_view, selector)).tracking_queries(
+            |caller,site,selector,value| observed.push(QueryRead{caller,site,selector,value}));
         let readings = Vec::new();
         let errors = Vec::new();
         let expanded = expand(contextual, nodes, Vec::new(), 0, prefix, timeline, readings, errors)?;
@@ -196,7 +193,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         prepare_citations(blocks)?;
 
         let index = RefIndex {
-            bundle_member: bundle_points.is_some(),
+            bundle_member: bundle.is_some(),
             labels: HashMap::new(),
             duplicates: HashMap::new(),
             counters: HashMap::new(),
@@ -206,7 +203,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         }
         let outline_locations=prepare_navigation(blocks,shell,timeline)?;
         let doc = unformatted(Content { children: blocks, ..shell });
-        let doc=if target=="bundle"{realized_bundle(contextual,doc,measure,timeline.points,errors)}else{doc};
+        let doc=if target=="bundle"{realized_bundle(contextual,doc,measure,before,errors)}else{doc};
         capture_points(doc.body.children,prefix,points);
         let mut placements = unmeasured();
         let page_refs = Vec::new();
@@ -236,13 +233,19 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                 }
             }
         }
+        let current_view = member_view(bundle, doc);
+        let bundle_points = if bundle.is_some() {
+            let points = Vec::new();
+            capture_points(current_view.body.children, "", points);
+            Some(points)
+        } else { None };
         let current = Timeline { bundle_points, points, vm: contextual, places: placements, paged: timeline.paged };
         let mut stable = true;
         if placements.pages>0 {
             for loc in outline_locations {if placement(current,loc).page!=placement(timeline,loc).page {stable=false;break}}
         }
         for observation in observed {
-            if !values::equal(observation.value, query(doc, observation.selector).map_err(|msg| at(shell, msg))?) {
+            if !values::equal(observation.value, query(current_view, observation.selector).map_err(|msg| at(shell, msg))?) {
                 stable = false;
                 break;
             }
@@ -305,6 +308,9 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
             stable = false;
         }
         if stable || pass == 4 {
+            if bundle.is_some() {
+                for read in observed { vm.record_query(read.caller, read.site, read.selector, read.value); }
+            }
             if target=="html"{warn_page_styles(vm,expanded);}
             if !stable && target=="html" {
                 shell.attrs.set("__unstable","true");
