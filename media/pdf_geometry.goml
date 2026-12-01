@@ -1,0 +1,117 @@
+package media;
+
+use module::pdfread;
+use module::pdfread::{Value};
+use std::num;
+use std::num::{ToFloat, TryToInt};
+
+struct Matrix {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+fn matrix(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Matrix {
+    Matrix { a, b, c, d, e, f }
+}
+
+fn ident() -> Matrix {
+    matrix(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+}
+
+fn multiply(l: Matrix, r: Matrix) -> Matrix {
+    matrix(
+        l.a * r.a + l.c * r.b,
+        l.b * r.a + l.d * r.b,
+        l.a * r.c + l.c * r.d,
+        l.b * r.c + l.d * r.d,
+        l.a * r.e + l.c * r.f + l.e,
+        l.b * r.e + l.d * r.f + l.f,
+    )
+}
+
+fn decimal(x: f64) -> string {
+    num::format_float64_shortest(x, num::FloatNotation::Fixed, 512).unwrap_or("0")
+}
+
+fn svg_matrix(m: Matrix) -> string {
+    "matrix("
+        + Vec::from_array(
+            [decimal(m.a), decimal(m.b), decimal(m.c), decimal(m.d), decimal(m.e), decimal(m.f)],
+        ).join(" ")
+        + ")"
+}
+
+fn pdf_name(v: Value) -> string {
+    if let Value::Name(s) = v {
+        s
+    } else {
+        ""
+    }
+}
+
+fn pdf_num(v: Value) -> Result[f64, string] {
+    if let Value::Number(s) = v {
+        return num::parse_float64_structured(s).map_err(|_| "invalid PDF number")
+    }
+    Err("expected PDF number")
+}
+
+fn pdf_numbers(a: Vec[Value]) -> Result[Vec[f64], string] {
+    let ns = Vec::new();
+    for v in a {
+        ns.push(pdf_num(v)?);
+    }
+    Ok(ns)
+}
+
+fn to_matrix(a: Vec[Value]) -> Result[Matrix, string] {
+    let n = pdf_numbers(a)?;
+    if n.len() != 6 {
+        return Err("invalid PDF matrix")
+    }
+    Ok(matrix(n[0], n[1], n[2], n[3], n[4], n[5]))
+}
+
+fn path_numbers(args: Vec[Value]) -> Result[string, string] {
+    let out = Vec::new();
+    for a in args {
+        if let Value::Number(s) = a {
+            out.push(s);
+        } else {
+            return Err("invalid path coordinate")
+        }
+    }
+    Ok(out.join(" "))
+}
+
+fn pdf_color(n: Vec[f64]) -> Result[string, string] {
+    let (r, g, b) = match n.len() {
+        1 => (n[0], n[0], n[0]),
+        3 => (n[0], n[1], n[2]),
+        _ => return Err("unsupported PDF color"),
+    };
+    let parts = Vec::new();
+    for x in[r, g, b] {
+        let q = if x < 0.0 {
+            0.0
+        } else if x > 1.0 {
+            1.0
+        } else {
+            x
+        };
+        parts.push(((q * 255.0 + 0.5).try_to_isize().unwrap_or(0)).to_string());
+    }
+    Ok("rgb(" + parts.join(",") + ")")
+}
+
+fn pdf_resource(doc: pdfread::Pdf, resources: Value, kind: string, key: string) -> Result[
+    Value,
+    string,
+] {
+    let table = doc.resolve(pdfread::field(doc.resolve(resources)?, kind))?;
+    Ok(pdfread::field(table, key))
+}

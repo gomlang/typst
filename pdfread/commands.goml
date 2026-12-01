@@ -1,0 +1,34 @@
+package pdfread;
+
+use std::bytes;
+
+pub struct Command {
+    pub operator: string,
+    pub args: Vec[Value],
+}
+
+pub fn commands(data:bytes::Bytes)->Result[Vec[Command],string] {
+    let cursor=Cursor::at(data,0);
+    let out=Vec::new();
+    let mut args=Vec::new();
+    loop {
+        cursor.skip();
+        if cursor.pos.get()>=data.len(){break}
+        let b=cursor.peek();
+        if b==47 || b==40 || b==60 || b==91 || b==43 || b==45 || b==46 || b>=48 && b<=57 {
+            args.push(cursor.value(0)?);
+            continue
+        }
+        let word=cursor.word();
+        if word=="" {return Err("invalid PDF content stream")}
+        if word=="BI" {return Err("inline PDF image requires fallback")}
+        match word {
+            "true"=>args.push(Value::Bool(true)),
+            "false"=>args.push(Value::Bool(false)),
+            "null"=>args.push(Value::Null),
+            _=>{out.push(Command{operator:word,args});args=Vec::new();},
+        }
+    }
+    if !args.is_empty(){return Err("unterminated PDF operation")}
+    Ok(out)
+}

@@ -1,0 +1,360 @@
+package media;
+
+use module::pdfread;
+use module::pdfread::{Value};
+use std::bytes;
+use std::text;
+use std::num::{ToFloat, TryToInt};
+
+struct PdfPen {
+    ctm: Matrix,
+    fill: string,
+    stroke: string,
+    ca: string,
+    stroke_alpha: string,
+    width: string,
+    cap: string,
+    join: string,
+    miter: string,
+    dash: string,
+    dash_offset: string,
+    clips: Vec[string],
+}
+
+fn default_pen() -> PdfPen {
+    PdfPen {
+        ctm: ident(),
+        fill: "black",
+        stroke: "black",
+        ca: "1",
+        stroke_alpha: "1",
+        width: "1",
+        cap: "butt",
+        join: "miter",
+        miter: "10",
+        dash: "none",
+        dash_offset: "0",
+        clips: Vec::new(),
+    }
+}
+
+struct Drawing {
+    doc: pdfread::Pdf,
+    out: text::StringBuilder,
+    defs: text::StringBuilder,
+    unique: Ref[isize],
+}
+
+impl Drawing {
+    fn id(self: Drawing) -> string {
+        let i = self.unique.get();
+        self.unique.set(i + 1);
+        f"p{i}"
+    }
+
+    fn append(self: Drawing, s: string, p: PdfPen) -> () {
+        for id in p.clips {
+            self.out.write_string("<g clip-path=\"url(#" + id + ")\">");
+        }
+        self.out.write_string(s);
+        for _ in p.clips {
+            self.out.write_string("</g>");
+        }
+    }
+
+    fn clip(self: Drawing, p: PdfPen, path: string, rule: string) -> PdfPen {
+        let id = self.id();
+        self.defs.write_string(
+            "<clipPath id=\"" + id + "\"><path d=\"" + path + "\" transform=\"" + svg_matrix(p.ctm)
+                + "\" clip-rule=\""
+                + rule
+                + "\"/></clipPath>",
+        );
+        let clips = Vec::new();
+        for c in p.clips {
+            clips.push(c);
+        }
+        clips.push(id);
+        PdfPen { clips, ..p }
+    }
+
+    fn paint(self: Drawing, path: string, p: PdfPen, op: string) -> () {
+        let fill = if op == "S" || op == "s" {
+            "none"
+        } else {
+            p.fill
+        };
+        let stroke = if op == "f" || op == "F" || op == "f*" {
+            "none"
+        } else {
+            p.stroke
+        };
+        let rule = if op.ends_with("*") {
+            "evenodd"
+        } else {
+            "nonzero"
+        };
+        self.append(
+            "<path transform=\"" + svg_matrix(p.ctm) + "\" d=\"" + path + "\" fill=\"" + fill
+                + "\" fill-rule=\""
+                + rule
+                + "\" fill-opacity=\""
+                + p.ca
+                + "\""
+                + stroke_attrs(p, stroke)
+                + "/>",
+            p,
+        );
+    }
+
+    fn draw(self: Drawing, data: bytes::Bytes, resources: Value, initial: PdfPen) -> Result[
+        (),
+        string,
+    ] {
+        let stack = Vec::new();
+        let mut path = text::StringBuilder::new();
+        let mut p = initial;
+        let mut current = "0 0";
+        let mut begin = "0 0";
+        let mut pending = "";
+        for command in pdfread::commands(data)? {
+            let a = command.args;
+            let op = command.operator;
+            if !valid_operands(op, a.len()) {
+                return Err("invalid operand count for PDF operator " + op)
+            }
+            match op {
+                "q" => stack.push(p),
+                "Q" => {
+                    p = stack.pop().unwrap_or(initial);
+                },
+                "cm" => {
+                    p = PdfPen { ctm: multiply(p.ctm, to_matrix(a)?), ..p };
+                },
+                "m" | "l" | "c" | "v" | "y" => {
+                    let coords = path_numbers(a)?;
+                    let n = a.len();
+                    let last = path_numbers(Vec::from_array([a[n - 2], a[n - 1]]))?;
+                    let command = match op {
+                        "m" => "M" + coords,
+                        "l" => "L" + coords,
+                        "v" => "C" + current + " " + coords,
+                        "y" => "C" + coords + " " + last,
+                        _ => "C" + coords,
+                    };
+                    if op == "m" {
+                        begin = last;
+                    }
+                    current = last;
+                    path.write_string(command);
+                },
+                "h" => {
+                    path.write_string("Z");
+                    current = begin;
+                },
+                "re" => {
+                    let n = pdf_numbers(a)?;
+                    let rect = rectangle(n);
+                    path.write_string(rect);
+                    current = decimal(n[0]) + " " + decimal(n[1]);
+                    begin = current;
+                },
+                "W" | "W*" => {
+                    pending = if op == "W" {
+                        "nonzero"
+                    } else {
+                        "evenodd"
+                    };
+                },
+                "n" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                    if op == "s" || op == "b" || op == "b*" {
+                        path.write_string("Z");
+                    }
+                    let d = path.finish();
+                    if op != "n" && d != "" {
+                        self.paint(d, p, op);
+                    }
+                    if pending != "" {
+                        p = self.clip(p, d, pending);
+                        pending = "";
+                    }
+                    path = text::StringBuilder::new();
+                },
+                "rg" | "g" | "k" | "sc" | "scn" => {
+                    p = PdfPen { fill: pdf_color(pdf_numbers(a)?)?, ..p };
+                },
+                "RG" | "G" | "K" | "SC" | "SCN" => {
+                    p = PdfPen { stroke: pdf_color(pdf_numbers(a)?)?, ..p };
+                },
+                "cs" | "CS" => {
+                    let cs = pdf_name(a[0]);
+                    let _ = supported_color(self.doc, resources, cs)?;
+                    let color = "black";
+                    p = if op == "cs" {
+                        PdfPen { fill: color, ..p }
+                    } else {
+                        PdfPen { stroke: color, ..p }
+                    };
+                },
+                "w" => {
+                    p = PdfPen { width: decimal(pdf_num(a[0])?), ..p };
+                },
+                "M" => {
+                    p = PdfPen { miter: decimal(pdf_num(a[0])?), ..p };
+                },
+                "J" => {
+                    p = PdfPen { cap: line_cap(pdfread::integer(a[0], 0)), ..p };
+                },
+                "j" => {
+                    p = PdfPen { join: line_join(pdfread::integer(a[0], 0)), ..p };
+                },
+                "d" => {
+                    let Value::Array(ds) = a[0] else {
+                        return Err("invalid PDF dash pattern")
+                    };
+                    p = PdfPen {
+                        dash: if ds.is_empty() {
+                            "none"
+                        } else {
+                            path_numbers(ds)?
+                        },
+                        dash_offset: decimal(pdf_num(a[1])?),
+                        ..p,
+                    };
+                },
+                "BMC" | "BDC" | "EMC" | "MP" | "DP" | "i" | "ri" | "BX" | "EX" => (),
+                _ => return Err("unsupported PDF drawing operator " + op),
+            };
+        }
+        Ok(())
+    }
+}
+
+fn line_cap(v: isize) -> string {
+    match v {
+        1 => "round",
+        2 => "square",
+        _ => "butt",
+    }
+}
+
+fn line_join(v: isize) -> string {
+    match v {
+        1 => "round",
+        2 => "bevel",
+        _ => "miter",
+    }
+}
+
+fn stroke_attrs(p: PdfPen, color: string) -> string {
+    if color == "none" {
+        return " stroke=\"none\""
+    }
+    " stroke=\"" + color + "\" stroke-opacity=\"" + p.stroke_alpha + "\" stroke-width=\"" + p.width
+        + "\" stroke-linecap=\""
+        + p.cap
+        + "\" stroke-linejoin=\""
+        + p.join
+        + "\" stroke-miterlimit=\""
+        + p.miter
+        + "\" stroke-dasharray=\""
+        + p.dash
+        + "\" stroke-dashoffset=\""
+        + p.dash_offset
+        + "\""
+}
+
+fn rectangle(n: Vec[f64]) -> string {
+    "M" + decimal(n[0]) + " " + decimal(n[1]) + "h" + decimal(n[2]) + "v" + decimal(n[3]) + "h"
+        + decimal(-n[2])
+        + "Z"
+}
+
+fn valid_operands(op: string, n: isize) -> bool {
+    match op {
+        "cm" | "Tm" | "c" => n == 6,
+        "re" | "v" | "y" | "k" | "K" => n == 4,
+        "rg" | "RG" | "\"" => n == 3,
+        "m" | "l" | "d" | "Td" | "TD" | "Tf" => n == 2,
+        "g" | "G" | "cs" | "CS" | "w" | "M" | "J" | "j" | "gs" | "Do" | "TL" | "Tc" | "Tw" | "Tz" | "Ts" | "Tr" | "Tj" | "TJ" | "'" => n
+            == 1,
+        _ => true,
+    }
+}
+
+fn supported_color(doc: pdfread::Pdf, resources: Value, cs: string) -> Result[(), string] {
+    if cs == "DeviceGray" || cs == "DeviceRGB" {
+        return Ok(())
+    }
+    let color = doc.resolve(pdf_resource(doc, resources, "ColorSpace", cs)?)?;
+    if let Value::Array(parts) = color {
+        if parts.len() == 2 && pdf_name(parts[0]) == "ICCBased" {
+            if let Value::Reference(id, gen) = parts[1] {
+                let profile = doc.object(id, gen)?;
+                if pdfread::integer(pdfread::field(profile.value, "N"), 0) == 3 {
+                    let data = pdfread::decoded(profile)?;
+                    let srgb = bytes::Bytes::from_vec(
+                        Vec::from_array([0.to_u8(), 115, 0, 82, 0, 71, 0, 66]),
+                    );
+                    if bytes::find(data.as_slice(), srgb.as_slice()).is_some()
+                        || bytes::find(data.as_slice(), "sRGB".to_bytes().as_slice()).is_some() {
+                        return Ok(())
+                    }
+                }
+            }
+        }
+    }
+    Err("unsupported PDF color space")
+}
+
+pub fn pdf_vector_svg(data: bytes::Bytes, index: isize) -> Result[string, string] {
+    let doc = pdfread::Pdf::open(data)?;
+    let page = doc.page(index)?;
+    let u = page.unit;
+    let (m, width, height) = match page.rotate {
+        0 => (
+            matrix(u, 0.0, 0.0, -u, -page.left * u, page.top * u),
+            page.right - page.left,
+            page.top - page.bottom,
+        ),
+        90 => (
+            matrix(0.0, u, u, 0.0, -page.bottom * u, -page.left * u),
+            page.top - page.bottom,
+            page.right - page.left,
+        ),
+        180 => (
+            matrix(-u, 0.0, 0.0, u, page.right * u, -page.bottom * u),
+            page.right - page.left,
+            page.top - page.bottom,
+        ),
+        270 => (
+            matrix(0.0, -u, -u, 0.0, page.top * u, page.right * u),
+            page.top - page.bottom,
+            page.right - page.left,
+        ),
+        _ => return Err("unsupported PDF page rotation"),
+    };
+    let drawing = Drawing {
+        doc,
+        out: text::StringBuilder::new(),
+        defs: text::StringBuilder::new(),
+        unique: Ref::new(0),
+    };
+    drawing.draw(doc.content(page)?, page.resources, default_pen())?;
+    let w = decimal(width * u);
+    let h = decimal(height * u);
+    Ok(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + w + "\" height=\"" + h
+            + "\" viewBox=\"0 0 "
+            + w
+            + " "
+            + h
+            + "\"><defs>"
+            + drawing.defs.finish()
+            + "</defs><g transform=\""
+            + svg_matrix(m)
+            + "\">"
+            + drawing.out.finish()
+            + "</g></svg>",
+    )
+}
