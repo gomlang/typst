@@ -51,9 +51,13 @@ fn reclassify(node: Node, kind: string) -> Node {
 }
 
 fn unparen(p: State, node: Node) -> Node {
-    if node.kind == "MathDelimited" && node.children.len() == 3 &&
+    if node.kind == "MathDelimited" && node.children.len() >= 3 &&
         p.source.starts_with_at(node.start,"(") && p.source.byte_get(node.end-1) == 41 {
-        return group("Math", Vec::from_array([reclassify(node.children[0], "LeftParen"), node.children[1], reclassify(node.children[2], "RightParen")]), node.start)
+        let children = node.children.copy();
+        let last = children.len()-1;
+        children[0] = reclassify(children[0],"LeftParen");
+        children[last] = reclassify(children[last],"RightParen");
+        return group("Math",children,node.start)
     }
     node
 }
@@ -63,13 +67,14 @@ fn math_delimited(p: State, first: Node, depth: isize) -> Node {
     let start = p.pos.get();
     let body: Vec[Node] = Vec::new();
     loop {
+        if math_end(math_at(p).kind, "delim") { break; }
         math_space(p, body);
-        if math_end(peek(p,"math").kind, "delim") { break; }
         math_push(body,math_expr(p, 0, "", depth+1));
     }
-    let k = peek(p,"math").kind;
+    let k = math_at(p).kind;
     if k == "MathClosing" || k == "RightParen" {
-        nodes.push(group("Math", body, start));
+        math_space(p,body);
+        delimited_body(nodes,group("Math", body, start));
         nodes.push(math_mark(p,take(p,"math"), "MathClosing"));
         return group("MathDelimited",nodes,first.start)
     }
@@ -82,9 +87,15 @@ fn math_args(p: State, depth: isize) -> Node {
     let nodes = Vec::from_array([open]);
     let seen: HashMap[string,bool] = HashMap::new();
     loop {
-        math_space(p, nodes);
-        let k = peek(p,"math").kind;
-        if k == "Dollar" || k == "End" || k == "RightParen" { break; }
+        let k = math_at(p).kind;
+        if k == "Dollar" || k == "End" || k == "RightParen" { math_space(p,nodes); break; }
+        if k == "Comma" || k == "Semicolon" {
+            nodes.push(group("Math",Vec::new(),p.pos.get()));
+            math_space(p,nodes);
+            nodes.push(take(p,"math"));
+            continue;
+        }
+        math_space(p,nodes);
         let start = p.pos.get();
         let args: Vec[Node] = Vec::new();
         let prefix: Vec[Node] = Vec::new();
@@ -117,7 +128,7 @@ fn math_args(p: State, depth: isize) -> Node {
                 wrapper = "Spread";
             }
         }
-        math_space(p,prefix);
+        if !math_end(math_at(p).kind,"arg") { math_space(p,prefix); }
         let arg_start = p.pos.get();
         let mut count = 0;
         while !math_end(math_at(p).kind, "arg") {

@@ -95,8 +95,10 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
     let v = lexeme(src,n);
     match n.kind {
         "Math" | "Equation" => sequence(src,n.children,s),
-        "MathDelimited" if n.children.len() == 3 => {
-            fence(render(src,n.children[1],s),symbol(lexeme(src,n.children[0])),symbol(lexeme(src,n.children[2])),size)
+        "MathDelimited" if n.children.len() >= 3 => {
+            let mut body = empty();
+            for child in n.children { if child.kind == "Math" { body = render(src,child,s); } }
+            fence(body,symbol(lexeme(src,n.children[0])),symbol(lexeme(src,n.children[n.children.len()-1])),size)
         },
         "MathCall" if n.children.len() == 2 => call(src,lexeme(src,n.children[0]),n.children[1],s),
         "MathFrac" => {
