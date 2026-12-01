@@ -15,6 +15,7 @@ struct Point {
 }
 
 struct Timeline {
+    bundle_points: Option[Vec[Point]],
     points: Vec[Point],
     places: Placements,
     paged: bool,
@@ -481,7 +482,8 @@ fn introspect(
         if args.is_empty() {
             return Err(detached("missing selector"));
         }
-        return Ok(Value::Location(selected_path(t, args[0]).map_err(|msg| detached(msg))?));
+        let scope = if let Some(points) = t.bundle_points { Timeline {points, ..t} } else { t };
+        return Ok(Value::Location(selected_path(scope, args[0]).map_err(|msg| detached(msg))?));
     }
     if name == "location" {
         if let Value::Content(xs) = receiver {

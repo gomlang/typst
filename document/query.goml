@@ -78,7 +78,7 @@ pub fn evaluate_query_measured(vm: eval::Vm, expression: string, doc: Document, 
         if physical && cache.get().is_none() {
             if let Some(locate) = measure { cache.set(Some(locate(doc))); }
         }
-        let timeline = Timeline {points,vm:scoped,places:cache.get().unwrap_or(unmeasured()),paged:vm.target_name() != "html"};
+        let timeline = Timeline {bundle_points:None,points,vm:scoped,places:cache.get().unwrap_or(unmeasured()),paged:vm.target_name() != "html"};
         introspect(timeline, "", method, receiver, args, named)
     });
     located.eval_named("<input-expression>", expression, parser::parse_code(expression))
