@@ -95,3 +95,24 @@ fn inline_equations_reserve_paragraph_edges() {
     testing::assert_eq(frame.descent, 0.0);
     testing::assert_eq(frame.items[0].y, 0.0);
 }
+
+#[test]
+fn rules_preserve_italic_correction_through_nested_decorations() {
+    let single = equation("underline(f)", 10.0, true);
+    let nested = equation("underline(overline(f))", 10.0, true);
+    testing::assert(single.items[1].width < single.width);
+    testing::assert_eq(nested.items[1].width, single.width);
+    testing::assert_eq(nested.items[2].width, single.items[1].width);
+}
+
+#[test]
+fn spreader_annotations_extend_away_from_the_body_baseline() {
+    let plain = equation("underbrace(a+b+c)", 10.0, true);
+    let labelled = equation("underbrace(a+b+c, x)", 10.0, true);
+    testing::assert_eq(plain.ascent, labelled.ascent);
+    testing::assert(labelled.descent > plain.descent);
+    testing::assert_eq(plain.items[0].y, labelled.items[0].y);
+    let top = equation("overbrace(a+b+c, x)", 10.0, true);
+    testing::assert(top.ascent > plain.ascent);
+    testing::assert_eq(top.items[0].y, labelled.items[0].y);
+}

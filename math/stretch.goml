@@ -48,7 +48,12 @@ fn assembled(s: Style, value: string, size: f64, target: f64, vertical: bool, c:
         let p = parts[i];
         let glyph = fixed_glyph(s,if i==0 {value} else {""},p.glyph,size);
         if vertical {out = place(out,glyph,0.0,-offset-glyph.descent);}
-        else {out = place(out,glyph,offset,0.0);}
+        else if i == 0 {
+            // A horizontal assembly can lie entirely above or below the baseline.
+            out = glyph;
+        } else {
+            out = place(out, glyph, offset, 0.0);
+        }
         let mut advance = p.advance;
         if i+1<parts.len() {
             let max_overlap = overlap(p,parts[i+1]);

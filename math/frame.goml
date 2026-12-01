@@ -224,9 +224,14 @@ fn six_scripts(base:Formula,t:Formula,b:Formula,tl:Formula,bl:Formula,tr:Formula
         if has_attachment(f) {out=place(out,f,pre+x,y);}
     }
     let mut stretchy=false;
-    if (t.items.len()>0 || b.items.len()>0) && base.items.len()>0 && base.items[0].text!="" {
+    if (t.items.len()>0 || b.items.len()>0) && base.base.is_none() && base.items.len()>0 && base.items[0].text!="" {
         let glyph=s.font.face.glyph_id(base.items[0].text.get(0).to_u32().to_isize());
         stretchy=s.font.construction(glyph,false).is_some();
+        // Only a glyph (including an assembly) can stretch. A row or
+        // decorated frame can start with the same character.
+        for i in 1..base.items.len() {
+            if base.items[i].kind != "text" || base.items[i].text != "" { stretchy = false; break; }
+        }
     }
     if has_attachment(t) {
         let rise=if stretchy {maximum(s.font.factor(28,0.0)*size,base.ascent+t.descent+s.font.factor(30,0.0)*size)} else {base.ascent+maximum(s.font.factor(19,0.111)*size,s.font.factor(18,0.2)*size+t.descent)};

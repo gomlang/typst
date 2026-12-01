@@ -238,16 +238,15 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             } else {
                 -body.ascent - gap - thickness
             };
-            let adjust = if under && body.items.len() == 1 {
-                s.font.italics(body.items[0].glyph) * size
-            } else {
-                0.0
-            };
+            let metrics = script_base(body, s);
+            let adjust = if under { metrics.italic } else { 0.0 };
             let out = place(body, rule(body.width - adjust, thickness), 0.0, y);
-            if under {
-                Formula { descent: out.descent + extra, ..out }
-            } else {
-                Formula { ascent: out.ascent + extra, ..out }
+            let ascent = if under { body.ascent } else { body.ascent + gap + thickness + extra };
+            let descent = if under { body.descent + gap + thickness + extra } else { body.descent };
+            let anchor = body.width / 2.0;
+            Formula {
+                base: Some(ScriptBase { ascent, descent, top: anchor, bottom: anchor, ..metrics }),
+                ascent, descent, width: body.width, ..out
             }
         },
         "underbrace" | "overbrace" | "underbracket" | "overbracket" | "underparen" | "overparen" | "undershell" | "overshell" => {
@@ -263,17 +262,16 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                 _ => "⏠",
             };
             let body = arg(src, args, 0, s);
-            let glyph = stretch_glyph(s, mark, size, body.width, 0.0, false);
-            let label = arg(src, args, 1, script(s));
-            let decoration = if lower {
-                attachments(glyph, empty(), label, s, true)
-            } else {
-                attachments(glyph, label, empty(), s, true)
-            };
+            let decorated = decorate_accent(body, mark, lower, body.width, 0.0, true, s);
+            if args.len() < 2 {
+                return decorated
+            }
+            let label_style = if lower { cramped(script(s)) } else { script(s) };
+            let label = supplied_script(arg(src, args, 1, label_style));
             if lower {
-                attachments(body, empty(), decoration, s, true)
+                attachments(decorated, empty(), label, s, true)
             } else {
-                attachments(body, decoration, empty(), s, true)
+                attachments(decorated, label, empty(), s, true)
             }
         },
         "lr" => {
@@ -401,32 +399,32 @@ fn accent_on(src: string, args: Vec[parser::Node], group: parser::Node, mark: st
     }
     let size = points(s);
     let normalized = accent_mark(mark);
-    let accent = stretch_glyph(
-        Style { flat: !below && body.ascent > s.font.factor(7, 0.66) * size, ..s },
-        if normalized == "" {
-            mark
-        } else {
-            normalized
-        },
-        size,
-        measure(
-            named_text(src, group, "size", s.settings.get("math.accent.size").unwrap_or("")),
-            size,
-            body.width,
-            body.width,
-        ),
-        0.5 * size,
-        false,
+    let target = measure(
+        named_text(src, group, "size", s.settings.get("math.accent.size").unwrap_or("")),
+        size, body.width, body.width,
     );
-    let metrics=script_base(body,s);
-    let x = (if below {metrics.bottom} else {metrics.top}) - script_base(accent,s).top;
-    let y = if bottom_accent(mark) {
-        body.descent
-    } else {
-        -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size)
-    };
-    let frame=place(body,accent,x,y);
-    Formula {base:Some(metrics),width:body.width,..frame}
+    decorate_accent(body, if normalized == "" { mark } else { normalized },
+                    below, target, 0.5 * size, false, s)
+}
+
+fn decorate_accent(body: Formula, mark: string, below: bool, target: f64, shortfall: f64,
+                   exact_width: bool, s: Style) -> Formula {
+    let size = points(s);
+    let flat = !below && body.ascent > s.font.factor(7, 0.66) * size;
+    let accent = stretch_glyph(Style { flat, ..s }, mark, size, target, shortfall, false);
+    let metrics = script_base(body, s);
+    let anchor = if below { metrics.bottom } else { metrics.top };
+    let x = anchor - script_base(accent, s).top;
+    let offset = if exact_width { maximum(0.0, -x) } else { 0.0 };
+    let width = if exact_width { offset + maximum(body.width, x + accent.width) } else { body.width };
+    let y = if below { body.descent } else { -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size) };
+    let frame = place(place(empty(), body, offset, 0.0), accent, x + offset, y);
+    Formula {
+        base: Some(ScriptBase { text_like: !exact_width && metrics.text_like, ..metrics }),
+        ascent: if below { body.ascent } else { accent.ascent - y },
+        descent: if below { body.descent + accent.descent } else { body.descent },
+        width, ..frame
+    }
 }
 
 fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formula {
