@@ -9,8 +9,12 @@ struct Locations {
     ids: HashMap[string, string],
     prefixes: HashMap[string, string],
     cited: HashMap[string, bool],
+    outlined: HashMap[string, bool],
     seen_cites: HashMap[string, bool],
     reserved: HashMap[string, bool],
+    targets: HashMap[string, bool],
+    label_counts: HashMap[string, isize],
+    allocated: HashMap[string, isize],
     counter: Ref[isize],
 }
 
@@ -31,10 +35,18 @@ fn scan_locations(c: document::Content, loc: Locations) {
     let label = property(c, "label", "");
     if label != "" {
         loc.reserved.set(label, true);
+        loc.label_counts.set(label, loc.label_counts.get(label).unwrap_or(0) + 1);
     }
-    let key = property(c, "key", "");
+    let dest = link_key(c);
+    if dest != "" {
+        loc.targets.set(dest, true);
+    }
+    let key = property(c, "bibliography-link", property(c, "key", ""));
     if c.kind == "bibliography.entry" {
         loc.prefixes.set(key, bib_prefix(c));
+    }
+    if c.kind == "outline.entry" {
+        loc.outlined.set(property(c, "target", ""), true);
     }
     if c.kind == "cite" {
         loc.cited.set(key, true);
@@ -57,19 +69,27 @@ fn assign_location(loc: Locations, key: string, label: string) {
     }
 }
 
-fn assign_locations(c: document::Content, loc: Locations, defs: Vec[document::Content]) {
-    let key = property(c, "key", "");
+fn assign_locations(c: document::Content, loc: Locations, order: Vec[isize], at: Ref[isize]) {
+    let key = property(c, "bibliography-link", property(c, "key", ""));
     let label = property(c, "label", "");
+    let keys = node_keys(c, loc);
+    if keys.len() > 0 {
+        let id = anchor_name(c, loc, label);
+        for k in keys {
+            loc.ids.set(k, id);
+        }
+    }
     if c.kind == "footnote" && property(c, "body", "") == "" {
-        assign_location(loc, "note." + defs.len().to_string(), label);
-        defs.push(c);
+        assign_location(loc, "note." + order[at.get()].to_string(), label);
+        at.set(at.get() + 1);
+        return
     } else if c.kind == "cite" && loc.prefixes.get(key).unwrap_or("") != "" {
         assign_location(loc, "cite." + key, label);
     } else if c.kind == "bibliography.entry" && loc.cited.contains(key) {
         assign_location(loc, "entry." + key, label);
     }
     for child in c.children {
-        assign_locations(child, loc, defs);
+        assign_locations(child, loc, order, at);
     }
 }
 
@@ -78,8 +98,12 @@ fn document_locations(body: document::Content) -> Locations {
         ids: HashMap::new(),
         prefixes: HashMap::new(),
         cited: HashMap::new(),
+        outlined: HashMap::new(),
         seen_cites: HashMap::new(),
         reserved: HashMap::new(),
+        targets: HashMap::new(),
+        allocated: HashMap::new(),
+        label_counts: HashMap::new(),
         counter: Ref::new(0),
     };
     scan_locations(body, loc);
@@ -100,7 +124,7 @@ fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string]
             continue
         }
         let li = element("li");
-        let key = property(child, "key", "");
+        let key = property(child, "bibliography-link", property(child, "key", ""));
         if let Some(id) = ctx.locations.ids.get("entry." + key) {
             li.attrs.push(("id", id));
         }
@@ -128,7 +152,7 @@ fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string]
 }
 
 fn cite_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
-    let key = property(c, "key", "");
+    let key = property(c, "bibliography-link", property(c, "key", ""));
     let before = property(c, "link-prefix", "");
     let after = property(c, "link-suffix", "");
     if before != "" {

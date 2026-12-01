@@ -1,0 +1,33 @@
+package document;
+
+use std::testing;
+
+fn bibliography_rows(node: Content, kind: string, out: Vec[string]) -> () {
+    if node.kind == kind {
+        out.push(
+            attribute(node, "bibliography-link", "") + "="
+                + attribute(node, "number", text_value(node)),
+        );
+    }
+    for child in node.children {
+        bibliography_rows(child, kind, out);
+    }
+}
+
+#[test]
+fn repeated_keys_choose_following_bibliography_then_closest_preceding() -> () {
+    let src = "#let bib=bytes(\"@book{a,title={A}} @book{b,title={B}}\")\n@a\n#bibliography(bib)\n@a @b\n#bibliography(bib)\n@a";
+    let doc = testing::expect_ok(compile(src), "compile repeated bibliographies");
+    let rows = Vec::new();
+    bibliography_rows(doc.body, "cite", rows);
+    testing::assert_eq(rows.join(";"), "0/a=[1];1/a=[2];1/b=[3];1/a=[2]");
+}
+
+#[test]
+fn bibliography_group_none_restarts_numbers() -> () {
+    let src = "#set bibliography(group:none)\n#let bib=bytes(\"@book{a,title={A}}\")\n@a\n#bibliography(bib)\n@a\n#bibliography(bib)";
+    let doc = testing::expect_ok(compile(src), "compile independent bibliographies");
+    let rows = Vec::new();
+    bibliography_rows(doc.body, "cite", rows);
+    testing::assert_eq(rows.join(";"), "0/a=[1];1/a=[1]");
+}

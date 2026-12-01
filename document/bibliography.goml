@@ -4,12 +4,14 @@ use module::values;
 use module::values::{Value, Entry};
 use module::eval;
 use std::text;
+use std::num;
 
 struct Works {
     dictionaries: Vec[Vec[Entry]],
     nodes: Vec[Content],
     cited: Vec[Vec[string]],
-    keys: HashMap[string, isize],
+    keys: HashMap[string, Vec[isize]],
+    offsets: Vec[isize],
 }
 
 fn bib_value(v: Value) -> string {
@@ -202,11 +204,9 @@ fn find_bibliographies(node: Content, w: Works) -> () {
     if node.kind == "bibliography" {
         if let Some(Value::Dict(works)) = values::lookup(node.fields, "__works") {
             for e in works {
-                if w.keys.contains(e.key) {
-                    w.keys.set(e.key, -1);
-                } else {
-                    w.keys.set(e.key, w.nodes.len());
-                }
+                let locations = w.keys.get(e.key).unwrap_or(Vec::new());
+                locations.push(w.nodes.len());
+                w.keys.set(e.key, locations);
             }
             node.attrs.set("bibliography-index", w.nodes.len().to_string());
             w.nodes.push(node);
@@ -229,12 +229,48 @@ fn cite_key(node: Content) -> string {
     ""
 }
 
-fn record_cites(node: Content, w: Works) -> Result[(), eval::Error] {
-    let key = cite_key(node);
-    if let Some(i) = w.keys.get(key) {
-        if i < 0 {
-            return Err(at(node, "citation key occurs in multiple bibliographies: " + key))
+fn cite_owner(node: Content, w: Works, key: string, cursor: isize) -> Result[isize, eval::Error] {
+    for i in 0..w.nodes.len() {
+        if let Some(target) = values::lookup(w.nodes[i].fields, "target") {
+            if let Value::Auto = target {
+                continue;
+            }
+            let fields = node.fields.copy();
+            values::insert_entry(fields, "key", Value::Label(key));
+            let elem = values::Element { name: "cite", fields, children: Vec::new(), text: "" };
+            if matches(elem, target).unwrap_or(false) {
+                if values::lookup(w.dictionaries[i], key).is_none() {
+                    return Err(at(node, f"key `{key}` does not exist in the bibliography"));
+                }
+                return Ok(i);
+            }
         }
+    }
+    let mut prior = -1;
+    for i in w.keys.get(key).unwrap_or(Vec::new()) {
+        if node_property(w.nodes[i], "target", "auto") != "auto" {
+            continue;
+        }
+        if i >= cursor {
+            return Ok(i);
+        }
+        prior = i;
+    }
+    Ok(prior)
+}
+
+fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval::Error] {
+    if node.kind == "bibliography" {
+        cursor.set(cursor.get() + 1);
+    }
+    let key = cite_key(node);
+    let i = if key != "" && (node.kind == "cite" || w.keys.contains(key)) {
+        cite_owner(node, w, key, cursor.get())?
+    } else {
+        -1
+    };
+    if i >= 0 {
+        node.attrs.set("bibliography-owner", i.to_string());
         let cited = w.cited[i];
         let mut seen = false;
         for k in cited {
@@ -247,10 +283,19 @@ fn record_cites(node: Content, w: Works) -> Result[(), eval::Error] {
             cited.push(key);
         }
     } else if node.kind == "cite" {
-        return Err(at(node, f"key `{key}` does not exist in the bibliography"))
+        let message = if w.nodes.is_empty() {
+            "the document does not contain a bibliography"
+        } else if w.keys.contains(key) {
+            "citation is not covered by any bibliography"
+        } else if w.nodes.len() == 1 {
+            f"citation key `{key}` is not present in the bibliography"
+        } else {
+            f"citation key `{key}` is not present in any bibliography"
+        };
+        return Err(at(node, message));
     }
     for c in node.children {
-        record_cites(c, w)?;
+        record_cites(c, w, cursor)?;
     }
     Ok(())
 }
@@ -263,7 +308,7 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
     let mut label = "";
     for n in 0..w.cited[i].len() {
         if key == w.cited[i][n] {
-            label = (n + 1).to_string();
+            label = (w.offsets[i] + n + 1).to_string();
             break
         }
     }
@@ -309,6 +354,7 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
         ..node,
     };
     cite.attrs.set("key", key);
+    cite.attrs.set("bibliography-link", i.to_string() + "/" + key);
     if !numeric && form == "normal" {
         cite.attrs.set("link-prefix", "(");
         cite.attrs.set("link-suffix", ")");
@@ -317,7 +363,8 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
 }
 
 fn render_bibliography(node: Content, w: Works) -> Content {
-    if let Some(i) = w.keys.get(cite_key(node)) {
+    if let Some(owner) = node.attrs.get("bibliography-owner") {
+        let i = num::parse_int_bits(owner, 10, 64).unwrap_or(0).to_isize();
         return cite_content(node, cite_key(node), w, i)
     }
     if node.kind == "bibliography" {
@@ -383,8 +430,9 @@ fn render_bibliography(node: Content, w: Works) -> Content {
                 node.end,
             );
             entry.attrs.set("key", key);
+            entry.attrs.set("bibliography-link", i.to_string() + "/" + key);
             if numeric {
-                entry.attrs.set("number", (j + 1).to_string());
+                entry.attrs.set("number", (w.offsets[i] + j + 1).to_string());
             } else {
                 entry.attrs.set("prefix", "");
             }
@@ -405,12 +453,34 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         nodes: Vec::new(),
         cited: Vec::new(),
         keys: HashMap::new(),
+        offsets: Vec::new(),
     };
     for node in nodes {
         find_bibliographies(node, w);
     }
+    let cursor = Ref::new(0);
     for n in nodes {
-        record_cites(n, w)?;
+        record_cites(n, w, cursor)?;
+    }
+    let offsets: HashMap[string, isize] = HashMap::new();
+    for i in 0..w.nodes.len() {
+        let node = w.nodes[i];
+        let group = node_property(node, "group", "auto");
+        let offset = if group == "none" {
+            0
+        } else {
+            offsets.get(group).unwrap_or(0)
+        };
+        w.offsets.push(offset);
+        let style = node_property(node, "style", "ieee");
+        if group != "none" && style != "apa" && style != "mla" && !style.contains("author-date") {
+            let total = if node_property(node, "full", "false") == "true" {
+                w.dictionaries[i].len()
+            } else {
+                w.cited[i].len()
+            };
+            offsets.set(group, offset + total);
+        }
     }
     if !w.nodes.is_empty() {
         for i in 0..nodes.len() {
