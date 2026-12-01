@@ -4,8 +4,8 @@ use std::bytes;
 use std::process;
 use std::utf8::{BytesUtf8};
 
-// Translate supported page drawing operators directly. MuPDF handles pages
-// containing other resources, such as fonts, image XObjects, or transparency.
+// Translate supported page drawing operators directly. External PDF renderers
+// handle pages containing fonts, image XObjects, or transparency.
 
 pub fn web_data(data: bytes::Bytes, mime: string, page: isize) -> Result[
     (bytes::Bytes, string),
@@ -19,14 +19,26 @@ pub fn web_data(data: bytes::Bytes, mime: string, page: isize) -> Result[
     }
     let _ = identify_page(data, page)?;
     let script = "import sys,pymupdf\ndoc=pymupdf.open(stream=sys.stdin.buffer.read(),filetype='pdf')\nsys.stdout.buffer.write(doc[int(sys.argv[1])-1].get_svg_image(text_as_path=True).encode('utf-8'))";
-    let result = process::Command::new("python3").args(Vec::from_array(["-c", script, f"{page}"])).input(
-        data,
-    ).output_structured().map_err(|e| e.to_string())?;
-    if !result.status().success() {
-        return Err(
-            "cannot convert PDF image to SVG with MuPDF: "
-                + result.stderr().to_string_utf8().unwrap_or("unknown error"),
-        )
+    let mupdf = process::Command::new("python3").args(Vec::from_array(["-c", script, f"{page}"]))
+        .input(data).output_structured();
+    if let Ok(result) = mupdf {
+        if result.status().success() {
+            return Ok((result.stdout(), "image/svg+xml"))
+        }
     }
-    Ok((result.stdout(), "image/svg+xml"))
+
+    let cairo = process::Command::new("pdftocairo")
+        .args(Vec::from_array(["-svg", "-f", f"{page}", "-l", f"{page}", "-", "-"]))
+        .input(data).output_structured();
+    if let Ok(result) = cairo {
+        if result.status().success() {
+            return Ok((result.stdout(), "image/svg+xml"))
+        }
+        return Err("cannot convert PDF image to SVG: " + result.stderr().to_string_utf8().unwrap_or("pdftocairo failed"))
+    }
+    match mupdf {
+        Ok(result) => Err("cannot convert PDF image to SVG with MuPDF: "
+            + result.stderr().to_string_utf8().unwrap_or("unknown error")),
+        Err(err) => Err("cannot start a PDF image converter: " + err.to_string()),
+    }
 }
