@@ -1,0 +1,85 @@
+package pdfformat;
+
+use module::values;
+use module::values::{Value};
+
+fn page_number(v: Value) -> Result[string, string] {
+    let Value::Int(i) = v else {
+        return Err("expected integer, found " + values::type_name(v))
+    };
+    if i < 1 || i > 4294967295 {
+        return Err("page number must be positive and fit in 32 bits")
+    }
+    Ok(i.to_string())
+}
+
+fn page_range(v: Value) -> Result[string, string] {
+    if let Value::Dict(entries) = v {
+        let mut start = "";
+        let mut end = "";
+        for entry in entries {
+            match entry.key {
+                "from" => {
+                    start = page_number(entry.value)?;
+                },
+                "to" => {
+                    end = page_number(entry.value)?;
+                },
+                _ => return Err("unexpected key " + entry.key),
+            }
+        }
+        if start == "" && end == "" {
+            return Err("page range must have start or end")
+        }
+        return Ok(start + "-" + end)
+    }
+    page_number(v)
+}
+
+pub fn setting(key: string, value: Value) -> Result[string, string] {
+    let items = match value {
+        Value::Array(a) => a,
+        _ => Vec::from_array([value]),
+    };
+    match key {
+        "standard" => {
+            let names = Vec::new();
+            for item in items {
+                let Value::Str(s) = item else {
+                    return Err("expected PDF standard, found " + values::type_name(item))
+                };
+                names.push(s);
+            }
+            standards(names)?;
+            Ok(names.join(","))
+        },
+        "pages" => {
+            if let Value::None = value {
+                return Ok("none")
+            }
+            let ranges = Vec::new();
+            for item in items {
+                ranges.push(page_range(item)?);
+            }
+            Ok(ranges.join(","))
+        },
+        "pretty" | "tagged" => {
+            if key == "tagged" {
+                if let Value::Auto = value {
+                    return Ok("auto")
+                }
+            }
+            let Value::Bool(b) = value else {
+                return Err("expected boolean, found " + values::type_name(value))
+            };
+            Ok(
+                if b {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+        },
+        _ => Err("unexpected argument: " + key),
+    }
+}
