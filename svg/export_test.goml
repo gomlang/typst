@@ -1,0 +1,29 @@
+package svg;
+
+use std::testing;
+use std::text;
+use module::layout;
+
+fn test_page() -> layout::Page {
+    layout::Page { width: 4.0, height: 2.0, runs: Vec::new(),
+        rules: Vec::from_array([layout::Rule { x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
+}
+
+#[test]
+fn merged_viewport_includes_gap() -> () {
+    let merged = render_merged(Vec::from_array([test_page(), test_page()]), 3.0);
+    testing::assert(text::find(merged, "viewBox=\"0 0 4 7\"").is_some());
+    testing::assert(text::find(merged, "<svg x=\"0\" y=\"5\"").is_some());
+}
+
+#[test]
+fn png_rectangular_rule_matches_reference_stream() -> () {
+    let encoded = testing::expect_ok(render_png(test_page(), 1.0), "PNG");
+    // IDAT encoded grayscale rows, verified by Python zlib against
+    // [filter=0, black, black, white, white], [filter=0, white x 4].
+    let expected: Vec[u8] = Vec::from_array([120, 1, 99, 96, 96, 248, 255, 159, 225, 63, 16, 0, 0, 22, 243, 5, 251]);
+    let len = encoded.get(36).to_isize();
+    testing::assert_eq(len, expected.len());
+    for i in 0..len { testing::assert_eq(encoded.get(41 + i), expected[i]); }
+    testing::assert_err(render_png(test_page(), 0.0));
+}

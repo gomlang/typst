@@ -1,0 +1,181 @@
+package svg;
+
+use module::layout;
+use module::fonts;
+use std::bytes;
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+struct Vertex { x: f64, y: f64 }
+struct Edge { a: Vertex, b: Vertex }
+struct Crossing { x: f64, direction: isize }
+
+fn device(p: fonts::Point, scale: f64, x: f64, y: f64) -> Vertex {
+    Vertex { x: x + p.x * scale, y: y - p.y * scale }
+}
+
+fn halfway(a: Vertex, b: Vertex) -> Vertex {
+    Vertex { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }
+}
+
+fn flatten(edges: Vec[Edge], a: Vertex, control: Vertex, b: Vertex, depth: isize) -> () {
+    let mid = halfway(a, b);
+    let dx = mid.x - control.x;
+    let dy = mid.y - control.y;
+    if dx * dx + dy * dy <= 0.015625 || depth >= 16 {
+        edges.push(Edge { a, b });
+        return
+    }
+    let left = halfway(a, control);
+    let right = halfway(control, b);
+    let center = halfway(left, right);
+    flatten(edges, a, left, center, depth + 1);
+    flatten(edges, center, right, b, depth + 1);
+}
+
+fn glyph_edges(outline: fonts::Outline, scale: f64, x: f64, y: f64) -> Vec[Edge] {
+    let edges: Vec[Edge] = Vec::new();
+    let mut origin = Vertex { x, y };
+    let mut current = origin;
+    for segment in outline.segments() {
+        match segment {
+            Move(p) => { origin = device(p, scale, x, y); current = origin; },
+            Line(p) => {
+                let next = device(p, scale, x, y);
+                edges.push(Edge { a: current, b: next });
+                current = next;
+            },
+            Quad(c, p) => {
+                let next = device(p, scale, x, y);
+                flatten(edges, current, device(c, scale, x, y), next, 0);
+                current = next;
+            },
+            Close => { edges.push(Edge { a: current, b: origin }); current = origin; },
+        }
+    }
+    edges
+}
+
+fn clamp_coordinate(value: f64, max: isize) -> isize {
+    if value <= 0.0 { return 0 }
+    if value >= max.to_f64() { return max }
+    value.try_to_isize().unwrap_or(0)
+}
+
+struct Canvas { width: isize, height: isize, pixels: bytes::Bytes }
+
+fn intersections(edges: Vec[Edge], y: f64) -> Vec[Crossing] {
+    let result: Vec[Crossing] = Vec::new();
+    for edge in edges {
+        let a = edge.a;
+        let b = edge.b;
+        let upward = a.y <= y && y < b.y;
+        if upward || (b.y <= y && y < a.y) {
+            let x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+            let value = Crossing { x, direction: if upward { 1 } else { -1 } };
+            let mut index = result.len();
+            result.push(value);
+            while index > 0 && x < result[index - 1].x {
+                result[index] = result[index - 1];
+                index -= 1;
+            }
+            result[index] = value;
+        }
+    }
+    result
+}
+
+fn cover_span(coverage: Vec[f64], x0: isize, x1: isize, left: f64, right: f64) -> () {
+    let mut start = clamp_coordinate(math::floor(left), x1);
+    if start < x0 { start = x0; }
+    let end = clamp_coordinate(math::ceil(right), x1);
+    for x in start..end {
+        let px = x.to_f64();
+        let l = if left > px { left } else { px };
+        let r = if right < px + 1.0 { right } else { px + 1.0 };
+        coverage[x - x0] = coverage[x - x0] + (r - l) * 0.25;
+    }
+}
+
+impl Canvas {
+    fn paint(self: Canvas, edges: Vec[Edge]) -> () {
+        if edges.len() == 0 { return }
+        let mut left = edges[0].a.x;
+        let mut right = left;
+        let mut top = edges[0].a.y;
+        let mut bottom = top;
+        for e in edges {
+            if e.a.x < left { left = e.a.x; }
+            if e.a.x > right { right = e.a.x; }
+            if e.a.y < top { top = e.a.y; }
+            if e.a.y > bottom { bottom = e.a.y; }
+        }
+        let x0 = clamp_coordinate(math::floor(left), self.width);
+        let x1 = clamp_coordinate(math::ceil(right), self.width);
+        let y0 = clamp_coordinate(math::floor(top), self.height);
+        let y1 = clamp_coordinate(math::ceil(bottom), self.height);
+        if x0 >= x1 || y0 >= y1 { return }
+        let coverage: Vec[f64] = Vec::with_capacity(x1 - x0);
+        for _ in x0..x1 { coverage.push(0.0); }
+        for y in y0..y1 {
+            for sub in 0..4 {
+                let sample = y.to_f64() + (sub.to_f64() + 0.5) * 0.25;
+                let mut start = 0.0;
+                let mut winding = 0;
+                for cross in intersections(edges, sample) {
+                    if winding == 0 { start = cross.x; }
+                    winding += cross.direction;
+                    if winding == 0 { cover_span(coverage, x0, x1, start, cross.x); }
+                }
+            }
+            for x in x0..x1 {
+                let index = y * self.width + x;
+                let c = coverage[x - x0];
+                let value = self.pixels.get(index).to_f64() * (1.0 - c);
+                self.pixels.set(index, clamp_coordinate(value + 0.5, 255).to_u8());
+                coverage[x - x0] = 0.0;
+            }
+        }
+    }
+}
+
+fn raster_dimension(value: f64) -> Result[isize, string] {
+    let rounded = math::round(value).try_to_isize().map_err(|_| "invalid raster dimensions")?;
+    if rounded < 0 || rounded > 2147483647 { return Err("invalid raster dimensions") }
+    Ok(if rounded == 0 { 1 } else { rounded })
+}
+
+pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes, string] {
+    if !(pixels_per_pt > 0.0) { return Err("pixel scale must be positive") }
+    let width = raster_dimension(page.width * pixels_per_pt)?;
+    let height = raster_dimension(page.height * pixels_per_pt)?;
+    if width > 268435456 / height { return Err("raster dimensions exceed pixel buffer capacity") }
+    let pixels = bytes::Bytes::with_capacity(width * height);
+    for _ in 0..width * height { pixels.push(255); }
+    let canvas = Canvas { width, height, pixels };
+    let book = fonts::FontBook::system();
+    for rule in page.rules {
+        let x = rule.x * pixels_per_pt;
+        let y = rule.y * pixels_per_pt;
+        let right = (rule.x + rule.width) * pixels_per_pt;
+        let bottom = (rule.y + rule.height) * pixels_per_pt;
+        let a = Vertex { x, y };
+        let b = Vertex { x: right, y };
+        let c = Vertex { x: right, y: bottom };
+        let d = Vertex { x, y: bottom };
+        canvas.paint(Vec::from_array([Edge { a, b }, Edge { a: b, b: c }, Edge { a: c, b: d }, Edge { a: d, b: a }]));
+    }
+    for run in page.runs {
+        let mut x = run.x * pixels_per_pt;
+        for c in run.text.chars() {
+            let code = c.to_u32().to_isize();
+            let face = book.select(code, run.bold, run.italic, run.mono);
+            if face.data.is_empty() { return Err("no TrueType font available for raster export") }
+            let glyph = face.glyph_id(code);
+            let scale = run.size * pixels_per_pt / face.units.to_f64();
+            canvas.paint(glyph_edges(face.outline(glyph), scale, x, run.y * pixels_per_pt));
+            x += face.advance(glyph).to_f64() * scale;
+        }
+    }
+    Ok(encode_png(width, height, pixels))
+}

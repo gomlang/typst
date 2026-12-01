@@ -1,0 +1,96 @@
+package svg;
+
+use module::layout;
+use module::fonts;
+use std::text;
+use std::num::{ToFloat};
+
+fn xml(value: string) -> string {
+    let out = text::StringBuilder::new();
+    for c in value.chars() {
+        let n = c.to_u32();
+        if n == 38 { out.write_string("&amp;"); }
+        else if n == 60 { out.write_string("&lt;"); }
+        else if n == 62 { out.write_string("&gt;"); }
+        else if n == 34 { out.write_string("&quot;"); }
+        else if n == 9 || n == 10 || n == 13 || (n >= 32 && n != 65534 && n != 65535) { out.write_char(c); }
+    }
+    out.finish()
+}
+
+struct VectorOutput {
+    body: text::StringBuilder,
+    defs: text::StringBuilder,
+    glyphs: HashMap[string, string],
+    book: fonts::FontBook,
+}
+
+fn point(p: fonts::Point) -> string { f"{p.x} {p.y}" }
+
+impl VectorOutput {
+    fn glyph(self: VectorOutput, face: fonts::Face, glyph: isize) -> string {
+        let key = f"{face.name}-{glyph}";
+        match self.glyphs[key] { Some(id) => return id, None => {}, }
+        let id = f"g{self.glyphs.len()}";
+        self.glyphs[key] = id;
+        self.defs.write_string("<path id=\"" + id + "\" d=\"");
+        for segment in face.outline(glyph).segments() {
+            match segment {
+                Move(p) => self.defs.write_string("M" + point(p)),
+                Line(p) => self.defs.write_string("L" + point(p)),
+                Quad(control, p) => self.defs.write_string("Q" + point(control) + " " + point(p)),
+                Close => self.defs.write_string("Z"),
+            }
+        }
+        self.defs.write_string("\"/>");
+        id
+    }
+
+    fn page(self: VectorOutput, page: layout::Page, y: f64) -> () {
+        let out = self.body;
+        out.write_string(f"<svg x=\"0\" y=\"{y}\" width=\"{page.width}\" height=\"{page.height}\">");
+        out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>");
+        for rule in page.rules {
+            out.write_string(f"<rect x=\"{rule.x}\" y=\"{rule.y}\" width=\"{rule.width}\" height=\"{rule.height}\"/>");
+        }
+        for run in page.runs {
+            if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
+            out.write_string("<g class=\"typst-text\" aria-label=\"" + xml(run.text) + "\">");
+            let mut x = run.x;
+            for c in run.text.chars() {
+                let code = c.to_u32().to_isize();
+                let face = self.book.select(code, run.bold, run.italic, run.mono);
+                let glyph = face.glyph_id(code);
+                let scale = run.size / face.units.to_f64();
+                if face.data.is_empty() {
+                    out.write_string(f"<text x=\"{x}\" y=\"{run.y}\" font-size=\"{run.size}\">" + xml(c.to_string()) + "</text>");
+                } else {
+                    let id = self.glyph(face, glyph);
+                    out.write_string(f"<use xlink:href=\"#{id}\" transform=\"translate({x} {run.y}) scale({scale} {-scale})\"/>");
+                }
+                x += scale * face.advance(glyph).to_f64();
+            }
+            out.write_string("</g>");
+            if run.link != "" { out.write_string("</a>"); }
+        }
+        out.write_string("</svg>");
+    }
+}
+
+pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
+    let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
+        glyphs: HashMap::new(), book: fonts::FontBook::system() };
+    let mut width = 0.0;
+    let mut height = 0.0;
+    for i in 0..pages.len() {
+        if i > 0 { height += gap; }
+        let page = pages[i];
+        if page.width > width { width = page.width; }
+        output.page(page, height);
+        height += page.height;
+    }
+    f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\"><defs>" +
+        output.defs.finish() + "</defs>" + output.body.finish() + "</svg>"
+}
+
+pub fn render(page: layout::Page) -> string { render_merged(Vec::from_array([page]), 0.0) }
