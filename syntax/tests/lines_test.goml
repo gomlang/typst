@@ -1,0 +1,36 @@
+package tests;
+
+use ecosystem::typst::syntax;
+use std::testing;
+
+#[test]
+fn utf8_utf16_and_line_positions() -> () {
+    let src = "ä\tcde\nf💛g\r\nhi\rjkl";
+    let lines = syntax::Lines::new(src);
+    testing::assert_eq(lines.len_lines(), 4);
+    testing::assert_eq(lines.len_utf16(), 18);
+    testing::assert(lines.line_to_range(2) == Option::Some((15, 18)));
+    testing::assert(lines.byte_to_line_column(12) == Option::Some((1, 2)));
+    testing::assert_none(lines.byte_to_column(9));
+    testing::assert(lines.utf16_to_byte(8) == Option::Some(12));
+    for (i, c) in src.char_indices() {
+        let units = lines.byte_to_utf16(i).unwrap_or(-1);
+        testing::assert(lines.utf16_to_byte(units) == Option::Some(i));
+        let (line, col) = lines.byte_to_line_column(i).unwrap_or((-1, -1));
+        testing::assert(lines.line_column_to_byte(line, col) == Option::Some(i));
+    }
+}
+
+#[test]
+fn edits_across_crlf_and_multibyte_scalars() -> () {
+    let base = syntax::Lines::new("a\rx\nb");
+    let changed = base.edit(2, 3, "");
+    testing::assert_eq(changed.text(), "a\r\nb");
+    testing::assert_eq(changed.len_lines(), 2);
+    testing::assert_eq(base.len_lines(), 3);
+    testing::assert(changed.line_to_byte(1) == Option::Some(3));
+    let split = changed.edit(2, 2, "X");
+    testing::assert_eq(split.len_lines(), 3);
+    let unicode = syntax::Lines::new("a💛bc");
+    testing::assert(unicode.replacement_range("a💚bc") == Option::Some((1, 2)));
+}

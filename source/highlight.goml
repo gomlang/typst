@@ -1,0 +1,254 @@
+package source;
+
+pub fn tm_scope(tag: string) -> string {
+    match tag {
+        "Comment" => "comment.typst",
+        "Punctuation" => "punctuation.typst",
+        "Escape" => "constant.character.escape.typst",
+        "Strong" => "markup.bold.typst",
+        "Emph" => "markup.italic.typst",
+        "Link" => "markup.underline.link.typst",
+        "Raw" => "markup.raw.typst",
+        "MathDelimiter" => "punctuation.definition.math.typst",
+        "MathOperator" => "keyword.operator.math.typst",
+        "MathGroupingParens" => "punctuation.math.typst",
+        "Heading" => "markup.heading.typst",
+        "ListMarker" => "punctuation.definition.list.typst",
+        "ListTerm" => "markup.list.term.typst",
+        "Label" => "entity.name.label.typst",
+        "Ref" => "markup.other.reference.typst",
+        "Keyword" => "keyword.typst",
+        "Operator" => "keyword.operator.typst",
+        "Number" => "constant.numeric.typst",
+        "String" => "string.quoted.double.typst",
+        "Function" => "entity.name.function.typst",
+        "Interpolated" => "meta.interpolation.typst",
+        "Error" => "invalid.typst",
+        _ => "",
+    }
+}
+
+pub fn css_class(tag: string) -> string {
+    match tag {
+        "Comment" => "typ-comment",
+        "Punctuation" => "typ-punct",
+        "Escape" => "typ-escape",
+        "Strong" => "typ-strong",
+        "Emph" => "typ-emph",
+        "Link" => "typ-link",
+        "Raw" => "typ-raw",
+        "Label" => "typ-label",
+        "Ref" => "typ-ref",
+        "Heading" => "typ-heading",
+        "ListMarker" => "typ-marker",
+        "ListTerm" => "typ-term",
+        "MathDelimiter" => "typ-math-delim",
+        "MathOperator" => "typ-math-op",
+        "MathGroupingParens" => "typ-math-group",
+        "Keyword" => "typ-key",
+        "Operator" => "typ-op",
+        "Number" => "typ-num",
+        "String" => "typ-str",
+        "Function" => "typ-func",
+        "Interpolated" => "typ-pol",
+        "Error" => "typ-error",
+        _ => "",
+    }
+}
+
+fn leaf_tag(kind: string) -> string {
+    match kind {
+        "Linebreak" | "Escape" | "Shorthand" | "MathShorthand" => "Escape",
+        "Strong" => "Strong",
+        "Emph" => "Emph",
+        "Raw" => "Raw",
+        "Link" => "Link",
+        "Label" => "Label",
+        "Ref" => "Ref",
+        "Heading" => "Heading",
+        "ListMarker" | "EnumMarker" | "TermMarker" => "ListMarker",
+        "MathAlignPoint" | "MathPrimes" | "Hat" | "Root" => "MathOperator",
+        "LeftBrace" | "RightBrace" | "LeftBracket" | "RightBracket" | "Comma" | "Semicolon" | "Colon" | "Dot" => "Punctuation",
+        "Dollar" => "MathDelimiter",
+        "Plus" | "Minus" | "EqEq" | "ExclEq" | "Lt" | "LtEq" | "Gt" | "GtEq" | "PlusEq" | "HyphEq" | "StarEq" | "SlashEq" | "Dots" | "Arrow" => "Operator",
+        "Not" | "And" | "Or" | "None" | "Auto" | "Let" | "Set" | "Show" | "Context" | "If" | "Else" | "For" | "In" | "While" | "Break" | "Continue" | "Return" | "Import" | "Include" | "As" | "Bool" => "Keyword",
+        "Int" | "Float" | "Numeric" => "Number",
+        "Str" => "String",
+        "Shebang" | "LineComment" | "BlockComment" => "Comment",
+        "Error" => "Error",
+        _ => "",
+    }
+}
+
+fn trivia(k: string) -> bool {
+    match k {
+        "Shebang" | "LineComment" | "BlockComment" | "SpaceWithNewline" | "SpaceNoNewline" | "Parbreak" => true,
+        _ => false,
+    }
+}
+
+fn kind(src: Source, index: isize) -> string {
+    if index < 0 || index >= src.entries.len() {
+        ""
+    } else {
+        src.entries[index].node.kind
+    }
+}
+
+fn next_sibling(src: Source, at: isize) -> isize {
+    let parent = src.entries[at].parent;
+    if parent < 0 {
+        return -1;
+    }
+    let mut index = src.entries[at].after;
+    while index < src.entries[parent].after {
+        if !trivia(kind(src, index)) {
+            return index;
+        }
+        index = src.entries[index].after;
+    }
+    return -1;
+}
+
+fn leaf_from(src: Source, start: isize, stop: isize, step: isize) -> isize {
+    let mut i = start;
+    while i != stop {
+        let n = src.entries[i].node;
+        if n.children.len() == 0 && !trivia(n.kind) && n.kind != "Error" {
+            return i;
+        }
+        i += step;
+    }
+    return -1;
+}
+
+fn ident_tag(src: Source, index: isize) -> string {
+    let mut at = index;
+    while at >= 0 {
+        let entry = src.entries[at];
+        let next = leaf_from(src, entry.after, src.entries.len(), 1);
+        let nk = kind(src, next);
+        if next >= 0 && entry.node.end == src.entries[next].node.start {
+            let parent = kind(src, src.entries[next].parent);
+            if nk == "LeftParen" && (parent == "Args" || parent == "MathArgs" || parent == "Params") {
+                return "Function";
+            }
+            if nk == "LeftBracket" && parent == "ContentBlock" {
+                return "Function";
+            }
+        }
+        if entry.node.kind == "MathIdent" {
+            return "Interpolated";
+        }
+        let mut ancestor = at;
+        while kind(src, src.entries[ancestor].parent) == "FieldAccess" {
+            ancestor = src.entries[ancestor].parent;
+        }
+        let prev = leaf_from(src, at - 1, -1, -1);
+        if kind(src, src.entries[ancestor].parent) == "ShowRule"
+            && (nk == "Colon" || kind(src, prev) == "Colon") {
+            return "Function";
+        }
+        if kind(src, leaf_from(src, ancestor - 1, -1, -1)) == "Hash" {
+            return "Interpolated";
+        }
+        if kind(src, prev) != "Dot" {
+            break;
+        }
+        at = leaf_from(src, prev - 1, -1, -1);
+        if kind(src, at) != "Ident" && kind(src, at) != "MathIdent" {
+            break;
+        }
+    }
+    ""
+}
+
+fn hashable(k: string) -> bool {
+    match k {
+        "Ident" | "None" | "Auto" | "Bool" | "Int" | "Float" | "Numeric" | "Str" | "CodeBlock" | "ContentBlock" | "Array" | "Dict" | "Parenthesized" | "FieldAccess" | "FuncCall" | "LetBinding" | "SetRule" | "ShowRule" | "Contextual" | "Conditional" | "WhileLoop" | "ForLoop" | "ModuleImport" | "ModuleInclude" | "LoopBreak" | "LoopContinue" | "FuncReturn" => true,
+        _ => false,
+    }
+}
+
+pub fn highlight(src: Source, at: isize) -> string {
+    if at < 0 || at >= src.entries.len() {
+        return "";
+    }
+    let parent = kind(src, src.entries[at].parent);
+    match kind(src, at) {
+        "Ident" | "MathIdent" => ident_tag(src, at),
+        "Hash" => {
+            let sibling = next_sibling(src, at);
+            if !hashable(kind(src, sibling)) {
+                return "";
+            }
+            let next = leaf_from(src, sibling, src.entries[sibling].after, 1);
+            highlight(src, next)
+        },
+        "Markup" => if parent == "TermItem" && kind(src, next_sibling(src, at)) == "Colon" {
+            "ListTerm"
+        } else {
+            ""
+        },
+        "LeftParen" | "RightParen" => if parent == "Math" {
+            "MathGroupingParens"
+        } else {
+            "Punctuation"
+        },
+        "Star" => if parent == "Strong" {
+            ""
+        } else {
+            "Operator"
+        },
+        "Underscore" => if parent == "MathAttach" {
+            "MathOperator"
+        } else {
+            ""
+        },
+        "Slash" => if parent == "MathFrac" {
+            "MathOperator"
+        } else {
+            "Operator"
+        },
+        "Eq" => if parent == "Heading" {
+            ""
+        } else {
+            "Operator"
+        },
+        k => leaf_tag(k),
+    }
+}
+
+fn render_html(src: Source, at: isize, pieces: Vec[string]) -> () {
+    let entry = src.entries[at];
+    let tag = highlight(src, at);
+    let wrap = tag != "" && tag != "Error";
+    if wrap {
+        pieces.push("<span class=\"" + css_class(tag) + "\">");
+    }
+    if entry.node.children.len() == 0 {
+        let text = src.text().byte_slice(entry.node.start, entry.node.end);
+        pieces.push(
+            text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace(
+                "'",
+                "&#39;",
+            ).replace("\"", "&quot;"),
+        );
+    } else {
+        let mut i = at + 1;
+        while i < entry.after {
+            render_html(src, i, pieces);
+            i = src.entries[i].after;
+        }
+    }
+    if wrap {
+        pieces.push("</span>");
+    }
+}
+
+pub fn highlight_html(src: Source) -> string {
+    let pieces = Vec::from_array(["<code>"]);
+    render_html(src, 0, pieces);
+    pieces.push("</code>");
+    pieces.join("")
+}

@@ -1,40 +1,112 @@
 package syntax;
 
-
-fn math_token(s: Scan,c: char,after: isize) -> Token {
-    for shorthand in ["->>", "->", "-->", ":=", "::=", "!=", "...", "<==>", "<-->", "<--", "<-<", "<->", "<<-", "<<<", "<=>", "<==", "<~~", "<=", "<<", "<-", "<~", ">->", ">>>", "==>", "=>", "=:", ">=", ">>", "|->", "|=>", "||", "~~>", "~>"] {
-        if s.has(s.start,shorthand) { return s.token(s.start+shorthand.byte_len(),"MathShorthand"); }
+fn math_token(s: Scan, c: char, after: isize) -> Token {
+    for shorthand in[
+        "->>",
+        "->",
+        "-->",
+        ":=",
+        "::=",
+        "!=",
+        "...",
+        "<==>",
+        "<-->",
+        "<--",
+        "<-<",
+        "<->",
+        "<<-",
+        "<<<",
+        "<=>",
+        "<==",
+        "<~~",
+        "<=",
+        "<<",
+        "<-",
+        "<~",
+        ">->",
+        ">>>",
+        "==>",
+        "=>",
+        "=:",
+        ">=",
+        ">>",
+        "|->",
+        "|=>",
+        "||",
+        "~~>",
+        "~>",
+    ] {
+        if s.has(s.start, shorthand) {
+            return s.token(s.start + shorthand.byte_len(), "MathShorthand");
+        }
     }
     let kind = match c {
-        ',' => "Comma", ';' => "Semicolon", '#' => "Hash", '_' => "Underscore", '$' => "Dollar", '/' => "Slash",
-        '^' => "Hat", '&' => "MathAlignPoint", '√' | '∛' | '∜' => "Root", '!' => "Bang",
-        '(' => "LeftParen", ')' => "RightParen", '*' | '-' | '~' => "MathShorthand", _ => "",
+        ',' => "Comma",
+        ';' => "Semicolon",
+        '#' => "Hash",
+        '_' => "Underscore",
+        '$' => "Dollar",
+        '/' => "Slash",
+        '^' => "Hat",
+        '&' => "MathAlignPoint",
+        '√' | '∛' | '∜' => "Root",
+        '!' => "Bang",
+        '(' => "LeftParen",
+        ')' => "RightParen",
+        '*' | '-' | '~' => "MathShorthand",
+        _ => "",
     };
-    if kind != "" { return s.token(after,kind); }
-    if c == '\'' { return s.token(s.take(after, |ch| ch == '\''),"MathPrimes"); }
-    if s.has(s.start,"[|") { return s.token(after+1,"MathOpening"); }
-    if s.has(s.start,"|]") { return s.token(after+1,"MathClosing"); }
+    if kind != "" {
+        return s.token(after, kind);
+    }
+    if c == '\'' {
+        return s.token(s.take(after, |ch| ch == '\''), "MathPrimes");
+    }
+    if s.has(s.start, "[|") {
+        return s.token(after + 1, "MathOpening");
+    }
+    if s.has(s.start, "|]") {
+        return s.token(after + 1, "MathClosing");
+    }
     let props = properties(c);
-    if (props & 8) != 0 { return s.token(after,"MathOpening"); }
-    if (props & 16) != 0 { return s.token(after,"MathClosing"); }
+    if (props & 8) != 0 {
+        return s.token(after, "MathOpening");
+    }
+    if (props & 16) != 0 {
+        return s.token(after, "MathClosing");
+    }
     if numeric(c) {
-        let mut end = s.take(after,numeric);
-        if s.at(end) == '.' && numeric(s.at(end+1)) { end = s.take(end+1,numeric); }
-        return s.token(end,"MathNumber");
+        let mut end = s.take(after, numeric);
+        if s.at(end) == '.' && numeric(s.at(end + 1)) {
+            end = s.take(end + 1, numeric);
+        }
+        return s.token(end, "MathNumber");
     }
     let boundary = grapheme_end(s);
     if xid_start(c) {
-        let mut end = s.take(after,math_continue);
+        let mut end = s.take(after, math_continue);
         if end > boundary {
             let mut field = false;
-            while s.at(end) == '.' && xid_start(s.at(end+1)) {
-                end = s.take(end+1,math_continue);
+            while s.at(end) == '.' && xid_start(s.at(end + 1)) {
+                end = s.take(end + 1, math_continue);
                 field = true;
             }
-            return s.token(end,if field { "MathFieldAccess" } else { "MathIdent" });
+            return s.token(
+                end,
+                if field {
+                    "MathFieldAccess"
+                } else {
+                    "MathIdent"
+                },
+            );
         }
-        if end == boundary { return s.token(end,"MathLetter"); }
+        if end == boundary {
+            return s.token(end, "MathLetter");
+        }
     }
-    s.token(boundary,"MathSymbol")
+    s.token(boundary, "MathSymbol")
 }
-fn math_continue(c: char) -> bool { c != '_' && xid_continue(c) }
+
+fn math_continue(c: char) -> bool {
+    c != '_' && xid_continue(c)
+}

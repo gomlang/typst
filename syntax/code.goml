@@ -30,72 +30,182 @@ fn keyword(word: string) -> string {
 }
 
 fn code(s: Scan, c: char, after: isize) -> Token {
-    if digit(c) || c == '.' && digit(s.at(after)) { return number(s,c,after); }
+    if digit(c) || c == '.' && digit(s.at(after)) {
+        return number(s, c, after);
+    }
     if is_id_start(c) {
-        let end = s.take(after,is_id_continue);
-        let word = s.source.byte_slice(s.start,end);
-        let field = s.start > 0 && (s.has(s.start-1,".") || s.has(s.start-1,"@")) && !(s.start >= 2 && s.has(s.start-2,".."));
-        return s.token(end, if field && word != "_" { "Ident" } else { keyword(word) });
+        let end = s.take(after, is_id_continue);
+        let word = s.source.byte_slice(s.start, end);
+        let field = s.start > 0 && (s.has(s.start - 1, ".") || s.has(s.start - 1, "@"))
+            && !(s.start >= 2 && s.has(s.start - 2, ".."));
+        return s.token(
+            end,
+            if field && word != "_" {
+                "Ident"
+            } else {
+                keyword(word)
+            },
+        );
     }
     if s.at(after) == '=' {
         let k = match c {
-            '=' => "EqEq", '!' => "ExclEq", '<' => "LtEq", '>' => "GtEq",
-            '+' => "PlusEq", '-' | '−' => "HyphEq", '*' => "StarEq", '/' => "SlashEq", _ => "",
+            '=' => "EqEq",
+            '!' => "ExclEq",
+            '<' => "LtEq",
+            '>' => "GtEq",
+            '+' => "PlusEq",
+            '-' | '−' => "HyphEq",
+            '*' => "StarEq",
+            '/' => "SlashEq",
+            _ => "",
         };
-        if k != "" { return s.token(after+1,k); }
+        if k != "" {
+            return s.token(after + 1, k);
+        }
     }
-    if s.has(s.start,"..") { return s.token(after+1,"Dots"); }
-    if s.has(s.start,"=>") { return s.token(after+1,"Arrow"); }
+    if s.has(s.start, "..") {
+        return s.token(after + 1, "Dots");
+    }
+    if s.has(s.start, "=>") {
+        return s.token(after + 1, "Arrow");
+    }
     let kind = match c {
-        '{' => "LeftBrace", '}' => "RightBrace", '[' => "LeftBracket", ']' => "RightBracket",
-        '(' => "LeftParen", ')' => "RightParen", '$' => "Dollar", ',' => "Comma", ';' => "Semicolon",
-        ':' => "Colon", '.' => "Dot", '+' => "Plus", '-' | '−' => "Minus", '*' => "Star",
-        '/' => "Slash", '=' => "Eq", '<' => "Lt", '>' => "Gt", _ => "",
+        '{' => "LeftBrace",
+        '}' => "RightBrace",
+        '[' => "LeftBracket",
+        ']' => "RightBracket",
+        '(' => "LeftParen",
+        ')' => "RightParen",
+        '$' => "Dollar",
+        ',' => "Comma",
+        ';' => "Semicolon",
+        ':' => "Colon",
+        '.' => "Dot",
+        '+' => "Plus",
+        '-' | '−' => "Minus",
+        '*' => "Star",
+        '/' => "Slash",
+        '=' => "Eq",
+        '<' => "Lt",
+        '>' => "Gt",
+        _ => "",
     };
-    if kind != "" { return s.token(after,kind); }
-    for bad in ["&&","||","~="] {
-        if !(s.start > 0 && s.has(s.start-1,"#")) && s.has(s.start,bad) { return s.fail(after+1,"`"+bad+"` is not valid in code"); }
+    if kind != "" {
+        return s.token(after, kind);
     }
-    s.fail(after,"the character `"+c.to_string()+"` is not valid in code")
+    for bad in["&&", "||", "~="] {
+        if !(s.start > 0 && s.has(s.start - 1, "#")) && s.has(s.start, bad) {
+            return s.fail(after + 1, "`" + bad + "` is not valid in code");
+        }
+    }
+    s.fail(after, "the character `" + c.to_string() + "` is not valid in code")
+}
+
+fn numeric_suffix(suffix: string) -> bool {
+    match suffix {
+        "pt" | "mm" | "cm" | "in" | "deg" | "rad" | "em" | "fr" | "%" => true,
+        _ => false,
+    }
+}
+
+fn fits_nondecimal(value: string, base: string) -> bool {
+    let radix: isize = match base {
+        "hexadecimal" => 16,
+        "octal" => 8,
+        _ => 2,
+    };
+    let mut n: isize = 0;
+    for ch in value.chars() {
+        let digit = "0123456789abcdef".find(ch.to_string().to_ascii_lowercase()).unwrap_or(16);
+        if digit >= radix || n > (9223372036854775807 - digit) / radix {
+            return false;
+        }
+        n = n * radix + digit;
+    }
+    true
 }
 
 fn number(s: Scan, c: char, after: isize) -> Token {
     let mut i = after;
     let mut base = "";
     if c == '0' {
-        base = match s.at(i) { 'x' => "hexadecimal", 'o' => "octal", 'b' => "binary", _ => "" };
-        if base != "" { i += 1; }
+        base = match s.at(i) {
+            'x' => "hexadecimal",
+            'o' => "octal",
+            'b' => "binary",
+            _ => "",
+        };
+        if base != "" {
+            i += 1;
+        }
     }
     let digits = i;
-    i = if base == "hexadecimal" { s.take(i,ascii_alnum) } else { s.take(i,digit) };
+    i = if base == "hexadecimal" {
+        s.take(i, ascii_alnum)
+    } else {
+        s.take(i, digit)
+    };
     let mut float_kind = c == '.';
     let mut bad_float = false;
     if base == "" {
-        if c != '.' && s.at(i) == '.' && !s.has(i,"..") && !is_id_start(s.at(i+1)) {
-            i = s.take(i+1,digit);
+        if c != '.' && s.at(i) == '.' && !s.has(i, "..") && !is_id_start(s.at(i + 1)) {
+            i = s.take(i + 1, digit);
             float_kind = true;
         }
-        if !s.has(i,"em") && (s.at(i) == 'e' || s.at(i) == 'E') {
+        if !s.has(i, "em") && (s.at(i) == 'e' || s.at(i) == 'E') {
             i += 1;
             float_kind = true;
-            if s.at(i) == '+' || s.at(i) == '-' { i += 1; }
+            if s.at(i) == '+' || s.at(i) == '-' {
+                i += 1;
+            }
             let exp = i;
-            i = s.take(i,digit);
+            i = s.take(i, digit);
             bad_float = exp == i;
         }
     }
-    let end = s.take(i,|ch| ascii_alnum(ch) || ch == '%');
-    let suffix = s.source.byte_slice(i,end);
-    if bad_float { return s.fail(end,"invalid floating point number: `"+s.source.byte_slice(s.start,i)+"`"); }
+    let end = s.take(i, |ch| ascii_alnum(ch) || ch == '%');
+    let suffix = s.source.byte_slice(i, end);
+    if bad_float {
+        return s.fail(
+            end,
+            "invalid floating point number: `" + s.source.byte_slice(s.start, i) + "`",
+        );
+    }
     if base != "" {
-        if i == digits { return s.fail(end, if base == "octal" { "expected an octal number" } else { "expected a "+base+" number" }); }
-        if end != i { return s.fail(end,base+" numbers cannot have a suffix"); }
+        if i == digits {
+            return s.fail(
+                end,
+                if base == "octal" {
+                    "expected an octal number"
+                } else {
+                    "expected a " + base + " number"
+                },
+            );
+        }
+        if end != i {
+            if fits_nondecimal(s.source.byte_slice(digits, i), base) {
+                return s.fail(end, base + " numbers cannot have a suffix");
+            }
+            if !numeric_suffix(suffix) {
+                return s.fail(
+                    end,
+                    "invalid " + base + " number: `" + s.source.byte_slice(s.start, i) + "`",
+                );
+            }
+        }
     }
     if suffix != "" {
-        for unit in ["pt","mm","cm","in","deg","rad","em","fr","%"] {
-            if suffix == unit { return s.token(end,"Numeric"); }
+        if numeric_suffix(suffix) {
+            return s.token(end, "Numeric");
         }
-        return s.fail(end,"invalid number suffix: `"+suffix+"`");
+        return s.fail(end, "invalid number suffix: `" + suffix + "`");
     }
-    s.token(end,if float_kind { "Float" } else { "Int" })
+    s.token(
+        end,
+        if float_kind {
+            "Float"
+        } else {
+            "Int"
+        },
+    )
 }

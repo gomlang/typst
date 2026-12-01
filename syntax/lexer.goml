@@ -1,6 +1,5 @@
 package syntax;
 
-
 #[derive(Debug, PartialEq)]
 pub struct Token {
     pub kind: string,
@@ -19,12 +18,15 @@ impl Scan {
     fn at(self: Scan, pos: isize) -> char {
         self.source.decode_at(pos).unwrap_or(('�', 0)).0
     }
+
     fn advance(self: Scan, pos: isize) -> isize {
         pos + self.source.decode_at(pos).unwrap_or(('�', 0)).1
     }
+
     fn has(self: Scan, pos: isize, value: string) -> bool {
         self.source.starts_with_at(pos, value)
     }
+
     fn take(self: Scan, pos: isize, pred: (char) -> bool) -> isize {
         let mut i = pos;
         while i < self.source.byte_len() && pred(self.at(i)) {
@@ -32,14 +34,30 @@ impl Scan {
         }
         i
     }
+
     fn token(self: Scan, end: isize, kind: string) -> Token {
-        Token { start: self.start, end, kind, text: self.source.byte_slice(self.start, end), error: "" }
+        Token {
+            start: self.start,
+            end,
+            kind,
+            text: self.source.byte_slice(self.start, end),
+            error: "",
+        }
     }
+
     fn fail(self: Scan, end: isize, message: string) -> Token {
-        Token { start: self.start, end, kind: "Error", text: self.source.byte_slice(self.start, end), error: message }
+        Token {
+            start: self.start,
+            end,
+            kind: "Error",
+            text: self.source.byte_slice(self.start, end),
+            error: message,
+        }
     }
+
     fn gap(self: Scan, pos: isize) -> bool {
-        pos >= self.source.byte_len() || whitespace(self.at(pos)) || self.has(pos, "//") || self.has(pos, "/*")
+        pos >= self.source.byte_len() || whitespace(self.at(pos)) || self.has(pos, "//")
+            || self.has(pos, "/*")
     }
 }
 
@@ -48,18 +66,35 @@ pub fn is_newline(c: char) -> bool {
     n >= 10 && n <= 13 || n == 133 || n == 8232 || n == 8233
 }
 
-fn digit(c: char) -> bool { c >= '0' && c <= '9' }
+fn digit(c: char) -> bool {
+    c >= '0' && c <= '9'
+}
+
 fn ascii_alnum(c: char) -> bool {
     digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
-fn alnum(c: char) -> bool { alphabetic(c) || numeric(c) }
-pub fn is_id_start(c: char) -> bool { c == '_' || xid_start(c) }
-pub fn is_id_continue(c: char) -> bool { c == '-' || xid_continue(c) }
-fn label_char(c: char) -> bool { is_id_continue(c) || c == ':' || c == '.' }
+
+fn alnum(c: char) -> bool {
+    alphabetic(c) || numeric(c)
+}
+
+pub fn is_id_start(c: char) -> bool {
+    c == '_' || xid_start(c)
+}
+
+pub fn is_id_continue(c: char) -> bool {
+    c == '-' || xid_continue(c)
+}
+
+fn label_char(c: char) -> bool {
+    is_id_continue(c) || c == ':' || c == '.'
+}
 
 pub fn next_token(source: string, start: isize, mode: string) -> Token {
     let s = Scan { source, start };
-    if start >= source.byte_len() { return s.token(start, "End"); }
+    if start >= source.byte_len() {
+        return s.token(start, "End");
+    }
     let c = s.at(start);
     let mut i = s.advance(start);
     if whitespace(c) && (mode != "markup" || c == ' ' || c == '\t' || is_newline(c)) {
@@ -67,39 +102,75 @@ pub fn next_token(source: string, start: isize, mode: string) -> Token {
         i = start;
         while i < source.byte_len() {
             let ch = s.at(i);
-            if !(whitespace(ch) && (mode != "markup" || ch == ' ' || ch == '\t' || is_newline(ch))) { break; }
+            if !(whitespace(ch) && (mode != "markup" || ch == ' ' || ch == '\t' || is_newline(ch))) {
+                break;
+            }
             i = s.advance(i);
             if is_newline(ch) {
                 lines += 1;
-                if ch == '\r' && s.at(i) == '\n' { i += 1; }
+                if ch == '\r' && s.at(i) == '\n' {
+                    i += 1;
+                }
             }
         }
-        return s.token(i, if mode == "markup" && lines >= 2 { "Parbreak" } else if lines > 0 { "SpaceWithNewline" } else { "SpaceNoNewline" });
+        return s.token(
+            i,
+            if mode == "markup" && lines >= 2 {
+                "Parbreak"
+            } else if lines > 0 {
+                "SpaceWithNewline"
+            } else {
+                "SpaceNoNewline"
+            },
+        );
     }
     if start == 0 && s.has(0, "#!") || s.has(start, "//") {
         i = s.take(i, |ch| !is_newline(ch));
-        return s.token(i, if c == '#' { "Shebang" } else { "LineComment" });
+        return s.token(
+            i,
+            if c == '#' {
+                "Shebang"
+            } else {
+                "LineComment"
+            },
+        );
     }
     if s.has(start, "/*") {
         let mut depth = 1;
         i += 1;
         while depth > 0 && i < source.byte_len() {
-            if s.has(i, "/*") { depth += 1; i += 2; }
-            else if s.has(i, "*/") { depth -= 1; i += 2; }
-            else { i = s.advance(i); }
+            if s.has(i, "/*") {
+                depth += 1;
+                i += 2;
+            } else if s.has(i, "*/") {
+                depth -= 1;
+                i += 2;
+            } else {
+                i = s.advance(i);
+            }
         }
         return s.token(i, "BlockComment");
     }
-    if s.has(start, "*/") { return s.fail(i+1, "unexpected end of block comment"); }
+    if s.has(start, "*/") {
+        return s.fail(i + 1, "unexpected end of block comment");
+    }
     if c == '`' && mode != "math" {
         i = s.take(i, |ch| ch == '`');
-        let count = i-start;
-        if count == 2 { return s.token(i, "Raw"); }
+        let count = i - start;
+        if count == 2 {
+            return s.token(i, "Raw");
+        }
         let mut run = 0;
         while i < source.byte_len() {
-            run = if s.at(i) == '`' { run+1 } else { 0 };
+            run = if s.at(i) == '`' {
+                run + 1
+            } else {
+                0
+            };
             i = s.advance(i);
-            if run == count { return s.token(i, "Raw"); }
+            if run == count {
+                return s.token(i, "Raw");
+            }
         }
         return s.fail(i, "unclosed raw text");
     }
@@ -107,35 +178,54 @@ pub fn next_token(source: string, start: isize, mode: string) -> Token {
         while i < source.byte_len() {
             let ch = s.at(i);
             i = s.advance(i);
-            if ch == '"' { return s.token(i, "Str"); }
-            if ch == '\\' { i = s.advance(i); }
+            if ch == '"' {
+                return s.token(i, "Str");
+            }
+            if ch == '\\' {
+                i = s.advance(i);
+            }
         }
         return s.fail(i, "unclosed string");
     }
     if c == '<' && mode != "math" && is_id_continue(s.at(i)) {
         i = s.take(i, label_char);
-        if s.at(i) != '>' { return s.fail(i, "unclosed label"); }
-        return s.token(i+1, "Label");
+        if s.at(i) != '>' {
+            return s.fail(i, "unclosed label");
+        }
+        return s.token(i + 1, "Label");
     }
     if c == '\\' && mode != "code" {
         if s.has(i, "u{") {
-            let begin = i+2;
+            let begin = i + 2;
             i = s.take(begin, ascii_alnum);
-            if s.at(i) != '}' { return s.fail(i, "unclosed Unicode escape sequence"); }
+            if s.at(i) != '}' {
+                return s.fail(i, "unclosed Unicode escape sequence");
+            }
             let hex = source.byte_slice(begin, i);
             let mut n = 0;
             for ch in hex.chars() {
                 let index = "0123456789abcdef".find(ch.to_string().to_ascii_lowercase());
-                if index.is_none() || n > 1114111 { n = -1; break; }
+                if index.is_none() || n > 1114111 {
+                    n = -1;
+                    break;
+                }
                 n = n * 16 + index.unwrap_or(0);
             }
             if n < 0 || n > 1114111 || n >= 55296 && n <= 57343 || begin == i {
-                return s.fail(i+1, "invalid Unicode codepoint: " + hex);
+                return s.fail(i + 1, "invalid Unicode codepoint: " + hex);
             }
-            return s.token(i+1, "Escape");
+            return s.token(i + 1, "Escape");
         }
-        if i >= source.byte_len() || whitespace(s.at(i)) { return s.token(i, "Linebreak"); }
+        if i >= source.byte_len() || whitespace(s.at(i)) {
+            return s.token(i, "Linebreak");
+        }
         return s.token(s.advance(i), "Escape");
     }
-    if mode == "code" { code(s, c, i) } else if mode == "math" { math_token(s, c, i) } else { markup(s, c, i) }
+    if mode == "code" {
+        code(s, c, i)
+    } else if mode == "math" {
+        math_token(s, c, i)
+    } else {
+        markup(s, c, i)
+    }
 }

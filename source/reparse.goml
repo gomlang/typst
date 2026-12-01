@@ -1,0 +1,49 @@
+package source;
+
+use ecosystem::typst::parser;
+use ecosystem::typst::syntax;
+
+struct Reparsed {
+    root: parser::Node,
+    range: (isize, isize),
+}
+
+fn shift_tree(n: parser::Node, start: isize, end: isize, delta: isize) -> parser::Node {
+    if n.end <= start || delta == 0 {
+        return n;
+    }
+    let children: Vec[parser::Node] = Vec::new();
+    for child in n.children {
+        children.push(shift_tree(child, start, end, delta));
+    }
+    parser::Node {
+        kind: n.kind,
+        start: if n.start >= end {
+            n.start + delta
+        } else {
+            n.start
+        },
+        end: n.end + delta,
+        message: n.message,
+        children,
+    }
+}
+
+fn reparse(src: Source, text: string, start: isize, end: isize, delta: isize) -> Reparsed {
+    for entry in src.entries {
+        let leaf = entry.node;
+        if leaf.start < start && end < leaf.end && leaf.kind == "Text" && entry.parent >= 0 {
+            if src.entries[entry.parent].node.kind != "Markup" {
+                continue;
+            }
+            let token = syntax::next_token(text, leaf.start, "markup");
+            if token.kind == "Text" && token.end == leaf.end + delta {
+                return Reparsed {
+                    root: shift_tree(src.root(), start, end, delta),
+                    range: (leaf.start, token.end),
+                };
+            }
+        }
+    }
+    Reparsed { root: parser::parse(text), range: (0, text.byte_len()) }
+}

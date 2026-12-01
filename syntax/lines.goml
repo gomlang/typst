@@ -1,0 +1,233 @@
+package syntax;
+
+use std::panic;
+
+struct Line {
+    byte: isize,
+    utf16: isize,
+}
+
+pub struct Lines {
+    text: string,
+    starts: Vec[Line],
+    units: isize,
+}
+
+fn utf16_width(c: char) -> isize {
+    if c.to_u32().to_isize() < 65536 {
+        1
+    } else {
+        2
+    }
+}
+
+fn append_lines(text: string, byte: isize, units: isize, starts: Vec[Line]) -> isize {
+    let mut i = byte;
+    let mut u = units;
+    while i < text.byte_len() {
+        let (c, width) = text.decode_at(i).unwrap_or(('�', 1));
+        i += width;
+        u += utf16_width(c);
+        if is_newline(c) {
+            if c == '\r' && text.starts_with_at(i, "\n") {
+                i += 1;
+                u += 1;
+            }
+            starts.push(Line { byte: i, utf16: u });
+        }
+    }
+    u
+}
+
+impl Lines {
+    pub fn new(text: string) -> Lines {
+        let starts = Vec::from_array([Line { byte: 0, utf16: 0 }]);
+        let units = append_lines(text, 0, 0, starts);
+        Lines { text, units, starts }
+    }
+
+    pub fn text(self: Lines) -> string {
+        self.text
+    }
+
+    pub fn len_bytes(self: Lines) -> isize {
+        self.text.byte_len()
+    }
+
+    pub fn len_utf16(self: Lines) -> isize {
+        self.units
+    }
+
+    pub fn len_lines(self: Lines) -> isize {
+        self.starts.len()
+    }
+
+    fn line_index(self: Lines, value: isize, utf16: bool) -> isize {
+        let mut low = 0;
+        let mut high = self.starts.len();
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            let line = self.starts[mid];
+            let pos = if utf16 {
+                line.utf16
+            } else {
+                line.byte
+            };
+            if value < pos {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        low
+    }
+
+    pub fn byte_to_line(self: Lines, byte: isize) -> Option[isize] {
+        if byte < 0 || byte > self.len_bytes() {
+            return Option::None;
+        }
+        Option::Some(self.line_index(byte, false))
+    }
+
+    pub fn byte_to_utf16(self: Lines, byte: isize) -> Option[isize] {
+        let line = self.starts[self.byte_to_line(byte)?];
+        if !self.text.is_char_boundary(byte) {
+            return Option::None;
+        }
+        let mut units = line.utf16;
+        for c in self.text.byte_slice(line.byte, byte).chars() {
+            units += utf16_width(c);
+        }
+        Option::Some(units)
+    }
+
+    pub fn utf16_to_byte(self: Lines, value: isize) -> Option[isize] {
+        if value < 0 || value > self.units {
+            return Option::None;
+        }
+        let line = self.starts[self.line_index(value, true)];
+        let mut i = line.byte;
+        let mut u = line.utf16;
+        while i < self.len_bytes() {
+            if u >= value {
+                return Option::Some(i);
+            }
+            let (c, width) = self.text.decode_at(i)?;
+            i += width;
+            u += utf16_width(c);
+        }
+        if u == value {
+            Option::Some(i)
+        } else {
+            Option::None
+        }
+    }
+
+    pub fn byte_to_line_column(self: Lines, byte: isize) -> Option[(isize, isize)] {
+        let line = self.byte_to_line(byte)?;
+        if !self.text.is_char_boundary(byte) {
+            return Option::None;
+        }
+        let mut col = 0;
+        for c in self.text.byte_slice(self.starts[line].byte, byte).chars() {
+            col += 1;
+        }
+        Option::Some((line, col))
+    }
+
+    pub fn byte_to_column(self: Lines, byte: isize) -> Option[isize] {
+        self.byte_to_line_column(byte).map(|v| v.1)
+    }
+
+    pub fn line_to_byte(self: Lines, index: isize) -> Option[isize] {
+        if index < 0 || index >= self.len_lines() {
+            return Option::None;
+        }
+        Option::Some(self.starts[index].byte)
+    }
+
+    pub fn line_to_range(self: Lines, line: isize) -> Option[(isize, isize)] {
+        Option::Some(
+            (self.line_to_byte(line)?, self.line_to_byte(line + 1).unwrap_or(self.len_bytes())),
+        )
+    }
+
+    pub fn line_column_to_byte(self: Lines, line: isize, column: isize) -> Option[isize] {
+        if column < 0 {
+            return Option::None;
+        }
+        let (start, end) = self.line_to_range(line)?;
+        let mut i = start;
+        for col in 0..column {
+            if i == end {
+                return Option::None;
+            }
+            i += self.text.decode_at(i)?.1;
+        }
+        Option::Some(i)
+    }
+
+    pub fn replacement_range(self: Lines, new: string) -> Option[(isize, isize)] {
+        let old = self.text;
+        let mut prefix = 0;
+        while prefix < old.byte_len() && prefix < new.byte_len()
+            && old.byte_get(prefix) == new.byte_get(prefix) {
+            prefix += 1;
+        }
+        if prefix == old.byte_len() && prefix == new.byte_len() {
+            return Option::None;
+        }
+        while !old.is_char_boundary(prefix) || !new.is_char_boundary(prefix) {
+            prefix -= 1;
+        }
+        let mut suffix = 0;
+        while suffix < old.byte_len() - prefix && suffix < new.byte_len() - prefix {
+            if old.byte_get(old.byte_len() - suffix - 1)
+                != new.byte_get(new.byte_len() - suffix - 1) {
+                break;
+            }
+            suffix += 1;
+        }
+        while !old.is_char_boundary(old.byte_len() - suffix)
+            || !new.is_char_boundary(new.byte_len() - suffix) {
+            suffix -= 1;
+        }
+        Option::Some((prefix, suffix))
+    }
+
+    pub fn edit(self: Lines, start: isize, end: isize, inserted: string) -> Lines {
+        if start > end || !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) {
+            return panic::raise("invalid edit range");
+        }
+        let text = self.text.byte_slice(0, start) + inserted
+            + self.text.byte_slice(end, self.len_bytes());
+        // Rescan from the preceding scalar's line. CR and LF on opposite
+        // sides of the edit can become or cease to be a single newline.
+        let anchor = self.line_index(
+            if start > 0 {
+                start - 1
+            } else {
+                0
+            },
+            false,
+        );
+        let starts: Vec[Line] = Vec::new();
+        for index in 0..anchor + 1 {
+            starts.push(self.starts[index]);
+        }
+        let first = self.starts[anchor];
+        let units = append_lines(text, first.byte, first.utf16, starts);
+        Lines { text, starts, units }
+    }
+
+    pub fn replace(self: Lines, new: string) -> Lines {
+        match self.replacement_range(new) {
+            None => self,
+            Some((prefix, suffix)) => self.edit(
+                prefix,
+                self.len_bytes() - suffix,
+                new.byte_slice(prefix, new.byte_len() - suffix),
+            ),
+        }
+    }
+}
