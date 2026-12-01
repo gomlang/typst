@@ -1,0 +1,421 @@
+package document;
+
+use module::values;
+use module::values::{Value, Entry};
+use module::eval;
+use std::text;
+
+struct Works {
+    dictionaries: Vec[Vec[Entry]],
+    nodes: Vec[Content],
+    cited: Vec[Vec[string]],
+    keys: HashMap[string, isize],
+}
+
+fn bib_value(v: Value) -> string {
+    match v {
+        Value::Str(s) => s,
+        Value::Int(i) => i.to_string(),
+        Value::Dict(d) => bib_value(values::lookup(d, "value").unwrap_or(Value::None)),
+        _ => "",
+    }
+}
+
+fn bib_field(work: Value, k: string) -> string {
+    let s = bib_value(values::field(work, k).unwrap_or(Value::None));
+    text::replace(
+        text::replace(text::replace(text::replace(s, "{", ""), "}", ""), "--", "–"),
+        "\\&",
+        "&",
+    )
+}
+
+fn author_parts(name: string) -> (string, string) {
+    if let Some((family, given)) = text::cut(name, ",") {
+        return (text::trim(family), text::trim(given))
+    }
+    let words = text::split(text::trim(name), " ");
+    let given = Vec::new();
+    for i in 0..words.len() - 1 {
+        given.push(words[i]);
+    }
+    return (words[words.len() - 1], given.join(" "))
+}
+
+fn bib_author_names(work: Value) -> Vec[string] {
+    let people = Vec::new();
+    let raw = values::field(work, "author").unwrap_or(Value::None);
+    let list = match raw {
+        Value::Array(items) => items,
+        _ => Vec::from_array([raw]),
+    };
+    for v in list {
+        if let Value::Dict(_) = v {
+            let family = bib_field(v, "name");
+            let given = bib_field(v, "given-name");
+            if family != "" {
+                people.push(family + ", " + given);
+            }
+        } else {
+            for name in text::split(bib_value(v), " and ") {
+                let s = text::replace(text::replace(text::trim(name), "{", ""), "}", "");
+                if s != "" {
+                    people.push(s);
+                }
+            }
+        }
+    }
+    people
+}
+
+fn year(work: Value) -> string {
+    let mut s = bib_field(work, "year");
+    if s == "" {
+        s = bib_field(work, "date");
+    }
+    if s.byte_len() >= 4 {
+        s.byte_slice(0, 4)
+    } else {
+        s
+    }
+}
+
+fn authors(work: Value, short: bool) -> string {
+    let names = bib_author_names(work);
+    let result = Vec::new();
+    for name in names {
+        let (family, given) = author_parts(name);
+        if short {
+            result.push(family);
+        } else {
+            let initials = Vec::new();
+            for part in text::split(given, " ") {
+                if part != "" {
+                    initials.push(part.slice_chars(0, 1).unwrap_or("") + ".");
+                }
+            }
+            if initials.is_empty() {
+                result.push(family);
+            } else {
+                result.push(initials.join(" ") + " " + family);
+            }
+        }
+    }
+    if result.len() == 0 {
+        return ""
+    }
+    if result.len() == 1 {
+        return result[0]
+    }
+    if short && result.len() > 2 {
+        return result[0] + " et al."
+    }
+    let last = result.pop().unwrap_or("");
+    result.join(", ")
+        + (if result.len() > 1 {
+            ", and "
+        } else {
+            " and "
+        })
+        + last
+}
+
+fn leaf(s: string, node: Content) -> Content {
+    content("text", s, Vec::new(), node.start, node.end)
+}
+
+fn bib_entry(work: Value, node: Content) -> Vec[Content] {
+    let out = Vec::new();
+    let author = authors(work, false);
+    let title = bib_field(work, "title");
+    let journal = bib_field(work, "journal");
+    let volume = bib_field(work, "volume");
+    let issue = bib_field(work, "number");
+    let pages = bib_field(work, "pages");
+    let published = year(work);
+    let other = Vec::new();
+    if volume != "" {
+        other.push("vol. " + volume);
+    }
+    if issue != "" {
+        other.push("no. " + issue);
+    }
+    if pages != "" {
+        other.push("pp. " + pages);
+    }
+    if published != "" {
+        other.push(published);
+    }
+    if author != "" {
+        out.push(
+            leaf(
+                author
+                    + (if title != "" {
+                        ", "
+                    } else {
+                        "."
+                    }),
+                node,
+            ),
+        );
+    }
+    if title != "" {
+        let book = bib_field(work, "type") == "book";
+        if book {
+            out.push(
+                content("emph", "", Vec::from_array([leaf(title, node)]), node.start, node.end),
+            );
+        } else {
+            let suffix = if journal != "" || !other.is_empty() {
+                ",”"
+            } else {
+                ".”"
+            };
+            out.push(leaf("“" + title + suffix, node));
+        }
+    }
+    if journal != "" {
+        out.push(leaf(" ", node));
+        out.push(content("emph", "", Vec::from_array([leaf(journal, node)]), node.start, node.end));
+    }
+    if !other.is_empty() {
+        out.push(
+            leaf(
+                (if journal != "" {
+                    ", "
+                } else {
+                    " "
+                })
+                    + other.join(", ")
+                    + ".",
+                node,
+            ),
+        );
+    }
+    if other.is_empty() && journal == "" && bib_field(work, "type") == "misc" {
+        out.push(leaf(" ", node));
+    }
+    out
+}
+
+fn find_bibliographies(node: Content, w: Works) -> () {
+    if node.kind == "bibliography" {
+        if let Some(Value::Dict(works)) = values::lookup(node.fields, "__works") {
+            for e in works {
+                if w.keys.contains(e.key) {
+                    w.keys.set(e.key, -1);
+                } else {
+                    w.keys.set(e.key, w.nodes.len());
+                }
+            }
+            node.attrs.set("bibliography-index", w.nodes.len().to_string());
+            w.nodes.push(node);
+            w.dictionaries.push(works);
+            w.cited.push(Vec::new());
+        }
+    }
+    for child in node.children {
+        find_bibliographies(child, w);
+    }
+}
+
+fn cite_key(node: Content) -> string {
+    if node.kind == "cite" {
+        return attribute(node, "key", "")
+    }
+    if node.kind == "ref" {
+        return attribute(node, "target", node.text)
+    }
+    ""
+}
+
+fn record_cites(node: Content, w: Works) -> Result[(), eval::Error] {
+    let key = cite_key(node);
+    if let Some(i) = w.keys.get(key) {
+        if i < 0 {
+            return Err(at(node, "citation key occurs in multiple bibliographies: " + key))
+        }
+        let cited = w.cited[i];
+        let mut seen = false;
+        for k in cited {
+            if k == key {
+                seen = true;
+                break
+            }
+        }
+        if !seen {
+            cited.push(key);
+        }
+    } else if node.kind == "cite" {
+        return Err(at(node, f"key `{key}` does not exist in the bibliography"))
+    }
+    for c in node.children {
+        record_cites(c, w)?;
+    }
+    Ok(())
+}
+
+fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
+    let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
+    let style = node_property(w.nodes[i], "style", "ieee");
+    let form = node_property(node, "form", "normal");
+    let numeric = style != "apa" && !style.contains("author-date") && style != "mla";
+    let mut label = "";
+    for n in 0..w.cited[i].len() {
+        if key == w.cited[i][n] {
+            label = (n + 1).to_string();
+            break
+        }
+    }
+    let who = authors(work, true);
+    let date = year(work);
+    let mut supplement = attribute(node, "supplement", "");
+    if supplement == "" {
+        for c in node.children {
+            supplement += text_value(c);
+        }
+    }
+    if supplement != "" {
+        supplement = ", " + supplement;
+    }
+    let s = match form {
+        "none" => "",
+        "year" => date,
+        "author" => who,
+        "prose" => who + " ("
+            + (if numeric {
+                label
+            } else {
+                date
+            })
+            + supplement
+            + ")",
+        _ => if numeric {
+            "[" + label + supplement + "]"
+        } else {
+            who + ", "
+                + (if date == "" {
+                    "n.d."
+                } else {
+                    date
+                })
+                + supplement
+        },
+    };
+    let cite = Content {
+        kind: "cite",
+        text: "",
+        children: Vec::from_array([leaf(s, node)]),
+        ..node,
+    };
+    cite.attrs.set("key", key);
+    if !numeric && form == "normal" {
+        cite.attrs.set("link-prefix", "(");
+        cite.attrs.set("link-suffix", ")");
+    }
+    cite
+}
+
+fn render_bibliography(node: Content, w: Works) -> Content {
+    if let Some(i) = w.keys.get(cite_key(node)) {
+        return cite_content(node, cite_key(node), w, i)
+    }
+    if node.kind == "bibliography" {
+        let mut i = 0;
+        while i < w.nodes.len()
+            && attribute(w.nodes[i], "bibliography-index", "")
+                != attribute(node, "bibliography-index", "") {
+            i += 1;
+        }
+        if i >= w.nodes.len() {
+            return node
+        }
+        let order = w.cited[i].copy();
+        if node_property(node, "full", "false") == "true" {
+            for e in w.dictionaries[i] {
+                let mut seen = false;
+                for key in order {
+                    if key == e.key {
+                        seen = true;
+                        break
+                    }
+                }
+                if !seen {
+                    order.push(e.key);
+                }
+            }
+        }
+        let children = Vec::new();
+        let title = node_property(node, "title", "auto");
+        if title != "none" {
+            let name = if title == "auto" {
+                localized_name(
+                    "bibliography",
+                    attribute(node, "text.lang", "en"),
+                    attribute(node, "text.region", ""),
+                )
+            } else {
+                title
+            };
+            let h = content(
+                "heading",
+                "",
+                Vec::from_array([leaf(name, node)]),
+                node.start,
+                node.end,
+            );
+            h.attrs.set("depth", "1");
+            children.push(h);
+        }
+        let style = node_property(node, "style", "ieee");
+        let numeric = style != "apa" && style != "mla" && !style.contains("author-date");
+        if !numeric {
+            node.attrs.set("hanging-indent", "true");
+        }
+        for j in 0..order.len() {
+            let key = order[j];
+            let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
+            let entry = content(
+                "bibliography.entry",
+                "",
+                bib_entry(work, node),
+                node.start,
+                node.end,
+            );
+            entry.attrs.set("key", key);
+            if numeric {
+                entry.attrs.set("number", (j + 1).to_string());
+            } else {
+                entry.attrs.set("prefix", "");
+            }
+            children.push(entry);
+        }
+        return Content { children: children, ..node }
+    }
+    let children = Vec::new();
+    for c in node.children {
+        children.push(render_bibliography(c, w));
+    }
+    Content { children: children, ..node }
+}
+
+fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
+    let w = Works {
+        dictionaries: Vec::new(),
+        nodes: Vec::new(),
+        cited: Vec::new(),
+        keys: HashMap::new(),
+    };
+    for node in nodes {
+        find_bibliographies(node, w);
+    }
+    for n in nodes {
+        record_cites(n, w)?;
+    }
+    if !w.nodes.is_empty() {
+        for i in 0..nodes.len() {
+            nodes[i] = render_bibliography(nodes[i], w);
+        }
+    }
+    Ok(())
+}

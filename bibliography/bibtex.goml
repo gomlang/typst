@@ -1,0 +1,195 @@
+package bibliography;
+
+use module::values;
+use module::values::{Entry, Value};
+use std::text;
+
+struct Reader {
+    data: string,
+    cursor: Ref[isize],
+    macros: HashMap[string, string],
+}
+
+impl Reader {
+    fn peek(self: Reader) -> byte {
+        let p = self.cursor.get();
+        if p < self.data.byte_len() {
+            self.data.byte_get(p)
+        } else {
+            0
+        }
+    }
+
+    fn next(self: Reader) -> byte {
+        let b = self.peek();
+        self.cursor.set(self.cursor.get() + 1);
+        b
+    }
+
+    fn skip(self: Reader) -> () {
+        loop {
+            if self.peek() == 37 {
+                while self.peek() != 10 && self.peek() != 0 {
+                    let _ = self.next();
+                }
+            }
+            if self.peek() != 9 && self.peek() != 10 && self.peek() != 13 && self.peek() != 32 {
+                break
+            }
+            let _ = self.next();
+        }
+    }
+
+    fn word(self: Reader) -> string {
+        self.skip();
+        let start = self.cursor.get();
+        loop {
+            let c = self.peek();
+            if c <= 32 || c == 44 || c == 61 || c == 35 || c == 40 || c == 41 || c == 123
+                || c == 125 {
+                break
+            }
+            let _ = self.next();
+        }
+        self.data.byte_slice(start, self.cursor.get())
+    }
+
+    fn literal(self: Reader, closing: byte) -> Result[string, string] {
+        let start = self.cursor.get();
+        let mut depth = 0;
+        while self.peek() != 0 {
+            let c = self.next();
+            if c == 92 && self.peek() != 0 {
+                let _ = self.next();
+                continue
+            }
+            if depth == 0 && c == closing {
+                return Ok(self.data.byte_slice(start, self.cursor.get() - 1))
+            }
+            if c == 123 {
+                depth += 1;
+            } else if c == 125 {
+                depth -= 1;
+            }
+        }
+        Err("unclosed BibLaTeX field")
+    }
+
+    fn field_value(self: Reader) -> Result[string, string] {
+        let out = text::StringBuilder::new();
+        loop {
+            self.skip();
+            let c = self.peek();
+            if c == 123 || c == 34 {
+                let _ = self.next();
+                out.write_string(
+                    self.literal(
+                        if c == 123 {
+                            125
+                        } else {
+                            34
+                        },
+                    )?,
+                );
+            } else {
+                let token = self.word();
+                if token == "" {
+                    return Err("expected BibLaTeX field value")
+                }
+                out.write_string(self.macros.get(text::to_ascii_lowercase(token)).unwrap_or(token));
+            }
+            self.skip();
+            if self.peek() != 35 {
+                break
+            }
+            let _ = self.next();
+        }
+        Ok(out.finish())
+    }
+}
+
+pub fn parse_bibtex(source: string) -> Result[Vec[Entry], string] {
+    let r = Reader { data: source, cursor: Ref::new(0), macros: HashMap::new() };
+    let entries = Vec::new();
+    for month in[
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ] {
+        r.macros.set(text::to_ascii_lowercase(month.byte_slice(0, 3)), month);
+    }
+    while r.peek() != 0 {
+        r.skip();
+        if r.peek() == 0 {
+            break
+        }
+        if r.next() != 64 {
+            continue
+        }
+        let kind = text::to_ascii_lowercase(r.word());
+        r.skip();
+        let opening = r.next();
+        if opening != 123 && opening != 40 {
+            return Err("expected BibLaTeX entry body")
+        }
+        let close: byte = if opening == 123 {
+            125
+        } else {
+            41
+        };
+        if kind == "comment" || kind == "preamble" {
+            let _ = r.literal(close)?;
+            continue
+        }
+        if kind == "string" {
+            let key = text::to_ascii_lowercase(r.word());
+            r.skip();
+            if r.next() != 61 {
+                return Err("expected equals after string name")
+            }
+            r.macros.set(key, r.field_value()?);
+            if r.peek() == 44 {
+                let _ = r.next();
+                r.skip();
+            }
+            if r.next() != close {
+                return Err("unclosed string declaration")
+            }
+            continue
+        }
+        let key = r.word();
+        if key == "" {
+            return Err("missing bibliography key")
+        }
+        let fields = Vec::from_array([Entry { key: "type", value: Value::Str(kind) }]);
+        r.skip();
+        while r.peek() == 44 {
+            let _ = r.next();
+            r.skip();
+            if r.peek() == close {
+                break
+            }
+            let k = text::to_ascii_lowercase(r.word());
+            r.skip();
+            if k == "" || r.next() != 61 {
+                return Err("expected field assignment in bibliography entry " + key)
+            }
+            let val = r.field_value()?;
+            values::insert_entry(fields, k, Value::Str(val));
+        }
+        if r.next() != close {
+            return Err("unclosed bibliography entry " + key)
+        }
+        entries.push(Entry { key: key, value: Value::Dict(fields) });
+    }
+    Ok(entries)
+}

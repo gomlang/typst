@@ -13,6 +13,13 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name=="cite" {
+        arity(args,1,1)?;
+        let Value::Label(key)=args[0] else {return Err("expected citation key label")};
+        let fields=named.copy();
+        values::insert_entry(fields,"key",Value::Label(key));
+        return Ok(Value::Content(Vec::from_array([Element{name:name,text:"",fields:fields,children:Vec::new()}])))
+    }
     if name == "footnote" {
         arity(args, 1, 1)?;
         if let Value::Label(_) = args[0] {
@@ -51,6 +58,9 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
             }
         }
         start = 1;
+    }
+    if name=="page" && !args.is_empty() {
+        if let Value::Str(paper)=args[0] {values::insert_entry(fields,"paper",Value::Str(paper));start=1;}
     }
     if has("text align pad place", name) && args.len() > 1 {
         for i in 0..args.len() - 1 {

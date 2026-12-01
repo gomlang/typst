@@ -1,0 +1,78 @@
+package eval;
+
+use module::bibliography;
+use module::loading;
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry, Element};
+use std::text;
+use std::utf8;
+
+impl Vm {
+    fn bibliography(self: Vm, node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[
+        Value,
+        Error,
+    ] {
+        if args.len() != 1 {
+            return Err(error(node, "expected bibliography source"))
+        }
+        let sources = match args[0] {
+            Value::Array(v) => v,
+            _ => Vec::from_array([args[0]]),
+        };
+        let works = Vec::new();
+        let duplicates = Vec::new();
+        for src in sources {
+            let bytes = match src {
+                Value::Bytes(b) => b,
+                Value::Str(path) => self.read_bytes(node, self.origin, path)?,
+                Value::Path(root, path) => self.read_bytes(node, root, path)?,
+                _ => return Err(error(node, "expected bibliography path or bytes")),
+            };
+            let raw = utf8::decode(bytes).map_err(|_| error(node, "bibliography is not UTF-8"))?;
+            let bib = match src {
+                Value::Str(p) | Value::Path(_, p) => p.ends_with(".bib"),
+                _ => text::trim(raw).starts_with("@"),
+            };
+            let entries = if bib {
+                at(node, bibliography::parse_bibtex(raw))?
+            } else {
+                let v = at(
+                    node,
+                    loading::builtin("yaml", Vec::from_array([Value::Bytes(bytes)]), Vec::new()),
+                )?;
+                let Value::Dict(d) = v else {
+                    return Err(error(node, "bibliography must contain a mapping of keys to works"))
+                };
+                d
+            };
+            for work in entries {
+                if values::lookup(works, work.key).is_some() {
+                    duplicates.push(work.key);
+                } else {
+                    works.push(work);
+                }
+            }
+        }
+        if !duplicates.is_empty() {
+            return Err(error(node, "duplicate bibliography keys: " + duplicates.join(", ")))
+        }
+        let fields = named.copy();
+        values::insert_entry(fields, "sources", args[0]);
+        values::insert_entry(fields, "__works", Value::Dict(works));
+        Ok(
+            Value::Content(
+                Vec::from_array(
+                    [
+                        Element {
+                            name: "bibliography",
+                            text: "",
+                            children: Vec::new(),
+                            fields: fields,
+                        },
+                    ],
+                ),
+            ),
+        )
+    }
+}
