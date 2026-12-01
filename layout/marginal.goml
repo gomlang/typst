@@ -1,0 +1,190 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use module::numbering;
+use module::values;
+
+fn marginal_key(node: document::Content) -> string {
+    let mut key = "";
+    for field in[
+        "header",
+        "footer",
+        "background",
+        "foreground",
+        "numbering",
+        "number-align",
+        "header-ascent",
+        "footer-descent",
+        "binding",
+    ] {
+        let value = attr(node, "page." + field, "");
+        key += value.byte_len().to_string() + "." + value;
+    }
+    key
+}
+
+fn page_field(node: document::Content, key: string) -> Option[values::Value] {
+    if let Some(v) = values::lookup(node.fields, key) {
+        return Some(v);
+    }
+    if node.children.len() > 0 {
+        return page_field(node.children[0], key);
+    }
+    None
+}
+
+fn marginal_children(
+    doc: document::Document,
+    node: document::Content,
+    id: string,
+    field: string,
+    number: string,
+) -> Vec[document::Content] {
+    let key = "page." + field;
+    let value: Option[values::Value] = match values::lookup(doc.body.fields, id) {
+        Some(v) => Some(v),
+        None => page_field(node, key),
+    };
+    if let Some(values::Value::Content(elems)) = value {
+        return document::from_elements(elems, node.start, node.end);
+    }
+    let fallback = attr(node, key, "auto");
+    let label = match value {
+        Some(values::Value::None) => "",
+        Some(values::Value::Str(s)) => s,
+        _ if fallback == "auto" => number,
+        _ if fallback == "none" => "",
+        _ => fallback,
+    };
+    if label == "" {
+        return Vec::new();
+    }
+    Vec::from_array([document::content("text", label, Vec::new(), node.start, node.end)])
+}
+
+fn decorate_page(
+    doc: document::Document,
+    page: Page,
+    node: document::Content,
+    book: fonts::FontBook,
+    s: Style,
+    p: Paragraph,
+    index: isize,
+    total: isize,
+    placements: Option[HashMap[string, string]],
+    paints: HashMap[string, values::Gradient],
+) -> Page {
+    let g = geometry(node);
+    let margin = attr(node, "page.margin", "");
+    let binding = attr(node, "page.binding", "auto");
+    let right_bound = binding == "right" || (binding == "auto" && styled(node, s).rtl);
+    let swap = (margin.contains("inside:") || margin.contains("outside:"))
+        && ((index % 2 == 0) != right_bound);
+    let offset = if swap {
+        g.right - g.left
+    } else {
+        0.0
+    };
+    let pattern = attr(node, "page.numbering", "none");
+    let number = if pattern == "none" {
+        ""
+    } else {
+        let numbers = Vec::from_array([index]);
+        if numbering::pieces(pattern) > 1 {
+            numbers.push(total);
+        }
+        numbering::format(pattern, numbers, false).unwrap_or("")
+    };
+    let align = attr(node, "page.number-align", "center + bottom");
+    let result = Page {
+        transparent: attr(node, "page.fill", "auto") != "auto",
+        paints,
+        ..blank_page(canvas(page.width, page.height)),
+    };
+    if g.background != "none" && page.shapes.len() > 0 {
+        result.shapes.push(page.shapes.remove(0));
+    }
+    for field in["background", "header", "body", "footer", "foreground"] {
+        if field == "body" {
+            let first_run = result.runs.len();
+            insert_frame(result, page, offset, 0.0);
+            for b in page.blocks {
+                result.blocks.push(
+                    BlockSpan { start: b.start + first_run, end: b.end + first_run, ..b },
+                );
+            }
+            continue;
+        }
+        let id = f"page/{index}/{field}";
+        let marginal = field == "header" || field == "footer";
+        let auto_number = if (field == "header" && align.contains("top"))
+            || (field == "footer" && !align.contains("top")) {
+            match values::lookup(doc.body.fields, id + ".number") {
+                Some(values::Value::Str(label)) => label,
+                _ => number,
+            }
+        } else {
+            ""
+        };
+        let nodes = marginal_children(doc, node, id, field, auto_number);
+        if nodes.len() == 0 && placements.is_none() {
+            continue;
+        }
+        let width = if marginal {
+            max_length(0.0, page.width - g.left - g.right)
+        } else {
+            page.width
+        };
+        let child = flow_in(canvas(width, 1e100), book);
+        let pos = if auto_number != "" && attr(node, "page." + field, "auto") == "auto" {
+            align
+        } else if marginal {
+            "start"
+        } else {
+            "center"
+        };
+        for b in document::paragraphs(nodes) {
+            block(child, resolve_paints(b, paints), s, Paragraph { align: pos, ..p }, 0.0);
+        }
+        let h = child.extent_y.get();
+        let x = if marginal {
+            g.left + offset
+        } else {
+            0.0
+        };
+        let y = match field {
+            "header" => g.top
+                - dimension(attr(node, "page.header-ascent", "30%"), s.size, g.top, 0.3 * g.top)
+                - h,
+            "footer" => page.height - g.bottom
+                + dimension(
+                    attr(node, "page.footer-descent", "30%"),
+                    s.size,
+                    g.bottom,
+                    0.3 * g.bottom,
+                ),
+            _ => (page.height - h) * 0.5,
+        };
+        if marginal {
+            if let Some(formats) = placements {
+                formats.set(id, pattern);
+                result.anchors.push(Anchor { label: id, x, y });
+            }
+        }
+        let start = result.runs.len();
+        insert_frame(result, child.page.get(), x, y);
+        if result.runs.len() > start {
+            let role = match field {
+                "header" => "Header",
+                "footer" => "Footer",
+                "background" => "Background",
+                _ => "Foreground",
+            };
+            result.blocks.push(
+                BlockSpan { start, end: result.runs.len(), role, title: "", level: 0 },
+            );
+        }
+    }
+    result
+}

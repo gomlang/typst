@@ -160,14 +160,26 @@ fn geometry(node: document::Content) -> Geometry {
             1
         },
         gutter: dimension(attr(node, "columns.gutter", "4%"), 11.0, width, 0.04 * width),
-        left: dimension(sides.get("left").unwrap_or(horizontal), 11.0, width, default_margin),
-        right: dimension(sides.get("right").unwrap_or(horizontal), 11.0, width, default_margin),
+        left: dimension(
+            sides.get("inside").unwrap_or(sides.get("left").unwrap_or(horizontal)),
+            11.0,
+            width,
+            default_margin,
+        ),
+        right: dimension(
+            sides.get("outside").unwrap_or(sides.get("right").unwrap_or(horizontal)),
+            11.0,
+            width,
+            default_margin,
+        ),
         top: dimension(sides.get("top").unwrap_or(vertical), 11.0, height, default_margin),
         bottom: dimension(sides.get("bottom").unwrap_or(vertical), 11.0, height, default_margin),
     }
 }
 
 struct Style {
+    list_depth: isize,
+    marker_gap: f64,
     dictionaries: hyphenation::Dictionaries,
     language: string,
     hyphens: string,
@@ -198,6 +210,8 @@ fn regular() -> Style {
     Style {
         source_start: -1,
         source_end: -1,
+        list_depth: 0,
+        marker_gap: 0.0,
         dictionaries: hyphenation::load_from("fonts/assets"),
         language: "en",
         hyphens: "auto",
@@ -298,6 +312,8 @@ fn styled(node: document::Content, style: Style) -> Style {
     Style {
         source_start: node.start,
         source_end: node.end,
+        list_depth: style.list_depth,
+        marker_gap: style.marker_gap,
         dictionaries: style.dictionaries,
         language: if lang != "" {
             lang

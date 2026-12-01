@@ -1,6 +1,7 @@
 package layout;
 
 use std::bytes;
+use module::values;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
@@ -76,6 +77,8 @@ pub struct Anchor {
 }
 
 pub struct Page {
+    pub transparent:bool,
+    pub paints:HashMap[string,values::Gradient],
     pub anchors: Vec[Anchor],
     pub images: Vec[Image],
     pub shapes: Vec[Shape],

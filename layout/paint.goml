@@ -1,0 +1,54 @@
+package layout;
+
+use module::document;
+use module::values;
+
+fn frame_paint(v: values::Value, paints: HashMap[string, values::Gradient]) -> Option[string] {
+    match v {
+        values::Value::Color(_) => Some(values::color_hex(v).unwrap_or("#000000")),
+        values::Value::Gradient(g) => {
+            for (key, known) in paints.entries() {
+                if values::equal(v, values::Value::Gradient(known)) {
+                    return Some(key);
+                }
+            }
+            let id = "@gradient/" + paints.len().to_string();
+            paints.set(id, g);
+            Some(id)
+        },
+        values::Value::Stroke(entries) => {
+            let parts: Vec[string] = Vec::new();
+            if let Some(w) = values::lookup(entries, "thickness") {
+                parts.push(values::repr(w));
+            }
+            if let Some(p) = values::lookup(entries, "paint") {
+                parts.push(frame_paint(p, paints).unwrap_or("#000000"));
+            }
+            Some(parts.join(" + "))
+        },
+        _ => None,
+    }
+}
+
+fn resolve_paints(n: document::Content, paints: HashMap[string, values::Gradient]) -> document::Content {
+    let attrs: HashMap[string, string] = HashMap::new();
+    for (k, v) in n.attrs.entries() {
+        attrs.set(k, v);
+    }
+    for entry in n.fields {
+        if entry.key == "fill" || entry.key == "stroke" || entry.key.ends_with(".fill")
+            || entry.key.ends_with(".stroke") {
+            if let Some(value) = frame_paint(entry.value, paints) {
+                attrs.set(entry.key, value);
+                if entry.key == "fill" && n.kind == "text" {
+                    attrs.set("text.fill", value);
+                }
+            }
+        }
+    }
+    let children: Vec[document::Content] = Vec::new();
+    for c in n.children {
+        children.push(resolve_paints(c, paints));
+    }
+    document::Content { attrs, children, ..n }
+}

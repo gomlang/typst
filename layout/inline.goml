@@ -16,6 +16,8 @@ enum InlineKind {
     Opportunity,
     Hyphen(string),
     Fraction(f64),
+    Repeat(Page,f64,bool),
+    Note(Note),
     Equation(math::Formula),
     Frame(Page),
 }
@@ -92,12 +94,19 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "equation" => {
-            let f = math::equation_in(book.math_face(),node.text,style.size,attr(node,"block","false") == "true");
+            let f = math::equation_styled(book.math_face(),node.text,style.size,attr(node,"block","false") == "true",node.attrs);
             output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
             return
         },
         "linebreak" | "parbreak" => { output.push(control(InlineKind::Break,style,0.0)); return },
         "space" => { words(book," ",style,output,false); return },
+        "cite" => {
+            words(book,attr(node,"link-prefix",""),style,output,false);
+            let linked=Style{link:"#bibliography/"+attr(node,"key",""),..style};
+            for child in node.children {collect_inline(book,child,linked,output);}
+            words(book,attr(node,"link-suffix",""),style,output,false);
+            return
+        },
         "ref" => {
             let target=attr(node,"target",node.text);
             let linked=Style {link:"#"+target,..style};
@@ -106,6 +115,13 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "metadata" | "pdf.attach" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => return,
+        "footnote" => {collect_note(book,node,style,output);return},
+        "repeat" => {
+            let piece=inline_shape(book,document::Content{kind:"box",..node},style);
+            let gap=dimension(property(node,"gap","0pt"),style.size,style.available,0.0);
+            output.push(Inline{kind:InlineKind::Repeat(piece,gap,property(node,"justify","true")=="true"),style,width:0.0,ascent:piece.height,descent:0.0});
+            return
+        },
         "image" => {
             if let Ok(frame)=image_frame(node,style) {
                 output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
@@ -140,7 +156,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space => " ",
         InlineKind::Break => "\n",
-        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) => "",
+        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
 }

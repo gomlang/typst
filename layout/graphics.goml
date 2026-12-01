@@ -7,6 +7,9 @@ use std::num;
 use std::text;
 
 fn paint(spec: string, fallback: string) -> string {
+    if spec.starts_with("@gradient/") {
+        return spec;
+    }
     let mut hex = spec.trim();
     if spec.starts_with("rgb(") && spec.ends_with(")") {
         hex = text::trim_chars(spec.byte_slice(4, spec.byte_len() - 1), " \"");

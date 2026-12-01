@@ -9,6 +9,7 @@ fn tag_locations(node: document::Content, inherited: string, numbering: HashMap[
         attrs.set(k, v);
     }
     let format = attr(node, "page.numbering", inherited);
+    if let Some(label)=attrs.get("label") {attrs.set("_original-label",label); }
     // Measurement owns this copy of the tree. The ordinary export only contains user labels.
     if let Some(values::Value::Location(path)) = values::lookup(node.fields, "__location") {
         attrs.set("label", path);
@@ -26,7 +27,7 @@ fn tag_locations(node: document::Content, inherited: string, numbering: HashMap[
 pub fn locate(doc: document::Document) -> document::Placements {
     let numbering: HashMap[string, string] = HashMap::new();
     let measured = document::Document { body: tag_locations(doc.body, "none", numbering) };
-    let pages = paginate(measured);
+    let pages = paginate_document(measured, Some(numbering));
     let locations: HashMap[string, document::Placement] = HashMap::new();
     for i in 0..pages.len() {
         for a in pages[i].anchors {

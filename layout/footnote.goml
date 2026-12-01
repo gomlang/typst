@@ -1,0 +1,180 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use module::numbering;
+
+struct Footnotes {
+    count: Ref[isize],
+    labels: HashMap[string, isize],
+    numbers: HashMap[isize, string],
+}
+
+fn index_notes(n: document::Content, notes: Footnotes) {
+    if n.kind == "footnote" && attr(n, "body", "") == "" {
+        let id = notes.count.get() + 1;
+        notes.count.set(id);
+        let label = attr(n, "_original-label",attr(n,"label",""));
+        if label != "" {
+            notes.labels.set(label, id);
+        }
+        notes.numbers.set(
+            id,
+            numbering::format(property(n, "numbering", "1"), Vec::from_array([id]), false).unwrap_or(
+                id.to_string(),
+            ),
+        );
+    }
+    for child in n.children {
+        index_notes(child, notes);
+    }
+}
+
+fn assign_notes(n: document::Content, notes: Footnotes) {
+    if n.kind == "footnote" {
+        let target = attr(n, "body", "");
+        let id = if target != "" {
+            notes.labels.get(target).unwrap_or(0)
+        } else {
+            notes.count.set(notes.count.get() + 1);
+            notes.count.get()
+        };
+        n.attrs.set("_note", id.to_string());
+        n.attrs.set("_note-number", notes.numbers.get(id).unwrap_or(""));
+    }
+    for child in n.children {
+        assign_notes(child, notes);
+    }
+}
+
+struct Note {
+    page: Page,
+    clearance: f64,
+    gap: f64,
+    line: f64,
+    thickness: f64,
+}
+
+fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Vec[Inline]) {
+    let id = attr(n, "_note", "0");
+    let number = attr(n, "_note-number", "");
+    let definition = attr(n, "body", "") == "";
+    let target = "footnote/" + id;
+    let backlink = "footnote-marker/" + id;
+    if definition {
+        items.push(control(InlineKind::Anchor(backlink), s, 0.0));
+    }
+    let sup = Style { size: 0.6 * s.size, shift: s.shift - 0.4 * s.size, link: "#" + target, ..s };
+    words(book, number, sup, items, false);
+    if !definition {
+        return;
+    }
+    let small = Style { size: 0.85 * s.size, ..s };
+    let inset = dimension(
+        attr(n, "footnote.entry.indent", "1em"),
+        small.size,
+        s.available,
+        small.size,
+    );
+    let frame = flow_in(canvas(s.available, 1e100), book);
+    let label = document::content("text", number, Vec::new(), n.start, n.start);
+    let back = document::content("link", "", Vec::from_array([label]), n.start, n.start);
+    back.attrs.set("dest", "#" + backlink);
+    let marker = document::content("super", "", Vec::from_array([back]), n.start, n.start);
+    let contents = n.children.copy();
+    contents.insert(0, document::content("space", " ", Vec::new(), n.start, n.start));
+    contents.insert(0, marker);
+    let p = Paragraph {
+        leading: small.size * 0.5,
+        spacing: small.size,
+        align: "start",
+        linebreaks: "auto",
+        justify: false,
+    };
+    for b in document::paragraphs(contents) {
+        block(frame, b, small, p, inset);
+    }
+    let result = Page { height: frame.extent_y.get(), ..frame.page.get() };
+    result.anchors.push(Anchor { label: target, x: inset, y: 0.0 });
+    let note = Note {
+        page: result,
+        clearance: dimension(attr(n, "footnote.entry.clearance", "1em"), s.size, s.height, s.size),
+        gap: dimension(attr(n, "footnote.entry.gap", "0.5em"), s.size, s.height, 0.5 * s.size),
+        line: s.available * 0.3,
+        thickness: if attr(n, "footnote.entry.separator", "auto") == "none" {
+            0.0
+        } else {
+            0.05 * s.size
+        },
+    };
+    items.push(
+        Inline { kind: InlineKind::Note(note), width: 0.0, ascent: 0.0, descent: 0.0, style: s },
+    );
+}
+
+fn note_space(note: Note, first: bool) -> f64 {
+    note.page.height + note.gap
+        + (if first {
+            note.clearance + note.thickness
+        } else {
+            0.0
+        })
+}
+
+fn added_note_height(line: Line, empty: bool) -> f64 {
+    let mut first = empty;
+    let mut h = 0.0;
+    for item in line.items {
+        if let InlineKind::Note(n) = item.kind {
+            h += note_space(n, first);
+            first = false;
+        }
+    }
+    h
+}
+
+fn finish_notes(flow: Flow) {
+    if flow.notes.is_empty() {
+        return;
+    }
+    let top = if flow.geometry.fit_height {
+        flow.extent_y.get()
+    } else {
+        max_length(
+            flow.cursor.get(),
+            flow.geometry.height - flow.geometry.bottom - flow.note_height.get(),
+        )
+    };
+    let page = flow.page.get();
+    let mut y = top;
+    for i in 0..flow.notes.len() {
+        let n = flow.notes[i];
+        if i == 0 {
+            y += n.clearance;
+            if n.thickness > 0.0 {
+                page.rules.push(
+                    Rule {
+                        before: page.runs.len(),
+                        x: flow.left(),
+                        y,
+                        width: min_length(n.line, flow.span()),
+                        height: n.thickness,
+                    },
+                );
+            }
+            y += n.thickness;
+        }
+        y += n.gap;
+        let start = page.runs.len();
+        insert_frame(page, n.page, flow.left(), y);
+        if page.runs.len() > start {
+            page.blocks.push(
+                BlockSpan { start, end: page.runs.len(), role: "Note", title: "", level: 0 },
+            );
+        }
+        y += n.page.height;
+    }
+    flow.extent_y.set(max_length(y, flow.extent_y.get()));
+    flow.notes.clear();
+    flow.note_height.set(0.0);
+}

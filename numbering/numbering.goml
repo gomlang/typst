@@ -150,6 +150,16 @@ fn represent(sys: System, n: isize) -> Result[string, string] {
     )
 }
 
+pub fn pieces(pattern: string) -> isize {
+    let mut count = 0;
+    for c in pattern.chars() {
+        if system(c).is_some() {
+            count += 1;
+        }
+    }
+    count
+}
+
 pub fn format(pattern: string, numbers: Vec[isize], trimmed: bool) -> Result[string, string] {
     let pieces: Vec[(string, System)] = Vec::new();
     let mut start = 0;

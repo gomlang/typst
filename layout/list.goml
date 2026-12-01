@@ -1,0 +1,106 @@
+package layout;
+
+use module::document;
+use module::numbering;
+use std::num;
+
+fn list_item_parts(node: document::Content, item: document::Content) -> Vec[document::Content] {
+    let children: Vec[document::Content] = Vec::new();
+    for child in item.children {
+        if child.kind == "description" {
+            let sep = property(node, "separator", "");
+            if sep == "" {
+                children.push(document::content("h", "0.6em", Vec::new(), child.start, child.start));
+            } else {
+                children.push(document::content("text", sep, Vec::new(), child.start, child.start));
+            }
+            for part in child.children {
+                if part.kind == "par" && children.len() > 0 {
+                    for c in part.children {
+                        children.push(c);
+                    }
+                    children.push(document::content("parbreak", "", Vec::new(), part.end, part.end));
+                } else {
+                    children.push(part);
+                }
+            }
+        } else {
+            children.push(child);
+        }
+    }
+    document::paragraphs(children)
+}
+
+fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f64) {
+    let tight = property(node, "tight", "true") == "true";
+    let reversed = property(node, "reversed", "false") == "true";
+    let mut n = num::parse_int_structured(property(node, "start", "")).unwrap_or(
+        if reversed {
+            node.children.len()
+        } else {
+            1
+        },
+    );
+    let pattern = property(node, "numbering", "1.");
+    let markers: Vec[string] = Vec::new();
+    let mut width = 0.0;
+    let default_marker = ["•", "‣", "–"][style.list_depth % 3];
+    for item in node.children {
+        n = num::parse_int_structured(attr(item, "number", "")).unwrap_or(n);
+        let mark = match node.kind {
+            "enum" => numbering::format(pattern, Vec::from_array([n]), false).unwrap_or(f"{n}."),
+            "list" => property(node, "marker", default_marker),
+            _ => "",
+        };
+        markers.push(mark);
+        width = max_length(width, measured(flow.book, mark, style).width);
+        if reversed {
+            if n > 0 {
+                n -= 1;
+            }
+        } else {
+            n += 1;
+        }
+    }
+    let indent = dimension(property(node, "indent", "0pt"), style.size, flow.span(), 0.0);
+    let marker_gap = if node.kind == "terms" {
+        0.0
+    } else {
+        dimension(property(node, "body-indent", "0.5em"), style.size, flow.span(), style.size * 0.5)
+    };
+    let body_x = base + indent + width + marker_gap;
+    let gap = dimension(
+        property(node, "spacing", "auto"),
+        style.size,
+        flow.room(),
+        if tight {
+            p.leading
+        } else {
+            p.spacing
+        },
+    );
+    let inner = Style {
+        list_depth: style.list_depth
+            + (if node.kind == "list" {
+                1
+            } else {
+                0
+            }),
+        marker_gap,
+        ..style,
+    };
+    for i in 0..node.children.len() {
+        let item = node.children[i];
+        let parts = list_item_parts(node, item);
+        let mut mark = markers[i];
+        for part in parts {
+            if part.kind == "par" {
+                let body = document::Content { children: part.children, ..item };
+                paragraph(flow, body, inner, p, body_x, gap, gap, false, mark);
+            } else {
+                block(flow, part, inner, p, body_x);
+            }
+            mark = "";
+        }
+    }
+}
