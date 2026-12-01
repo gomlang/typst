@@ -132,9 +132,8 @@ fn expand(
             for (k, v) in n.attrs.entries() {
                 attrs.set(k, v);
             }
-            let expanded=Content{
-                attrs,children:expand(vm,n.children,fields,depth,path,timeline,readings,errors)?,..n
-            };
+            let prop=Content{attrs,..n};
+            let mut prepared=prop;
             if n.kind=="grid" || n.kind=="table" {
                 let ctx=vm.contextual().styled(fields).introspecting(|method,receiver,args,named| {
                     if method=="measure" {
@@ -144,11 +143,12 @@ fn expand(
                     readings.push(Reading{method,receiver,args,named,path,actual});
                     Ok(actual)
                 });
-                match resolve_grid_settings(ctx,expanded) {
-                    Ok(resolved)=>result.push(resolved),
-                    Err(e)=>{errors.push(e);result.push(expanded);},
+                match resolve_grid_settings(ctx,prop) {
+                    Ok(resolved)=>{prepared=resolved;},
+                    Err(e)=>errors.push(e),
                 }
-            } else {result.push(expanded);}
+            }
+            result.push(Content{children:expand(vm,prepared.children,fields,depth,path,timeline,readings,errors)?,..prepared});
         }
     }
     Ok(result)

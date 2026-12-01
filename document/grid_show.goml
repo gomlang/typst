@@ -1,0 +1,178 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value, Entry};
+
+fn cell_side(value: Value, side: string) -> Value {
+    let Value::Dict(fields) = value else {
+        return value
+    };
+    let axis = if side == "left" || side == "right" {
+        "x"
+    } else {
+        "y"
+    };
+    let sided = values::lookup(fields, "left").is_some()
+        || values::lookup(fields, "right").is_some()
+        || values::lookup(fields, "top").is_some()
+        || values::lookup(fields, "bottom").is_some()
+        || values::lookup(fields, "x").is_some()
+        || values::lookup(fields, "y").is_some()
+        || values::lookup(fields, "rest").is_some();
+    if !sided {
+        return value
+    }
+    values::lookup(fields, side).unwrap_or(
+        values::lookup(fields, axis).unwrap_or(
+            values::lookup(fields, "rest").unwrap_or(Value::Auto),
+        ),
+    )
+}
+
+fn folded_side(key: string, base: Value, over: Value) -> Value {
+    if let Value::Auto = over {
+        return base
+    }
+    if key != "stroke" || values::equal(over, Value::None) {
+        return over
+    }
+    let upper = values::make_stroke(Vec::from_array([over]), Vec::new()).unwrap_or(over);
+    let lower = values::make_stroke(Vec::from_array([base]), Vec::new()).unwrap_or(base);
+    if let (Value::Stroke(bottom), Value::Stroke(top)) = (lower, upper) {
+        let fields = bottom.copy();
+        for entry in top {
+            values::insert_entry(fields, entry.key, entry.value);
+        }
+        return Value::Stroke(fields)
+    }
+    upper
+}
+
+fn fold_cell_sides(key: string, base: Value, over: Value) -> Value {
+    let sides = Vec::new();
+    for side in["left", "top", "right", "bottom"] {
+        sides.push(
+            Entry {
+                key: side,
+                value: folded_side(key, cell_side(base, side), cell_side(over, side)),
+            },
+        );
+    }
+    Value::Dict(sides)
+}
+
+fn spans_auto(tracks: Value, row: isize, count: isize, empty_auto: bool) -> bool {
+    let list = match tracks {
+        Value::Array(v) => v,
+        _ => Vec::from_array([tracks]),
+    };
+    if list.is_empty() {
+        return count > 0 && empty_auto
+    }
+    for i in row..row + count {
+        match list[lesser_index(i, list.len() - 1)] {
+            Value::Auto | Value::Int(_) => return true,
+            _ => (),
+        }
+    }
+    false
+}
+
+fn cell_breakable(grid: Content, cell: GridCell) -> bool {
+    let tracks = grid_field(grid, "rows").unwrap_or(Value::Auto);
+    let gutters = grid_field(grid, "row-gutter").unwrap_or(
+        grid_field(grid, "gutter").unwrap_or(Value::Length(0.0, 0.0)),
+    );
+    spans_auto(tracks, cell.row, cell.rows, true)
+        || spans_auto(gutters, cell.row, cell.rows - 1, false)
+}
+
+fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(string, Value)]) -> Result[
+    (),
+    eval::Error,
+] {
+    let fields = cell.node.fields;
+    for (key, setting) in settings {
+        let fallback = match key {
+            "fill" => Value::None,
+            "stroke" => if grid.kind == "table" {
+                Value::Length(1.0, 0.0)
+            } else {
+                Value::None
+            },
+            "inset" => Value::Length(
+                if grid.kind == "table" {
+                    5.0
+                } else {
+                    0.0
+                },
+                0.0,
+            ),
+            _ => Value::Auto,
+        };
+        let inherited = match setting {
+            Value::Auto => fallback,
+            Value::Array(_) | Value::Func(_) | Value::Builtin(_) => grid_cell_value(
+                vm,
+                grid,
+                cell,
+                key,
+                setting,
+            )?,
+            _ => setting,
+        };
+        let set = values::lookup(grid.fields, cell.node.kind + "." + key).unwrap_or(Value::Auto);
+        let explicit = values::lookup(fields, key).unwrap_or(Value::Auto);
+        let value = if key == "stroke" || key == "inset" {
+            let base = fold_cell_sides(key, fallback, inherited);
+            fold_cell_sides(key, fold_cell_sides(key, base, set), explicit)
+        } else if !values::equal(explicit, Value::Auto) {
+            explicit
+        } else if !values::equal(set, Value::Auto) {
+            set
+        } else {
+            inherited
+        };
+        values::insert_entry(fields, key, value);
+        cell.node.attrs.set(key, scalar(value));
+        if key == "stroke" {
+            for side in["left", "right", "top", "bottom"] {
+                cell.node.attrs.set("stroke." + side, scalar(cell_side(value, side)));
+            }
+        }
+    }
+    for (key, coord) in[("x", cell.col), ("y", cell.row)] {
+        values::insert_entry(fields, key, Value::Int(coord.to_i64()));
+    }
+    let b = match grid_field(cell.node, "breakable") {
+        Some(Value::Bool(v)) => v,
+        _ => cell_breakable(grid, cell),
+    };
+    values::insert_entry(fields, "breakable", Value::Bool(b));
+    cell.node.attrs.set("breakable", b.to_string());
+    Ok(())
+}
+
+fn shown_grid_cells(vm: eval::Vm, grid: Content, children: Vec[Content]) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
+    let result = Vec::new();
+    for c in children {
+        if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
+            result.push(Content { children: shown_grid_cells(vm, grid, c.children)?, ..c });
+        } else if c.kind.ends_with(".cell") {
+            let shown = apply_deferred(vm, grid, Vec::from_array([c]))?;
+            let body = if shown.len() == 1 && shown[0].kind == c.kind {
+                shown[0].children
+            } else {
+                shown
+            };
+            result.push(Content { children: body, ..c });
+        } else {
+            result.push(c);
+        }
+    }
+    Ok(result)
+}

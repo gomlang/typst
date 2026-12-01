@@ -100,6 +100,9 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     let field = if target=="text" && field.key=="size" {
         let base=styles.typed.get("text.size").unwrap_or(values::Value::Length(0.0,1.0));
         values::Entry{value:fold_size(field.value,base),..field}
+    } else if (target=="grid.cell" || target=="table.cell") && (field.key=="inset" || field.key=="stroke") {
+        let key=target+"."+field.key;
+        values::Entry{value:fold_cell_sides(field.key,styles.typed.get(key).unwrap_or(values::Value::Auto),field.value),..field}
     } else if target == "page" && field.key == "margin" {
         let value = page_margin(
             styles.typed.get("page.margin").unwrap_or(values::Value::None),

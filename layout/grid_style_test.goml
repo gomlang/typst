@@ -10,7 +10,7 @@ fn evaluate_grid_cell_callbacks_at_their_resolved_coordinates() {
     let table = doc.body.children[0];
     let cells = resolve_grid(table);
     testing::assert_eq(cells[1].node.attrs.get("fill").unwrap_or(""), "#ff4136");
-    testing::assert_eq(cells[2].node.attrs.get("inset").unwrap_or(""), "3pt");
+    testing::assert(cells[2].node.attrs.get("inset").unwrap_or("").contains("left: 3pt"));
     let page = paginate(doc)[0];
     testing::assert_eq(page.shapes[0].fill, "#ff4136");
 }
@@ -21,4 +21,17 @@ fn rtl_grid_positions_the_first_cell_at_the_right_edge() {
     let page=paginate(doc)[0];
     testing::assert_eq(page.runs[0].text,"A");
     testing::assert_eq(page.runs[0].x-page.runs[1].x,22.0);
+}
+
+#[test]
+fn cell_show_can_inspect_resolved_fields_and_preserve_the_track() {
+    let source="#show grid.cell: it => [#(it.x),#(it.y)]\n#grid(columns:2,grid.cell(x:1,y:1)[X],[Y])";
+    let doc=testing::expect_ok(document::compile(source),"cell show");
+    let cells=resolve_grid(doc.body.children[0]);
+    testing::assert_eq(cells[0].col,1);
+    testing::assert_eq(cells[0].row,1);
+    testing::assert_eq(cells[1].col,0);
+    let values=Vec::new();
+    for run in paginate(doc)[0].runs {values.push(run.text);}
+    testing::assert_eq(values.join(""),"0,01,1");
 }

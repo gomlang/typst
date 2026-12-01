@@ -123,6 +123,9 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             continue;
         }
         if n.kind=="raw" && selector_name=="raw.line" {out.push(raw_line_recipe(vm,r,n)?);continue;}
+        if (n.kind=="grid" || n.kind=="table") && selector_name==n.kind+".cell" {
+            out.push(defer_recipe(n,r));continue;
+        }
         let kids = apply_grouped(vm, r, n.children, selector_name)?;
         let item = Content { children: kids, ..n };
         let input=recipe_input(vm,item,r,selector_name)?;

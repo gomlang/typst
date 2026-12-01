@@ -136,28 +136,14 @@ fn resolve_grid_settings(vm: eval::Vm, node: Content) -> Result[Content, eval::E
     }
     let settings = Vec::new();
     for key in["fill", "align", "inset", "stroke"] {
-        if let Some(v) = grid_field(node, key) {
-            match v {
-                Value::Array(_) | Value::Func(_) | Value::Builtin(_) => settings.push((key, v)),
-                _ => (),
-            }
-        }
-    }
-    if settings.is_empty() {
-        return Ok(node)
+        settings.push((key, grid_field(node, key).unwrap_or(Value::Auto)));
     }
     let output = Content { children: copy_grid_cells(node.children), ..node };
     for cell in grid_cells(output).map_err(|msg| at(node, msg))? {
-        for (key, setting) in settings {
-            if let Some(v) = grid_field(cell.node, key) {
-                if !values::equal(v, Value::Auto) {
-                    continue;
-                }
-            }
-            let resolved = grid_cell_value(vm, node, cell, key, setting)?;
-            cell.node.attrs.set(key, scalar(resolved));
-            values::insert_entry(cell.node.fields, key, resolved);
-        }
+        finished_cell(vm, node, cell, settings)?;
+    }
+    if values::lookup(node.fields, "__show").is_some() {
+        return Ok(Content { children: shown_grid_cells(vm, output, output.children)?, ..output })
     }
     Ok(output)
 }
