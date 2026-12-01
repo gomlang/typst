@@ -1,0 +1,47 @@
+package eval;
+
+use module::parser::{Node, parse, parse_code, parse_math};
+use module::values::{Entry, Value};
+
+impl Vm {
+    fn dynamic(self: Vm, node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+        if pos.len() != 1 {
+            return Err(error(node, "eval expects one string"))
+        }
+        let Value::Str(source) = pos[0] else {
+            return Err(error(node, "expected string"))
+        };
+        let mut mode = "code";
+        let scope = HashMap::new();
+        for entry in named {
+            match (entry.key, entry.value) {
+                ("scope", Value::Dict(fields)) => for field in fields {
+                    scope.set(field.key, field.value);
+                },
+                ("scope", _) => return Err(error(node, "expected scope dictionary")),
+                ("mode", Value::Str(s)) => {
+                    mode = s;
+                },
+                ("mode", _) => return Err(error(node, "expected syntax mode")),
+                _ => return Err(error(node, "unexpected argument: " + entry.key)),
+            }
+        }
+        let tree = match mode {
+            "code" => parse_code(source),
+            "markup" => parse(source),
+            "math" => parse_math(source),
+            _ => return Err(error(node, "unknown syntax mode: " + mode)),
+        };
+        let child = Vm {
+            scopes: Vec::from_array([scope]),
+            flow: Ref::new(Flow::Normal),
+            loops: 0,
+            depth: 0,
+            query: None,
+            has_context: false,
+            styles: HashMap::new(),
+            ..self,
+        };
+        child.eval(source, tree).map_err(|inner| error(node, inner.message))
+    }
+}

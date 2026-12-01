@@ -176,6 +176,7 @@ impl Vm {
         Error,
     ] {
         match callee {
+            Value::Builtin("eval") => self.dynamic(node,pos,named),
             Value::Builtin("query") => {
                 if pos.len() != 1 || named.len() != 0 {
                     return Err(error(node, "expected one selector"))

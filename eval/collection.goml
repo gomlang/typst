@@ -7,7 +7,7 @@ use module::values::{Value, Entry};
 fn static_method(ty: string, name: string) -> bool {
     let methods = match ty {
         "array" => " len at first last contains slice rev flatten dedup sorted intersperse split enumerate chunks windows zip sum product join to-dict map filter any all find position fold reduce ",
-        "dictionary" => " len at contains keys values pairs ",
+        "dictionary" => " len at contains keys values pairs map filter ",
         "arguments" => " len at pos named filter map ",
         "str" => " len first last at slice codepoints clusters contains starts-with ends-with find position match matches replace trim split rev ",
         "bytes" => " len at slice ",
@@ -28,6 +28,7 @@ impl Vm {
         self: Vm,
         node: Node,
         name: string,
+        dict: bool,
         pos: Vec[Value],
         named: Vec[Entry],
         args: Arguments,
@@ -61,7 +62,13 @@ impl Vm {
                 fields.push(Entry { key: named[i - pos.len()].key, value });
             }
         }
-        Ok(Value::Args(output, fields))
+        Ok(
+            if dict {
+                Value::Dict(fields)
+            } else {
+                Value::Args(output, fields)
+            },
+        )
     }
 
     fn keyed_array(self: Vm, node: Node, name: string, items: Vec[Value], args: Arguments) -> Result[
@@ -111,8 +118,16 @@ impl Vm {
                 let out: Vec[Keyed] = Vec::new();
                 let mut from = 0;
                 while from < pairs.len() {
-                    let middle = if from + width < pairs.len() {from+width} else {pairs.len()};
-                    let end = if middle + width < pairs.len() {middle+width} else {pairs.len()};
+                    let middle = if from + width < pairs.len() {
+                        from + width
+                    } else {
+                        pairs.len()
+                    };
+                    let end = if middle + width < pairs.len() {
+                        middle + width
+                    } else {
+                        pairs.len()
+                    };
                     let mut left = from;
                     let mut right = middle;
                     while left < middle || right < end {

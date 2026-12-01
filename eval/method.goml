@@ -59,7 +59,12 @@ impl Vm {
         }
         if let Value::Args(pos, named) = receiver {
             if name == "map" || name == "filter" {
-                return self.args_transform(node, name, pos, named, args)
+                return self.args_transform(node, name, false, pos, named, args)
+            }
+        }
+        if let Value::Dict(entries) = receiver {
+            if name == "map" || name == "filter" {
+                return self.args_transform(node, name, true, Vec::new(), entries, args)
             }
         }
         if let Value::Array(items) = receiver {

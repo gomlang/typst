@@ -21,7 +21,7 @@ impl Vm {
             "Parenthesized" => self.expr(source, significant(node)[0]),
             "CodeBlock" => self.local(false).expr(source, significant(node)[0]),
             "ContentBlock" => self.local(false).expr(source, significant(node)[0]),
-            "Markup" | "Raw" | "Equation" => match self.markup {
+            "Markup" | "Raw" | "Equation" | "Math" => match self.markup {
                 Some(handler) => handler(self, source, node),
                 None => Result::Err(error(node, "markup evaluation requires a document context")),
             },
