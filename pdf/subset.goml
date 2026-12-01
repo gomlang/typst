@@ -1,0 +1,290 @@
+package pdf;
+
+use module::fonts;
+use std::bytes;
+use std::collections;
+
+struct FontSubset {
+    program: bytes::Bytes,
+    glyph_map: HashMap[isize, isize],
+}
+
+fn be(data: bytes::Bytes, offset: isize, width: isize) -> isize {
+    if offset < 0 || offset + width > data.len() {
+        return 0
+    }
+    let mut result = 0;
+    for i in offset..offset + width {
+        result = result * 256 + data.get(i).to_isize();
+    }
+    result
+}
+
+fn put(data: bytes::Bytes, offset: isize, value: isize, width: isize) -> () {
+    for i in 0..width {
+        data.set(offset + i, ((value >> (8 * (width - i - 1))) & 255).to_u8());
+    }
+}
+
+fn push_be(data: bytes::Bytes, value: isize, width: isize) -> () {
+    for i in 0..width {
+        data.push(((value >> (8 * (width - i - 1))) & 255).to_u8());
+    }
+}
+
+fn padded(data: bytes::Bytes, align: isize) -> () {
+    while data.len() % align != 0 {
+        data.push(0)
+    }
+}
+
+fn checksum(data: bytes::Bytes) -> isize {
+    let mut sum = 0;
+    for i in 0..data.len() {
+        sum = (sum + (data.get(i).to_isize() << (24 - 8 * (i % 4)))) & 0xffffffff;
+    }
+    sum
+}
+
+fn add_glyph(glyphs: Vec[isize], ids: HashMap[isize, isize], glyph: isize) -> () {
+    if ids.get(glyph).is_none() {
+        ids.set(glyph, glyphs.len());
+        glyphs.push(glyph);
+    }
+}
+
+fn table_data(face: fonts::Face, tag: string) -> bytes::Bytes {
+    let offset = face.table(tag);
+    if offset == 0 {
+        return bytes::Bytes::new()
+    }
+    let count = be(face.data, 4, 2);
+    for i in 0..count {
+        let p = 12 + 16 * i;
+        if be(face.data, p + 8, 4) == offset {
+            let end = offset + be(face.data, p + 12, 4);
+            if end <= face.data.len() {
+                return bytes::Bytes::from_slice_copy(face.data.slice(offset, end))
+            }
+        }
+    }
+    bytes::Bytes::new()
+}
+
+fn copy_glyph(
+    face: fonts::Face,
+    glyphs: Vec[isize],
+    ids: HashMap[isize, isize],
+    glyph: isize,
+    loca: isize,
+    entry_size: isize,
+    outlines: isize,
+    count: isize,
+) -> Option[bytes::Bytes] {
+    let p = loca + entry_size * glyph;
+    let scale = if entry_size == 2 {
+        2
+    } else {
+        1
+    };
+    let start = outlines + scale * be(face.data, p, entry_size);
+    let end = outlines + scale * be(face.data, p + entry_size, entry_size);
+    if glyph >= count || start > end || end > face.data.len() {
+        return None
+    }
+    let result = bytes::Bytes::from_slice_copy(face.data.slice(start, end));
+    if result.is_empty() || signed_word(result, 0) >= 0 {
+        return Some(result)
+    }
+    // The character map can omit components used only within a composite.
+    let mut cursor = 10;
+    loop {
+        if cursor + 4 > result.len() {
+            return None
+        }
+        let flags = be(result, cursor, 2);
+        let component = be(result, cursor + 2, 2);
+        if component >= count {
+            return None
+        }
+        add_glyph(glyphs, ids, component);
+        put(result, cursor + 2, ids.get(component).unwrap_or(0), 2);
+        if flags & 32 == 0 {
+            break
+        }
+        cursor += if flags & 1 != 0 {
+            8
+        } else {
+            6
+        };
+        cursor += if flags & 8 != 0 {
+            2
+        } else if flags & 64 != 0 {
+            4
+        } else if flags & 128 != 0 {
+            8
+        } else {
+            0
+        };
+    }
+    Some(result)
+}
+
+fn subset_cmap(face: fonts::Face, scalars: Vec[isize], ids: HashMap[isize, isize]) -> bytes::Bytes {
+    let sorted = scalars.copy();
+    collections::sort(sorted);
+    let cmap = bytes::Bytes::new();
+    // Windows UCS-4 character map, format 12 with a single scalar in each group.
+    push_be(cmap, 1, 4);
+    push_be(cmap, 3, 2);
+    push_be(cmap, 10, 2);
+    push_be(cmap, 12, 4);
+    push_be(cmap, 12, 2);
+    push_be(cmap, 0, 2);
+    push_be(cmap, 16 + sorted.len() * 12, 4);
+    push_be(cmap, 0, 4);
+    push_be(cmap, sorted.len(), 4);
+    for scalar in sorted {
+        push_be(cmap, scalar, 4);
+        push_be(cmap, scalar, 4);
+        push_be(cmap, ids.get(face.glyph_id(scalar)).unwrap_or(0), 4);
+    }
+    cmap
+}
+
+fn sfnt(tables: HashMap[string, bytes::Bytes]) -> bytes::Bytes {
+    let tags: Vec[string] = Vec::new();
+    for (key, _) in tables.entries() {
+        tags.push(key);
+    }
+    collections::sort(tags);
+    let data = bytes::Bytes::new();
+    let n = tags.len();
+    let mut power = 1;
+    let mut selector = 0;
+    while 2 * power <= n {
+        power *= 2;
+        selector += 1;
+    }
+    push_be(data, 65536, 4);
+    push_be(data, n, 2);
+    push_be(data, 16 * power, 2);
+    push_be(data, selector, 2);
+    push_be(data, 16 * (n - power), 2);
+    for _ in 0..16 * n {
+        data.push(0);
+    }
+    let mut head = 0;
+    for i in 0..n {
+        let tag = tags[i];
+        let table = tables.get(tag).unwrap_or(bytes::Bytes::new());
+        let dir = 12 + i * 16;
+        for j in 0..4 {
+            data.set(dir + j, tag.byte_get(j));
+        }
+        put(data, dir + 4, checksum(table), 4);
+        put(data, dir + 8, data.len(), 4);
+        put(data, dir + 12, table.len(), 4);
+        if tag == "head" {
+            head = data.len();
+        }
+        data.extend_from_slice(table.as_slice());
+        padded(data, 4);
+    }
+    put(data, head + 8, (0xb1b0afba - checksum(data)) & 0xffffffff, 4);
+    data
+}
+
+fn subset(face: fonts::Face, scalars: Vec[isize]) -> Option[FontSubset] {
+    let head = table_data(face, "head");
+    let hhea = table_data(face, "hhea");
+    let maxp = table_data(face, "maxp");
+    if head.len() < 54 || hhea.len() < 36 || maxp.len() < 6 {
+        return None
+    }
+    let entry_size = if be(head, 50, 2) == 0 {
+        2
+    } else {
+        4
+    };
+    let count = be(maxp, 4, 2);
+    let metric_count = be(hhea, 34, 2);
+    let loca = face.table("loca");
+    let glyf = face.table("glyf");
+    let hmtx = face.table("hmtx");
+    let os2 = table_data(face, "OS/2");
+    if os2.len() >= 10 && be(os2, 8, 2) & 256 != 0 {
+        return None
+    }
+    let glyphs: Vec[isize] = Vec::new();
+    let ids: HashMap[isize, isize] = HashMap::new();
+    add_glyph(glyphs, ids, 0);
+    for scalar in scalars {
+        add_glyph(glyphs, ids, face.glyph_id(scalar));
+    }
+    let outlines = bytes::Bytes::new();
+    let locations = bytes::Bytes::new();
+    let metrics = bytes::Bytes::new();
+    let mut index = 0;
+    while index < glyphs.len() {
+        let glyph = glyphs[index];
+        let outline = match copy_glyph(face, glyphs, ids, glyph, loca, entry_size, glyf, count) {
+            Some(data) => data,
+            None => return None,
+        };
+        push_be(locations, outlines.len(), 4);
+        outlines.extend_from_slice(outline.as_slice());
+        padded(outlines, 2);
+        push_be(metrics, face.advance(glyph), 2);
+        let bearing = if glyph < metric_count {
+            hmtx + 4 * glyph + 2
+        } else {
+            hmtx + 4 * metric_count + 2 * (glyph - metric_count)
+        };
+        push_be(metrics, be(face.data, bearing, 2), 2);
+        index += 1;
+    }
+    push_be(locations, outlines.len(), 4);
+    put(head, 8, 0, 4);
+    put(head, 50, 1, 2);
+    put(hhea, 34, glyphs.len(), 2);
+    put(maxp, 4, glyphs.len(), 2);
+    let tables: HashMap[string, bytes::Bytes] = HashMap::new();
+    tables.set("head", head);
+    tables.set("hhea", hhea);
+    tables.set("maxp", maxp);
+    tables.set("loca", locations);
+    tables.set("glyf", outlines);
+    tables.set("hmtx", metrics);
+    tables.set("cmap", subset_cmap(face, scalars, ids));
+    if !os2.is_empty() {
+        tables.set("OS/2", os2);
+    }
+    for tag in["name", "cvt ", "fpgm", "prep", "gasp"] {
+        let data = table_data(face, tag);
+        if !data.is_empty() {
+            tables.set(tag, data);
+        }
+    }
+    let post = table_data(face, "post");
+    if post.len() >= 32 {
+        post.truncate(32);
+        put(post, 0, 0x30000, 4);
+        tables.set("post", post);
+    }
+    Some(FontSubset { program: sfnt(tables), glyph_map: ids })
+}
+
+fn subset_prefix(data: bytes::Bytes) -> string {
+    let mut hash = 2166136261;
+    for b in data.as_slice() {
+        hash = ((hash ^ b.to_isize()) * 16777619) & 0xffffffff;
+    }
+    let letters = bytes::Bytes::new();
+    for _ in 0..6 {
+        letters.push((65 + (hash % 26)).to_u8());
+        hash /= 26;
+    }
+    let (_, result) = string_from_utf8(letters.to_vec());
+    result
+}

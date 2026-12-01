@@ -59,9 +59,17 @@ impl PdfFont {
             )
         }
         let face = self.face;
-        let name = pdf_name(self.name);
+        let smaller = subset(face, self.scalars);
+        let (name, font_data, ids) = match smaller {
+            Some(sub) => (
+                subset_prefix(sub.program) + "+" + pdf_name(self.name),
+                sub.program,
+                sub.glyph_map,
+            ),
+            None => (pdf_name(self.name), face.data, HashMap::new()),
+        };
         let units = face.units;
-        let program = writer.stream(f"/Length1 {face.data.len()}", face.data);
+        let program = writer.stream(f"/Length1 {font_data.len()}", font_data);
         let head = face.table("head");
         let hhea = face.table("hhea");
         let bbox = text::StringBuilder::new();
@@ -86,8 +94,8 @@ impl PdfFont {
         let widths = text::StringBuilder::new();
         for scalar in self.scalars {
             let glyph = face.glyph_id(scalar);
-            glyphs.push((glyph >> 8).to_u8());
-            glyphs.push((glyph & 255).to_u8());
+            let embedded = ids.get(glyph).unwrap_or(glyph);
+            push_be(glyphs, embedded, 2);
             widths.write_string(f" {(face.advance(glyph) * 1000 + units / 2) / units}");
         }
         let gid_map = writer.stream("", glyphs);
