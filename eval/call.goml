@@ -225,7 +225,17 @@ impl Vm {
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
             "layout" => layout_callback(node, pos, named),
             "tiling" => at(node, self.tile(pos, named)),
-            "color.mix" => mix_colors(node,pos,named),
+            "rgb" | "luma" | "oklab" | "oklch" | "cmyk" | "color.hsl" | "color.hsv" | "color.linear-rgb" => {
+                let site: Ref[isize] = Ref::new(-1);
+                values::construct_color_spanned(name, pos, named, site).map_err(|msg| {
+                    if name == "luma" && msg == "missing argument: lightness component" {
+                        return error(node, msg).with_hint("try writing `white` or `luma(100%)`")
+                    }
+                    if site.get() >= 0 { return error(positional_site(node, site.get()), msg) }
+                    self.argument_error(node, name, args, msg)
+                })
+            },
+            "color.mix" => mix_colors(self,node,pos,named),
             "measure" => self.inspect_at(node, "measure", Value::None, pos, named),
             "here" => self.inspect_at(node, "here", Value::None, pos, named),
             "locate" => self.inspect_at(node, "locate", Value::None, pos, named),

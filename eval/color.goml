@@ -3,7 +3,7 @@ use module::values;
 use module::values::{Value,Entry};
 use module::parser::{Node};
 
-fn mix_colors(node:Node,args:Vec[Value],named:Vec[Entry]) -> Result[Value,Error] {
+fn mix_colors(vm:Vm,node:Node,args:Vec[Value],named:Vec[Entry]) -> Result[Value,Error] {
     let spans=Vec::new();
     for child in node.children {
         if child.kind=="Args" {
@@ -20,5 +20,10 @@ fn mix_colors(node:Node,args:Vec[Value],named:Vec[Entry]) -> Result[Value,Error]
         }
     }
     if let Some(e)=failure {return Err(e)}
-    at(node,values::construct_color("color.mix",args,named))
+    values::construct_color("color.mix", args, named).map_err(|msg| {
+        if msg.starts_with("expected ") && values::lookup(named, "space").is_some() {
+            return error(vm.named_site(node, "space"), msg)
+        }
+        error(node, msg)
+    })
 }

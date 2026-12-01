@@ -215,15 +215,21 @@ pub fn convert_color(c: Color, space: string) -> Result[Color, string] {
 }
 
 pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    construct_color_spanned(space, args, named, Ref::new(-1))
+}
+
+pub fn construct_color_spanned(space: string, args: Vec[Value], named: Vec[Entry], site: Ref[isize]) -> Result[Value, string] {
     let c = Call { args, named };
     if space == "color.mix" {
         return color_mix(c)
     }
     if args.len() == 1 && named.len() == 0 {
         if let Value::Color(v) = args[0] {
+            site.set(0);
             return Ok(Value::Color(convert_color(v, space)?))
         }
         if let Value::Str(hex) = args[0] && space == "rgb" {
+            site.set(0);
             let s = if hex.starts_with("#") {
                 hex
             } else {
@@ -258,35 +264,31 @@ pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Re
         };
         return Err("missing argument: "+names.split(" ")[args.len()]+" component")
     }
-    c.check(
-        n,
-        if space == "cmyk" {
-            n
-        } else {
-            n + 1
-        },
-        "",
-    )?;
+    let max = if space == "cmyk" { n } else { n + 1 };
+    if args.len() > max { site.set(max); }
+    c.check(n, max, "")?;
     let bytes = space == "rgb" || space == "color.linear-rgb" || space == "luma" || space=="color.hsl" || space=="color.hsv";
+    let chan = |i| { site.set(i); unit_component(args[i], bytes) };
+    let hue = |i| { site.set(i); hue_degrees(args[i]) };
+    let chromatic = |i| { site.set(i); chroma(args[i]) };
     let alpha = if args.len() > n {
-        unit_component(args[n], bytes)?
+        chan(n)?
     } else {
         1.0
     };
-    let chan = |i| unit_component(args[i], bytes);
     let color = match space {
         "luma" => channels(space, chan(0)?, 0.0, 0.0, alpha),
         "rgb" | "color.linear-rgb" => channels(space, chan(0)?, chan(1)?, chan(2)?, alpha),
         "cmyk" => channels(space, chan(0)?, chan(1)?, chan(2)?, chan(3)?),
         "color.hsl" | "color.hsv" => channels(
             space,
-            hue_degrees(args[0])?,
+            hue(0)?,
             chan(1)?,
             chan(2)?,
             alpha,
         ),
-        "oklab" => channels(space, chan(0)?, chroma(args[1])?, chroma(args[2])?, alpha),
-        "oklch" => channels(space, chan(0)?, chroma(args[1])?, hue_degrees(args[2])?, alpha),
+        "oklab" => channels(space, chan(0)?, chromatic(1)?, chromatic(2)?, alpha),
+        "oklch" => channels(space, chan(0)?, chromatic(1)?, hue(2)?, alpha),
         _ => return Err("unknown color space"),
     };
     Ok(Value::Color(color))
