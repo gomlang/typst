@@ -40,13 +40,16 @@ impl Vm {
         if args.pos.len() != 1 || args.named.len() != 0 {
             return Err(error(node, "expected one function"))
         }
+        let callback = callable(node, args.pos[0])?;
         let output = Vec::new();
         for arg in items {
             let input = arg.value;
-            let result = self.invoke(node, args.pos[0], Vec::from_array([input]), Vec::new())?;
+            let result = self.invoke(node, callback, Vec::from_array([input]), Vec::new())?;
             let value = if name == "filter" {
                 let Value::Bool(keep) = result else {
-                    return Err(error(node, "expected boolean from predicate"))
+                    return Err(
+                        error(node, "expected boolean, found " + values::describe_type(result)),
+                    )
                 };
                 if !keep {
                     continue;
@@ -78,13 +81,16 @@ impl Vm {
         for arg in args.named {
             match arg.key {
                 "key" => {
-                    key = Some(arg.value);
+                    key = optional_callback(node, arg.value)?;
                 },
                 "by" if name == "sorted" => {
-                    by = Some(arg.value);
+                    by = optional_callback(node, arg.value)?;
                 },
                 _ => return Err(error(node, "unexpected argument: " + arg.key)),
             }
+        }
+        if name == "sorted" && items.len() < 2 {
+            return Ok(Value::Array(items))
         }
         let mut pairs: Vec[Keyed] = Vec::new();
         for item in items {
@@ -134,13 +140,19 @@ impl Vm {
                             let r = self.invoke(
                                 node,
                                 f,
-                                Vec::from_array([pairs[right].key, pairs[left].key]),
+                                Vec::from_array([pairs[left].key, pairs[right].key]),
                                 Vec::new(),
                             )?;
                             let Value::Bool(before) = r else {
-                                return Err(error(node, "expected boolean from by function"))
+                                return Err(
+                                    error(
+                                        node,
+                                        "expected boolean from `by` function, got "
+                                            + values::describe_type(r),
+                                    ),
+                                )
                             };
-                            !before
+                            before
                         } else {
                             at(node, values::compare(pairs[right].key, pairs[left].key))? >= 0
                         };
@@ -164,4 +176,11 @@ impl Vm {
         }
         Ok(Value::Array(result))
     }
+}
+
+fn optional_callback(node: Node, v: Value) -> Result[Option[Value], Error] {
+    if let Value::None = v {
+        return Ok(None)
+    }
+    Ok(Some(callable(node, v)?))
 }

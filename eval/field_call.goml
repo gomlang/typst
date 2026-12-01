@@ -1,0 +1,72 @@
+package eval;
+
+use module::library;
+use module::parser::{Node};
+use module::values;
+use module::values::{Value};
+
+fn callable(node: Node, value: Value) -> Result[Value, Error] {
+    match value {
+        Value::Symbol(sym) => if library::callable_symbol(sym) {
+            Ok(value)
+        } else {
+            Err(error(node, "symbol " + sym.text + " is not callable"))
+        },
+        Value::Func(_) | Value::PluginFunc(_) | Value::Builtin(_) | Value::Type(_) => Ok(value),
+        _ => Err(error(node, "expected function, found " + values::describe_type(value))),
+    }
+}
+
+fn field_callee(access: Node, field: Node, target: Value, name: string) -> Result[
+    Option[Value],
+    Error,
+] {
+    if let Some(member) = builtin_field(target, name) {
+        return Ok(Some(callable(access, member)?))
+    }
+    let ty = values::type_name(target);
+    if static_method(ty, name) {
+        return Ok(None)
+    }
+    match target {
+        Value::Module(_) | Value::Symbol(_) => {
+            let member = at(field, values::field(target, name))?;
+            Ok(Some(callable(access, member)?))
+        },
+        Value::Builtin(f) => {
+            if name == "where" || name == "with" {
+                return Ok(None)
+            }
+            return Err(error(field, "function `" + f + "` does not contain field `" + name + "`"))
+        },
+        Value::Dict(_) | Value::Args(_) | Value::Array(_) => {
+            if values::field(target, name).is_ok() {
+                let msg = if ty == "dictionary" {
+                    "cannot directly call dictionary keys as functions"
+                } else {
+                    "cannot directly call named argument fields as functions"
+                };
+                return Err(error(access, msg))
+            }
+            Err(error(access, "type " + ty + " has no method `" + name + "`"))
+        },
+        Value::Content(ns) => {
+            if name == "func" || name == "at" || name == "fields" || name == "has"
+                || name == "location" {
+                return Ok(None)
+            }
+            let elem = if ns.len() == 1 {
+                ns[0].name
+            } else {
+                "sequence"
+            };
+            if values::field(target, name).is_ok() {
+                return Err(
+                    error(access, "`" + name + "` is not a valid method for element `" + elem + "`"),
+                )
+            }
+            Err(error(access, "element " + elem + " has no method `" + name + "`"))
+        },
+        _ => Ok(None),
+    }
+}

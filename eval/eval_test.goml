@@ -103,3 +103,25 @@ fn flow_finishes_the_enclosing_expression() {
         "(5, \"BB\")",
     );
 }
+
+#[test]
+fn field_calls_resolve_before_arguments_and_selector_methods_cast_operands() {
+    let bad = testing::expect_err(eval_code("let d=(x:1); d.x(missing)"), "dictionary call");
+    testing::assert_eq(bad.message, "cannot directly call dictionary keys as functions");
+    let ordinary = testing::expect_err(eval_code("let x = 4; x(missing)"), "integer call");
+    testing::assert_eq(ordinary.message, "expected function, found integer");
+    expect("type(selector(heading).before(<end>))==selector", "true");
+    expect("selector.or(heading, figure)==selector(heading).or(figure)", "true");
+}
+
+#[test]
+fn stable_sort_keeps_the_original_order_of_equal_keys() {
+    expect(
+        "((2,\"a\"),(1,\"b\"),(2,\"c\"),(1,\"d\")).sorted(key:x=>x.first(),by:(a,b)=>a<=b).map(x=>x.last())",
+        "(\"b\", \"d\", \"a\", \"c\")",
+    );
+    expect("(1,).sorted(key:x=>panic())", "(1,)");
+    expect("(2,1).sorted(key:none,by:none)", "(1, 2)");
+    let e = testing::expect_err(eval_code("().map(3)"), "invalid mapper");
+    testing::assert_eq(e.message, "expected function, found integer");
+}

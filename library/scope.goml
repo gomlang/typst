@@ -34,7 +34,7 @@ pub fn scope_of(name: string) -> Vec[Entry] {
         FUNCTIONS,
         LOADERS,
         ELEMENTS,
-        "int.min int.max int.from-bytes float.inf float.nan float.from-bytes str.from-unicode pdf.attach color.hsl color.hsv color.linear-rgb color.mix",
+        "selector.or selector.and selector.before selector.after selector.within int.min int.max int.from-bytes float.inf float.nan float.from-bytes str.from-unicode pdf.attach color.hsl color.hsv color.linear-rgb color.mix color.map color.spot gradient.linear gradient.radial gradient.conic datetime.today",
     ] {
         for key in list.split(" ") {
             if key.starts_with(prefix) {
@@ -47,4 +47,18 @@ pub fn scope_of(name: string) -> Vec[Entry] {
         }
     }
     fields
+}
+
+pub fn selector_method(name: string) -> bool {
+    has("or and before after within", name)
+}
+
+pub fn element_function(name: string) -> bool {
+    if name.starts_with("math.") {
+        return has(MATH_FUNCTIONS, name.byte_slice(5, name.byte_len()))
+    }
+    if name.starts_with("html.") {
+        return lookup(name).is_some()
+    }
+    has(ELEMENTS, name) || name == "image"
 }

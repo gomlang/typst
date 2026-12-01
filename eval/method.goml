@@ -1,6 +1,7 @@
 package eval;
 
 use module::parser::{Node};
+use module::library;
 use module::values;
 use module::values::{Value, Entry};
 
@@ -24,12 +25,26 @@ impl Vm {
             ),
             _ => (),
         }
+        if let Value::Selector(_, _) = receiver {
+            if library::selector_method(name) {
+                let operands = Vec::from_array([receiver]);
+                for v in args.pos {
+                    operands.push(v);
+                }
+                return at(node, values::selector_create(name, operands, args.named))
+            }
+        }
         if name == "where" {
             if let Value::Builtin(elem) = receiver {
-                if args.pos.len() != 0 {
-                    return Err(error(node, "unexpected positional argument"))
+                if library::element_function(elem) {
+                    if args.pos.len() != 0 {
+                        return Err(error(node, "unexpected argument"))
+                    }
+                    return Ok(Value::Selector(elem, args.named))
                 }
-                return Ok(Value::Selector(elem, args.named))
+            }
+            if values::type_name(receiver) == "function" {
+                return Err(error(node, "`where()` can only be called on element functions"))
             }
         }
         if let Value::Str(s) = receiver {
@@ -117,7 +132,7 @@ impl Vm {
         if args.pos.len() != arity || args.named.len() != 0 {
             return Result::Err(error(node, "wrong arguments to array." + name))
         }
-        let callback = args.pos[arity - 1];
+        let callback = callable(node, args.pos[arity - 1])?;
         let out = Vec::new();
         let mut acc = if name == "fold" {
             args.pos[0]
@@ -145,7 +160,9 @@ impl Vm {
                 continue;
             }
             let Value::Bool(b) = v else {
-                return Result::Err(error(node, "expected boolean from predicate"))
+                return Result::Err(
+                    error(node, "expected boolean, found " + values::describe_type(v)),
+                )
             };
             match name {
                 "filter" if b => out.push(item),
