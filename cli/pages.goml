@@ -1,0 +1,84 @@
+package cli;
+
+use std::num;
+use std::text;
+
+pub struct PageRange {
+    pub start: isize,
+    pub end: Option[isize],
+}
+
+fn page_number(raw: string) -> Result[isize, string] {
+    let page = num::parse_uint_structured(raw).map_err(|_| "not a valid page number")?;
+    if page == 0 {
+        return Err("page numbers start at one")
+    }
+    if page > 9223372036854775807 {
+        return Err("not a valid page number")
+    }
+    Ok(page.to_isize())
+}
+
+pub fn page_ranges(value: string) -> Result[Vec[PageRange], string] {
+    let ranges = Vec::new();
+    for item in text::split(value, ",") {
+        let parts = text::split(text::trim(item), "-");
+        if parts.len() == 1 {
+            if parts[0] == "" {
+                return Err("page range must not be empty")
+            }
+            let page = page_number(parts[0])?;
+            ranges.push(PageRange { start: page, end: Some(page) });
+        } else {
+            if parts.len() != 2 {
+                return Err("page range must have a single hyphen")
+            }
+            let first = text::trim(parts[0]);
+            let last = text::trim(parts[1]);
+            if first == "" && last == "" {
+                return Err("page range must have start or end")
+            }
+            let start = if first == "" {
+                1
+            } else {
+                page_number(first)?
+            };
+            let end: Option[isize] = if last == "" {
+                None
+            } else {
+                Some(page_number(last)?)
+            };
+            if let Some(stop) = end {
+                if stop < start {
+                    return Err("page range must end at a page after the start")
+                }
+            }
+            ranges.push(PageRange { start: start, end: end });
+        }
+    }
+    Ok(ranges)
+}
+
+pub fn includes(ranges: Vec[PageRange], page: isize) -> bool {
+    for interval in ranges {
+        if page >= interval.start && page <= interval.end.unwrap_or(page) {
+            return true
+        }
+    }
+    ranges.is_empty()
+}
+
+pub fn indexable(path: string) -> bool {
+    path.contains("{p}") || path.contains("{0p}") || path.contains("{n}")
+}
+
+pub fn image_path(path: string, page: isize, total: isize) -> string {
+    if !indexable(path) {
+        return path
+    }
+    let index = page.to_string();
+    let count = total.to_string();
+    let padded = text::repeat("0", count.len() - index.len()) + index;
+    let numbered = text::replace(text::replace(path, "{0p}", padded), "{n}", padded);
+    text::replace(text::replace(numbered, "{p}", index), "{t}", count)
+}

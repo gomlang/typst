@@ -1,0 +1,115 @@
+package cli;
+
+use std::math;
+use std::num;
+use std::path;
+use std::text;
+
+pub struct CompileOptions {
+    pub input: string,
+    pub output: string,
+    pub format: string,
+    pub ranges: Vec[PageRange],
+    pub ppi: f64,
+    pub pretty: bool,
+}
+
+pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
+    let paths: Vec[string] = Vec::new();
+    let mut format = "";
+    let mut ranges: Vec[PageRange] = Vec::new();
+    let mut ppi = 144.0;
+    let mut pretty = false;
+    let mut positional = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if positional || arg == "-" || !arg.starts_with("-") {
+            paths.push(arg);
+            continue
+        }
+        if arg == "--" {
+            positional = true;
+            continue
+        }
+        let (flag, inline) = match text::cut(arg, "=") {
+            Some((key, val)) => (key, Option::Some(val)),
+            None => (arg, Option::None),
+        };
+        if flag == "--pretty" {
+            pretty = num::parse_bool_structured(inline.unwrap_or("true")).map_err(
+                |_| "invalid value for --pretty",
+            )?;
+            continue
+        }
+        if flag != "-f" && flag != "--format" && flag != "--pages" && flag != "--ppi" {
+            return Err(f"unexpected argument '{flag}'")
+        }
+        let val = match inline {
+            Some(s) => s,
+            None => {
+                if i >= args.len() {
+                    return Err(f"missing value for {flag}")
+                }
+                i += 1;
+                args[i - 1]
+            },
+        };
+        match flag {
+            "--pages" => {
+                ranges = page_ranges(val)?;
+            },
+            "--ppi" => {
+                ppi = num::parse_float64_structured(val).map_err(|_| "invalid pixels per inch")?;
+                if !math::is_finite(ppi) || ppi <= 0.0 {
+                    return Err("pixels per inch must be positive")
+                }
+            },
+            _ => {
+                if val == "" {
+                    return Err("output format must not be empty")
+                }
+                format = val;
+            },
+        }
+    }
+    if paths.len() == 0 || paths.len() > 2 {
+        return Err("expected an input and optional output path")
+    }
+    let input = paths[0];
+    if input == "" {
+        return Err("input path must not be empty")
+    }
+    if input == "-" && paths.len() == 1 {
+        return Err("output must be specified when reading from stdin")
+    }
+    if format == "" {
+        format = if paths.len() == 2 && paths[1] != "-" {
+            text::to_ascii_lowercase(path::extension(paths[1]).unwrap_or(""))
+        } else {
+            "pdf"
+        };
+    }
+    if format != "pdf" && format != "png" && format != "svg" && format != "html" {
+        return Err(f"unknown output format '{format}'")
+    }
+    let output = if paths.len() == 2 {
+        paths[1]
+    } else {
+        path::with_extension(input, format)
+    };
+    if output == "" {
+        return Err("output path must not be empty")
+    }
+    Ok(
+        CompileOptions {
+            input: input,
+            output: output,
+            format: format,
+            ranges: ranges,
+            ppi: ppi,
+            pretty: pretty,
+        },
+    )
+}

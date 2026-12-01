@@ -1,0 +1,16 @@
+package cli;
+
+use std::testing;
+
+#[test]
+fn physical_page_selection() -> () {
+    let ranges = testing::expect_ok(page_ranges("-2, 4, 6 - 8, 12-"), "ranges");
+    for i in 1..16 {
+        testing::assert_eq(includes(ranges, i), i <= 2 || i == 4 || (i >= 6 && i <= 8) || i >= 12);
+    }
+    for invalid in["", "-", "0", "1,2-1", "1-2-3", "word"] {
+        testing::assert_eq(page_ranges(invalid).is_err(), true);
+    }
+    testing::assert_eq(image_path("page-{0p}-{n}-{p}-of-{t}", 5, 101), "page-005-005-5-of-101");
+    testing::assert_eq(image_path("page-{t}", 1, 1), "page-{t}");
+}
