@@ -95,7 +95,7 @@ pub fn make_stroke(args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
     if !args.is_empty() {
         if args.len()!=1 || !named.is_empty() {return Err("unexpected argument")}
         match args[0] {
-            Value::Color(_)=>{fields=Vec::from_array([Entry{key:"paint",value:args[0]}]);},
+            Value::Color(_)|Value::Gradient(_)=>{fields=Vec::from_array([Entry{key:"paint",value:args[0]}]);},
             Value::Length(_,_)=>{fields=Vec::from_array([Entry{key:"thickness",value:args[0]}]);},
             Value::Dict(es)=>{fields=es;}, Value::Stroke(_)=>return Ok(args[0]),
             _=>return Err("expected stroke, dictionary, length, or color"),
@@ -106,7 +106,7 @@ pub fn make_stroke(args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
         if !has_stroke_field(e.key) {return Err(f"unexpected key {e.key}")}
         let normalized=match (e.key,e.value) {
             (_,Value::Auto)=>continue,
-            ("paint",Value::Color(_))|("thickness",Value::Length(_,_))=>e.value,
+            ("paint",Value::Color(_))|("paint",Value::Gradient(_))|("thickness",Value::Length(_,_))=>e.value,
             ("cap",Value::Str("round"|"butt"|"square"))|("join",Value::Str("round"|"miter"|"bevel"))=>e.value,
             ("miter-limit",Value::Float(_))|("miter-limit",Value::Int(_))=>e.value,
             ("dash",v)=>dash_pattern(v)?,

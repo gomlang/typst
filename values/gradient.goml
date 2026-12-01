@@ -1,0 +1,407 @@
+package values;
+
+use std::math;
+use std::num::{ToFloat};
+
+pub struct GradientStop {
+    pub color: Color,
+    pub offset: f64,
+}
+
+pub struct Gradient {
+    pub kind: string,
+    pub space: string,
+    pub relative: string,
+    pub angle: f64,
+    pub center: (f64, f64),
+    pub focal_center: (f64, f64),
+    pub radius: f64,
+    pub focal_radius: f64,
+    pub smooth: bool,
+    pub stops: Vec[GradientStop],
+}
+
+fn gradient_ratio(v: Value) -> Result[f64, string] {
+    match v {
+        Value::Ratio(r) => Ok(r),
+        _ => Err("expected ratio"),
+    }
+}
+
+fn axes_value(p: (f64, f64)) -> Value {
+    Value::Array(Vec::from_array([Value::Ratio(p.0), Value::Ratio(p.1)]))
+}
+
+fn gradient_axes(v: Value) -> Result[(f64, f64), string] {
+    if let Value::Array(pair) = v {
+        if pair.len() == 2 {
+            return Ok((gradient_ratio(pair[0])?, gradient_ratio(pair[1])?))
+        }
+    }
+    Err("expected a pair of ratios")
+}
+
+fn gradient_stops(args: Vec[Value], space: string) -> Result[Vec[GradientStop], string] {
+    if args.len() < 2 {
+        return Err("a gradient must have at least two stops")
+    }
+    let stops = Vec::new();
+    let explicit = match args[0] {
+        Value::Array(_) => true,
+        _ => false,
+    };
+    for i in 0..args.len() {
+        let (v, r) = match args[i] {
+            Value::Array(pair) if explicit => {
+                if pair.len() != 2 {
+                    return Err("a color stop must contain exactly two entries")
+                };
+                (pair[0], gradient_ratio(pair[1])?)
+            },
+            Value::Color(_) if !explicit => (args[i], i.to_f64() / (args.len() - 1).to_f64()),
+            _ => return Err("either all stops must have an offset or none of them can"),
+        };
+        if r < 0.0 || r > 1.0 {
+            return Err("offset must be between 0 and 1")
+        }
+        if i > 0 && r < stops[i - 1].offset {
+            return Err("offsets must be in monotonic order")
+        }
+        let Value::Color(c) = v else {
+            return Err("expected color")
+        };
+        stops.push(GradientStop { color: convert_color(c, space)?, offset: r });
+    }
+    if stops[0].offset != 0.0 {
+        return Err("first stop must have an offset of 0")
+    }
+    if stops[stops.len() - 1].offset != 1.0 {
+        return Err("last stop must have an offset of 100%")
+    }
+    Ok(stops)
+}
+
+pub fn construct_gradient(kind: string, args: Vec[Value], named: Vec[Entry]) -> Result[
+    Value,
+    string,
+] {
+    let extra = match kind {
+        "linear" => " angle dir ",
+        "radial" => " radius center focal-radius focal-center ",
+        "conic" => " angle center ",
+        _ => return Err("unknown gradient kind"),
+    };
+    let c = Call { args, named };
+    c.check(0, args.len(), " space relative " + extra)?;
+    let space = named_space(c)?;
+    if !(" rgb luma cmyk color.linear-rgb color.hsl color.hsv oklab oklch ").contains(
+        " " + space + " ",
+    ) {
+        return Err("expected color space")
+    }
+    let stops = gradient_stops(args, space)?;
+    let relative = match lookup(named, "relative") {
+        Option::None | Some(Value::Auto) => "",
+        Some(Value::Str(s)) if s == "self" || s == "parent" => s,
+        _ => return Err("expected auto, self, or parent"),
+    };
+    let angle = match (lookup(named, "angle"), lookup(named, "dir")) {
+        (Some(Value::Angle(a)), Option::None) => a,
+        (Option::None, Some(Value::Direction(d))) => match d {
+            "rtl" => math::PI,
+            "ttb" => math::PI / 2.0,
+            "btt" => 1.5 * math::PI,
+            _ => 0.0,
+        },
+        (Option::None, Option::None) => 0.0,
+        _ => return Err("expected angle or direction"),
+    };
+    let center = gradient_axes(lookup(named, "center").unwrap_or(axes_value((0.5, 0.5))))?;
+    let focal = match lookup(named, "focal-center") {
+        Option::None | Some(Value::Auto) => center,
+        Some(v) => gradient_axes(v)?,
+    };
+    let radius = gradient_ratio(lookup(named, "radius").unwrap_or(Value::Ratio(0.5)))?;
+    let focal_radius = gradient_ratio(lookup(named, "focal-radius").unwrap_or(Value::Ratio(0.0)))?;
+    if kind == "radial" {
+        if focal_radius > radius {
+            return Err("the focal radius must be smaller than the end radius")
+        }
+        let dx = focal.0 - center.0;
+        let dy = focal.1 - center.1;
+        if math::sqrt(dx * dx + dy * dy) >= radius - focal_radius {
+            return Err("the focal circle must be inside of the end circle")
+        }
+    }
+    Ok(
+        Value::Gradient(
+            Gradient {
+                kind,
+                space,
+                relative,
+                angle,
+                center,
+                focal_center: focal,
+                radius,
+                focal_radius,
+                smooth: true,
+                stops,
+            },
+        ),
+    )
+}
+
+fn sample_position(pos: Value) -> Result[f64, string] {
+    match pos {
+        Value::Ratio(x) => Ok(clamp_unit(x)),
+        Value::Angle(a) => {
+            let t = a / math::TAU;
+            Ok(t - math::floor(t))
+        },
+        _ => Err("expected ratio or angle"),
+    }
+}
+
+pub fn gradient_sample(g: Gradient, position: f64) -> Result[Color, string] {
+    let t = clamp_unit(position);
+    let mut lo = 0;
+    let mut hi = g.stops.len() - 1;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if g.stops[mid].offset < t {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 {
+        while lo + 1 < g.stops.len() && g.stops[lo + 1].offset == 0.0 {
+            lo += 1;
+        }
+        return Ok(g.stops[lo].color)
+    }
+    let b = g.stops[lo];
+    if t == b.offset {
+        return Ok(b.color)
+    }
+    let a = g.stops[lo - 1];
+    let w = (t - a.offset) / (b.offset - a.offset);
+    let weighted = |c: Color, n: f64| Value::Array(
+        Vec::from_array([Value::Color(c), Value::Float(n)]),
+    );
+    let mix = color_mix(
+        Call {
+            args: Vec::from_array([weighted(a.color, 1.0 - w), weighted(b.color, w)]),
+            named: Vec::from_array([Entry { key: "space", value: Value::Builtin(g.space) }]),
+        },
+    )?;
+    let Value::Color(col) = mix else {
+        return Err("expected color")
+    };
+    Ok(col)
+}
+
+fn push_stop(stops: Vec[GradientStop], color: Color, offset: f64) -> () {
+    if stops.len() > 0 {
+        let last = stops[stops.len() - 1];
+        if last.offset == offset && color_equal(last.color, color) {
+            return ()
+        }
+    }
+    stops.push(GradientStop { color, offset });
+}
+
+fn gradient_positions(g: Gradient) -> Vec[Value] {
+    let arr = Vec::new();
+    for stop in g.stops {
+        arr.push(
+            Value::Array(Vec::from_array([Value::Color(stop.color), Value::Ratio(stop.offset)])),
+        );
+    }
+    arr
+}
+
+fn gradient_method(g: Gradient, name: string, c: Call) -> Result[Value, string] {
+    if name == "sample" || name == "samples" {
+        if name == "sample" {
+            c.check(1, 1, "")?;
+            return Ok(Value::Color(gradient_sample(g, sample_position(c.args[0])?)?))
+        }
+        c.check(0, c.args.len(), "")?;
+        let out = Vec::new();
+        for pos in c.args {
+            out.push(Value::Color(gradient_sample(g, sample_position(pos)?)?));
+        }
+        return Ok(Value::Array(out))
+    }
+    if name == "repeat" || name == "sharp" {
+        c.check(
+            1,
+            1,
+            if name == "repeat" {
+                " mirror "
+            } else {
+                " smoothness "
+            },
+        )?;
+        let n = integer(c.args[0])?.to_isize();
+        if n < 1 {
+            return Err("must repeat at least once")
+        }
+        let stops = Vec::new();
+        let count = n.to_f64();
+        if name == "repeat" {
+            let mirror = c.named_bool("mirror", false)?;
+            for i in 0..n {
+                let reversed = mirror && i % 2 == 1;
+                for j in 0..g.stops.len() {
+                    let stop = g.stops[if reversed {
+                        g.stops.len() - 1 - j
+                    } else {
+                        j
+                    }];
+                    let offset = if reversed {
+                        (i + 1).to_f64() - stop.offset
+                    } else {
+                        i.to_f64() + stop.offset
+                    };
+                    push_stop(stops, stop.color, offset / count);
+                }
+            }
+            return Ok(Value::Gradient(Gradient { stops, ..g }))
+        }
+        if n < 2 {
+            return Err("sharp gradients must have at least two stops")
+        }
+        let smooth = gradient_ratio(lookup(c.named, "smoothness").unwrap_or(Value::Ratio(0.0)))?;
+        if smooth < 0.0 || smooth > 1.0 {
+            return Err("smoothness must be between 0 and 1")
+        }
+        let delta = smooth / (4.0 * count);
+        for i in 0..n {
+            let color = gradient_sample(g, i.to_f64() / (count - 1.0))?;
+            push_stop(
+                stops,
+                color,
+                i.to_f64() / count
+                    + (if i > 0 {
+                        delta
+                    } else {
+                        0.0
+                    }),
+            );
+            push_stop(
+                stops,
+                color,
+                (i + 1).to_f64() / count
+                    - (if i + 1 < n {
+                        delta
+                    } else {
+                        0.0
+                    }),
+            );
+        }
+        return Ok(Value::Gradient(Gradient { stops, smooth: false, ..g }))
+    }
+    c.check(0, 0, "")?;
+    Ok(
+        match name {
+            "kind" => Value::Builtin("gradient." + g.kind),
+            "space" => Value::Builtin(g.space),
+            "relative" => if g.relative == "" {
+                Value::Auto
+            } else {
+                Value::Str(g.relative)
+            },
+            "stops" => Value::Array(gradient_positions(g)),
+            "angle" => if g.kind == "radial" {
+                Value::None
+            } else {
+                Value::Angle(g.angle)
+            },
+            "center" => if g.kind == "linear" {
+                Value::None
+            } else {
+                axes_value(g.center)
+            },
+            "radius" => if g.kind == "radial" {
+                Value::Ratio(g.radius)
+            } else {
+                Value::None
+            },
+            "focal-center" => if g.kind == "radial" {
+                axes_value(g.focal_center)
+            } else {
+                Value::None
+            },
+            "focal-radius" => if g.kind == "radial" {
+                Value::Ratio(g.focal_radius)
+            } else {
+                Value::None
+            },
+            _ => return Err("gradient does not have method " + name),
+        },
+    )
+}
+
+fn gradient_equal(a: Gradient, b: Gradient) -> bool {
+    a.kind == b.kind && a.space == b.space && a.relative == b.relative && a.angle == b.angle
+        && a.center == b.center
+        && a.focal_center == b.focal_center
+        && a.radius == b.radius
+        && a.focal_radius == b.focal_radius
+        && a.smooth == b.smooth
+        && equal(Value::Array(gradient_positions(a)), Value::Array(gradient_positions(b)))
+}
+
+fn gradient_repr(g: Gradient) -> string {
+    let fields = Vec::new();
+    let angle = g.angle - math::floor(g.angle / math::TAU) * math::TAU;
+    if g.kind != "radial" && angle != 0.0 {
+        let dir = if angle == math::PI / 2.0 {
+            "rtl"
+        } else if angle == math::PI {
+            "ttb"
+        } else if angle == 1.5 * math::PI {
+            "btt"
+        } else {
+            ""
+        };
+        fields.push(
+            if g.kind == "linear" && dir != "" {
+                "dir: " + dir
+            } else {
+                "angle: " + repr(Value::Angle(g.angle))
+            },
+        );
+    }
+    if g.kind != "linear" && g.center != (0.5, 0.5) {
+        fields.push("center: " + repr(axes_value(g.center)));
+    }
+    if g.kind == "radial" {
+        if g.radius != 0.5 {
+            fields.push("radius: " + repr(Value::Ratio(g.radius)));
+        }
+        if g.focal_center != g.center {
+            fields.push("focal-center: " + repr(axes_value(g.focal_center)));
+        }
+        if g.focal_radius != 0.0 {
+            fields.push("focal-radius: " + repr(Value::Ratio(g.focal_radius)));
+        }
+    }
+    if g.space != "oklab" {
+        fields.push("space: " + g.space);
+    }
+    if g.relative != "" {
+        fields.push("relative: " + repr(Value::Str(g.relative)));
+    }
+    for stop in g.stops {
+        let pos = if g.kind == "conic" {
+            Value::Angle(stop.offset * math::TAU)
+        } else {
+            Value::Ratio(stop.offset)
+        };
+        fields.push("(" + color_repr(stop.color) + ", " + repr(pos) + ")");
+    }
+    "gradient." + g.kind + "(" + fields.join(", ") + ")"
+}

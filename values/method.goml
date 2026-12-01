@@ -408,6 +408,7 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
         Value::Content(ns) => return content_method(ns, name, c),
         Value::Int(i) => return int_method(i, name, c),
         Value::Float(x) => return float_method(x, name, c),
+        Value::Gradient(g) => return gradient_method(g,name,c),
         Value::Color(color) => return color_method(color, name, c),
         Value::Bytes(bs) => return bytes_method(bs, name, c),
         Value::Version(ps) => {
