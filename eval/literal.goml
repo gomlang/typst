@@ -1,5 +1,7 @@
 package eval;
 
+use module::parser::{Node};
+
 use std::num;
 use module::values;
 use module::values::{Value};
@@ -143,4 +145,21 @@ pub fn unquote(text: string) -> string {
         start = i;
     }
     out + text.byte_slice(start, end)
+}
+
+fn integer_literal(node:Node,raw:string,negated:bool)->Result[Value,Error] {
+    let result=if negated {negated_integer(raw)} else {integer(raw)};
+    result.map_err(|message| {
+        let err=error(node,message);
+        if message=="cannot write minimum integer manually" {
+            return err.with_hint("Typst integers are always initially positive")
+                .with_hint("2^63 does not fit into a signed 64-bit integer")
+                .with_hint("try writing `int.min`")
+        }
+        if message!="integer value is too large" && message!="integer value is too small" {return err}
+        let err=err.with_hint("value does not fit into a signed 64-bit integer");
+        if raw.starts_with("0x") || raw.starts_with("0o") || raw.starts_with("0b") {return err}
+        err.with_hint("a floating point number could approximately represent this value")
+            .with_hint(f"you can use a floating point number by appending a dot: `{raw}.`")
+    })
 }

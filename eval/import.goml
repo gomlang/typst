@@ -100,7 +100,7 @@ impl Vm {
         if parts.len() == 2 {
             match original {
                 Value::Str(_) | Value::Path(_, _) if expression.kind != "Str" => return Err(
-                    error(expression, "dynamic import requires an explicit name"),
+                    error(expression, "dynamic import requires an explicit name").with_hint("you can name the import with `as`"),
                 ),
                 _ => (),
             }
@@ -109,7 +109,7 @@ impl Vm {
                 ("Str", Value::Module(m)) => m.get().name,
                 ("FieldAccess", _) => spelling(source, significant(expression)[2]),
                 _ => return Result::Err(
-                    error(expression, "dynamic import requires an explicit name"),
+                    error(expression, "dynamic import requires an explicit name").with_hint("you can name the import with `as`"),
                 ),
             };
             let ident = syntax::next_token(name, 0, "code");

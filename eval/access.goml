@@ -168,7 +168,7 @@ fn mutable_slot(old: Value, step: Step, create: bool) -> Result[Slot, Error] {
                     error(
                         step.node,
                         "dictionary does not contain key " + values::repr(Value::Str(key)),
-                    ),
+                    ).with_hint("use `insert` to add or update values"),
                 ),
             };
             if step.unused != "" {

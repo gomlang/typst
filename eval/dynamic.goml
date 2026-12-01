@@ -73,10 +73,18 @@ fn symbol_call(node: Node, pos: Vec[Value]) -> Result[Value, Error] {
     if errors.len() == 0 {
         return Ok(value)
     }
-    let failures: Vec[Diagnostic] = Vec::new();
+    let failures: Vec[Error] = Vec::new();
     for item in errors {
         let site = positional_site(node, item.0);
-        failures.push(Diagnostic { start: site.start, end: site.end, message: item.1 });
+        let err = error(site,item.1);
+        let failure = if item.1.starts_with("invalid variant value:") {
+            err.with_hint("variant value must be exactly one grapheme cluster")
+        } else if item.1.starts_with("duplicate modifier within variant:") {
+            err.with_hint("modifiers are not ordered, so each one may appear only once")
+        } else {err};
+        failures.push(failure);
     }
-    Err(aggregate(failures))
+    let primary=failures[0];
+    for i in 1..failures.len() { primary.related.push(failures[i]); }
+    Err(primary)
 }

@@ -6,13 +6,13 @@ use module::values::{Value, Entry, Element};
 use module::library;
 
 impl Vm {
-    fn expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+    fn eval_expression(self: Vm, source: string, node: Node) -> Result[Value, Error] {
         let text = spelling(source, node);
         match node.kind {
             "None" => Result::Ok(Value::None),
             "Auto" => Result::Ok(Value::Auto),
             "Bool" => Result::Ok(Value::Bool(text == "true")),
-            "Int" => at(node, integer(text)),
+            "Int" => integer_literal(node,text,false),
             "Float" => Result::Ok(Value::Float(at(node, decimal(text))?)),
             "Numeric" => at(node, number_unit(text)),
             "Str" => Result::Ok(Value::Str(unquote(text))),
@@ -34,7 +34,7 @@ impl Vm {
                 let parts = significant(node);
                 let op = spelling(source, parts[0]);
                 if op == "-" && parts[1].kind == "Int" {
-                    return at(node, negated_integer(spelling(source, parts[1])))
+                    return integer_literal(node,spelling(source,parts[1]),true)
                 }
                 at(node, values::unary(op, self.expr(source, parts[1])?))
             },

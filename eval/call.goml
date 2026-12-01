@@ -133,7 +133,7 @@ impl Vm {
             } else {
                 self.expr(source, field[0])?
             };
-            let callee = field_callee(self, parts[0], field[2], receiver, name)?;
+            let callee = field_callee(self, source, parts[0], field[2], receiver, name)?;
             let args = match args {
                 Some(early) => early,
                 None => self.arguments(source, parts[1])?,
@@ -236,12 +236,13 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
-            "__test-repr" => {
-                let rendered:Vec[Value]=Vec::new();
-                for v in pos {rendered.push(Value::Str(values::repr(v)));}
-                at(node,library::call("assert.eq",rendered,named))
+            "__test" | "__test-repr" => {
+                if pos.len()!=2 || !named.is_empty() {return Err(error(node,"expected two arguments"))}
+                let lhs=values::repr(pos[0]);
+                let rhs=values::repr(pos[1]);
+                let ok=if name=="__test-repr" {lhs==rhs} else {values::equal(pos[0],pos[1])};
+                if ok {Ok(Value::None)} else {Err(error(node,f"Assertion failed: {lhs} != {rhs}"))}
             },
-            "__test" => at(node, library::call("assert.eq",pos,named)),
             "__test.gated" | "__test.deprecated" => Ok(Value::None),
             "symbol" => symbol_call(node, pos),
             "eval" => self.dynamic(node, pos, named),
@@ -252,7 +253,9 @@ impl Vm {
                 let Some(query) = self.query else {
                     return Err(error(node, "query requires a document context"))
                 };
-                at(node, query(pos[0]))
+                let result=at(node,query(pos[0]))?;
+                if let Some(trace)=self.query_trace {trace(self,node,pos[0],result);}
+                Ok(result)
             },
             "path" => self.construct_path(node, pos, named),
             "arguments" => Ok(Value::Args(args.items)),
@@ -293,7 +296,27 @@ impl Vm {
         if name == "cite" && pos.len() == 1 {
             if let Value::Str(key) = pos[0] {return Err(cite_label_error(node,key));}
         }
-        let value = library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))?;
+        let value = library::call(name, pos, named).map_err(|message| {
+            if name=="int" && !pos.is_empty() {
+                let site = if message.starts_with("base ") {self.named_site(node,"base")} else {positional_site(node,0)};
+                let err=error(site,message);
+                if message=="integer value is too large" || message=="integer value is too small" {
+                    return err.with_hint("value does not fit into a signed 64-bit integer").with_hint("try using a floating point number")
+                }
+                return err
+            }
+            native_call_error(node, name, named, message)
+        })?;
+        if name=="grid" || name=="table" || name=="outline" {
+            if let Value::Content(elements)=value {
+                for field in named {
+                    if let Value::Func(_) = field.value {
+                        let site=self.source_span(self.named_site(node,field.key));
+                        for e in elements {e.fields.push(Entry {key:"__site."+name+"."+field.key,value:site.value});}
+                    }
+                }
+            }
+        }
         if name == "cite" {
             if let Value::Content(elements) = value {
                 for elem in elements {

@@ -1,0 +1,65 @@
+package eval;
+
+use module::parser::{Node};
+
+pub struct SourceText {
+    pub name: string,
+    pub text: string,
+}
+
+pub struct Tracepoint {
+    pub source: SourceText,
+    pub start: isize,
+    pub end: isize,
+    pub message: string,
+}
+
+impl Error {
+    pub fn with_hint(self:Error,message:string)->Error {
+        self.hints.push(Diagnostic{start:self.start,end:self.end,message});
+        self
+    }
+
+    pub fn located(self: Error, name: string, text: string) -> Error {
+        if self.source.is_some() || name == "" { return self }
+        Error {source: Some(SourceText {name,text}), ..self}
+    }
+
+    pub fn at_site(self: Error, start: isize, end: isize) -> Error {
+        if self.start >= 0 { return self }
+        let hints=Vec::new();
+        for hint in self.hints {
+            hints.push(if hint.start<0 {Diagnostic{start,end,..hint}} else {hint});
+        }
+        Error {start,end,hints,..self}
+    }
+}
+
+impl Vm {
+    pub fn at_origin(self:Vm,name:string)->Vm { Vm {origin:name,..self} }
+
+    fn named_site(self:Vm, call:Node, key:string) -> Node {
+        let Some(source)=self.sources.get(self.origin) else {return call};
+        for part in call.children {
+            if part.kind!="Args" {continue}
+            for child in part.children {
+                if child.kind!="Named" {continue}
+                let pair=significant(child);
+                if pair.len()>=3 && pair[0].end<=source.byte_len() && spelling(source,pair[0])==key {return pair[2]}
+            }
+        }
+        call
+    }
+
+    pub fn trace_error(self: Vm, failure: Error, node: Node, message: string) -> Error {
+        let source = SourceText {name:self.origin,text:self.sources.get(self.origin).unwrap_or("")};
+        let err = failure.located(source.name,source.text);
+        if let Some(actual) = err.source {
+            if source.name == actual.name && node.start <= err.start && node.end >= err.end { return err }
+        }
+        if node.end > node.start {
+            err.trace.push(Tracepoint {source,start:node.start,end:node.end,message});
+        }
+        err
+    }
+}
