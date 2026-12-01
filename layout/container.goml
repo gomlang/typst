@@ -199,8 +199,12 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     } else {
         grow_axis(local.extent_y.get(), padding.top, padding.bottom, s.size, 0.0)
     };
+    decorate_container(child, node, s, w, h, padding, 0.0)
+}
+
+fn decorate_container(child: Page, node: document::Content, s: Style, w: f64, h: f64, padding: SideLengths, skip: f64) -> Page {
     let offset = padding.resolve(s.size, w, h);
-    let child_page = offset_page(child, w, h, offset.left, offset.top);
+    let child_page = offset_page(child, w, h, offset.left, offset.top - skip);
     let outset = side_lengths(node, "outset", "0pt").resolve(s.size, w, h);
     let fill = paint(property(node, "fill", "none"), "none");
     let (color, thick) = stroke(property(node, "stroke", "none"), "none", s.size);
@@ -264,8 +268,61 @@ fn frame_spacing(flow: Flow, node: document::Content, s: Style, p: Paragraph) ->
     (above, below)
 }
 
+fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
+    let padding = side_lengths(node, "inset", "0pt");
+    let width = dimension(property(node, "width", "auto"), s.size, s.available, -1.0);
+    let offered = if width >= 0.0 { width } else { s.available };
+    let inset = padding.resolve(s.size, offered, s.region_height);
+    let full = max_length(0.0, s.region_height - inset.top - inset.bottom);
+    let pod = Geometry {
+        fit_width: offered >= 1e99,
+        fit_height: flow.geometry.fit_height,
+        ..canvas(max_length(0.0, offered - inset.left - inset.right), full),
+    };
+    let local = Flow { size_fragments: true, ..flow_in(pod, flow.book) };
+    // Lay the first fragment into the remainder of the current region. Later
+    // regions start at zero with their full height.
+    let (above, _) = frame_spacing(flow, node, s, p);
+    let gap = if flow.used.get() { max_length(flow.gap.get(), above) } else { 0.0 };
+    let start = if pod.fit_height { 0.0 } else {
+        min_length(full, max_length(0.0, s.region_height - flow.room() + gap))
+    };
+    local.cursor.set(start);
+    local.extent_y.set(start);
+    for child in document::paragraphs(node.children) {
+        block(local, child, s, p, 0.0);
+    }
+    local.add_page();
+
+    let mut natural = 0.0;
+    for child in local.pages {
+        natural = max_length(natural, child.width);
+    }
+    let w = if width >= 0.0 { width } else {
+        grow_axis(natural, padding.left, padding.right, s.size, 0.0)
+    };
+    for i in 0..local.pages.len() {
+        let child = local.pages[i];
+        let skip = if i == 0 { start } else { 0.0 };
+        if i == 0 && local.pages.len() > 1 && child.height <= skip
+            && child.runs.is_empty() && child.shapes.is_empty() && child.groups.is_empty()
+            && child.rules.is_empty() && child.images.is_empty() && child.anchors.is_empty() {
+            continue;
+        }
+        if i > 0 { flow.next_region(); }
+        let h = grow_axis(child.height - skip, padding.top, padding.bottom, s.size, 0.0);
+        place_frame(flow, node, s, p, indent, decorate_container(child, node, s, w, h, padding, skip));
+    }
+}
+
 fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
     let height = block_height(node, s);
+    if node.kind == "block" && height.is_none() && !node.children.is_empty()
+        && property(node, "breakable", "true") != "false"
+        && (!flow.geometry.fit_height || flow.region_height >= 1e99) {
+        fragmented_container(flow, node, s, p, indent);
+        return;
+    }
     if node.kind == "block" && property(node, "breakable", "true") != "false"
         && node.children.is_empty() && !flow.geometry.fit_height && flow.region_height > 0.0 {
         if let Some(h) = height {
@@ -321,7 +378,7 @@ fn place_frame(
     } else {
         0.0
     };
-    if !floating && flow.used.get() && gap + frame.height > flow.room() {
+    if !floating && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && gap + frame.height > flow.room() {
         flow.next_region();
     }
     let y = if floating && align.contains("bottom") && !flow.geometry.fit_height {

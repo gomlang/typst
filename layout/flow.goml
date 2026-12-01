@@ -28,6 +28,7 @@ fn blank_page(g: Geometry) -> Page {
 }
 
 struct Flow {
+    size_fragments: bool,
     shrink_width:bool,
     geometry: Geometry,
     region_height: f64,
@@ -53,12 +54,12 @@ impl Flow {
         finish_notes(self);
         let page = self.page.get();
         let g = self.geometry;
-        let width = if g.fit_width {
+        let width = if g.fit_width || self.size_fragments {
             g.left + self.extent_x.get() + g.right
         } else {
             page.width
         };
-        let height = if g.fit_height {
+        let height = if g.fit_height || self.size_fragments {
             self.extent_y.get() + g.bottom
         } else {
             page.height
@@ -545,7 +546,7 @@ fn paragraph(
             }
             required += below + style.size * 0.67;
         }
-        if flow.used.get() && required > flow.room() {
+        if (flow.used.get() || flow.cursor.get() > flow.geometry.top) && required > flow.room() {
             let old_count = flow.pages.len();
             flow.next_region();
             if flow.pages.len() != old_count {
@@ -949,6 +950,10 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "block" if property(node, "breakable", "true") == "false"
             || property(node, "width", "auto") != "auto"
             || property(node, "height", "auto") != "auto"
+            || property(node, "spacing", "auto") != "auto"
+            || property(node, "above", "auto") != "auto"
+            || property(node, "below", "auto") != "auto"
+            || property(node, "clip", "false") == "true"
             || property(node, "fill", "none") != "none"
             || property(node, "stroke", "none") != "none"
             || property(node, "inset", "0pt") != "0pt" => {
@@ -982,6 +987,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
+        size_fragments: false,
         shrink_width:g.fit_width,
         geometry: g,
         region_height: if g.fit_height {

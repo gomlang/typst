@@ -81,3 +81,15 @@ fn explicit_block_height_uses_the_remaining_region_and_continues() {
     testing::assert_eq(last.height, 15.0);
     testing::assert_eq(pages[1].shapes[pages[1].shapes.len()-1].height, 10.0);
 }
+
+#[test]
+fn decorated_block_continues_across_columns_with_consistent_width() {
+    let source = "#set page(width:100pt, height:auto, margin:0pt, columns:2)\n#set columns(gutter:10pt)\n#block(fill:red, inset:2pt)[A#colbreak()Wider]";
+    let doc = testing::expect_ok(compile_geometry(source), "fragmented block");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.runs.len(), 2);
+    testing::assert_eq(page.runs[0].x, 2.0);
+    testing::assert_eq(page.runs[1].x, 57.0);
+    testing::assert_eq(page.shapes.len(), 2);
+    testing::assert_eq(page.shapes[0].width, page.shapes[1].width);
+}
