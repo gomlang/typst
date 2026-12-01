@@ -114,8 +114,18 @@ fn append_with_anchor(c: document::Content, out: Vec[Node], ctx: Context, id: st
     if first.tag == "" {
         first = located(wrapped_node("span", first), c);
     }
-    if attr(first, "id").is_none() {
+    if let Some(existing) = attr(first, "id") {
+        if existing != id {
+            if first.generated_anchor && !first.children.is_empty() {
+                ctx.locations.aliases.set(existing, id);
+                first.attrs.set(0, ("id", id));
+            } else {
+                ctx.locations.aliases.set(id, existing);
+            }
+        }
+    } else {
         first.attrs.insert(0, ("id", id));
+        first = Node { generated_anchor: true, ..first };
     }
     rendered[0] = first;
     for n in rendered {
@@ -132,4 +142,87 @@ fn href(c: document::Content, ctx: Context) -> string {
         return "#" + property(c, "target", c.text)
     }
     property(c, "dest", "")
+}
+
+// A link can precede its target. Fold IDs that ended up on the same DOM node
+// once all targets have emitted their content.
+fn resolve_anchor_aliases(node: Node, aliases: HashMap[string, string]) {
+    if aliases.len() == 0 { return }
+    if node.tag == "a" {
+        for i in 0..node.attrs.len() {
+            let (key, value) = node.attrs[i];
+            if key == "href" && value.starts_with("#") {
+                let mut id = value.byte_slice(1, value.len());
+                for _ in 0..aliases.len() {
+                    let Some(next) = aliases.get(id) else { break };
+                    id = next;
+                }
+                node.attrs.set(i, (key, "#" + id));
+            }
+        }
+    }
+    for child in node.children { resolve_anchor_aliases(child, aliases); }
+}
+
+fn realizes_anchor(anchor: document::Content, target: document::Content) -> bool {
+    anchor.kind == "context.anchor" && target.kind != "context.anchor"
+        && anchor.start == target.start && anchor.end == target.end
+}
+
+fn empty_target(nodes: Vec[document::Content], i: isize) -> bool {
+    let node = nodes[i];
+    node.kind == "metadata" || node.kind == "context.anchor"
+        && !(i + 1 < nodes.len() && realizes_anchor(node, nodes[i+1]))
+        || node.kind == "sequence" && node.children.is_empty()
+}
+
+fn html_paragraph(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    if c.children.is_empty() || values::lookup(c.fields, "body").is_some() {
+        let p = element("p");
+        convert_children(c, p.children, ctx)?;
+        collapse_anchor_spaces(p.children);
+        out.push(located(p, c));
+        return Ok(())
+    }
+    let mut left = 0;
+    let mut right = c.children.len();
+    while left < right && (empty_target(c.children, left) || c.children[left].kind == "space") {
+        if c.children[left].kind != "space" { append(c.children[left], out, ctx)?; }
+        left += 1;
+    }
+    while right > left && (empty_target(c.children, right - 1) || c.children[right-1].kind == "space") {
+        right -= 1;
+    }
+    if left < right {
+        let p = element("p");
+        convert_children(document::Content { children: c.children.slice(left, right).to_vec(), ..c }, p.children, ctx)?;
+        collapse_anchor_spaces(p.children);
+        out.push(located(p, c));
+    }
+    for i in right..c.children.len() {
+        if c.children[i].kind != "space" { append(c.children[i], out, ctx)?; }
+    }
+    Ok(())
+}
+
+// Empty anchor spans provide no visible neighbor for source markup spaces.
+fn collapse_anchor_spaces(nodes: Vec[Node]) {
+    let mut visible = false;
+    let mut pending = -1;
+    let mut i = 0;
+    while i < nodes.len() {
+        let child = nodes[i];
+        if child.source_space {
+            if !visible || pending >= 0 {
+                let _ = nodes.remove(i);
+                continue
+            }
+            pending = i;
+        } else if !(child.generated_anchor && child.children.is_empty()) {
+            visible = true;
+            pending = -1;
+        }
+        i += 1;
+    }
+    if pending >= 0 { let _ = nodes.remove(pending); }
 }

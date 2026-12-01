@@ -7,6 +7,7 @@ use module::document;
 
 struct Locations {
     ids: HashMap[string, string],
+    aliases: HashMap[string, string],
     prefixes: HashMap[string, string],
     cited: HashMap[string, bool],
     clusters: HashMap[string, string],
@@ -84,7 +85,9 @@ fn assign_locations(c: document::Content, loc: Locations, order: Vec[isize], at:
         }
     }
     if c.kind == "footnote" && property(c, "body", "") == "" {
-        assign_location(loc, "note." + order[at.get()].to_string(), label);
+        if property(c, "custom-entry", "") == "" || has_backlink(c) {
+            assign_location(loc, "note." + order[at.get()].to_string(), label);
+        }
         at.set(at.get() + 1);
         return
     } else if c.kind == "cite" && loc.prefixes.get(key).unwrap_or("") != "" {
@@ -100,6 +103,7 @@ fn assign_locations(c: document::Content, loc: Locations, order: Vec[isize], at:
 fn document_locations(body: document::Content) -> Locations {
     let loc = Locations {
         ids: HashMap::new(),
+        aliases: HashMap::new(),
         prefixes: HashMap::new(),
         cited: HashMap::new(),
         clusters: HashMap::new(),

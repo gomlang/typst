@@ -135,6 +135,10 @@ fn expand(
             }
             let prop=Content{attrs,..n};
             let mut prepared=prop;
+            if n.kind == "footnote" && vm.target_name() == "html"
+                && values::lookup(n.fields, "__show").is_some() && attribute(n, "body", "") == "" {
+                prepared = html_endnote(vm, prop)?;
+            }
             if n.kind=="grid" || n.kind=="table" {
                 let ctx=vm.contextual().styled(fields).introspecting(|method,receiver,args,named| {
                     if method=="measure" {
@@ -303,6 +307,7 @@ fn contextual_document(
             let refs=if stable {index}else{prior_refs.unwrap_or(index)};
             let lookup=if stable {current}else{timeline};
             for i in 0..blocks.len() {
+                if target == "html" { inherit_endnote_styles(blocks[i], shell.attrs, false); }
                 blocks.set(
                     i,
                     resolve_quotes(

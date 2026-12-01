@@ -100,7 +100,7 @@ fn note_link(note: Endnote, marker: bool, backlink_target: bool) -> Node {
         ),
     );
     let sup = wrapped_node("sup", link);
-    if backlink_target {
+    if backlink_target && note.marker_id != "" {
         sup.attrs.push(("id", note.marker_id));
     }
     sup.attrs.push(
@@ -133,14 +133,26 @@ fn note_marker(c: document::Content, ctx: Context) -> Result[Node, string] {
 fn endnotes(ctx: Context) -> Result[Node, string] {
     let list = element("ol");
     list.attrs.push(("style", "list-style-type: none"));
-    for note in ctx.notes.entries {
+    for i in 0..ctx.notes.entries.len() {
+        let note = ctx.notes.entries[i];
         let li = element("li");
         li.attrs.push(("id", note.entry_id));
-        li.children.push(note_link(note, false, false));
-        convert_children(note.body, li.children, ctx)?;
+        if property(note.body, "custom-entry", "") == "" {
+            li.children.push(note_link(note, false, false));
+        }
+        convert_children(note.body, li.children, Context { endnote: i, ..ctx })?;
         list.children.push(li);
     }
     let section = wrapped_node("section", list);
     section.attrs.push(("role", "doc-endnotes"));
     Ok(section)
+}
+
+fn has_backlink(node: document::Content) -> bool {
+    for child in node.children {
+        if child.kind == "footnote.entry" || child.kind != "footnote" && has_backlink(child) {
+            return true
+        }
+    }
+    false
 }

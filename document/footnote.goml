@@ -1,0 +1,26 @@
+package document;
+
+use module::eval;
+use module::values;
+
+fn html_endnote(vm: eval::Vm, note: Content) -> Result[Content, eval::Error] {
+    let entry = content("footnote.entry", "", note.children, note.start, note.end);
+    let source = to_elements(Vec::from_array([note]))[0];
+    entry.fields.push(values::Entry { key: "note", value: values::Value::Content(Vec::from_array([source])) });
+    let children = apply_deferred(vm, note, Vec::from_array([entry]))?;
+    note.attrs.set("custom-entry", "true");
+    Ok(Content { children, ..note })
+}
+
+// HTML endnotes are inserted at the end of the document and inherit the
+// document's styles. Preserve styles that were applied inside the note body.
+fn inherit_endnote_styles(node: Content, root: HashMap[string, string], inside: bool) {
+    if inside {
+        for (key, value) in root.entries() {
+            if key.contains(".") && !node.attrs.contains(key) { node.attrs.set(key, value); }
+        }
+    }
+    for child in node.children {
+        inherit_endnote_styles(child, root, inside || node.kind == "footnote");
+    }
+}

@@ -105,7 +105,7 @@ fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) ->
         let matched = take_to(cursor, hi);
         if r.styled {
             for n in matched {
-                style_deep(n, r.styles);
+                style_deep(n, r.styles, vm.target_name() == "html");
                 out.push(n);
             }
         } else {

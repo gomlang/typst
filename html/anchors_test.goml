@@ -1,0 +1,15 @@
+package html;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn html_anchors_respect_explicit_paragraph_boundaries() {
+    let source = "#par[#metadata(none) <inside>]\n\n#metadata(none) <outside> body\n\n#link(<inside>)[A] #link(<outside>)[B]";
+    let doc = testing::expect_ok(document::compile_target(
+        source, "main.typ", |_, _| Err("no import"), |_, _| Err("no file"),
+        |origin, path| Ok((origin, path)), Vec::new(), "html",
+    ), "compile anchored paragraphs");
+    let result = testing::expect_ok(export(doc, false), "render anchored paragraphs");
+    testing::assert(result.contains("<p><span id=\"inside\"></span></p><span id=\"outside\"></span><p>body</p>"));
+}

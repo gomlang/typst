@@ -7,6 +7,7 @@ struct Context {
     text_size: string,
     serial: Ref[isize],
     notes: Notes,
+    endnote: isize,
     locations: Locations,
     quote_depth: isize,
 }
@@ -72,8 +73,7 @@ fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Resul
         if child.kind == "context.anchor" && i < c.children.len() {
             let target = c.children[i];
             let id = anchor_for(child, ctx.locations);
-            if id != "" && target.start == child.start && target.end == child.end
-                && target.kind != "context.anchor"
+            if id != "" && realizes_anchor(child, target)
                 && anchor_for(target, ctx.locations) == "" {
                 append_with_anchor(target, out, ctx, id)?;
                 i += 1;
@@ -141,7 +141,7 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
         "text" | "symbol" | "smartquote" => characters(c.text),
         "space" => Node { source_space: true, ..characters(" ") },
         "linebreak" => element("br"),
-        "par" => element("p"),
+        "par" => return html_paragraph(c, out, ctx),
         "emph" => element("em"),
         "strong" => element("strong"),
         "title" => element("h1"),
@@ -159,6 +159,10 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
             }
             out.push(located(note_marker(c, ctx)?, c));
             return Ok(())
+        },
+        "footnote.entry" if ctx.endnote >= 0 => {
+            out.push(note_link(ctx.notes.entries[ctx.endnote], false, false));
+            return convert_children(c, out, ctx)
         },
         "raw" => raw(c, ctx)?,
         "image" => web_image(c)?,
@@ -252,6 +256,7 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
         serial: Ref::new(0),
         text_size: property(doc.body,"text.size","11pt"),
         notes: collect_notes(doc.body, locations)?,
+        endnote: -1,
         quote_depth: 0,
     };
     if property(doc.body, "__unstable", "false") == "true" {
@@ -284,6 +289,7 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
                         }
                     }
                 }
+                resolve_anchor_aliases(child, locations.aliases);
                 preserve_whitespace(child);
                 return Ok(child)
             }
@@ -330,6 +336,7 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
     if has_math(body) {
         head.children.push(wrapped_node("style", characters(math_css())));
     }
+    resolve_anchor_aliases(body, locations.aliases);
     preserve_whitespace(body);
     root.children.push(head);
     root.children.push(body);

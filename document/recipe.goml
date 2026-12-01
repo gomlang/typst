@@ -17,7 +17,7 @@ struct Recipe {
 fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Content], eval::Error] {
     if r.styled {
         for node in nodes {
-            style_deep(node, r.styles);
+            style_deep(node, r.styles, vm.target_name() == "html");
         }
         return Ok(nodes)
     }
@@ -36,12 +36,11 @@ fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Conte
     Ok(displayed(output, r.span.start, r.span.end))
 }
 
-fn style_deep(node: Content, styles: Styles) {
-    apply_show_styles(node,styles,Vec::new(),true)
-
+fn style_deep(node: Content, styles: Styles, html: bool) {
+    apply_show_styles(node, styles, Vec::new(), true, html)
 }
 
-fn apply_show_styles(node:Content,styles:Styles,parent:Vec[values::Entry],top:bool) {
+fn apply_show_styles(node:Content,styles:Styles,parent:Vec[values::Entry],top:bool,html:bool) {
     let original=node.fields.copy();
     let applied=Styles::new();
     let existing=match values::lookup(node.fields,"__show_style") {Some(values::Value::Dict(es))=>es.copy(),_=>Vec::new()};
@@ -65,7 +64,10 @@ fn apply_show_styles(node:Content,styles:Styles,parent:Vec[values::Entry],top:bo
             if key==k || key.starts_with(k+"."){node.attrs.set(key,value);applied.attrs.set(key,value);break;}
         }
     }
-    for child in node.children {apply_show_styles(child,applied,original,false);}
+    // An endnote is realized in its own container, outside the paragraph.
+    if !html || node.kind != "footnote" {
+        for child in node.children {apply_show_styles(child,applied,original,false,html);}
+    }
 }
 
 fn apply_outer_style(node:Content,styles:Styles) {
@@ -201,7 +203,8 @@ fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,
                 apply_generated(vm,r,next,selector_name,guard,serial,depth+1)?
             };
             for result in results {out.push(result);}
-        } else if (n.kind=="outline" && (selector_name=="heading" || selector_name=="outline.entry")) || n.kind=="equation" || n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
+        } else if n.kind=="footnote" && selector_name=="footnote.entry" && vm.target_name()=="html"
+            || (n.kind=="outline" && (selector_name=="heading" || selector_name=="outline.entry")) || n.kind=="equation" || n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
             out.push(defer_recipe(item,r));
         } else {
             out.push(item);
