@@ -1,0 +1,22 @@
+package tests;
+
+use module::ide::browser;
+use module::source;
+use module::html;
+use module::document;
+use std::testing;
+
+#[test]
+fn html_positions_use_character_indices_and_source_bytes() -> () {
+    let src = source::Source::new("main.typ", "Ça va ?");
+    let doc = testing::expect_ok(document::compile(src.text()), "compile");
+    let root = testing::expect_ok(html::document_tree(doc), "DOM");
+    let p = browser::Position { path: Vec::from_array([1, 0, 0]), character: Some(1) };
+    let (_, byte) = testing::expect_some(browser::jump_from_click(root, src, p), "click");
+    testing::assert_eq(byte, 2);
+    let matches = browser::jump_from_cursor(root, src, 2);
+    testing::assert_eq(matches.len(), 1);
+    testing::assert_eq(matches[0].path.len(), 2);
+    testing::assert_eq(matches[0].path[0], 1);
+    testing::assert_eq(matches[0].path[1], 0);
+}

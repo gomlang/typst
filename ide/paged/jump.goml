@@ -1,0 +1,121 @@
+package paged;
+
+use module::layout;
+use module::fonts;
+use module::source;
+
+#[derive(Debug, PartialEq)]
+pub struct Position {
+    pub page: isize,
+    pub x: f64,
+    pub y: f64,
+}
+
+pub enum Jump {
+    File(string, isize),
+    Url(string),
+    Position(Position),
+}
+
+fn contains(run: layout::TextRun, point: Position) -> bool {
+    run.x <= point.x && point.x <= run.x + run.width && run.y - run.size <= point.y
+        && point.y <= run.y
+}
+
+fn link(pages: Vec[layout::Page], target: string) -> Option[Jump] {
+    if !target.starts_with("#") {
+        return Some(Jump::Url(target));
+    }
+    let name = target.byte_slice(1, target.byte_len());
+    for i in 0..pages.len() {
+        for anchor in pages[i].anchors {
+            if anchor.label == name {
+                return Some(Jump::Position(Position { page: i + 1, x: anchor.x, y: anchor.y }));
+            }
+        }
+    }
+    None
+}
+
+fn offset(book: fonts::FontBook, src: source::Source, run: layout::TextRun, x: f64) -> Option[isize] {
+    let start = run.source_start;
+    let end = run.source_end;
+    let text = src.text();
+    if start < 0 || start > end || end > text.byte_len() || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end) {
+        return None;
+    }
+    if text.byte_slice(start, end) != run.text || run.math {
+        return Some(start);
+    }
+    let mut byte = if run.rtl {
+        end
+    } else {
+        start
+    };
+    let mut left = run.x;
+    for glyph in book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl) {
+        let length = glyph.text.byte_len();
+        let right = left + glyph.advance;
+        let next = if run.rtl {
+            byte - length
+        } else {
+            byte + length
+        };
+        if x <= right {
+            return Some(
+                if x - left > glyph.advance / 2.0 {
+                    next
+                } else {
+                    byte
+                },
+            );
+        }
+        byte = next;
+        left = right;
+    }
+    Some(byte)
+}
+
+pub fn jump_from_click(pages: Vec[layout::Page], src: source::Source, point: Position) -> Option[
+    Jump,
+] {
+    if point.page < 1 || point.page > pages.len() {
+        return None;
+    }
+    let runs = pages[point.page - 1].runs;
+    for run in runs {
+        if run.link != "" && contains(run, point) {
+            return link(pages, run.link);
+        }
+    }
+    let mut i = runs.len();
+    while i > 0 {
+        i -= 1;
+        let run = runs[i];
+        if contains(run, point) {
+            if let Some(pos) = offset(fonts::FontBook::system(), src, run, point.x) {
+                return Some(Jump::File(src.id, pos));
+            }
+        }
+    }
+    None
+}
+
+pub fn jump_from_cursor(pages: Vec[layout::Page], src: source::Source, cursor: isize) -> Vec[
+    Position,
+] {
+    let positions: Vec[Position] = Vec::new();
+    let Some((start, end)) = src.text_leaf_at(cursor) else {
+        return positions;
+    };
+    for i in 0..pages.len() {
+        for run in pages[i].runs {
+            if run.source_start < end && start < run.source_end {
+                positions.push(Position { page: i + 1, x: run.x, y: run.y });
+                break;
+            }
+        }
+    }
+    positions
+}

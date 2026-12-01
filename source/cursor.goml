@@ -1,0 +1,30 @@
+package source;
+
+fn text_leaf(src: Source, cursor: isize, before: bool) -> Option[(isize, isize)] {
+    for entry in src.entries {
+        let n = entry.node;
+        if n.children.len() != 0 {
+            continue;
+        }
+        if before && !(n.start < cursor && cursor <= n.end) {
+            continue;
+        }
+        if !before && !(n.start <= cursor && cursor < n.end) {
+            continue;
+        }
+        return match n.kind {
+            "Text" | "MathLetter" | "MathNumber" | "MathSymbol" => Some((n.start, n.end)),
+            _ => None,
+        };
+    }
+    None
+}
+
+impl Source {
+    pub fn text_leaf_at(self: Source, cursor: isize) -> Option[(isize, isize)] {
+        if let Some(range) = text_leaf(self, cursor, true) {
+            return Some(range);
+        }
+        text_leaf(self, cursor, false)
+    }
+}

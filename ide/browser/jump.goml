@@ -1,0 +1,118 @@
+package browser;
+
+use module::html;
+use module::source;
+
+pub struct Position {
+    pub path: Vec[isize],
+    pub character: Option[isize],
+}
+
+fn text_offset(text: string, character: isize) -> isize {
+    let mut bytes = 0;
+    let mut left = character;
+    for c in text.chars() {
+        if left <= 0 {
+            break;
+        }
+        bytes += c.to_string().byte_len();
+        left -= 1;
+    }
+    bytes
+}
+
+fn count_chars(value: string) -> isize {
+    let mut count = 0;
+    for c in value.chars() {
+        count += 1;
+    }
+    count
+}
+
+fn child_index(parent: html::Node, index: isize) -> Option[isize] {
+    let mut dom = -1;
+    let mut after_text = false;
+    for i in 0..parent.children.len() {
+        let is_text = parent.children[i].tag == "";
+        if !is_text || !after_text {
+            dom += 1;
+            if dom == index {
+                return Some(i);
+            }
+        }
+        after_text = is_text;
+    }
+    None
+}
+
+pub fn jump_from_click(root: html::Node, src: source::Source, point: Position) -> Option[
+    (string, isize),
+] {
+    let mut node = root;
+    let mut offset = point.character.unwrap_or(0);
+    if offset < 0 {
+        return None;
+    }
+    for depth in 0..point.path.len() {
+        let mut i = child_index(node, point.path[depth])?;
+        let mut child = node.children[i];
+        if depth + 1 == point.path.len() && child.tag == "" {
+            while offset > count_chars(child.value) {
+                offset -= count_chars(child.value);
+                i += 1;
+                if i >= node.children.len() || node.children[i].tag != "" {
+                    return None;
+                }
+                child = node.children[i];
+            }
+        }
+        node = child;
+    }
+    let start = node.source_start;
+    let end = node.source_end;
+    if start < 0 || end < start || end > src.text().byte_len() {
+        return None;
+    }
+    let mut add = 0;
+    for entry in src.entries {
+        let n = entry.node;
+        if n.kind == "Text" && n.start <= start && end <= n.end {
+            add = text_offset(src.text().byte_slice(start, end), offset);
+            break;
+        }
+    }
+    Some((src.id, start + add))
+}
+
+fn find(root: html::Node, path: Vec[isize], start: isize, end: isize, out: Vec[Position]) -> () {
+    let mut dom = -1;
+    let mut after_text = false;
+    for n in root.children {
+        let text = n.tag == "";
+        if !after_text || !text {
+            dom += 1;
+        }
+        after_text = text;
+        if text {
+            if n.source_start < end && start < n.source_end {
+                out.push(Position { path, character: None });
+                return;
+            }
+        } else {
+            let next: Vec[isize] = Vec::new();
+            for index in path {
+                next.push(index);
+            }
+            next.push(dom);
+            find(n, next, start, end, out);
+        }
+    }
+}
+
+pub fn jump_from_cursor(root: html::Node, src: source::Source, cursor: isize) -> Vec[Position] {
+    let positions: Vec[Position] = Vec::new();
+    if let Some((start, end)) = src.text_leaf_at(cursor) {
+        find(root, Vec::new(), start, end, positions);
+    }
+    positions
+}

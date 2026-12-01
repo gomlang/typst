@@ -1,0 +1,33 @@
+package tests;
+
+use module::ide::paged;
+use module::source;
+use module::document;
+use module::layout;
+use std::testing;
+
+#[test]
+fn jump_uses_layout_and_shaped_cluster_widths() -> () {
+    let src = source::Source::new("main.typ", "hello wonderful world\n\nhttps://example.org");
+    let doc = testing::expect_ok(document::compile(src.text()), "compile");
+    let pages = layout::paginate(doc);
+    let targets = paged::jump_from_cursor(pages, src, 3);
+    testing::assert_eq(targets.len(), 1);
+    let p = targets[0];
+    match testing::expect_some(paged::jump_from_click(pages, src, p), "hit") {
+        File(id, offset) => {
+            testing::assert_eq(id, "main.typ");
+            testing::assert_eq(offset, 0);
+        },
+        _ => testing::assert(false),
+    }
+    let r = pages[0].runs;
+    let last = r[r.len() - 1];
+    match testing::expect_some(
+        paged::jump_from_click(pages, src, paged::Position { page: 1, x: last.x + 1.0, y: last.y }),
+        "link",
+    ) {
+        Url(dest) => testing::assert_eq(dest, "https://example.org"),
+        _ => testing::assert(false),
+    }
+}
