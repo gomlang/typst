@@ -42,10 +42,22 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
     out
 }
 
+fn numeric_text(value:string)->bool {
+    let mut decimal=false;
+    let mut digit=false;
+    for ch in value.chars() {
+        if ch>='0' && ch<='9' {digit=true;}
+        else if ch=='.' && !decimal {decimal=true;}
+        else {return false}
+    }
+    digit
+}
+
 fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     let name=lexeme(src,n);
     if n.kind=="MathFrac" || n.kind=="MathRoot" {return "n"}
-    if n.kind=="Str" || n.kind=="MathNumber" {return "a"}
+    if n.kind=="MathNumber" {return "n"}
+    if n.kind=="Str" {return if numeric_text(name.byte_slice(1,name.byte_len()-1)) {"n"} else {"a"}}
     if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
     if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
     if math_operator(name) {return "l"}
@@ -120,7 +132,7 @@ fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[
         let mut c=if edges!="" {edges} else {node_class(src,n,f)};
         if c=="v" && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
         let mut gap=spacing(previous,c,s);
-        let text=n.kind=="Str";
+        let text=n.kind=="Str" && c=="a";
         if previous!="" && had_space && gap==0.0 && (previous=="f" || c=="f" || previous_text || text) {
             let id=s.font.face.glyph_id(32);
             let (w,a,d)=s.font.dimensions(id);

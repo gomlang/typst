@@ -115,7 +115,7 @@ fn takes_limits(src: string, n: parser::Node, s: Style) -> bool {
 fn named_script(src: string, group: parser::Node, key: string, s: Style) -> Formula {
     if let Some(n) = named_node(src, group, key) {
         if n.kind != "None" {
-            return render(src, n, s)
+            return supplied_script(render(src, n, s))
         }
     }
     empty()
@@ -312,11 +312,11 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             let mut tr = named_script(src, group, "tr", sup);
             let mut br = named_script(src, group, "br", sub);
             if !takes_limits(src, args[0], s) {
-                if tr.items.is_empty() {
+                if !has_attachment(tr) {
                     tr = t;
                     t = empty();
                 }
-                if br.items.is_empty() {
+                if !has_attachment(br) {
                     br = b;
                     b = empty();
                 }
