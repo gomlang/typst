@@ -1,0 +1,78 @@
+package values;
+
+pub fn outline_entry_method(name:string)->bool {
+    match name {"body"|"prefix"|"page"|"inner"|"indented"=>true,_=>false}
+}
+
+fn outline_body(entry:Element)->Result[Value,string] {
+    if let Some(body)=lookup(entry.fields,"__outline.body") {return Ok(body)}
+    if let Some(Value::Content(items))=lookup(entry.fields,"element") {
+        if items.len()==1 {
+            let item=items[0];
+            if item.name=="heading" {return Ok(lookup(item.fields,"body").unwrap_or(Value::Content(item.children)))}
+            if item.name=="figure" {
+                if let Some(Value::Content(caption))=lookup(item.fields,"caption") {
+                    if caption.len()==1 && caption[0].name=="figure.caption" {return Ok(Value::Content(caption[0].children))}
+                    return Ok(Value::Content(caption))
+                }
+                return Ok(Value::Content(Vec::new()))
+            }
+            if item.name=="equation" || item.name=="math.equation" {return Ok(Value::Content(Vec::new()))}
+            return Err("cannot outline "+item.name)
+        }
+    }
+    Err("cannot outline sequence")
+}
+
+fn outline_text(value:Value)->Value {
+    if let Value::Str(s)=value {return Value::Content(Vec::from_array([text_element(s)]))}
+    value
+}
+
+fn outline_method(entry:Element,name:string,c:Call)->Result[Value,string] {
+    if name=="indented" {
+        c.check(2,2," gap ")?;
+        if lookup(entry.fields,"__outline.page").is_none(){return Err("must be called within the context of an outline")}
+        let kids=Vec::new();
+        if let Value::Content(prefix)=outline_text(c.args[0]) {
+            for child in prefix {kids.push(child);}
+            kids.push(Element{name:"h",text:"",children:Vec::new(),fields:Vec::from_array([Entry{key:"amount",value:lookup(c.named,"gap").unwrap_or(Value::Length(0.0,0.5))}])});
+        }
+        let Value::Content(inner)=outline_text(c.args[1]) else {return Err("expected content")};
+        for child in inner {kids.push(child);}
+        let fields=Vec::from_array([Entry{key:"body",value:Value::Content(kids)}]);
+        if let Some(indent)=lookup(entry.fields,"indent") {
+            if !equal(indent,Value::Auto) {
+                fields.push(Entry{key:"inset",value:Value::Dict(Vec::from_array([Entry{key:"left",value:indent}]))});
+            }
+        }
+        return Ok(Value::Content(Vec::from_array([Element{name:"block",text:"",fields,children:kids}])))
+    }
+    c.check(0,0,"")?;
+    let body=outline_body(entry)?;
+    if name=="body" {return Ok(body)}
+    if name=="prefix" {
+        let prefix=lookup(entry.fields,"__outline.prefix").unwrap_or(Value::Str(""));
+        if equal(prefix,Value::Str("")) {return Ok(Value::None)}
+        return Ok(outline_text(prefix))
+    }
+    let page=lookup(entry.fields,"__outline.page").ok_or("outlined element must have a location")?;
+    if name=="page" {return Ok(outline_text(page))}
+    let Value::Content(kids)=body else {return Err("expected outlined body")};
+    let result=kids.copy();
+    let stretch=Entry{key:"amount",value:Value::Fraction(1.0)};
+    if let Some(Value::None)=lookup(entry.fields,"fill") {
+        result.push(Element{name:"h",text:"",fields:Vec::from_array([stretch]),children:Vec::new()});
+    } else {
+        let filler=match lookup(entry.fields,"fill") {
+            Some(Value::Content(fill))=>fill,
+            _=>Vec::from_array([Element{name:"repeat",text:"",fields:Vec::new(),children:Vec::from_array([text_element(".")])}]),
+        };
+        result.push(Element{name:"space",text:" ",fields:Vec::new(),children:Vec::new()});
+        result.push(Element{name:"box",text:"",fields:Vec::from_array([Entry{key:"width",value:Value::Fraction(1.0)}]),children:filler});
+        result.push(Element{name:"space",text:" ",fields:Vec::new(),children:Vec::new()});
+    }
+    result.push(text_element("⁠"));
+    if let Value::Content(label)=outline_text(page){for element in label {result.push(element);}}
+    Ok(Value::Content(result))
+}

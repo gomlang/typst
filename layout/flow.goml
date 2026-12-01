@@ -671,15 +671,6 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "colbreak" => {
             flow.next_region();
         },
-        "v" => {
-            let spec = property(node, "amount", node.text);
-            if attr(node, "weak", "false") == "true" {
-                if flow.used.get() {
-                    flow.gap.set(
-                        dimension(spec, style.size, flow.region_height, 0.0),
-                    );
-                }
-            } else {
         "divider" => {
             let settings=HashMap::new();
             for (key,value) in node.attrs.entries() {settings.set(key,value);}
@@ -690,16 +681,26 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             let line=document::Content{kind:"line",attrs:settings,..node};
             place_frame(flow,line,style,p,indent,inline_line(line,style));
         },
+        "v" => {
+            let spec = property(node, "amount", node.text);
+            if attr(node, "weak", "false") == "true" {
+                if flow.used.get() {
+                    flow.gap.set(
+                        dimension(spec, style.size, flow.region_height, 0.0),
+                    );
+                    flow.block_gap.set(true);
+                }
+            } else {
                 if spec.ends_with("fr") {
                     let share = dimension(
                         spec.byte_slice(0, spec.byte_len() - 2),
                         style.size,
                         1.0,
                         0.0,
-                    flow.block_gap.set(true);
                     );
                     if share > 0.0 {
                         flow.flexes.push(vertical_cut(flow.page.get(), share));
+                        flow.gap.set(0.0);
                     }
                 } else {
                     flow.cursor.set(
@@ -708,7 +709,6 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
                 }
                 flow.used.set(true);
-                        flow.gap.set(0.0);
                 flow.block_gap.set(true);
             }
         },
@@ -727,6 +727,15 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         },
         "quote" => place_quote(flow,node,style,p,indent),
         "outline" => {
+            let widths:HashMap[isize,f64]=HashMap::new();
+            for entry in node.children {
+                if entry.kind != "outline.entry" {continue}
+                let prefix=attr(entry,"prefix","");
+                if prefix=="" {continue}
+                let level=num::parse_int_structured(attr(entry,"level","1")).unwrap_or(1);
+                let width=measured(flow.book,prefix,style).width+0.5*style.size;
+                widths.set(level,max_length(width,widths.get(level).unwrap_or(0.0)));
+            }
             for child in node.children {
                 if child.kind != "outline.entry" {
                     block(flow, child, style, p, indent);
@@ -734,6 +743,22 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 }
                 let level = num::parse_int_structured(attr(child, "level", "1")).unwrap_or(1);
                 let children = child.children.copy();
+                let prefix=attr(child,"prefix","");
+                let automatic=match values::lookup(child.fields,"indent") {
+                    Some(values::Value::Auto) | None => true,
+                    _ => false,
+                };
+                if prefix!="" {
+                    let width=measured(flow.book,prefix,style).width;
+                    let inset=if automatic {widths.get(level).unwrap_or(width+0.5*style.size)} else {width+0.5*style.size};
+                    if children.len()>=2 && children[0].kind=="text" && children[0].text==prefix
+                        && children[1].kind=="space" {
+                        let _=children.remove(0);let _=children.remove(0);
+                    }
+                    children.insert(0,document::content("h",(inset-width).to_string()+"pt",Vec::new(),child.start,child.start));
+                    children.insert(0,document::content("text",prefix,Vec::new(),child.start,child.start));
+                    child.attrs.set("hanging-indent",inset.to_string()+"pt");
+                }
                 let target = attr(child, "target", "");
                 let fill = property(child, "fill", ".");
                 if fill != "none" {
@@ -762,7 +787,12 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     ),
                 );
                 let offset = match values::lookup(child.fields, "indent") {
-                    Some(values::Value::Auto) | None => max_length(0.0, (level - 1).to_f64()) * style.size * 1.2,
+                    Some(values::Value::Auto) | None => {
+                        let fallback=1.2*style.size;
+                        let mut total=max_length(0.0,(level-1).to_f64())*fallback;
+                        for (prior, width) in widths.entries() {if prior<level {total+=width-fallback;}}
+                        total
+                    },
                     Some(length) => path_length(length,style.size,style.available),
                 };
                 let indent = indent + offset;
@@ -786,14 +816,6 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 );
             }
         },
-        "heading" => {
-            let depth = attr(node, "depth", "1");
-            let scale = match depth {
-                "1" => 1.4,
-                "2" => 1.2,
-                _ => 1.0,
-            };
-            let above = if depth == "1" {
         "raw" if property(node,"block","false")=="true" => {
             let parts:Vec[Inline]=Vec::new();
             collect_inline(flow.book,node,style,parts);
@@ -811,6 +833,14 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             let frame=Page{width:w,height:local.extent_y.get(),..local.page.get()};
             place_frame(flow,node,style,p,indent,frame);
         },
+        "heading" => {
+            let depth = attr(node, "depth", "1");
+            let scale = match depth {
+                "1" => 1.4,
+                "2" => 1.2,
+                _ => 1.0,
+            };
+            let above = if depth == "1" {
                 1.8
             } else {
                 1.44

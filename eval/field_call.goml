@@ -73,6 +73,7 @@ fn field_callee(vm: Vm, source:string, access: Node, field: Node, target: Value,
             } else {
                 "sequence"
             };
+            if elem=="outline.entry" && values::outline_entry_method(name) {return Ok(None)}
             if values::field(target, name).is_ok() {
                 return Err(
                     error(access, "`" + name + "` is not a valid method for element `" + elem + "`"),
@@ -116,9 +117,9 @@ impl Vm {
 
 fn default_setting(setting: string) -> Option[Value] {
     match setting {
-        "document.format" | "document.date" => Some(Value::Auto),
+        "outline.indent" | "outline.title" | "document.format" | "document.date" => Some(Value::Auto),
         "document.author" | "document.keywords" => Some(Value::Array(Vec::new())),
-        "document.title" | "document.description" => Some(Value::None),
+        "outline.depth" | "document.title" | "document.description" => Some(Value::None),
         "text.font" => Some(Value::Str("libertinus serif")),
         "text.lang" => Some(Value::Str("en")),
         "text.size" => Some(Value::Length(11.0, 0.0)),

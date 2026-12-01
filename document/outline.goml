@@ -164,6 +164,10 @@ fn nav_body(
                 item.children.copy()
             };
             let entry = content("outline.entry", "", kids, node.start, node.end);
+            let body=if item.kind=="heading" {
+                values::lookup(item.fields,"body").unwrap_or(Value::Content(to_elements(kids)))
+            } else if item.kind=="equation" {Value::Content(Vec::new())} else {Value::Content(to_elements(kids))};
+            values::insert_entry(entry.fields,"__outline.body",body);
             values::insert_entry(entry.fields, "element", Value::Content(Vec::from_array([e])));
             if timeline.paged {
                 values::insert_entry(
@@ -174,9 +178,13 @@ fn nav_body(
             }
             entry.attrs.set("tree-level", parents.len().to_string());
             entry.attrs.set("level", level.to_string());
+            if let Some(fill)=values::lookup(node.fields,"outline.entry.fill") {
+                entry.attrs.set("fill",scalar(fill));
+                values::insert_entry(entry.fields,"fill",fill);
+            }
             entry.attrs.set("target", token);
             let mut prefix = attribute(item, "number", "");
-            if item.kind == "figure" {
+            if item.kind == "figure" && prefix != "" {
                 prefix = localized_name(
                     figure_kind(item),
                     attribute(item, "text.lang", "en"),
@@ -197,11 +205,18 @@ fn nav_body(
             if let Some(Value::Location(p)) = values::lookup(item.fields, "__location") {
                 locations.push(p);
                 let place = placement(timeline, p);
-                entry.attrs.set("page", place.page.to_string());
+                if timeline.paged {
+                    let pattern=if place.numbering=="" || place.numbering=="none" {"1"} else {place.numbering};
+                    let count=physical_page_counter(timeline,p)?;
+                    let number=display_counter(timeline,Value::Builtin("page"),p,count,Vec::from_array([Value::Str(pattern)]),Vec::new())?;
+                    entry.attrs.set("page",scalar(number));
+                }
             }
+            values::insert_entry(entry.fields,"__outline.page",Value::Str(attribute(entry,"page","1")));
+            values::insert_entry(entry.fields,"__outline.prefix",Value::Str(prefix));
             children.push(entry);
         }
-        return Ok(Content { children: children, ..node })
+        return Ok(Content { children: apply_deferred(timeline.vm.contextual().styled(node.fields),node,children)?, ..node })
     }
     let children = Vec::new();
     for child in node.children {
