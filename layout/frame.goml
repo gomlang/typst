@@ -4,6 +4,7 @@ use std::bytes;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub families:Vec[string],
     pub source_start: isize,
     pub source_end: isize,
     pub text: string,
@@ -52,6 +53,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub page:isize,
     pub alt: string,
     pub before: isize,
     pub x: f64,

@@ -4,13 +4,17 @@ use module::document;
 use module::media;
 use module::values;
 use std::bytes;
+use std::num;
 
 fn identify_image(node: document::Content) -> Result[(bytes::Bytes, media::Info), string] {
     let Some(values::Value::Bytes(raw)) = values::lookup(node.fields, "data") else {
         return Err("missing image data")
     };
     let data = bytes::Bytes::from_vec(raw);
-    let info = media::identify(data)?;
+    let info = media::identify_page(
+        data,
+        num::parse_int_structured(property(node, "page", "1")).unwrap_or(1),
+    )?;
     Ok((data, info))
 }
 
@@ -41,7 +45,8 @@ fn image_frame(node: document::Content, style: Style) -> Result[Page, string] {
     let page = blank_page(canvas(width, height));
     page.images.push(
         Image {
-            alt:property(node,"alt",""),
+            page: num::parse_int_structured(property(node, "page", "1")).unwrap_or(1),
+            alt: property(node, "alt", ""),
             before: 0,
             x: (width - iw) * 0.5,
             y: (height - ih) * 0.5,

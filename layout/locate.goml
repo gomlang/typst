@@ -1,0 +1,47 @@
+package layout;
+
+use module::document;
+use module::values;
+
+fn tag_locations(node: document::Content, inherited: string, numbering: HashMap[string, string]) -> document::Content {
+    let attrs: HashMap[string, string] = HashMap::new();
+    for (k, v) in node.attrs.entries() {
+        attrs.set(k, v);
+    }
+    let format = attr(node, "page.numbering", inherited);
+    // Measurement owns this copy of the tree. The ordinary export only contains user labels.
+    if let Some(values::Value::Location(path)) = values::lookup(node.fields, "__location") {
+        attrs.set("label", path);
+        numbering.set(path, format);
+    } else {
+        let _ = attrs.remove("label");
+    }
+    let children: Vec[document::Content] = Vec::new();
+    for c in node.children {
+        children.push(tag_locations(c, format, numbering));
+    }
+    document::Content { attrs, children, ..node }
+}
+
+pub fn locate(doc: document::Document) -> document::Placements {
+    let numbering: HashMap[string, string] = HashMap::new();
+    let measured = document::Document { body: tag_locations(doc.body, "none", numbering) };
+    let pages = paginate(measured);
+    let locations: HashMap[string, document::Placement] = HashMap::new();
+    for i in 0..pages.len() {
+        for a in pages[i].anchors {
+            if !locations.contains(a.label) {
+                locations.set(
+                    a.label,
+                    document::Placement {
+                        page: i + 1,
+                        x: a.x,
+                        y: a.y,
+                        numbering: numbering.get(a.label).unwrap_or("none"),
+                    },
+                );
+            }
+        }
+    }
+    document::Placements { locations, pages: pages.len() }
+}

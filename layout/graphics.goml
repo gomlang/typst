@@ -258,7 +258,7 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
     for child in node.children {
         collect_inline(book, child, Style { available: inner, ..s }, parts);
     }
-    let lines = break_lines(opportunities(book,parts,s.rtl), inner, s.size);
+    let lines = break_lines(opportunities(book, parts, s.rtl), inner, s.size);
     let mut natural_width = 0.0;
     let mut natural_height = 0.0;
     let leading = s.size * 0.65;

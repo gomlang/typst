@@ -5,6 +5,7 @@ use module::bidi;
 use module::fonts;
 use module::math;
 use std::text;
+use std::unicode;
 use ecosystem::unicode_text;
 
 enum InlineKind {
@@ -13,6 +14,8 @@ enum InlineKind {
     Space,
     Break,
     Opportunity,
+    Hyphen(string),
+    Fraction(f64),
     Equation(math::Formula),
     Frame(Page),
 }
@@ -27,12 +30,12 @@ struct Inline {
 
 fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
     let mut width=0.0;
-    for glyph in book.shape_direction(value,style.size,style.bold,style.italic,style.mono,style.level%2==1) {
+    for glyph in book.shape_with(style.families,value,style.size,style.bold,style.italic,style.mono,style.level%2==1) {
         width+=glyph.advance;
     }
     Inline {
         kind:InlineKind::Text(value),style,width,
-        ascent:book.face(style.bold,style.italic,style.mono).cap_height() * style.size, descent:0.0,
+        ascent:book.face_with(style.families,style.bold,style.italic,style.mono).cap_height() * style.size, descent:0.0,
     }
 }
 
@@ -59,7 +62,7 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
         let space_style = range_style(style,length,offset,start);
         if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(control(InlineKind::Break,space_style,0.0)); }
         else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
-        else if !preserve { output.push(control(InlineKind::Space,space_style,book.measure(" ",style.size,style.bold,style.italic,style.mono))); }
+        else if !preserve { output.push(control(InlineKind::Space,space_style,measured(book," ",space_style).width)); }
     }
     if length > start {
         output.push(measured(book,value.byte_slice(start,length),range_style(style,length,start,length)));
@@ -102,7 +105,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             for child in node.children {collect_inline(book,child,linked,output);}
             return
         },
-        "metadata" | "pdf.attach" => return,
+        "metadata" | "pdf.attach" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => return,
         "image" => {
             if let Ok(frame)=image_frame(node,style) {
                 output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
@@ -115,8 +118,13 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "h" => {
-            let w = dimension(attr(node,"amount",node.text),style.size,0.0,0.0);
-            output.push(control(InlineKind::Text(""),style,w));
+            let amount=attr(node,"amount",node.text);
+            if amount.ends_with("fr") {
+                let fr=dimension(amount.byte_slice(0,amount.byte_len()-2),style.size,0.0,0.0);
+                output.push(control(InlineKind::Fraction(fr),style,0.0));
+            } else {
+                output.push(control(InlineKind::Text(""),style,dimension(amount,style.size,style.available,0.0)));
+            }
             return
         },
         _ => {},
@@ -132,7 +140,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space => " ",
         InlineKind::Break => "\n",
-        InlineKind::Anchor(_) | InlineKind::Opportunity => "",
+        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) => "",
         _ => "\ufffc",
     }
 }
@@ -167,7 +175,7 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
         }
         offset=end;
     }
-    embedding_runs(book,out,rtl)
+    embedding_runs(book,discretionaries(book,out),rtl)
 }
 
 // Legally break only at spaces, explicit opportunities, or mandatory breaks.
@@ -180,19 +188,20 @@ struct Line {
     justify: bool,
 }
 
-fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool) -> Line {
+fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, chosen:Option[Inline]) -> Line {
     let visible: Vec[Inline] = Vec::new();
     let mut width = 0.0;
     let mut ascent = if start == stop { 0.67*size } else { 0.0 };
     let mut descent = 0.0;
     for index in start..stop {
         let item = items[index];
-        match item.kind { InlineKind::Opportunity | InlineKind::Break => continue, _ => {} }
+        match item.kind { InlineKind::Opportunity | InlineKind::Break | InlineKind::Hyphen(_) => continue, _ => {} }
         width += item.width;
         ascent = max_length(ascent,item.ascent);
         descent = max_length(descent,item.descent);
         visible.push(item);
     }
+    if let Some(tail)=chosen {width+=tail.width;visible.push(tail);}
     let levels:Vec[isize]=Vec::new();
     for item in visible {levels.push(item.style.level);}
     let ordered:Vec[Inline]=Vec::new();
@@ -200,43 +209,41 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
     Line {items:ordered,width,ascent,descent,justify}
 }
 
-fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
-    let lines: Vec[Line] = Vec::new();
-    let mut start = 0;
-    let mut cursor = 0;
-    let mut split = -1;
-    let mut width = 0.0;
-    let mut trailing = -1;
-    let mut mandatory = false;
-    while cursor < items.len() {
-        let item = items[cursor];
-        match item.kind {
-            InlineKind::Break => {
-                lines.push(make_line(items,start,if trailing >= 0 { trailing } else { cursor },size,false));
-                start = cursor+1; split = -1; width = 0.0; trailing = -1; mandatory = true;
-            },
-            InlineKind::Space => {
-                if cursor==start {start+=1;}
-                else {if trailing<0 {trailing=cursor;} width+=item.width;}
-            },
-            InlineKind::Opportunity => {
-                if cursor==start {start+=1;}
-                else { if trailing<0 { trailing=cursor; } split=trailing; }
-            },
-            _ => {
-                mandatory = false;
-                width += item.width;
-                if width > available && split > start {
-                    lines.push(make_line(items,start,split,size,true));
-                    start = split; cursor = start; width = 0.0; split = -1; trailing = -1;
-                    continue
-                }
-                trailing = -1;
-            },
+
+fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inline]) {
+    let boundaries:HashMap[isize,bool]=HashMap::new();
+    let enable=style.hyphens=="true" || (style.hyphens=="auto" && style.justified);
+    if enable && !style.mono {
+        let mut word=0;
+        for (pos,ch) in value.char_indices() {
+            if unicode::is_letter(ch) { continue }
+            if pos>word {for i in style.dictionaries.breaks(value.byte_slice(word,pos),style.language) {boundaries.set(word+i,true);}}
+            word=pos+ch.to_string().byte_len();
         }
-        cursor += 1;
+        if word<value.byte_len() {for i in style.dictionaries.breaks(value.byte_slice(word,value.byte_len()),style.language) {boundaries.set(word+i,true);}}
     }
-    let stop = if trailing >= 0 { trailing } else { items.len() };
-    if start < stop || mandatory { lines.push(make_line(items,start,stop,size,false)); }
-    lines
+    let mut first=0;
+    for (pos,ch) in value.char_indices() {
+        if ch!='\u00ad' && !boundaries.contains(pos) {continue;}
+        if pos>first {out.push(measured(book,value.byte_slice(first,pos),range_style(style,value.byte_len(),first,pos)));}
+        let dash=match style.language {"as"|"bn"|"gu"|"hi"|"kn"|"ml"|"mr"|"or"|"pa"|"sa"|"ta"|"te" => "", _=>"-"};
+        let hyphen=measured(book,dash,range_style(style,value.byte_len(),pos,pos));
+        out.push(Inline {kind:InlineKind::Hyphen(dash),..hyphen});
+        first=if ch=='\u00ad' {pos+2} else {pos};
+    }
+    if first<value.byte_len() {out.push(measured(book,value.byte_slice(first,value.byte_len()),range_style(style,value.byte_len(),first,value.byte_len())));}
+}
+
+fn discretionaries(book:fonts::FontBook,items:Vec[Inline])->Vec[Inline] {
+    let result:Vec[Inline]=Vec::new();
+    for item in items {
+        if let InlineKind::Text(v)=item.kind {
+            if v!="" && (item.style.hyphens=="true" || (item.style.hyphens=="auto" && item.style.justified) || v.contains("\u00ad")) {
+                add_discretionaries(book,v,item.style,result);
+                continue
+            }
+        }
+        result.push(item);
+    }
+    result
 }

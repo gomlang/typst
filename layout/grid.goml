@@ -256,6 +256,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         }
         if flow.used.get() {flow.cursor.set(flow.cursor.get()+gap);}
         let y = flow.cursor.get();
+        if r==0 && attr(node,"label","")!="" {
+            flow.page.get().anchors.push(Anchor {label:attr(node,"label",""),x:flow.left()+start_x,y});
+        }
         for entry in laid {
             let c = entry.prepared.cell;
             if c.row != r {continue;}

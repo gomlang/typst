@@ -1,0 +1,278 @@
+package layout;
+
+use std::num::{ToFloat};
+
+struct Cut {
+    end: isize,
+    next: isize,
+    tail: Option[Inline],
+    extra: f64,
+}
+
+fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
+    let mut n = i;
+    while n < stop {
+        match items[n].kind {
+            InlineKind::Space | InlineKind::Opportunity | InlineKind::Hyphen(_) => {
+                n += 1;
+            },
+            _ => break,
+        }
+    }
+    n
+}
+
+fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
+    let cuts = Vec::from_array(
+        [Cut { end: a, next: skip_at_start(items, a, b), tail: None, extra: 0.0 }],
+    );
+    let mut end = a;
+    for i in a..b {
+        let item = items[i];
+        let mut tail: Option[Inline] = None;
+        match item.kind {
+            InlineKind::Opportunity => {},
+            InlineKind::Hyphen(value) => {
+                tail = Some(Inline { kind: InlineKind::Text(value), ..item });
+            },
+            InlineKind::Space => continue,
+            _ => {
+                end = i + 1;
+                continue;
+            },
+        }
+        if end <= cuts[cuts.len() - 1].end {
+            continue;
+        }
+        cuts.push(
+            Cut {
+                end,
+                next: skip_at_start(items, i + 1, b),
+                tail,
+                extra: tail.map(|v| v.width).unwrap_or(0.0),
+            },
+        );
+    }
+    if cuts.len() > 1 && cuts[cuts.len() - 1].end == end {
+        let _ = cuts.pop();
+    }
+    cuts.push(Cut { end, next: b, tail: None, extra: 0.0 });
+    cuts
+}
+
+struct Estimates {
+    width: Vec[f64],
+    spaces: Vec[isize],
+    space_width: Vec[f64],
+    negative: bool,
+}
+
+fn estimate(items: Vec[Inline]) -> Estimates {
+    let width = Vec::from_array([0.0]);
+    let spaces = Vec::from_array([0]);
+    let space_width = Vec::from_array([0.0]);
+    let mut negative = false;
+    for i in 0..items.len() {
+        let item = items[i];
+        let w = match item.kind {
+            InlineKind::Hyphen(_) => 0.0,
+            _ => item.width,
+        };
+        width.push(width[i] + w);
+        if w < 0.0 {
+            negative = true;
+        }
+        if let InlineKind::Space = item.kind {
+            space_width.push(space_width[i] + w);
+            spaces.push(spaces[i] + 1);
+        } else {
+            space_width.push(space_width[i]);
+            spaces.push(spaces[i]);
+        }
+    }
+    Estimates { width, spaces, space_width, negative }
+}
+
+fn cost(
+    delta: f64,
+    space: f64,
+    count: isize,
+    size: f64,
+    final_line: bool,
+    runt: bool,
+    hyphen: bool,
+    double_dash: bool,
+    justify: bool,
+) -> f64 {
+    let adjust = if delta >= 0.0 {
+        space * 0.5
+    } else {
+        space / 3.0
+    };
+    let mut ratio = if adjust > 0.0 {
+        delta / adjust
+    } else if delta < 0.0 {
+        -2.0
+    } else if delta > 0.0 {
+        2.0
+    } else {
+        0.0
+    };
+    if ratio > 1.0 {
+        ratio = 1.0
+            + (delta - adjust)
+                / (if count > 0 {
+                    count.to_f64()
+                } else {
+                    1.0
+                })
+                / max_length(size * 0.5, 0.001);
+    }
+    let badness = if ratio
+        < (if justify {
+            -1.0
+        } else {
+            0.0
+        }) {
+        1000000.0
+    } else if final_line && ratio >= 0.0 {
+        0.0
+    } else {
+        let r = min_length(
+            10.0,
+            if ratio < 0.0 {
+                -ratio
+            } else {
+                ratio
+            },
+        );
+        100.0 * r * r * r
+    };
+    let score = 1.0 + badness
+        + (if runt {
+            100.0
+        } else {
+            0.0
+        })
+        + (if hyphen {
+            135.0
+        } else {
+            0.0
+        })
+        + (if double_dash {
+            135.0
+        } else {
+            0.0
+        });
+    score * score
+}
+
+fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: bool) -> Vec[isize] {
+    let totals = Vec::from_array([0.0]);
+    let previous = Vec::from_array([0]);
+    let mut active = 0;
+    for k in 1..cuts.len() {
+        let stop = cuts[k];
+        let mut lowest = 1.0e300;
+        let mut predecessor = k - 1;
+        for j in active..k {
+            let a = cuts[j].next;
+            let available = width - (e.width[stop.end] - e.width[a] + stop.extra);
+            let stretch = e.space_width[stop.end] - e.space_width[a];
+            let spaces = e.spaces[stop.end] - e.spaces[a];
+            let last = k == cuts.len() - 1;
+            let value = totals[j]
+                + cost(
+                    available,
+                    stretch,
+                    spaces,
+                    size,
+                    last,
+                    last && j == k - 1,
+                    stop.tail.is_some(),
+                    stop.tail.is_some() && cuts[j].tail.is_some(),
+                    justify,
+                );
+            if !e.negative && j == active
+                && available
+                    < -(if justify {
+                        stretch / 3.0
+                    } else {
+                        0.0
+                    }) {
+                active += 1;
+            }
+            if value <= lowest {
+                lowest = value;
+                predecessor = j;
+            }
+        }
+        totals.push(lowest);
+        previous.push(predecessor);
+    }
+    let result: Vec[isize] = Vec::new();
+    let mut k = cuts.len() - 1;
+    while k > 0 {
+        result.push(k);
+        k = previous[k];
+    }
+    result.reverse();
+    result
+}
+
+fn greedy_cuts(cuts: Vec[Cut], e: Estimates, width: f64) -> Vec[isize] {
+    let result: Vec[isize] = Vec::new();
+    let mut start = 0;
+    while start + 1 < cuts.len() {
+        let mut next = start + 1;
+        while next + 1 < cuts.len() {
+            let c = cuts[next + 1];
+            if e.width[c.end] - e.width[cuts[start].next] + c.extra > width {
+                break;
+            }
+            next += 1;
+        }
+        result.push(next);
+        start = next;
+    }
+    result
+}
+
+fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool) -> Vec[
+    Line,
+] {
+    let result: Vec[Line] = Vec::new();
+    if items.is_empty() {
+        return result
+    }
+    let e = estimate(items);
+    let mut first = 0;
+    for i in 0..items.len() + 1 {
+        if i < items.len() {
+            match items[i].kind {
+                InlineKind::Break => {},
+                _ => continue,
+            }
+        }
+        let cuts = cuts_for(items, first, i);
+        let selected = if optimize {
+            optimized_cuts(cuts, e, available, size, justify)
+        } else {
+            greedy_cuts(cuts, e, available)
+        };
+        let mut previous = 0;
+        for k in selected {
+            let c = cuts[k];
+            result.push(
+                make_line(items, cuts[previous].next, c.end, size, k < cuts.len() - 1, c.tail),
+            );
+            previous = k;
+        }
+        first = i + 1;
+    }
+    result
+}
+
+fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
+    compose_lines(items, available, size, false, false)
+}

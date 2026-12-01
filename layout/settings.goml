@@ -1,6 +1,7 @@
 package layout;
 
 use module::document;
+use module::hyphenation;
 use std::math;
 use std::num;
 use std::text;
@@ -167,10 +168,15 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    dictionaries: hyphenation::Dictionaries,
+    language: string,
+    hyphens: string,
+    justified: bool,
+    families: Vec[string],
     source_start: isize,
     source_end: isize,
-    rtl:bool,
-    level:isize,
+    rtl: bool,
+    level: isize,
     hidden: bool,
     underline: bool,
     strike: bool,
@@ -190,8 +196,15 @@ struct Style {
 
 fn regular() -> Style {
     Style {
-        source_start: -1, source_end: -1,
-        rtl:false,level:0,
+        source_start: -1,
+        source_end: -1,
+        dictionaries: hyphenation::load_from("fonts/assets"),
+        language: "en",
+        hyphens: "auto",
+        justified: false,
+        families: Vec::new(),
+        rtl: false,
+        level: 0,
         hidden: false,
         underline: false,
         strike: false,
@@ -210,6 +223,36 @@ fn regular() -> Style {
     }
 }
 
+fn font_list(node: document::Content, inherited: Vec[string]) -> Vec[string] {
+    let direct = if node.kind == "text" {
+        attr(node, "font", "")
+    } else if node.kind == "raw" {
+        attr(node, "raw.font", "")
+    } else {
+        ""
+    };
+    let spec = if direct != "" {
+        direct
+    } else {
+        attr(node, "text.font", "")
+    };
+    if spec == "" {
+        return inherited
+    }
+    let result: Vec[string] = Vec::new();
+    if spec.starts_with("(") {
+        for item in text::split(text::trim_chars(spec, "()"), ",") {
+            let name = item.trim();
+            if name != "" {
+                result.push(text::unquote(name, name.byte_len()).unwrap_or(name));
+            }
+        }
+    } else {
+        result.push(spec);
+    }
+    result
+}
+
 fn styled(node: document::Content, style: Style) -> Style {
     let rule = attr(node, "text.size", style.size_rule);
     let inherited = if rule == style.size_rule {
@@ -222,13 +265,56 @@ fn styled(node: document::Content, style: Style) -> Style {
     } else {
         inherited
     };
-    let lang = attr(node,"text.lang",if node.kind=="text" {attr(node,"lang","")} else {""});
-    let dir = attr(node,"text.dir",if node.kind=="text" {attr(node,"dir","")} else {""});
-    let rtl = if dir == "rtl" { true } else if dir == "ltr" {false} else if lang == "" {style.rtl} else {
-        match lang { "ar" | "dv" | "fa" | "he" | "ks" | "pa" | "ps" | "sd" | "ug" | "ur" | "yi" => true, _ => false }
+    let lang = attr(
+        node,
+        "text.lang",
+        if node.kind == "text" {
+            attr(node, "lang", "")
+        } else {
+            ""
+        },
+    );
+    let dir = attr(
+        node,
+        "text.dir",
+        if node.kind == "text" {
+            attr(node, "dir", "")
+        } else {
+            ""
+        },
+    );
+    let rtl = if dir == "rtl" {
+        true
+    } else if dir == "ltr" {
+        false
+    } else if lang == "" {
+        style.rtl
+    } else {
+        match lang {
+            "ar" | "dv" | "fa" | "he" | "ks" | "pa" | "ps" | "sd" | "ug" | "ur" | "yi" => true,
+            _ => false,
+        }
     };
     Style {
-        source_start: node.start, source_end: node.end,
+        source_start: node.start,
+        source_end: node.end,
+        dictionaries: style.dictionaries,
+        language: if lang != "" {
+            lang
+        } else {
+            style.language
+        },
+        hyphens: attr(
+            node,
+            "text.hyphenate",
+            if node.kind == "text" {
+                attr(node, "hyphenate", style.hyphens)
+            } else {
+                style.hyphens
+            },
+        ),
+        justified: attr(node, "par.justify", style.justified.to_string()) == "true",
+        families: font_list(node, style.families),
         rtl,
         fill: paint(
             attr(

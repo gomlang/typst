@@ -2,6 +2,7 @@ package layout;
 
 use module::document;
 use module::fonts;
+use module::values;
 use std::testing;
 
 fn leaf(kind: string, value: string) -> document::Content {
@@ -73,7 +74,7 @@ fn line_breaks_respect_cjk_closing_punctuation_across_styles() {
     words(book, "中漢", s, out, false);
     words(book, "。文", Style { bold: true, ..s }, out, false);
     let lines = break_lines(
-        opportunities(book,out,false),
+        opportunities(book, out, false),
         book.measure("中漢", s.size, false, false, false) + 0.01,
         s.size,
     );
@@ -86,15 +87,61 @@ fn line_breaks_respect_cjk_closing_punctuation_across_styles() {
 
 #[test]
 fn directional_runs_keep_source_order_and_paint_position() {
-    let mixed=leaf("text","ABC אב(12)");
-    let doc=body(Vec::from_array([mixed]),"200pt","auto");
-    doc.body.attrs.set("text.lang","he");
-    let page=paginate(doc)[0];
-    testing::assert_eq(page.runs[0].rtl,true);
-    testing::assert_eq(page.runs[0].text,")");
-    testing::assert_eq(page.runs[1].text,"12");
-    testing::assert_eq(page.runs[1].rtl,false);
-    let last=page.runs[page.runs.len()-1];
-    testing::assert_eq(last.text,"ABC");
-    testing::assert_eq(last.x+last.width,198.0);
+    let mixed = leaf("text", "ABC אב(12)");
+    let doc = body(Vec::from_array([mixed]), "200pt", "auto");
+    doc.body.attrs.set("text.lang", "he");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.runs[0].rtl, true);
+    testing::assert_eq(page.runs[0].text, ")");
+    testing::assert_eq(page.runs[1].text, "12");
+    testing::assert_eq(page.runs[1].rtl, false);
+    let last = page.runs[page.runs.len() - 1];
+    testing::assert_eq(last.text, "ABC");
+    testing::assert_eq(last.x + last.width, 198.0);
+}
+
+#[test]
+fn choose_discretionary_hyphens_and_allocate_fractional_space() {
+    let word = leaf("text", "extensive");
+    let doc = body(Vec::from_array([word]), "21pt", "auto");
+    doc.body.attrs.set("text.hyphenate", "true");
+    let p = paginate(doc)[0];
+    let mut seen = false;
+    for run in p.runs {
+        if run.text == "-" {
+            seen = true;
+        }
+    }
+    testing::assert_eq(seen, true);
+    let left = leaf("text", "L");
+    let right = leaf("text", "R");
+    let h = leaf("h", "");
+    h.attrs.set("amount", "1fr");
+    let row = document::content("par", "", Vec::from_array([left, h, right]), 0, 0);
+    let page = paginate(body(Vec::from_array([row]), "104pt", "auto"))[0];
+    let edge = page.runs[1].x + page.runs[1].width;
+    testing::assert_eq(edge, 102.0);
+}
+
+#[test]
+fn context_positions_follow_pagebreaks_without_adding_lines() {
+    let mark = leaf("context.anchor", "");
+    mark.fields.push(values::Entry { key: "__location", value: values::Value::Location("p") });
+    let doc = body(
+        Vec::from_array(
+            [leaf("text", "first"), leaf("pagebreak", ""), mark, leaf("text", "second")],
+        ),
+        "100pt",
+        "auto",
+    );
+    doc.body.attrs.set("page.numbering", "1");
+    let world = locate(doc);
+    testing::assert_eq(world.pages, 2);
+    let p = world.locations.get("p").unwrap_or(
+        document::Placement { page: 0, x: 0.0, y: 0.0, numbering: "" },
+    );
+    testing::assert_eq(p.page, 2);
+    testing::assert_eq(p.x, 2.0);
+    testing::assert_eq(p.y, 3.0);
+    testing::assert_eq(p.numbering, "1");
 }
