@@ -566,9 +566,30 @@ fn paragraph(
     } else {
         None
     };
+    let number = if node.kind == "equation" { attr(node, "number", "") } else { "" };
+    let math_families = if attr(node, "equation.font-override", "false") == "true" {
+        style.families
+    } else { Vec::new() };
+    let mut number_width = 0.0;
+    let mut number_ascent = 0.0;
+    let mut number_descent = 0.0;
+    if number != "" {
+        let face = flow.book.math_face_with(math_families);
+        for glyph in flow.book.shape_math_with(math_families, number, style.size, 0) {
+            number_width += glyph.advance;
+            let (_, top, bottom) = if style.top_edge == "bounds" || style.bottom_edge == "bounds" {
+                glyph.face.glyph_dimensions(glyph.glyph)
+            } else { (0.0, 0.0, 0.0) };
+            number_ascent = max_length(number_ascent, vertical_edge(face, style.top_edge, style.size, top));
+            number_descent = max_length(number_descent, -vertical_edge(face, style.bottom_edge, style.size, -bottom));
+        }
+    }
     let mut new_span = true;
     for i in 0..lines.len() {
-        let line = lines[i];
+        let line = if number == "" { lines[i] } else {
+            Line { ascent: max_length(lines[i].ascent, number_ascent),
+                descent: max_length(lines[i].descent, number_descent), ..lines[i] }
+        };
         let gap = if !flow.used.get() {
             0.0
         } else if i > 0 {
@@ -630,18 +651,13 @@ fn paragraph(
                 },
             );
         }
-        let number = if node.kind == "equation" {
-            attr(node, "number", "")
-        } else {
-            ""
-        };
         let annotation = if number != "" {
             number
         } else {
             marker
         };
         if i == 0 && annotation != "" {
-            let w = measured(flow.book, annotation, style).width;
+            let w = if number != "" { number_width } else { measured(flow.book, annotation, style).width };
             let align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
             let x = if number == "" {
                 flow.left() + indent - style.marker_gap - w
@@ -662,7 +678,7 @@ fn paragraph(
                     semantic: if role == "LI" {"/Lbl"} else {style.semantic},
                     language_tag: language_tag(style),
                     artifact: style.artifact,
-                    families: style.families,
+                    families: if number != "" { math_families } else { style.families },
                     source_start: node.start,
                     source_end: node.end,
                     text: annotation,
@@ -673,7 +689,7 @@ fn paragraph(
                     bold: style.bold,
                     italic: style.italic,
                     mono: style.mono,
-                    math: false,
+                    math: number != "",
                     math_glyph: 0,
                     rtl: style.rtl,
                     link: if role=="LI" && attr(node,"citation-backlink","")!="" {"#"+attr(node,"citation-backlink","")} else {""},
