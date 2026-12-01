@@ -7,6 +7,7 @@ use std::crypto::hash;
 
 struct Plugin {
     module: wasm::Module,
+    names: Vec[string],
     snapshot: Option[Vec[byte]],
     identity: string,
 }
@@ -15,25 +16,44 @@ pub fn load(input: Vec[byte]) -> Result[values::Value, string] {
     let module = wasm::Module::new(input.as_slice()).map_err(
         |e| "failed to load WebAssembly module (" + e.to_string() + ")",
     )?;
+    let names = Vec::new();
+    let mut memory = false;
+    for export in module.export_types() {
+        match export.kind {
+            wasm::ExternType::Memory(_) | wasm::ExternType::Memory64(_) => {
+                if export.name == "memory" {
+                    memory = true;
+                }
+            },
+            wasm::ExternType::Func(_) => names.push(export.name),
+            _ => (),
+        }
+    }
+    if !memory {
+        return Err("plugin does not export its memory");
+    }
     instantiate(module)?;
     Ok(
         as_module(
-            Plugin { module, snapshot: None, identity: hash::sha256(bytes::Bytes::from_vec(input)) },
+            Plugin {
+                module,
+                names,
+                snapshot: None,
+                identity: hash::sha256(bytes::Bytes::from_vec(input)),
+            },
         ),
     )
 }
 
 fn as_module(plugin: Plugin) -> values::Value {
     let fields = Vec::new();
-    for name in plugin.module.exports() {
-        if plugin.module.export_function_type_index(name).is_some() {
-            let f = values::PluginFunction {
-                name,
-                identity: plugin.identity,
-                invoke: |args, change| execute(plugin, name, args, change),
-            };
-            fields.push(values::Entry { key: name, value: values::Value::PluginFunc(Ref::new(f)) });
-        }
+    for name in plugin.names {
+        let f = values::PluginFunction {
+            name,
+            identity: plugin.identity,
+            invoke: |args, change| execute(plugin, name, args, change),
+        };
+        fields.push(values::Entry { key: name, value: values::Value::PluginFunc(Ref::new(f)) });
     }
     values::plugin_module(plugin.identity, fields)
 }
@@ -66,6 +86,7 @@ fn execute(plugin: Plugin, name: string, args: Vec[Vec[byte]], transition: bool)
         as_module(
             Plugin {
                 module: plugin.module,
+                names: plugin.names,
                 snapshot: Some(snapshot),
                 identity: hash::sha256(bytes::Bytes::from_string(identity)),
             },

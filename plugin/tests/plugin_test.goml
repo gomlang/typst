@@ -70,3 +70,12 @@ fn plugin_reports_each_bad_argument_at_its_source_range() -> () {
         Ok(_) => testing::assert(false),
     }
 }
+
+#[test]
+fn plugins_require_an_exported_memory() -> () {
+    let module: Vec[byte] = Vec::from_array([0, 97, 115, 109, 1, 0, 0, 0]);
+    match plugin::load(module) {
+        Err(message) => testing::assert_eq(message, "plugin does not export its memory"),
+        Ok(_) => testing::assert(false),
+    }
+}
