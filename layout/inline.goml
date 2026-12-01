@@ -125,8 +125,11 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "term" => { style = Style {bold:true,semantic:if style.list_tag.is_some() {"/Lbl/Strong"} else {style.semantic + "/Strong"},..style}; },
         "emph" => { style = Style {italic:!style.italic,semantic:style.semantic + "/Em",..style}; },
         "link" => {
-            let position = match values::lookup(node.fields, "dest") {
-                Some(values::Value::Dict(fields)) => values::paged_position(fields).ok(),
+            let position: Option[values::PagedPosition] = match values::lookup(node.fields, "dest") {
+                Some(values::Value::Dict(fields)) => match values::paged_position(fields) {
+                    Ok(p) => Some(p),
+                    Err(_) => None,
+                },
                 _ => None,
             };
             let mut alt = attr(node, "alt", "");
