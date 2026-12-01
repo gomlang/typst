@@ -90,6 +90,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub families: Vec[string],
     pub language_tag: string,
     pub page:isize,
     pub alt: string,

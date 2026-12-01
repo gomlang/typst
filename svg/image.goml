@@ -61,7 +61,7 @@ impl Canvas {
         let img=if mime=="image/svg+xml" {
             let width=raster_dimension(item.width*scale)?;
             let height=raster_dimension(item.height*scale)?;
-            match raster_svg(data,width,height) {Ok(img)=>img,Err(_)=>media::render_svg(data,width,height)?}
+            match raster_svg_with(data,width,height,item.families) {Ok(img)=>img,Err(_)=>media::render_svg(data,width,height)?}
         } else {media::decode(data,mime)?};
         let w = img.bounds().width();
         let h = img.bounds().height();
@@ -87,7 +87,11 @@ impl Canvas {
 }
 
 pub fn raster_svg(data:bytes::Bytes,width:isize,height:isize)->Result[Image,string] {
-    let scene=svgscene::read(data)?;
+    raster_svg_with(data,width,height,Vec::new())
+}
+
+fn raster_svg_with(data:bytes::Bytes,width:isize,height:isize,families:Vec[string])->Result[Image,string] {
+    let scene=svgscene::read_with(data,families)?;
     let frame=layout::Group{before:0,frame:Ref::new(scene),a:width.to_f64()/scene.width,b:0.0,c:0.0,
         d:height.to_f64()/scene.height,e:0.0,f:0.0,clip_width:-1.0,clip_height:-1.0};
     let page=layout::Page{width:width.to_f64(),height:height.to_f64(),groups:Vec::from_array([frame]),..scene};

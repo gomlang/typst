@@ -14,6 +14,7 @@ struct Scene {
     serial: Ref[isize],
     stack: HashMap[string, bool],
     fonts: fonts::FontBook,
+    families: Vec[string],
 }
 
 fn opacity(s: string) -> f64 {
@@ -67,8 +68,14 @@ impl Scene {
                 continue
             }
             let families: Vec[string] = Vec::new();
-            for name in style["font-family"].unwrap_or("Libertinus Serif").split(",") {
-                families.push(text::trim_chars(name, " '\""));
+            for name in style["font-family"].unwrap_or("").split(",") {
+                let family = text::trim_chars(name, " '\"");
+                if family != "" {
+                    families.push(family);
+                }
+            }
+            for name in self.families {
+                families.push(name);
             }
             let weight = style["font-weight"].unwrap_or("400");
             let variation = style["font-variation-settings"].unwrap_or("");
@@ -189,6 +196,13 @@ impl Scene {
         match n.tag {
             "g" | "a" | "switch" => {
                 for child in n.children {
+                    if n.tag == "switch" {
+                        let candidate = self.tree.nodes[child];
+                        if candidate.attrs["requiredExtensions"].is_some()
+                            || attr(candidate, "requiredFeatures", "").contains("#Extensibility") {
+                            continue
+                        }
+                    }
                     self.draw(layer, child, st, view, alpha)?;
                     if n.tag == "switch" {
                         break
@@ -301,6 +315,7 @@ impl Scene {
                     );
                     layer.images.push(
                         layout::Image {
+                            families: self.families,
                             language_tag: "",
                             page: 1,
                             alt: "",
@@ -386,6 +401,10 @@ impl Scene {
 }
 
 pub fn read(data: bytes::Bytes) -> Result[layout::Page, string] {
+    read_with(data, Vec::new())
+}
+
+pub fn read_with(data: bytes::Bytes, families: Vec[string]) -> Result[layout::Page, string] {
     let tree = parse_xml(data)?;
     let root = tree.nodes[0];
     let vb = numbers(attr(root, "viewBox", ""));
@@ -400,6 +419,7 @@ pub fn read(data: bytes::Bytes) -> Result[layout::Page, string] {
     let scene = Scene {
         tree,
         remaining: Ref::new(100000),
+        families,
         fonts: fonts::FontBook::system(),
         serial: Ref::new(0),
         stack: HashMap::new(),
