@@ -163,6 +163,12 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     }
     if let values::Value::Func(id) = field.value {
         styles.attrs.set(key + ".func", id.id.to_string());
+    } else if key == "par.line.numbering" {
+        match field.value {
+            values::Value::Builtin(name) => styles.attrs.set(key + ".func", "builtin/" + name),
+            values::Value::Type(name) => styles.attrs.set(key + ".func", "type/" + name),
+            _ => { styles.attrs.remove(key + ".func"); },
+        }
     } else {
         styles.attrs.remove(key + ".func");
     }

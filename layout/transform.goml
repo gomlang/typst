@@ -47,6 +47,13 @@ fn identity_group(frame: Page) -> Group {
 fn group_frame(frame: Page, g: Group, w: f64, h: f64) -> Page {
     let result = blank_page(canvas(w, h));
     result.groups.push(g);
+    for m in frame.line_markers {
+        result.line_markers.push(LineMarker {
+            x: g.a * m.x + g.c * m.y + g.e,
+            y: g.b * m.x + g.d * m.y + g.f,
+            ..m,
+        });
+    }
     for anchor in frame.anchors {
         result.anchors.push(
             Anchor {

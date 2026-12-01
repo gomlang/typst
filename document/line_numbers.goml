@@ -1,0 +1,65 @@
+package document;
+
+use std::num;
+use module::eval;
+use module::values;
+use module::values::{Value};
+
+pub fn line_number_key(function: string, n: isize, page: isize) -> string {
+    f"__line-number/{page}/{function}/{n}"
+}
+
+fn has_line_formatter(node: Content) -> bool {
+    if node.attrs.contains("par.line.numbering.func") { return true; }
+    for child in node.children {
+        if has_line_formatter(child) { return true; }
+    }
+    false
+}
+
+fn with_line_formatter(doc: Document, t: Timeline, index: RefIndex, measure: Option[Measure]) -> Result[Document, eval::Error] {
+    if !t.paged || !has_line_formatter(doc.body) { return Ok(doc); }
+    let errors: Vec[eval::Error] = Vec::new();
+    let cache: HashMap[string, Vec[Content]] = HashMap::new();
+    let formatter = |function: string, n: isize, page: isize, source: Content| {
+        let key = line_number_key(function, n, page);
+        if let Some(parts) = cache.get(key) { return parts; }
+        let callback = if function.starts_with("builtin/") {
+            Value::Builtin(function.byte_slice(8, function.byte_len()))
+        } else if function.starts_with("type/") {
+            Value::Type(function.byte_slice(5, function.byte_len()))
+        } else { values::function(num::parse_int_structured(function).unwrap_or(-1), "") };
+        let path = f"page/{page}/body";
+        let vm = t.vm.contextual().styled(source.fields).introspecting(
+            |method, receiver, args, named| introspect(t, path, method, receiver, args, named),
+        );
+        let parts = Vec::new();
+        match vm.invoke(span_for(source), callback, Vec::from_array([Value::Int(n.to_i64())]), Vec::new()) {
+            Ok(v) => {
+                let nodes = expand(vm, displayed(v, source.start, source.end), source.fields, 0, path, t, Vec::new(), errors);
+                match nodes {
+                    Ok(nodes) => for child in nodes {
+                        match resolve_ref(child, index, t) {
+                            Ok(c) => parts.push(resolve_quotes(c, Vec::new(), Ref::new(' '))),
+                            Err(e) => errors.push(e),
+                        }
+                    },
+                    Err(e) => errors.push(e),
+                }
+            },
+            Err(e) => errors.push(e),
+        }
+        cache.set(key, parts);
+        parts
+    };
+    let formatted = Document { line_formatter: Some(formatter), ..doc };
+    if let Some(locate) = measure {
+        let _ = locate(formatted);
+        if !errors.is_empty() { return Err(combined_errors(errors)); }
+        for (key, parts) in cache.entries() {
+            values::insert_entry(doc.body.fields, key, Value::Content(to_elements(parts)));
+        }
+        return Ok(doc);
+    }
+    Ok(formatted)
+}

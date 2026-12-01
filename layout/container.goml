@@ -365,6 +365,26 @@ fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, 
     place_frame(flow, node, s, p, indent, sized_container_frame(flow.book, node, s, p, height));
 }
 
+struct DeferredPlacement {
+    start: VSpace,
+    end: VSpace,
+    origin: f64,
+    height: f64,
+    center: bool,
+}
+
+fn finish_placements(flow: Flow) {
+    let page = flow.page.get();
+    let top = flow.geometry.top;
+    let bottom = if flow.geometry.columns == 1 { flow.extent_y.get() } else { flow.cursor.get() };
+    for placed in flow.deferred_places {
+        let space = bottom - top - placed.height;
+        let y = top + if placed.center { space * 0.5 } else { space };
+        translate_range(page, placed.start, placed.end, y - placed.origin);
+    }
+    flow.deferred_places.clear();
+}
+
 fn place_frame(
     flow: Flow,
     node: document::Content,
@@ -423,6 +443,9 @@ fn place_frame(
             ),
         );
     }
+    let deferred = floating && flow.root_columns && flow.geometry.fit_height
+        && (align.contains("bottom") || align.contains("horizon"));
+    let start = vertical_cut(page, 0.0);
     let left = flow.left() + indent + x + dx;
     let label = attr(node, "label", attr(node, "outline-id", ""));
     if label != "" {
@@ -432,6 +455,12 @@ fn place_frame(
     insert_frame(page, frame, left, y + dy);
     for b in frame.blocks {
         page.blocks.push(offset_block(b,left,y+dy,offset));
+    }
+    if deferred {
+        flow.deferred_places.push(DeferredPlacement {
+            start, end: vertical_cut(page, 0.0), origin: y, height: frame.height,
+            center: align.contains("horizon"),
+        });
     }
     if !floating {
         flow.cursor.set(y + frame.height);

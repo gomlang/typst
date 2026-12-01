@@ -12,8 +12,15 @@ pub struct Content {
     pub end: isize,
 }
 
+pub type LineFormatter = (string, isize, isize, Content) -> Vec[Content];
+
 pub struct Document {
+    pub line_formatter: Option[LineFormatter],
     pub body: Content,
+}
+
+pub fn unformatted(body: Content) -> Document {
+    Document { body, line_formatter: None }
 }
 
 pub fn content(kind: string, text: string, children: Vec[Content], start: isize, end: isize) -> Content {

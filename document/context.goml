@@ -163,7 +163,7 @@ fn contextual_document(
     measure: Option[Measure],
 ) -> Result[Document, eval::Error] {
     let prefix=match values::lookup(shell.fields,"__location") {Some(values::Value::Location(p))=>p,_=>""};
-    let mut previous = Document { body: Content { children: Vec::new(), ..shell } };
+    let mut previous = unformatted(Content { children: Vec::new(), ..shell });
     let points = Vec::new();
     let history=Vec::from_array([previous]);
     let mut timeline = Timeline { points, vm, places: unmeasured(), paged: target != "html" };
@@ -194,7 +194,7 @@ fn contextual_document(
             collect_numbers(contextual, b, index)?;
         }
         let outline_locations=prepare_navigation(blocks,shell,timeline)?;
-        let doc = Document { body: Content { children: blocks, ..shell } };
+        let doc = unformatted(Content { children: blocks, ..shell });
         let doc=if target=="bundle"{realized_bundle(contextual,doc,measure)?}else{doc};
         capture_points(doc.body.children,prefix,points);
         let mut placements = unmeasured();
@@ -221,7 +221,7 @@ fn contextual_document(
                 if target=="bundle" {
                     bundle_placements(doc.body,locate,placements);
                 } else {
-                    placements = locate(Document { body: Content { children: provisional, ..shell } });
+                    placements = locate(unformatted(Content { children: provisional, ..shell }));
                 }
             }
         }
@@ -313,7 +313,7 @@ fn contextual_document(
                 );
             }
             realize_marginals(doc, current, index)?;
-            return Ok(doc)
+            return with_line_formatter(doc, current, index, measure)
         }
         timeline_history.push(current);
         history.push(doc);

@@ -113,8 +113,9 @@ fn geometry(node: document::Content) -> Geometry {
     let (w, h) = paper_mm(paper).unwrap_or((210.0, 297.0));
     let mut sw = attr(node, "page.width", "");
     let mut sh = attr(node, "page.height", "");
-    let mut width = dimension(sw, 11.0, 0.0, w * 72.0 / 25.4);
-    let mut height = dimension(sh, 11.0, 0.0, h * 72.0 / 25.4);
+    let em = dimension(attr(node, "__page-em", attr(node, "text.size", "")), 11.0, 11.0, 11.0);
+    let mut width = dimension(sw, em, 0.0, w * 72.0 / 25.4);
+    let mut height = dimension(sh, em, 0.0, h * 72.0 / 25.4);
     if attr(node, "page.flipped", "false") == "true" {
         let v = width;
         width = height;
@@ -151,13 +152,13 @@ fn geometry(node: document::Content) -> Geometry {
     let vertical = sides.get("y").unwrap_or(rest);
     let left = dimension(
         sides.get("inside").unwrap_or(sides.get("left").unwrap_or(horizontal)),
-        11.0,
+        em,
         width,
         default_margin,
     );
     let right = dimension(
         sides.get("outside").unwrap_or(sides.get("right").unwrap_or(horizontal)),
-        11.0,
+        em,
         width,
         default_margin,
     );
@@ -177,15 +178,16 @@ fn geometry(node: document::Content) -> Geometry {
         } else {
             1
         },
-        gutter: dimension(attr(node, "columns.gutter", "4%"), 11.0, inner_width, 0.04 * inner_width),
+        gutter: dimension(attr(node, "columns.gutter", "4%"), em, inner_width, 0.04 * inner_width),
         left,
         right,
-        top: dimension(sides.get("top").unwrap_or(vertical), 11.0, height, default_margin),
-        bottom: dimension(sides.get("bottom").unwrap_or(vertical), 11.0, height, default_margin),
+        top: dimension(sides.get("top").unwrap_or(vertical), em, height, default_margin),
+        bottom: dimension(sides.get("bottom").unwrap_or(vertical), em, height, default_margin),
     }
 }
 
 struct Style {
+    line_numbers: LineNumberStyle,
     block_above: string,
     block_below: string,
     expand_layout_height:bool,
@@ -234,6 +236,7 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        line_numbers: LineNumberStyle { function: "", pattern: "none", margin: "start", align: "auto", clearance: "auto", scope: "document" },
         block_above: "auto",
         block_below: "auto",
         expand_layout_height:false,
@@ -362,6 +365,14 @@ fn styled(node: document::Content, style: Style) -> Style {
     let baseline=text_property(node,"baseline",style.baseline_rule);
     let block_spacing = attr(node, "block.spacing", "");
     Style {
+        line_numbers: LineNumberStyle {
+            function: attr(node, "par.line.numbering.func", if node.attrs.contains("par.line.numbering") { "" } else { style.line_numbers.function }),
+            pattern: attr(node, "par.line.numbering", style.line_numbers.pattern),
+            margin: attr(node, "par.line.number-margin", style.line_numbers.margin),
+            align: attr(node, "par.line.number-align", style.line_numbers.align),
+            clearance: attr(node, "par.line.number-clearance", style.line_numbers.clearance),
+            scope: attr(node, "par.line.numbering-scope", style.line_numbers.scope),
+        },
         block_above: attr(node, "block.above", if block_spacing == "" { style.block_above } else { block_spacing }),
         block_below: attr(node, "block.below", if block_spacing == "" { style.block_below } else { block_spacing }),
         shift: style.shift+dimension(baseline,size,size,0.0)-dimension(style.baseline_rule,style.size,style.size,0.0),

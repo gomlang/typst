@@ -2,23 +2,27 @@ package layout;
 
 struct VSpace {
     share: f64,
+    blocks: isize,
     runs: isize,
     shapes: isize,
     groups: isize,
     images: isize,
     rules: isize,
     anchors: isize,
+    markers: isize,
 }
 
 fn vertical_cut(p: Page, share: f64) -> VSpace {
     VSpace {
         share,
+        blocks: p.blocks.len(),
         runs: p.runs.len(),
         shapes: p.shapes.len(),
         groups: p.groups.len(),
         images: p.images.len(),
         rules: p.rules.len(),
         anchors: p.anchors.len(),
+        markers: p.line_markers.len(),
     }
 }
 
@@ -43,33 +47,44 @@ fn finish_vspace(flow: Flow) {
             } else {
                 vertical_cut(p, 0.0)
             };
-            for j in cut.runs..end.runs {
-                let v = p.runs[j];
-                p.runs[j] = TextRun { y: v.y + delta, ..v };
-            }
-            for j in cut.shapes..end.shapes {
-                let v = p.shapes[j];
-                p.shapes[j] = Shape { y: v.y + delta, ..v };
-            }
-            for j in cut.groups..end.groups {
-                let v = p.groups[j];
-                p.groups[j] = Group { f: v.f + delta, ..v };
-            }
-            for j in cut.images..end.images {
-                let v = p.images[j];
-                p.images[j] = Image { y: v.y + delta, clip_y: v.clip_y + delta, ..v };
-            }
-            for j in cut.rules..end.rules {
-                let v = p.rules[j];
-                p.rules[j] = Rule { y: v.y + delta, ..v };
-            }
-            for j in cut.anchors..end.anchors {
-                let v = p.anchors[j];
-                p.anchors[j] = Anchor { y: v.y + delta, ..v };
-            }
+            translate_range(p, cut, end, delta);
         }
         flow.cursor.set(flow.cursor.get() + spare);
         flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
     }
     flow.flexes.clear();
+}
+
+fn translate_range(p: Page, cut: VSpace, end: VSpace, delta: f64) {
+    for j in cut.blocks..end.blocks {
+        p.blocks[j] = offset_block(p.blocks[j], 0.0, delta, 0);
+    }
+    for j in cut.runs..end.runs {
+        let v = p.runs[j];
+        p.runs[j] = TextRun { y: v.y + delta, ..v };
+    }
+    for j in cut.shapes..end.shapes {
+        let v = p.shapes[j];
+        p.shapes[j] = Shape { y: v.y + delta, ..v };
+    }
+    for j in cut.groups..end.groups {
+        let v = p.groups[j];
+        p.groups[j] = Group { f: v.f + delta, ..v };
+    }
+    for j in cut.images..end.images {
+        let v = p.images[j];
+        p.images[j] = Image { y: v.y + delta, clip_y: v.clip_y + delta, ..v };
+    }
+    for j in cut.rules..end.rules {
+        let v = p.rules[j];
+        p.rules[j] = Rule { y: v.y + delta, ..v };
+    }
+    for j in cut.markers..end.markers {
+        let m = p.line_markers[j];
+        p.line_markers[j] = LineMarker { y: m.y + delta, ..m };
+    }
+    for j in cut.anchors..end.anchors {
+        let v = p.anchors[j];
+        p.anchors[j] = Anchor { y: v.y + delta, ..v };
+    }
 }

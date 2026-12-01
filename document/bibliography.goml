@@ -541,9 +541,7 @@ fn select_targets(nodes: Vec[Content], w: Works) -> Result[(), eval::Error] {
         }
         if model.is_none() {
             model = Some(
-                Document {
-                    body: content("document", "", selection_tree(nodes, w, candidates), 0, 0),
-                },
+                unformatted(content("document", "", selection_tree(nodes, w, candidates), 0, 0)),
             );
         }
         if let Some(doc) = model {

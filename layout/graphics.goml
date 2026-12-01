@@ -107,6 +107,9 @@ fn canvas(w: f64, h: f64) -> Geometry {
 fn insert_frame(page: Page, child: Page, x: f64, y: f64) {
     let at = page.runs.len();
     for g in child.groups {page.groups.push(Group{before:at+g.before,e:x+g.e,f:y+g.f,..g});}
+    for m in child.line_markers {
+        page.line_markers.push(LineMarker { x: x + m.x, y: y + m.y, ..m });
+    }
     for a in child.anchors {
         page.anchors.push(Anchor { x: x + a.x, y: y + a.y, ..a });
     }

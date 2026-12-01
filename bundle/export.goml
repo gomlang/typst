@@ -73,7 +73,7 @@ fn export_member(
     if format == "auto" {
         format = text::to_ascii_lowercase(path::extension(name).unwrap_or(""));
     }
-    let doc = document::Document { body: node };
+    let doc = document::unformatted(node);
     let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
         if !library::has_feature("html") {

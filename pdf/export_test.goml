@@ -37,6 +37,7 @@ fn coordinates_and_unicode_scalars() -> () {
     let pages: Vec[layout::Page] = Vec::new();
     pages.push(
         layout::Page {
+            line_markers: Vec::new(),
             number: None,
             transparent: false,
             groups: Vec::new(),
@@ -100,6 +101,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     let pages = Vec::from_array(
         [
             layout::Page {
+                line_markers: Vec::new(),
                 number: None,
                 transparent: false,
                 groups: Vec::new(),
@@ -174,6 +176,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         scaling: "pixelated",
     };
     let page = layout::Page {
+        line_markers: Vec::new(),
         number: None,
         transparent: false,
         groups: Vec::new(),
@@ -255,6 +258,7 @@ fn imported_page_retains_resources_and_rotated_crop() -> () {
 
 fn empty_page() -> layout::Page {
     layout::Page {
+        line_markers: Vec::new(),
         number: None,
         width: 100.0,
         height: 100.0,
@@ -480,7 +484,7 @@ fn link_rectangles_across_lines_follow_the_accessibility_profile() {
     let link = document::content("link", "", children, 0, 0);
     link.attrs.set("dest", "https://typst.app");
     let body = document::content("document", "", Vec::from_array([link]), 0, 0);
-    let pages = layout::paginate(document::Document { body });
+    let pages = layout::paginate(document::unformatted(body));
     body.attrs.set("document.title", "Links");
     for (profile, expected) in [("1.7", 2), ("ua-1", 1)] {
         body.attrs.set("pdf.standard", profile);
@@ -569,7 +573,7 @@ fn position_links_resolve_selected_physical_pages_after_layout() {
     ]), 0, 0);
     body.attrs.set("page.height", "90pt");
     body.attrs.set("page.margin", "5pt");
-    let pages = layout::paginate(document::Document { body });
+    let pages = layout::paginate(document::unformatted(body));
     testing::assert_eq(pages.len(), 2);
     let target = testing::expect_ok(export(Vec::from_array([pages[1]])), "selected target").as_slice();
     testing::assert(bytes::contains(target, b"/XYZ 4 78 null]".as_slice()));

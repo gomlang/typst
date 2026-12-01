@@ -171,7 +171,24 @@ pub struct PageNumber {
     pub pattern: string,
 }
 
+pub struct LineNumberStyle {
+    pub function: string,
+    pub pattern: string,
+    pub margin: string,
+    pub align: string,
+    pub clearance: string,
+    pub scope: string,
+}
+
+pub struct LineMarker {
+    pub x: f64,
+    pub y: f64,
+    pub column: isize,
+    pub style: LineNumberStyle,
+}
+
 pub struct Page {
+    pub line_markers: Vec[LineMarker],
     pub number: Option[PageNumber],
     pub groups:Vec[Group],
     pub tiles:HashMap[string,Tile],

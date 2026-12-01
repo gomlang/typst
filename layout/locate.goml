@@ -26,7 +26,7 @@ fn tag_locations(node: document::Content, inherited: string, numbering: HashMap[
 
 pub fn locate(doc: document::Document) -> document::Placements {
     let numbering: HashMap[string, string] = HashMap::new();
-    let measured = document::Document { body: tag_locations(doc.body, "none", numbering) };
+    let measured = document::Document { body: tag_locations(doc.body, "none", numbering), ..doc };
     let regions = HashMap::new();
     let pages = paginate_document(measured, Some(numbering), Some(regions));
     let locations: HashMap[string, document::Placement] = HashMap::new();

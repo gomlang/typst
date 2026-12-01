@@ -65,6 +65,34 @@ fn layout_setting(name: string, key: string, v: Value) -> Result[(), string] {
         }
     }
     match name + "." + key {
+        "par.line.numbering" => match v {
+            Value::None | Value::Str(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => (),
+            _ => return Err(expected("string, function, or none", v)),
+        },
+        "par.line.number-align" | "par.line.number-margin" => {
+            let smart = key == "number-align";
+            match v {
+                Value::Auto if smart => (),
+                Value::Alignment(x, y) => {
+                    if y != "" || !(has("start left right end", x) || smart && x == "center") {
+                        let options = if smart { "`start`, `left`, `center`, `right`, or `end`" }
+                            else { "`start`, `left`, `right`, or `end`" };
+                        return Err("expected " + options + ", found " + values::repr(v));
+                    }
+                },
+                _ => return Err(expected(if smart { "alignment or auto" } else { "alignment" }, v)),
+            }
+        },
+        "par.line.number-clearance" => match v {
+            Value::Auto | Value::Length(_, _) => (),
+            _ => return Err(expected("length or auto", v)),
+        },
+        "par.line.numbering-scope" => match v {
+            Value::Str("document") | Value::Str("page") => (),
+            Value::Str(_) => return Err("expected \"document\" or \"page\""),
+            _ => return Err(expected("\"document\" or \"page\"", v)),
+        },
+        _ if name == "par.line" => return Err("unexpected argument: " + key),
         "par.justification-limits" => justification_limits(v)?,
         "page.binding" => if let Value::Alignment(x, y) = v {
             if y != "" || x != "left" && x != "right" {

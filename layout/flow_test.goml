@@ -14,7 +14,7 @@ fn body(children: Vec[document::Content], width: string, height: string) -> docu
     root.attrs.set("page.width", width);
     root.attrs.set("page.height", height);
     root.attrs.set("page.margin", "(x: 2pt, y: 3pt)");
-    document::Document { body: root }
+    document::unformatted(root)
 }
 
 #[test]

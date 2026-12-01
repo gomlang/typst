@@ -36,6 +36,15 @@ fn style_separator_lines(n: document::Content) {
 }
 
 fn finish_column(flow: Flow) {
+    finish_placements(flow);
+    if flow.root_columns {
+        let markers = flow.page.get().line_markers;
+        for i in 0..markers.len() {
+            if markers[i].column < 0 {
+                markers[i] = LineMarker { column: flow.column.get(), ..markers[i] };
+            }
+        }
+    }
     if flow.geometry.columns <= 1 { return; }
     let height = flow.cursor.get() - flow.geometry.top;
     flow.total_column_height.set(flow.total_column_height.get() + height);

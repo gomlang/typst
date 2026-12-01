@@ -1,0 +1,85 @@
+package layout;
+
+use std::collections;
+use std::num::{ToFloat};
+use module::document;
+use module::fonts;
+use module::numbering;
+use module::values;
+
+struct LineLabel {
+    frame: Page,
+    baseline: f64,
+    marker: LineMarker,
+}
+
+fn line_number_left(align: string, rtl: bool) -> bool {
+    align == "left" || (align == "start" && !rtl) || (align == "end" && rtl)
+}
+
+fn number_page_lines(doc: document::Document, page_number: isize, page: Page, node: document::Content, book: fonts::FontBook, s: Style, p: Paragraph, counter: Ref[isize]) {
+    if s.line_numbers.scope == "page" { counter.set(0); }
+    if page.line_markers.is_empty() { return; }
+    if page.line_markers[0].style.scope == "page" { counter.set(0); }
+    let g = geometry(node);
+    let span = (page.width - g.left - g.right - (g.columns - 1).to_f64() * g.gutter) / g.columns.to_f64();
+    let physical_width = if g.fit_width { 0.0 } else { page.width };
+    let clearance = max_length(0.75 * s.size, min_length(2.5 * s.size, 0.026 * physical_width));
+    let markers = page.line_markers;
+    collections::stable_sort_by(markers, |a: LineMarker, b: LineMarker| {
+        if a.column != b.column { a.column - b.column }
+        else if a.y < b.y { -1 } else if a.y > b.y { 1 } else { 0 }
+    });
+    let style = Style {
+        available: 1e100, height: 1e100, artifact: "line-number",
+        line_numbers: LineNumberStyle { function: "", pattern: "none", ..s.line_numbers }, ..s
+    };
+    let mut i = 0;
+    for col in 0..g.columns {
+        let mut next_y = -1e100;
+        let mut max_width = 0.0;
+        let labels: Vec[LineLabel] = Vec::new();
+        while i < markers.len() && markers[i].column <= col {
+            let marker = markers[i];
+            i += 1;
+            if marker.y < next_y { continue; }
+            counter.set(counter.get() + 1);
+            let function = marker.style.function;
+            let n = counter.get();
+            let parts = if function == "" {
+                let label = numbering::format(marker.style.pattern, Vec::from_array([n]), false).unwrap_or("");
+                Vec::from_array([document::content("text", label, Vec::new(), 0, 0)])
+            } else if let Some(formatter) = doc.line_formatter {
+                formatter(function, n, page_number, node)
+            } else {
+                let key = document::line_number_key(function, n, page_number);
+                match values::lookup(doc.body.fields, key) {
+                    Some(values::Value::Content(items)) => document::from_elements(items, node.start, node.end),
+                    _ => Vec::new(),
+                }
+            };
+            let local = callback_flow(book, document::paragraphs(parts), style, p, 1e100, true);
+            let frame = Page { width: local.extent_x.get(), height: local.extent_y.get(), ..local.page.get() };
+            frame.line_markers.clear();
+            next_y = marker.y + max_length(1.0, frame.height);
+            max_width = max_length(max_width, frame.width);
+            labels.push(LineLabel { frame, baseline: local.first_baseline.get().unwrap_or(frame.height), marker });
+        }
+        let physical = if g.rtl_columns { g.columns - col - 1 } else { col };
+        let left = g.left + physical.to_f64() * (span + g.gutter);
+        for label in labels {
+            let rule = label.marker.style;
+            let margin = if col > 0 && col == g.columns - 1 { "end" } else { rule.margin };
+            let before = line_number_left(margin, s.rtl);
+            let gap = dimension(rule.clearance, s.size, span, clearance);
+            let edge = if before { left - gap - max_width } else { left + span + gap };
+            let space = max_width - label.frame.width;
+            let offset = if rule.align == "auto" {
+                if before { space } else { 0.0 }
+            } else if rule.align == "center" { space * 0.5 }
+            else if line_number_left(rule.align, s.rtl) { 0.0 } else { space };
+            insert_frame(page, label.frame, edge + offset, label.marker.y - label.baseline);
+        }
+    }
+    page.line_markers.clear();
+}

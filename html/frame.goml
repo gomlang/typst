@@ -29,7 +29,7 @@ fn frame_document(c: document::Content) -> document::Document {
         children: document::paragraphs(root.children),
         ..root,
     };
-    document::Document { body }
+    document::unformatted(body)
 }
 
 fn collect_frame_positions(node: document::Content, result: document::Placements) {

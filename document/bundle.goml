@@ -60,7 +60,7 @@ fn realized_bundle(vm:eval::Vm,doc:Document,measure:Option[Measure])->Result[Doc
     let errors=Vec::new();
     let body=realize_members(vm,doc.body,measure,errors);
     if !errors.is_empty(){return Err(combined_errors(errors));}
-    Ok(Document{body})
+    Ok(unformatted(body))
 }
 
 fn combined_errors(errors:Vec[eval::Error])->eval::Error {
@@ -72,7 +72,7 @@ fn combined_errors(errors:Vec[eval::Error])->eval::Error {
 fn bundle_placements(n:Content,locate:Measure,out:Placements) {
     if n.kind=="document" && n.attrs.contains("path") {
         if attribute(n,"format","")!="html" {
-            let child=locate(Document{body:n});
+            let child=locate(unformatted(n));
             for (key,p) in child.locations.entries(){out.locations.set(key,p);}
             for (key,r) in child.regions.entries(){out.regions.set(key,r);}
         }
