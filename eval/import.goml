@@ -35,7 +35,7 @@ impl Vm {
             depth: 0,
             ..self,
         };
-        let content = child.eval(text, parse(text))?;
+        let content = child.eval_named(canonical, text, parse(text))?;
         let fields = child.scopes[0].entries();
         let name = if path_name.starts_with("@") {
             let parts = path_name.split("/");

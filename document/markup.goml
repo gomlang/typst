@@ -9,16 +9,6 @@ fn spelling(source: string, n: parser::Node) -> string {
     source.byte_slice(n.start, n.end)
 }
 
-fn valid(n: parser::Node) -> Result[(), eval::Error] {
-    if n.kind == "Error" || n.message != "" {
-        return Err(eval::diagnostic(n.start, n.end, n.message))
-    }
-    for c in n.children {
-        valid(c)?;
-    }
-    Ok(())
-}
-
 fn spaces(k: string) -> bool {
     k == "Space" || k == "SpaceNoNewline" || k == "SpaceWithNewline"
 }
@@ -310,12 +300,12 @@ fn compile_vm(source: string, vm: eval::Vm) -> Result[Document, eval::Error] {
     compile_measured(source, vm, "paged", Option::None)
 }
 
-fn compile_measured(source: string, vm: eval::Vm, target: string, measure: Option[Measure]) -> Result[
+pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: Option[Measure]) -> Result[
     Document,
     eval::Error,
 ] {
     let tree = parser::parse(source);
-    valid(tree)?;
+    vm.validate_root(source, tree)?;
     let initial = HashMap::new();
     let nodes = sequence(vm, source, tree, Styles::new(), initial)?;
     let body = Content {
@@ -403,12 +393,10 @@ pub fn compile_target_at(
     resolver: eval::Resolver,
     inputs: Vec[values::Entry],
     target: string,
-    snapshot:clock::Clock,
-    measure:Option[Measure],
+    snapshot: clock::Clock,
+    measure: Option[Measure],
 ) -> Result[Document, eval::Error] {
-    let vm = document_vm(inputs).at_time(snapshot).loading(origin, loader).reading(reader).resolving(resolver).targeting(
-        target,
-    );
+    let vm = world_vm(origin, loader, reader, resolver, inputs, target, snapshot);
     compile_measured(source, vm, target, measure)
 }
 

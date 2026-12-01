@@ -43,7 +43,9 @@ fn diagnostic(name:string,source:string,error:eval::Error) -> string {
 fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,snapshot:clock::Clock) -> Result[document::Document,string] {
     let source=project.main_source();
     let measure:Option[document::Measure]=if target=="paged" {Some(layout::locate)} else {None};
-    document::compile_target_at(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target,snapshot,measure).map_err(|e|diagnostic(project.main,source,e))
+    let errors: Vec[string] = Vec::new();
+    let vm = reporting_vm(project, inputs, target, snapshot, errors);
+    document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
 }
 
 fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string]) -> Result[(),string] {
@@ -193,7 +195,9 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
     let timestamp:Option[i64]=match epoch {Some(s)=>Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?),None=>None};
     let snapshot=clock::snapshot(timestamp);
     let doc=compile_world(project,inputs,target,snapshot)?;
-    let evaluated=document::evaluate_in_world_at(source,doc,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target,snapshot).map_err(|e|diagnostic("<input-expression>",source,e))?;
+    let errors: Vec[string] = Vec::new();
+    let vm = reporting_vm(project, inputs, target, snapshot, errors);
+    let evaluated = document::evaluate_query(vm, source, doc).map_err(|e| syntax_or_eval_error(errors, "<input-expression>", source, e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};
     if format=="raw" {if let values::Value::Bytes(data)=value {return write_output(output,bytes::Bytes::from_vec(data))}}
     let result=match format {

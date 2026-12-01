@@ -1,0 +1,33 @@
+package eval;
+
+use module::parser;
+use module::values;
+
+pub type SyntaxReporter = (string, string, Vec[parser::Diagnostic]) -> ();
+
+impl Vm {
+    pub fn reporting(self: Vm, reporter: SyntaxReporter) -> Vm {
+        Vm { reporter: Some(reporter), ..self }
+    }
+
+    fn validate_named(self: Vm, name: string, source: string, root: parser::Node) -> Result[(), Error] {
+        let Some(report) = self.reporter else { return validate(root); };
+        let diagnostics = parser::diagnostics(source, root);
+        if !diagnostics.is_empty() {
+            report(name, source, diagnostics);
+            for d in diagnostics {
+                if d.is_error { return Err(diagnostic(d.start, d.end, d.message)); }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_root(self: Vm, source: string, root: parser::Node) -> Result[(), Error] {
+        self.validate_named(self.origin, source, root)
+    }
+
+    pub fn eval_named(self: Vm, name: string, source: string, root: parser::Node) -> Result[values::Value, Error] {
+        self.validate_named(name, source, root)?;
+        self.expr(source, root)
+    }
+}

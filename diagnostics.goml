@@ -1,0 +1,43 @@
+package main;
+
+use module::clock;
+use module::document;
+use module::eval;
+use module::parser;
+use module::syntax;
+use module::values;
+use module::world;
+use std::io;
+
+fn syntax_location(lines: syntax::Lines, name: string, start: isize) -> string {
+    let (line, column) = lines.byte_to_line_column(start).unwrap_or((0, 0));
+    f"{name}:{line + 1}:{column + 1}"
+}
+
+fn report_syntax(errors: Vec[string], name: string, source: string, diagnostics: Vec[parser::Diagnostic]) {
+    let lines = syntax::Lines::new(source);
+    for d in diagnostics {
+        let location = syntax_location(lines, name, d.start);
+        let mut message = f"{location}: {d.message}";
+        for h in d.hints {
+            let loc = if h.start < 0 { location } else { syntax_location(lines, name, h.start) };
+            message += f"\nhint: {loc}: {h.message}";
+        }
+        if d.is_error {
+            errors.push(message);
+        } else {
+            io::eprintln("warning: " + message);
+        }
+    }
+}
+
+fn reporting_vm(project: world::World, inputs: Vec[values::Entry], target: string, snapshot: clock::Clock, errors: Vec[string]) -> eval::Vm {
+    document::world_vm(
+        project.main, |from, name| project.load(from, name),
+        |from, name| project.read(from, name), |from, name| project.resolve_path(from, name), inputs, target, snapshot,
+    ).reporting(|name, source, diagnostics| report_syntax(errors, name, source, diagnostics))
+}
+
+fn syntax_or_eval_error(errors: Vec[string], name: string, source: string, err: eval::Error) -> string {
+    if errors.is_empty() { diagnostic(name, source, err) } else { errors.join("\nerror: ") }
+}
