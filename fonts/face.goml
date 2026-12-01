@@ -24,6 +24,7 @@ pub struct Face {
     pub name: string,
     cmap4: isize,
     cmap12: isize,
+    cmap14: isize,
     metrics: isize,
     metric_count: isize,
     count: isize,
@@ -94,6 +95,7 @@ impl Face {
         }
         let mut cmap4 = 0;
         let mut cmap12 = 0;
+        let mut cmap14 = 0;
         for i in 0..unsigned16(data, cmap + 2) {
             let p = cmap + 4 + 8 * i;
             let platform = unsigned16(data, p);
@@ -103,12 +105,13 @@ impl Face {
                 let format = unsigned16(data, sub);
                 if format == 4 { cmap4 = sub; }
                 if format == 12 { cmap12 = sub; }
+                if format == 14 && platform == 0 && encoding == 5 { cmap14 = sub; }
             }
         }
         let units = unsigned16(data, head + 18);
         let metric_count = unsigned16(data, hhea + 34);
         if units == 0 || metric_count == 0 || (cmap4 == 0 && cmap12 == 0) { return None }
-        Some(Face { variation_metrics:None, cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
+        Some(Face { variation_metrics:None, cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12, cmap14,
             metrics: hmtx, metric_count, count: unsigned16(data, maxp + 4), locations: loca,
             short_locations: unsigned16(data, head + 50) == 0, outlines: glyf })
     }
@@ -156,6 +159,29 @@ impl Face {
         if glyph == 0 { 0 } else { (glyph + delta) & 65535 }
     }
 
+    // A selector without a non-default mapping uses the ordinary character map.
+    pub fn variant_glyph(self: Face, codepoint: isize, selector: isize) -> isize {
+        let data = self.data;
+        let table = self.cmap14;
+        if table != 0 {
+            let end = table + unsigned32(data, table + 2);
+            if end <= data.len() {
+                let record = cmap24_record(data, table + 10, unsigned32(data, table + 6), 11, selector, end);
+                if let Some(pos) = record {
+                    let offset = unsigned32(data, pos + 7);
+                    if offset != 0 && table + offset + 4 <= end {
+                        let map = table + offset;
+                        if let Some(entry) = cmap24_record(data, map + 4, unsigned32(data, map), 5, codepoint, end) {
+                            let glyph = unsigned16(data, entry + 3);
+                            if glyph < self.count { return glyph }
+                        }
+                    }
+                }
+            }
+        }
+        self.glyph_id(codepoint)
+    }
+
     pub fn cap_height(self: Face) -> f64 {
         let os2 = self.table("OS/2");
         if os2 != 0 && unsigned16(self.data, os2) >= 2 {
@@ -176,7 +202,26 @@ impl Face {
     }
 }
 
+fn cmap24_record(data: bytes::Bytes, start: isize, count: isize, stride: isize,
+                 key: isize, end: isize) -> Option[isize] {
+    if start + count * stride > end { return None }
+    let mut low = 0;
+    let mut high = count;
+    while low < high {
+        let mid = (low + high) / 2;
+        let pos = start + mid * stride;
+        let current = unsigned16(data, pos) * 256 + data.get(pos + 2).to_isize();
+        if current == key { return Some(pos) }
+        if current < key { low = mid + 1; } else { high = mid; }
+    }
+    None
+}
+
+pub fn variation_selector(code: isize) -> bool {
+    (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef)
+}
+
 fn empty_face() -> Face {
-    Face { variation_metrics:None, cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
+    Face { variation_metrics:None, cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0, cmap14: 0,
         metrics: 0, metric_count: 0, count: 0, locations: 0, short_locations: true, outlines: 0 }
 }

@@ -1,5 +1,6 @@
 package math;
 use std::num::{ToFloat};
+use module::fonts;
 
 pub struct Item {
     pub glyph: isize,
@@ -62,12 +63,23 @@ fn rule(width: f64, thickness: f64) -> Formula {
 
 fn glyphs(s: Style, value: string, size: f64) -> Formula {
     let mut out = empty();
-    for ch in value.chars() {
-        if ch.to_u32() >= 0xfe00 && ch.to_u32() <= 0xfe0f { continue; }
-        let id = s.font.face.glyph_id(ch.to_u32().to_isize());
+    let mut pos = 0;
+    while let Some((ch, len)) = value.decode_at(pos) {
+        let start = pos;
+        pos += len;
+        let code = ch.to_u32().to_isize();
+        if fonts::variation_selector(code) { continue; }
+        let mut id = s.font.face.glyph_id(code);
+        if let Some((next, width)) = value.decode_at(pos) {
+            let selector = next.to_u32().to_isize();
+            if fonts::variation_selector(selector) {
+                id = s.font.face.variant_glyph(code, selector);
+                pos += width;
+            }
+        }
         let glyph = s.font.styled_glyph(id,s.level,s.dotless,s.flat);
-        let item = fixed_glyph(s,ch.to_string(),glyph,size);
-        if value.byte_len()==ch.to_string().byte_len() {return item}
+        let item = fixed_glyph(s,value.byte_slice(start, pos),glyph,size);
+        if start == 0 && pos == value.byte_len() { return item }
         out = place(out,item,out.width,0.0);
     }
     out

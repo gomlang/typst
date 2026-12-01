@@ -157,3 +157,21 @@ fn math_strings_decode_escapes_and_center_multiline_rows() {
     let escape = equation("\"\\u{78}\"", 10.0, true);
     testing::assert_eq(escape.items[0].glyph, plain.items[0].glyph);
 }
+
+#[test]
+fn script_and_calligraphic_alphabets_select_their_font_variants() {
+    let calligraphic = equation("cal(A)", 10.0, true);
+    let script = equation("scr(A)", 10.0, true);
+    testing::assert_eq(calligraphic.items.len(), 1);
+    testing::assert_eq(script.items.len(), 1);
+    testing::assert(calligraphic.items[0].glyph != script.items[0].glyph);
+}
+
+#[test]
+fn styled_dotless_symbols_use_the_same_forms_as_top_accents() {
+    let dotless = equation("bold(dotless.i)", 10.0, true);
+    let accented = equation("hat(bold(i))", 10.0, true);
+    let dotted = equation("bold(i)", 10.0, true);
+    testing::assert_eq(dotless.items[0].glyph, accented.items[0].glyph);
+    testing::assert(dotless.items[0].glyph != dotted.items[0].glyph);
+}

@@ -119,6 +119,10 @@ impl MathFont {
 }
 
 impl MathFont {
+    pub fn has_dotless(self: MathFont) -> bool {
+        !self.dtls.is_empty()
+    }
+
     pub fn styled_glyph(self:MathFont,id:isize,level:isize,dotless:bool,flat:bool)->isize {
         let mut glyph=id;
         if dotless {glyph=self.substitute(glyph,self.dtls,0);}

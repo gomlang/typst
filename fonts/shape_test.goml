@@ -43,3 +43,16 @@ fn custom_font_directory_with_both_defaults_disabled() -> () {
     let none=listing(Options{paths:Vec::new(),system:false,embedded:false}, false);
     testing::assert_eq(none,"");
 }
+
+#[test]
+fn variation_sequences_shape_as_single_source_clusters() {
+    let book = FontBook::system();
+    let face = book.math_face();
+    let selected = book.shape_face(face, "∅\ufe00", 10.0);
+    testing::assert_eq(selected.len(), 1);
+    testing::assert_eq(selected[0].glyph, 8456);
+    testing::assert_eq(selected[0].text, "∅\ufe00");
+    let unchanged = book.shape_face(face, "x\ufe0f", 10.0);
+    testing::assert_eq(unchanged.len(), 1);
+    testing::assert_eq(unchanged[0].glyph, face.glyph_id(120));
+}

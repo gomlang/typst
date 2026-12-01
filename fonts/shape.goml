@@ -23,6 +23,23 @@ impl ShapedGlyph {
     }
 }
 
+fn apply_selector(face: Face, clusters: Vec[Cluster], code: isize, c: char) -> bool {
+    if !variation_selector(code) { return false }
+    if !clusters.is_empty() {
+        let i = clusters.len() - 1;
+        let prev = clusters[i];
+        // Only an immediately preceding base scalar forms a variation sequence.
+        if let Some((_, len)) = prev.text.decode_at(0) {
+            if len == prev.text.byte_len() {
+                clusters[i] = Cluster {
+                    glyph: face.variant_glyph(prev.scalar, code), text: prev.text + c.to_string(), ..prev
+                };
+            }
+        }
+    }
+    true
+}
+
 impl FontBook {
     fn features(self: FontBook, face: Face, script: string) -> Features {
         let key = face.name + script;
@@ -74,6 +91,7 @@ impl FontBook {
         let mut script = "latn";
         for c in value.chars() {
             let code = c.to_u32().to_isize();
+            if apply_selector(face, clusters, code, c) { continue; }
             let next = script_for(code, script);
             if next != script {
                 self.shape_run(face, script, size, clusters, out, false);
@@ -101,6 +119,7 @@ impl FontBook {
         let mut script = "latn";
         for c in value.chars() {
             let code = (if rtl { bidi::mirror(c) } else { c }).to_u32().to_isize();
+            if apply_selector(face, clusters, code, c) { continue; }
             let selected = if !clusters.is_empty() && normalize::ccc(code) != 0 && face.glyph_id(code) != 0 {
                 face
             } else { self.select_with(families,code, bold, italic, mono) };
