@@ -7,13 +7,29 @@ use module::values::{Value, Entry};
 impl Vm {
     fn array_literal(self: Vm, source: string, node: Node) -> Result[Value, Error] {
         let items = Vec::new();
-        for child in significant(node) {
+        let children = significant(node);
+        let mut only_dicts = true;
+        for i in 0..children.len() {
+            let child = children[i];
             if child.kind == "Spread" {
                 let spread = self.expr(source, significant(child)[1])?;
                 match spread {
                     Value::None => (),
-                    Value::Array(more) => for item in more {
-                        items.push(item)
+                    Value::Array(more) => {
+                        only_dicts = false;
+                        for item in more { items.push(item); }
+                    },
+                    Value::Dict(_) if only_dicts => {
+                        let problem = error(child, "cannot spread dictionary into array");
+                        for j in i+1..children.len() {
+                            let rest = children[j];
+                            if rest.kind != "Spread" { return Err(problem) }
+                            if let Ok(Value::Dict(_)) = self.expr(source, significant(rest)[1]) { continue }
+                            return Err(problem)
+                        }
+                        let original = spelling(source, node);
+                        let fixed = "(: " + original.byte_slice(1, original.byte_len());
+                        return Err(problem.with_hint(f"add a colon to create a dictionary instead: `{fixed}`"))
                     },
                     _ => return Err(
                         error(
@@ -23,6 +39,7 @@ impl Vm {
                     ),
                 }
             } else {
+                only_dicts = false;
                 items.push(self.expr(source, child)?);
             }
         }

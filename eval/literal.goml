@@ -87,10 +87,39 @@ pub fn unquote(text: string) -> string {
     parser::unquote(text)
 }
 
+fn invalid_digit_hints(err: Error, raw: string) -> Error {
+    let (base, digits) = digits_of(raw);
+    let (name, allowed, invalid) = match base {
+        2 => ("binary", "0-1", "23456789"),
+        8 => ("octal", "0-7", "89"),
+        _ => ("hexadecimal", "0-9, a-f, A-F", "ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ"),
+    };
+    let mut start = digits.byte_len();
+    let mut end: isize = 0;
+    let labels: Vec[string] = Vec::new();
+    for c in invalid.chars() {
+        if let Some(offset) = digits.find(c.to_string()) {
+            if offset < start { start = offset; }
+            if offset + 1 > end { end = offset + 1; }
+            labels.push("`" + c.to_string() + "`");
+        }
+    }
+    if !labels.is_empty() {
+        let last = labels.pop().unwrap_or("");
+        let message = if labels.is_empty() { f"the digit {last} is invalid" }
+            else if labels.len() == 1 { f"the digits {labels[0]} and {last} are invalid" }
+            else { "the digits " + labels.join(", ") + ", and " + last + " are invalid" };
+        let offset = err.end - digits.byte_len();
+        err.hints.push(Diagnostic { start: offset + start, end: offset + end, message });
+    }
+    err.with_hint(f"{name} numbers only allow digits {allowed}")
+}
+
 fn integer_literal(node:Node,raw:string,negated:bool)->Result[Value,Error] {
     let result=if negated {negated_integer(raw)} else {integer(raw)};
     result.map_err(|message| {
         let err=error(node,message);
+        if message.starts_with("integer contains digits") { return invalid_digit_hints(err, raw) }
         if message=="cannot write minimum integer manually" {
             return err.with_hint("Typst integers are always initially positive")
                 .with_hint("2^63 does not fit into a signed 64-bit integer")

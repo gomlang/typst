@@ -32,6 +32,23 @@ fn loop_can_exit(node: Node) -> bool {
     false
 }
 
+fn array_pattern_size_error(pattern: Node, length: isize) -> Error {
+    let mut count: isize = 0;
+    let mut spread = false;
+    for part in significant(pattern) {
+        if part.kind == "Spread" { spread = true; }
+        else if part.kind != "Named" { count += 1; }
+    }
+    let expected = if spread {
+        if count == 1 { "at least 1 element" } else { f"at least {count} elements" }
+    } else if count == 0 { "an empty array" }
+    else if count == 1 { "a single element" } else { f"{count} elements" };
+    let quantity = if length > count { "too many" } else { "not enough" };
+    error(pattern, quantity + " elements to destructure").with_hint(
+        f"the provided array has a length of {length}, but the pattern expects {expected}",
+    )
+}
+
 impl Vm {
     fn bind(self: Vm, source: string, pattern: Node, value: Value) -> Result[(), Error] {
         self.destructure(source, pattern, value, false)
@@ -70,7 +87,7 @@ impl Vm {
                                 spread = true;
                                 let count = items.len() + 1 - parts.len();
                                 if count < 0 || index + count > items.len() {
-                                    return Err(error(pattern, "not enough elements to destructure"))
+                                    return Err(array_pattern_size_error(pattern, items.len()))
                                 }
                                 let sink = significant(part);
                                 if sink.len() > 1 {
@@ -84,14 +101,14 @@ impl Vm {
                                 index += count;
                             } else {
                                 if index >= items.len() {
-                                    return Err(error(pattern, "not enough elements to destructure"))
+                                    return Err(array_pattern_size_error(pattern, items.len()))
                                 }
                                 self.destructure(source, part, items[index], assignment)?;
                                 index += 1;
                             }
                         }
                         if index < items.len() {
-                            return Err(error(pattern, "too many elements to destructure"))
+                            return Err(array_pattern_size_error(pattern, items.len()))
                         }
                     },
                     Value::Dict(entries) => {
