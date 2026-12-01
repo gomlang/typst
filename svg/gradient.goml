@@ -2,6 +2,7 @@ package svg;
 
 use module::paintgradient;
 use module::layout;
+use module::values;
 use std::math;
 use std::num::{ToFloat,TryToInt};
 
@@ -18,8 +19,13 @@ fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text
 
 struct Brush { solid:Paint, ramp:Option[paintgradient::Ramp], scale:f64 }
 
+fn solid_key(page:layout::Page,key:string)->string {
+    if let Some(c)=page.colors[key] {return values::color_hex(values::Value::Color(c)).unwrap_or("#000000")}
+    key
+}
+
 fn brush(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Brush {
-    Brush{solid:paint(key),ramp:selected_ramp(page,key,bounds,on_text),scale}
+    Brush{solid:paint(solid_key(page,key)),ramp:selected_ramp(page,key,bounds,on_text),scale}
 }
 
 impl Brush {
@@ -83,7 +89,7 @@ impl VectorOutput {
     }
 
     fn shape_paint(self:VectorOutput,page:layout::Page,key:string,bounds:paintgradient::Area)->string {
-        let Some(r)=selected_ramp(page,key,bounds,false) else {return key};
+        let Some(r)=selected_ramp(page,key,bounds,false) else {return solid_key(page,key)};
         self.ramp(r,0.0,0.0,1.0,1.0)
     }
 }

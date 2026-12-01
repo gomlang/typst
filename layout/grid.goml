@@ -299,6 +299,7 @@ fn validate_assets_and_grids(node: document::Content) -> Result[(),string] {
     if node.kind == "table" || node.kind == "grid" {
         resolve_grid_checked(node)?;
     } else if node.kind == "image" {identify_image(node)?;}
+    else if node.kind=="curve" || node.kind=="polygon" {validate_path(node)?;}
     for c in node.children { validate_assets_and_grids(c)?; }
     Ok(())
 }

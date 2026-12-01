@@ -111,7 +111,9 @@ impl Canvas {
         self.alpha.set(pixel,clamp_coordinate(255.0*opacity+(1.0-opacity)*previous+0.5,255).to_u8());
     }
 
-    fn paint(self: Canvas, edges: Vec[Edge], brush: Brush) -> () {
+    fn paint(self:Canvas,edges:Vec[Edge],brush:Brush)->() {self.paint_rule(edges,brush,false);}
+
+    fn paint_rule(self: Canvas, edges: Vec[Edge], brush: Brush, even_odd:bool) -> () {
         if edges.len() == 0 { return }
         let mut left = edges[0].a.x;
         let mut right = left;
@@ -137,7 +139,7 @@ impl Canvas {
                 let mut winding = 0;
                 for cross in intersections(edges, sample) {
                     if winding == 0 { start = cross.x; }
-                    winding += cross.direction;
+                    if even_odd {winding=1-winding;} else {winding+=cross.direction;}
                     if winding == 0 { cover_span(coverage, x0, x1, start, cross.x); }
                 }
             }

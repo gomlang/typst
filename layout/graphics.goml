@@ -159,7 +159,7 @@ fn inline_line(node: document::Content, style: Style) -> Page {
     );
     let (color, thickness) = stroke(property(node, "stroke", "auto"), "#000000", style.size);
     page.shapes.push(
-        Shape {
+        Shape {path:Vec::new(),even_odd:false,pen:None,
             kind: "line",
             before: 0,
             x,
@@ -175,6 +175,11 @@ fn inline_line(node: document::Content, style: Style) -> Page {
 }
 
 fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Page {
+    shape_baseline(book,node,s).0
+}
+
+fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (Page,f64) {
+    if node.kind=="curve" || node.kind=="polygon" { let frame = inline_path(node,s); return (frame,frame.height) }
     if node.kind == "line" {
         return inline_line(node, s)
     }
@@ -315,7 +320,7 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
     let outset = dimension(property(node, "outset", ""), s.size, min_length(w, h), 0.0);
     if fill != "none" || color != "none" {
         page.shapes.push(
-            Shape {
+            Shape {path:Vec::new(),even_odd:false,pen:None,
                 before: 0,
                 kind: if round {
                     "ellipse"
@@ -346,7 +351,7 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {
     page.shapes.push(
-        Shape {
+        Shape {path:Vec::new(),even_odd:false,pen:None,
             kind: "rect",
             x,
             y,

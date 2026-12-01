@@ -57,7 +57,7 @@ impl Flow {
         if g.background != "none" {
             page.shapes.insert(
                 0,
-                Shape {
+                Shape {path:Vec::new(),even_odd:false,pen:None,
                     kind: "rect",
                     before: 0,
                     x: 0.0,
@@ -226,7 +226,7 @@ impl Flow {
                             );
                         } else if glyph.kind == "line" {
                             page.shapes.push(
-                                Shape {
+                                Shape {path:Vec::new(),even_odd:false,pen:None,
                                     kind: "line",
                                     before: page.runs.len(),
                                     x: x + glyph.x,

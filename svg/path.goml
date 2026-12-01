@@ -1,0 +1,174 @@
+package svg;
+
+use module::layout;
+use std::math;
+use std::text;
+use std::num::{ToFloat};
+
+fn vertex(x:f64,y:f64)->Vertex {Vertex{x,y}}
+fn midpoint(a:Vertex,b:Vertex)->Vertex {vertex((a.x+b.x)*0.5,(a.y+b.y)*0.5)}
+fn norm(a:Vertex)->f64 {math::sqrt(a.x*a.x+a.y*a.y)}
+fn sub(a:Vertex,b:Vertex)->Vertex {vertex(a.x-b.x,a.y-b.y)}
+fn add_scaled(p:Vertex,d:Vertex,m:f64)->Vertex {vertex(p.x+d.x*m,p.y+d.y*m)}
+fn cross(a:Vertex,b:Vertex)->f64 {a.x*b.y-a.y*b.x}
+fn same(a:Vertex,b:Vertex)->bool {a.x==b.x && a.y==b.y}
+fn flat_distance(a:Vertex,p:Vertex,b:Vertex)->f64 {
+    let v=sub(b,a);let w=sub(p,a);let len=v.x*v.x+v.y*v.y;
+    let t=if len>0.0 {(v.x*w.x+v.y*w.y)/len} else {0.0};
+    let n=sub(p,add_scaled(a,v,if t<=0.0 {0.0} else if t>=1.0 {1.0} else {t}));
+    n.x*n.x+n.y*n.y
+}
+fn flatten_cubic(points:Vec[Vertex],a:Vertex,b:Vertex,c:Vertex,d:Vertex,depth:isize)->() {
+    if depth>=16 || (flat_distance(a,b,d)<=0.015625 && flat_distance(a,c,d)<=0.015625) {
+        if !same(points[points.len()-1],d) {points.push(d);}
+        return
+    }
+    let ab=midpoint(a,b);let bc=midpoint(b,c);let cd=midpoint(c,d);
+    let abc=midpoint(ab,bc);let bcd=midpoint(bc,cd);let m=midpoint(abc,bcd);
+    flatten_cubic(points,a,ab,abc,m,depth+1);flatten_cubic(points,m,bcd,cd,d,depth+1);
+}
+struct Polyline {points:Vec[Vertex],closed:bool}
+fn polylines(shape:layout::Shape,scale:f64)->Vec[Polyline] {
+    let paths:Vec[Polyline]=Vec::new();let mut points:Vec[Vertex]=Vec::new();
+    let v=|x:f64,y:f64|vertex((x+shape.x)*scale,(y+shape.y)*scale);
+    for s in shape.path {
+        match s {
+            Move(x,y)=>{
+                if !points.is_empty() {paths.push(Polyline{points,closed:false});}
+                points=Vec::from_array([v(x,y)]);
+            },
+            Line(x,y)=>{let p=v(x,y);if points.is_empty() || !same(points[points.len()-1],p) {points.push(p);}},
+            Cubic(x1,y1,x2,y2,x,y)=>{
+                if points.is_empty() {points.push(v(0.0,0.0));}
+                flatten_cubic(points,points[points.len()-1],v(x1,y1),v(x2,y2),v(x,y),0);
+            },
+            Close=>{
+                if points.len()>1 && same(points[0],points[points.len()-1]) {let _=points.pop();}
+                if !points.is_empty() {paths.push(Polyline{points,closed:true});}
+                points=Vec::new();
+            },
+        }
+    }
+    if !points.is_empty() {paths.push(Polyline{points,closed:false});}
+    paths
+}
+
+fn positive_contour(edges:Vec[Edge],points:Vec[Vertex])->() {
+    let mut area=0.0;
+    for i in 0..points.len() {area+=cross(points[i],points[(i+1)%points.len()]);}
+    contour(edges,points,area<0.0);
+}
+fn tangent(a:Vertex,b:Vertex)->Vertex {
+    let v=sub(b,a);let n=norm(v);if n==0.0 {return vertex(0.0,0.0)}
+    vertex(v.x/n,v.y/n)
+}
+fn normal(t:Vertex)->Vertex {vertex(-t.y,t.x)}
+fn stroke_contour(edges:Vec[Edge],line:Polyline,h:f64,pen:layout::PathStroke)->() {
+    let p=line.points;let n=p.len();
+    if n==0 {return}
+    if n==1 {
+        if pen.cap=="round" {boundary(edges,p[0].x-h,p[0].y-h,h*2.0,h*2.0,true,false);}
+        else if pen.cap=="square" {boundary(edges,p[0].x-h,p[0].y-h,h*2.0,h*2.0,false,false);}
+        return
+    }
+    let count=if line.closed {n} else {n-1};
+    for i in 0..count {
+        let next=(i+1)%n;let dir=tangent(p[i],p[next]);let side=normal(dir);
+        let a=if !line.closed && i==0 && pen.cap=="square" {add_scaled(p[i],dir,-h)} else {p[i]};
+        let b=if !line.closed && next==n-1 && pen.cap=="square" {add_scaled(p[next],dir,h)} else {p[next]};
+        positive_contour(edges,Vec::from_array([add_scaled(a,side,h),add_scaled(b,side,h),add_scaled(b,side,-h),add_scaled(a,side,-h)]));
+    }
+    for i in 0..n {
+        let end=!line.closed && (i==0 || i+1==n);
+        if (end && pen.cap=="round") || (!end && pen.join=="round") {
+            boundary(edges,p[i].x-h,p[i].y-h,h*2.0,h*2.0,true,false);
+        } else if !end {
+            let d=tangent(p[(i+n-1)%n],p[i]);let e=tangent(p[i],p[(i+1)%n]);let turn=cross(d,e);
+            if turn==0.0 {continue}
+            let outside=if turn>0.0 {-h} else {h};
+            let a=add_scaled(p[i],normal(d),outside);let b=add_scaled(p[i],normal(e),outside);
+            let points=Vec::from_array([p[i],a]);
+            if pen.join=="miter" {
+                let m=add_scaled(a,d,cross(sub(b,a),e)/turn);
+                if norm(sub(m,p[i]))<=h*pen.miter {points.push(m);}
+            }
+            points.push(b);positive_contour(edges,points);
+        }
+    }
+}
+fn dashed(line:Polyline,pen:layout::PathStroke,scale:f64)->Vec[Polyline] {
+    let pattern:Vec[f64]=Vec::new();let mut length=0.0;
+    for v in pen.dash {if v<0.0 {return Vec::from_array([line])} let w=v*scale;pattern.push(w);length+=w;}
+    if length<=0.0 || line.points.len()<2 {return Vec::from_array([line])}
+    if pattern.len()%2==1 {pattern.extend(pattern.copy());length*=2.0;}
+    let mut phase=pen.phase*scale;phase-=math::floor(phase/length)*length;
+    let mut index=0;
+    while phase>=pattern[index] {phase-=pattern[index];index=(index+1)%pattern.len();}
+    let mut remaining=pattern[index]-phase;let paths:Vec[Polyline]=Vec::new();
+    let mut current:Vec[Vertex]=Vec::new();let n=line.points.len();
+    let count=if line.closed {n} else {n-1};
+    for i in 0..count {
+        let a=line.points[i];let b=line.points[(i+1)%n];let dir=tangent(a,b);let distance=norm(sub(b,a));
+        let mut at=0.0;
+        while at<distance {
+            let amount=if remaining<distance-at {remaining} else {distance-at};
+            let p=add_scaled(a,dir,at);at+=amount;
+            let q=if at>=distance {b} else {add_scaled(a,dir,at)};
+            if index%2==0 {
+                if current.is_empty() {current.push(p);}
+                if !same(p,q) {current.push(q);}
+            }
+            remaining-=amount;
+            if remaining<=0.0 {
+                if !current.is_empty() {paths.push(Polyline{points:current,closed:false});current=Vec::new();}
+                index=(index+1)%pattern.len();remaining=pattern[index];
+            }
+        }
+    }
+    if !current.is_empty() {paths.push(Polyline{points:current,closed:false});}
+    if line.closed && paths.len()>=1 {
+        let first=paths[0].points;let last=paths[paths.len()-1].points;
+        if same(first[0],last[last.len()-1]) {
+            let _=last.pop();
+            if paths.len()==1 {paths[0]=Polyline{points:last,closed:true};}
+            else {last.extend(first);let _=paths.pop();paths[0]=Polyline{points:last,closed:false};}
+        }
+    }
+    paths
+}
+
+fn default_pen()->layout::PathStroke {layout::PathStroke{cap:"butt",join:"miter",miter:4.0,dash:Vec::new(),phase:0.0}}
+impl Canvas {
+    fn path(self:Canvas,shape:layout::Shape,scale:f64,fill:Brush,stroke:Brush)->() {
+        let paths=polylines(shape,scale);
+        if fill.visible() {
+            let edges=Vec::new();for path in paths {contour(edges,path.points,false);}
+            self.paint_rule(edges,fill,shape.even_odd);
+        }
+        if stroke.visible() && shape.thickness>0.0 {
+            let pen=shape.pen.unwrap_or(default_pen());let edges=Vec::new();
+            for path in paths {
+                for span in dashed(path,pen,scale) {stroke_contour(edges,span,shape.thickness*scale*0.5,pen);}
+            }
+            self.paint(edges,stroke);
+        }
+    }
+}
+
+fn svg_path(shape:layout::Shape)->string {
+    let out=text::StringBuilder::new();
+    for s in shape.path {
+        match s {
+            Move(x,y)=>out.write_string(f"M{x+shape.x} {y+shape.y}"),
+            Line(x,y)=>out.write_string(f"L{x+shape.x} {y+shape.y}"),
+            Cubic(a,b,c,d,x,y)=>out.write_string(f"C{a+shape.x} {b+shape.y} {c+shape.x} {d+shape.y} {x+shape.x} {y+shape.y}"),
+            Close=>out.write_string("Z"),
+        }
+    }
+    out.finish()
+}
+fn pen_attrs(p:layout::PathStroke)->string {
+    let d=Vec::new();for v in p.dash {d.push(v.to_string());}
+    let dash=if d.is_empty() {""} else {f" stroke-dasharray=\"{d.join(" ")}\" stroke-dashoffset=\"{p.phase}\""};
+    f" stroke-linecap=\"{xml(p.cap)}\" stroke-linejoin=\"{xml(p.join)}\" stroke-miterlimit=\"{p.miter}\""+dash
+}

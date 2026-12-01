@@ -71,6 +71,10 @@ impl Canvas {
         let half = shape.thickness * scale * 0.5;
         let bounds=area(shape.x,shape.y,shape.width,shape.height);
         let stroke=brush(page,shape.stroke,bounds,false,scale);
+        if shape.kind=="path" {
+            self.path(shape,scale,brush(page,shape.fill,bounds,false,scale),stroke);
+            return
+        }
         if shape.kind == "line" {
             let len = math::sqrt(w * w + h * h);
             if half <= 0.0 || len <= 0.0 || !stroke.visible() { return }
@@ -107,6 +111,10 @@ fn shape_element(shape: layout::Shape) -> string {
     let h = shape.height;
     let attr = f" fill=\"{xml(shape.fill)}\" stroke=\"{xml(shape.stroke)}\" stroke-width=\"{shape.thickness}\"/>";
     match shape.kind {
+        "path" => {
+            let rule=if shape.even_odd {"evenodd"} else {"nonzero"};
+            f"<path d=\"{svg_path(shape)}\" fill-rule=\"{rule}\"" + pen_attrs(shape.pen.unwrap_or(default_pen())) + attr
+        },
         "rect" => f"<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"" + attr,
         "ellipse" => f"<ellipse cx=\"{x + w * 0.5}\" cy=\"{y + h * 0.5}\" rx=\"{w * 0.5}\" ry=\"{h * 0.5}\"" + attr,
         "line" => f"<line x1=\"{x}\" y1=\"{y}\" x2=\"{x + w}\" y2=\"{y + h}\"" + attr,

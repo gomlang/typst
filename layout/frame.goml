@@ -57,6 +57,10 @@ pub struct Image {
     pub page:isize,
     pub alt: string,
     pub before: isize,
+pub enum Segment {
+    Move(f64,f64), Line(f64,f64), Cubic(f64,f64,f64,f64,f64,f64), Close,
+}
+pub struct PathStroke {pub cap:string,pub join:string,pub miter:f64,pub dash:Vec[f64],pub phase:f64}
     pub x: f64,
     pub y: f64,
     pub width: f64,

@@ -9,7 +9,7 @@ use module::layout;
 use module::values;
 
 fn test_page() -> layout::Page {
-    layout::Page { transparent:false,paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+    layout::Page { transparent:false,colors:HashMap::new(),paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 
@@ -36,7 +36,7 @@ fn png_rectangular_rule_matches_reference_stream() -> () {
 
 #[test]
 fn colored_shapes_and_alpha_are_ordered() -> () {
-    let base = layout::Shape { kind: "rect", before: 0, x: 0.0, y: 0.0, width: 4.0, height: 2.0, fill: "#ff0000", stroke: "none", thickness: 0.0 };
+    let base = layout::Shape {path:Vec::new(),even_odd:false,pen:None, kind: "rect", before: 0, x: 0.0, y: 0.0, width: 4.0, height: 2.0, fill: "#ff0000", stroke: "none", thickness: 0.0 };
     let overlay = layout::Shape { x: 2.0, width: 2.0, fill: "#0000ff80", ..base };
     let page = layout::Page { shapes: Vec::from_array([base, overlay]), rules: Vec::new(), ..test_page() };
     let encoded = testing::expect_ok(render_png(page, 1.0), "color PNG");
@@ -50,12 +50,12 @@ fn colored_shapes_and_alpha_are_ordered() -> () {
 
 #[test]
 fn gradient_coordinates_produce_matching_svg_and_png() -> () {
-    let black = values::Color { space:"rgb",x:0.0,y:0.0,z:0.0,w:1.0 };
+    let black = values::Color { colorant:None,space:"rgb",x:0.0,y:0.0,z:0.0,w:1.0 };
     let white = values::Color { x:1.0,y:1.0,z:1.0,..black };
     let gradient=values::Gradient{kind:"linear",space:"rgb",relative:"",angle:0.0,center:(0.5,0.5),
         focal_center:(0.5,0.5),radius:0.5,focal_radius:0.0,smooth:true,
         stops:Vec::from_array([values::GradientStop{offset:0.0,color:black},values::GradientStop{offset:1.0,color:white}])};
-    let base=layout::Shape{kind:"rect",before:0,x:0.0,y:0.0,width:4.0,height:2.0,
+    let base=layout::Shape{path:Vec::new(),even_odd:false,pen:None,kind:"rect",before:0,x:0.0,y:0.0,width:4.0,height:2.0,
         fill:"@gradient/0",stroke:"none",thickness:0.0};
     let page=layout::Page{shapes:Vec::from_array([base]),rules:Vec::new(),..test_page()};
     page.paints[base.fill]=gradient;
@@ -77,7 +77,7 @@ fn gradient_coordinates_produce_matching_svg_and_png() -> () {
 
 #[test]
 fn transparent_page_retains_straight_alpha_png_channels() -> () {
-    let shape=layout::Shape{kind:"rect",before:0,x:0.0,y:0.0,width:1.0,height:1.0,
+    let shape=layout::Shape{path:Vec::new(),even_odd:false,pen:None,kind:"rect",before:0,x:0.0,y:0.0,width:1.0,height:1.0,
         fill:"#ff000080",stroke:"none",thickness:0.0};
     let page=layout::Page{transparent:true,shapes:Vec::from_array([shape]),rules:Vec::new(),..test_page()};
     let png=testing::expect_ok(render_png(page,1.0),"transparent PNG");

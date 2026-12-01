@@ -1,0 +1,184 @@
+package layout;
+
+use module::document;
+use module::values::{Value,Entry};
+use module::values;
+use std::math;
+use std::num::{ToFloat};
+
+struct PathPoint {x:f64,y:f64}
+fn pp(x:f64,y:f64)->PathPoint {PathPoint{x,y}}
+fn reflect(p:PathPoint,c:PathPoint)->PathPoint {pp(2.0*p.x-c.x,2.0*p.y-c.y)}
+fn interpolate(p:PathPoint,c:PathPoint,t:f64)->PathPoint {pp(p.x+(c.x-p.x)*t,p.y+(c.y-p.y)*t)}
+
+fn path_length(v:Value,em:f64,base:f64)->f64 {
+    match v {Value::Relative(r,p,e)=>r*base+p+e*em,Value::Ratio(r)=>r*base,Value::Length(p,e)=>p+e*em,_=>0.0}
+}
+fn path_point(v:Value,s:Style,origin:PathPoint)->PathPoint {
+    if let Value::Array(a)=v {
+        if a.len()==2 {return pp(origin.x+path_length(a[0],s.size,s.available),origin.y+path_length(a[1],s.size,s.height))}
+    }
+    origin
+}
+fn cubic_at(p:f64,c1:f64,c2:f64,e:f64,t:f64)->f64 {
+    let u=1.0-t;
+    u*u*u*p+3.0*u*u*t*c1+3.0*u*t*t*c2+t*t*t*e
+}
+fn cubic_max(p:f64,c1:f64,c2:f64,e:f64)->f64 {
+    let a= -p+3.0*c1-3.0*c2+e;
+    let b=2.0*(p-2.0*c1+c2);
+    let c=c1-p;
+    let mut size=max_length(p,e);
+    let eval=|t:f64,prev:f64| if t>0.0 && t<1.0 {max_length(prev,cubic_at(p,c1,c2,e,t))} else {prev};
+    if a==0.0 {if b!=0.0 {size=eval(-c/b,size);}}
+    else {
+        let det=b*b-4.0*a*c;
+        if det>=0.0 {
+            let root=math::sqrt(det);
+            size=eval((-b-root)/(2.0*a),size);
+            size=eval((-b+root)/(2.0*a),size);
+        }
+    }
+    size
+}
+struct PathBuilder {
+    path:Vec[Segment],bounds:Ref[PathPoint],first:Ref[PathPoint],last:Ref[PathPoint],
+    first_control:Ref[PathPoint],next_control:Ref[PathPoint],empty:Ref[bool],
+}
+impl PathBuilder {
+    fn new()->PathBuilder {
+        let zero=pp(0.0,0.0);
+        PathBuilder{path:Vec::new(),bounds:Ref::new(zero),first:Ref::new(zero),last:Ref::new(zero),
+            first_control:Ref::new(zero),next_control:Ref::new(zero),empty:Ref::new(true)}
+    }
+    fn expand(self:PathBuilder,p:PathPoint)->() {
+        let old=self.bounds.get();
+        self.bounds.set(pp(max_length(old.x,p.x),max_length(old.y,p.y)));
+    }
+    fn begin(self:PathBuilder,p:PathPoint)->() {
+        self.expand(p);self.first.set(p);self.last.set(p);
+        self.first_control.set(p);self.next_control.set(p);self.empty.set(true);
+    }
+    fn start(self:PathBuilder,control:PathPoint)->() {
+        if self.empty.get() {
+            let p=self.first.get();self.path.push(Segment::Move(p.x,p.y));
+            self.first_control.set(control);self.empty.set(false);
+        }
+    }
+    fn line(self:PathBuilder,p:PathPoint)->() {
+        self.start(self.first.get());self.path.push(Segment::Line(p.x,p.y));
+        self.expand(p);self.last.set(p);self.next_control.set(p);
+    }
+    fn cubic(self:PathBuilder,a:PathPoint,b:PathPoint,end:PathPoint)->() {
+        let p=self.last.get();self.start(reflect(p,a));
+        self.path.push(Segment::Cubic(a.x,a.y,b.x,b.y,end.x,end.y));
+        self.expand(pp(cubic_max(p.x,a.x,b.x,end.x),cubic_max(p.y,a.y,b.y,end.y)));
+        self.last.set(end);self.next_control.set(reflect(end,b));
+    }
+    fn close(self:PathBuilder,smooth:bool)->() {
+        if !self.empty.get() {
+            let p=self.first.get();
+            if smooth {self.cubic(self.next_control.get(),self.first_control.get(),p);}
+            self.path.push(Segment::Close);self.last.set(p);self.next_control.set(p);self.empty.set(true);
+        }
+    }
+    fn apply(self:PathBuilder,name:string,fields:Vec[Entry],s:Style)->() {
+        let arg=|k:string|values::lookup(fields,k).unwrap_or(Value::None);
+        let last=self.last.get();
+        let offset=match arg("relative") {Value::Bool(true)=>last,_=>pp(0.0,0.0)};
+        let read=|v:Value|path_point(v,s,offset);
+        let end=read(arg("end"));
+        match name {
+            "curve.move"=>self.begin(read(arg("start"))),
+            "curve.line"=>self.line(end),
+            "curve.quad"=>{
+                let control=match arg("control") {
+                    Value::Auto=>interpolate(last,self.next_control.get(),1.5),
+                    Value::None=>end,v=>read(v),
+                };
+                self.cubic(interpolate(last,control,2.0/3.0),interpolate(end,control,2.0/3.0),end);
+            },
+            "curve.cubic"=>{
+                let a=match arg("control-start") {Value::Auto=>self.next_control.get(),Value::None=>last,v=>read(v)};
+                let b=match arg("control-end") {Value::None=>end,v=>read(v)};
+                self.cubic(a,b,end);
+            },
+            "curve.close"=>self.close(match arg("mode") {Value::Str(mode)=>mode!="straight",_=>true}),
+            _=>{},
+        }
+    }
+}
+
+fn stroke_options(v:Value,size:f64,width:f64)->Option[PathStroke] {
+    let fields=match v {Value::Stroke(e)|Value::Dict(e)=>e,_=>return None};
+    let str_arg=|k:string,fallback:string|match values::lookup(fields,k) {Some(Value::Str(s))=>s,_=>fallback};
+    let miter=match values::lookup(fields,"miter-limit") {Some(Value::Float(f))=>f,Some(Value::Int(i))=>i.to_f64(),_=>4.0};
+    let dash:Vec[f64]=Vec::new();let mut phase=0.0;
+    let pattern=match values::lookup(fields,"dash") {
+        Some(Value::Dict(d))=>{
+            phase=path_length(values::lookup(d,"phase").unwrap_or(Value::None),size,0.0);
+            values::lookup(d,"array").unwrap_or(Value::None)
+        },Some(v)=>v,None=>Value::None,
+    };
+    match pattern {
+        Value::Array(items)=>for item in items {
+            let n=match item {Value::Str("dot")=>width,_=>path_length(item,size,0.0)};
+            dash.push(n);
+        },
+        Value::Str(name) if name!="solid"=>{
+            let gap=if name.starts_with("densely-") {1.0} else if name.starts_with("loosely-") {4.0} else if name.ends_with("dashed") {3.0} else {2.0};
+            if name.ends_with("dashed") || name.ends_with("dash-dotted") {dash.push(3.0);dash.push(gap);}
+            if name.ends_with("dotted") {dash.push(width);dash.push(gap);}
+        },_=>{},
+    }
+    Some(PathStroke{cap:str_arg("cap","butt"),join:str_arg("join","miter"),miter,dash,phase})
+}
+
+fn inline_path(n:document::Content,s:Style)->Page {
+    let builder=PathBuilder::new();
+    let polygon=n.kind=="polygon";
+    if let Some(Value::Array(items))=values::lookup(n.fields,if polygon {"vertices"} else {"components"}) {
+        for i in 0..items.len() {
+            if polygon {
+                let p=path_point(items[i],s,pp(0.0,0.0));
+                if i==0 {builder.begin(p);} else {builder.line(p);}
+            } else if let Value::Content(elems)=items[i] {
+                for segment in elems {builder.apply(segment.name,segment.fields,s);}
+            }
+        }
+        if polygon {builder.close(false);}
+    }
+    let dim=builder.bounds.get();let frame=blank_page(canvas(dim.x,dim.y));
+    if !builder.path.is_empty() {
+        let fill=paint(property(n,"fill","none"),"none");
+        let (color,width)=stroke(property(n,"stroke","auto"),if fill=="none" {"#000000"} else {"none"},s.size);
+        let style=values::lookup(n.fields,"stroke").unwrap_or(values::lookup(n.fields,n.kind+".stroke").unwrap_or(Value::None));
+        frame.shapes.push(Shape{path:builder.path,even_odd:property(n,"fill-rule","non-zero")=="even-odd",
+            kind:"path",pen:stroke_options(style,s.size,width),x:0.0,y:0.0,width:dim.x,height:dim.y,
+            before:0,fill,stroke:color,thickness:width});
+    }
+    frame
+}
+
+fn finite_coordinates(v:Value)->bool {
+    match v {
+        Value::Length(p,e)=>math::is_finite(p) && math::is_finite(e),
+        Value::Ratio(r)=>math::is_finite(r),
+        Value::Relative(r,p,e)=>math::is_finite(r) && math::is_finite(p) && math::is_finite(e),
+        Value::Array(a)=>{for item in a {if !finite_coordinates(item) {return false}} true},
+        Value::Content(elements)=>{
+            for el in elements {for field in el.fields {if !finite_coordinates(field.value) {return false}}}
+            true
+        },
+        _=>true,
+    }
+}
+fn validate_path(n:document::Content)->Result[(),string] {
+    if n.kind=="curve" || n.kind=="polygon" {
+        let k=if n.kind=="curve" {"components"} else {"vertices"};
+        if let Some(v)=values::lookup(n.fields,k) {
+            if !finite_coordinates(v) {return Err("cannot create "+n.kind+" with infinite size")}
+        }
+    }
+    Ok(())
+}

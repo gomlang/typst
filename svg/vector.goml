@@ -77,7 +77,7 @@ impl VectorOutput {
             if i == page.runs.len() { break }
             let run = page.runs[i];
             if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
-            out.write_string("<g class=\"typst-text\" fill=\"" + xml(run.fill) + "\" aria-label=\"" + xml(run.text) + "\">");
+            out.write_string("<g class=\"typst-text\" fill=\"" + xml(solid_key(page,run.fill)) + "\" aria-label=\"" + xml(run.text) + "\">");
             let ramp=selected_ramp(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true);
             let mut x = run.x;
             let shaped_run = if run.math { self.book.shape_math(run.text, run.size, run.math_glyph) }

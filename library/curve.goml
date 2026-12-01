@@ -1,0 +1,98 @@
+package library;
+
+use module::values;
+use module::values::{Value,Entry,Element};
+use std::math;
+use std::num::{ToFloat};
+
+fn coordinate(v:Value)->bool {
+    match v {Value::Length(_,_)|Value::Relative(_,_,_)|Value::Ratio(_)=>true,_=>false}
+}
+fn check_point(v:Value)->Result[(),string] {
+    let Value::Array(p)=v else {return Err(expected("array",v))};
+    if p.len()!=2 {return Err("array must contain exactly two items")}
+    for axis in p {if !coordinate(axis) {return Err(expected("relative length",axis))}}
+    Ok(())
+}
+fn component(name:string,fields:Vec[Entry])->Value {
+    Value::Content(Vec::from_array([Element{name,fields,children:Vec::new(),text:""}]))
+}
+fn shape_fields(named:Vec[Entry])->Result[Vec[Entry],string] {
+    let fields=Vec::new();
+    for e in named {
+        if e.key=="fill-rule" {
+            match e.value {Value::Str(s) if s=="even-odd" || s=="non-zero"=>{},_=>return Err("expected non-zero or even-odd")}
+        }
+        if e.key=="stroke" {
+            if let Value::Dict(d)=e.value {fields.push(Entry{key:e.key,value:Value::Stroke(d)});continue}
+        }
+        fields.push(e);
+    }
+    Ok(fields)
+}
+fn regular_polygon(args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
+    arity(args,0,0)?;
+    named_keys(named,"size vertices fill stroke")?;
+    let Value::Int(n)=values::lookup(named,"vertices").unwrap_or(Value::Int(3)) else {return Err("expected integer")};
+    if n<0 {return Err("number must be at least zero")}
+    let Value::Length(pt,em)=values::lookup(named,"size").unwrap_or(Value::Length(0.0,1.0)) else {return Err("expected length")};
+    let count=n.to_isize();let unit=count.to_f64();
+    let points:Vec[(f64,f64)]=Vec::new();
+    let mut minx=0.5;let mut miny=0.5;
+    for i in 0..count+1 {
+        let a=math::PI*(0.5-1.0/unit)+math::TAU*i.to_f64()/unit;
+        let x=(math::cos(a)+1.0)*0.5;let y=(math::sin(a)+1.0)*0.5;
+        if x<minx {minx=x;} if y<miny {miny=y;}
+        points.push((x,y));
+    }
+    let vertices=Vec::new();
+    for (x,y) in points {
+        vertices.push(Value::Array(Vec::from_array([Value::Length((x-minx)*pt,(x-minx)*em),Value::Length((y-miny)*pt,(y-miny)*em)])));
+    }
+    let fields=Vec::new();
+    for e in named {if e.key=="fill" || e.key=="stroke" {fields.push(e);}}
+    curve_call("polygon",vertices,fields)
+}
+fn curve_call(name:string,args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
+    if name=="polygon.regular" {return regular_polygon(args,named)}
+    if name=="curve" || name=="polygon" {
+        named_keys(named,"fill stroke fill-rule")?;
+        for v in args {
+            if name=="polygon" {check_point(v)?;}
+            else {
+                let Value::Content(c)=v else {return Err("expected curve component")};
+                if c.len()!=1 || !c[0].name.starts_with("curve.") {return Err("expected curve component")}
+            }
+        }
+        let fields=shape_fields(named)?;
+        fields.push(Entry{key:if name=="curve" {"components"} else {"vertices"},value:Value::Array(args)});
+        return Ok(component(name,fields))
+    }
+    let names=match name {
+        "curve.move"=>Vec::from_array(["start"]),
+        "curve.line"=>Vec::from_array(["end"]),
+        "curve.quad"=>Vec::from_array(["control","end"]),
+        "curve.cubic"=>Vec::from_array(["control-start","control-end","end"]),
+        "curve.close"=>Vec::new(),_=>return Err("unknown curve component"),
+    };
+    arity(args,names.len(),names.len())?;
+    named_keys(named,if name=="curve.close" {"mode"} else {"relative"})?;
+    let fields=named.copy();
+    for e in fields {
+        match (e.key,e.value) {
+            ("mode",Value::Str(s)) if s=="smooth" || s=="straight"=>{},
+            ("relative",Value::Bool(_))=>{},
+            _=>return Err("invalid curve component option"),
+        }
+    }
+    for i in 0..names.len() {
+        let v=args[i];
+        match (names[i],v) {
+            ("control"|"control-start",Value::None|Value::Auto)=>{},
+            ("control-end",Value::None)=>{},
+            _=>check_point(v)?,
+        }
+        fields.push(Entry{key:names[i],value:v});
+    }
+    Ok(component(name,fields))
+}
