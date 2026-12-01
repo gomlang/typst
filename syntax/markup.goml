@@ -1,0 +1,86 @@
+package syntax;
+
+
+fn link_token(s: Scan, begin: isize) -> Token {
+    let brackets: Vec[char] = Vec::new();
+    let mut i = begin;
+    while i < s.source.byte_len() {
+        let c = s.at(i);
+        if c == '[' || c == '(' { brackets.push(c); }
+        else if c == ']' || c == ')' {
+            let want = if c == ']' { '[' } else { '(' };
+            if brackets.pop() != Option::Some(want) { break; }
+        }
+        else if !ascii_alnum(c) && !"!#$%&*+,-./:;=?@_~'".contains(c.to_string()) { break; }
+        i += 1;
+    }
+    while i > begin && "!,.:;?'".contains(s.at(i-1).to_string()) { i -= 1; }
+    if brackets.len() != 0 { return s.fail(i, "automatic links cannot contain unbalanced brackets, use the `link` function instead"); }
+    s.token(i,"Link")
+}
+
+fn wordy(c: char) -> bool { alnum(c) && !east_asian_word(c) }
+
+fn markup(s: Scan, c: char, after: isize) -> Token {
+    let mut i = after;
+    if s.has(s.start, "http://") { return link_token(s, s.start+7); }
+    if s.has(s.start, "https://") { return link_token(s, s.start+8); }
+    if c == '@' && is_id_continue(s.at(i)) {
+        i = s.take(i,label_char);
+        while s.has(i-1,".") || s.has(i-1,":") { i -= 1; }
+        return s.token(i,"RefMarker");
+    }
+    for shorthand in ["...", "---", "--", "-?"] {
+        if s.has(s.start,shorthand) { return s.token(s.start+shorthand.byte_len(), "Shorthand"); }
+    }
+    if c == '*' || c == '_' {
+        let mut prev = s.start-1;
+        while prev >= 0 && s.source.decode_at(prev).is_none() { prev -= 1; }
+        if prev < 0 || !wordy(s.at(prev)) || !wordy(s.at(i)) {
+            return s.token(i, if c == '*' { "Star" } else { "Underscore" });
+        }
+    }
+    let kind = match c {
+        '#' => "Hash", '[' => "LeftBracket", ']' => "RightBracket",
+        '\'' | '"' => "SmartQuote", '$' => "Dollar", '~' => "Shorthand", ':' => "Colon",
+        _ => "",
+    };
+    if kind != "" { return s.token(i,kind); }
+    if c == '=' {
+        i = s.take(i, |ch| ch == '=');
+        if s.gap(i) { return s.token(i,"HeadingMarker"); }
+    }
+    if c == '-' && numeric(s.at(i)) { return s.token(i,"Shorthand"); }
+    if s.gap(i) {
+        if c == '-' { return s.token(i,"ListMarker"); }
+        if c == '+' { return s.token(i,"EnumMarker"); }
+        if c == '/' { return s.token(i,"TermMarker"); }
+    }
+    if digit(c) {
+        i = s.take(i,digit);
+        if s.at(i) == '.' {
+            let digits = s.source.byte_slice(s.take(s.start, |ch| ch == '0'),i);
+            i += 1;
+            if s.gap(i) && (digits.byte_len() < 20 || digits.byte_len() == 20 && digits <= "18446744073709551615") { return s.token(i,"EnumMarker"); }
+        }
+    }
+    // Preserve Typst's coalescing of ordinary words and punctuation in one leaf.
+    while i < s.source.byte_len() {
+        let ch = s.at(i);
+        let next = s.advance(i);
+        if whitespace(ch) || "\\/[]~-.'\"*_:h`$<>@#".contains(ch.to_string()) {
+            let take = match ch {
+                ' ' => alnum(s.at(next)),
+                '/' => !s.has(i,"//") && !s.has(i,"/*"),
+                '-' => !s.has(i,"--") && !s.has(i,"-?"),
+                '.' => !s.has(i,"..."),
+                'h' => !s.has(i,"http://") && !s.has(i,"https://"),
+                '@' => !label_char(s.at(next)),
+                _ => false,
+            };
+            if !take { break; }
+        }
+        i = next;
+    }
+    s.token(i,"Text")
+}

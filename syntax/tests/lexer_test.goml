@@ -1,0 +1,74 @@
+package tests;
+
+use ecosystem::typst::syntax;
+use std::testing;
+
+fn tokens(source: string, mode: string) -> string {
+    let pairs: Vec[string] = Vec::new();
+    let mut i = 0;
+    while i < source.byte_len() {
+        let t = syntax::next_token(source, i, mode);
+        testing::assert_eq(t.start, i);
+        testing::assert_eq(t.text, source.byte_slice(i, t.end));
+        testing::assert(t.end > i);
+        pairs.push(t.kind);
+        i = t.end;
+    }
+    testing::assert_eq(syntax::next_token(source, i, mode).kind, "End");
+    pairs.join(" ")
+}
+
+#[test]
+fn markup_modes_and_boundaries() -> () {
+    testing::assert_eq(
+        tokens("== 中文 *标题*\r\n\r\n#foo <bar> @名.", "markup"),
+        "HeadingMarker SpaceNoNewline Text SpaceNoNewline Star Text Star Parbreak Hash Text SpaceNoNewline Label SpaceNoNewline RefMarker Text",
+    );
+    testing::assert_eq(
+        tokens("https://example.org/(pdf). /* /* x */ y*/ `raw`", "markup"),
+        "Link Text SpaceNoNewline BlockComment SpaceNoNewline Raw",
+    );
+    testing::assert_eq(
+        tokens("a_b 中文_好_ abc", "markup"),
+        "Text Text Underscore Text Underscore SpaceNoNewline Text",
+    );
+}
+
+#[test]
+fn code_numbers_keywords_and_math_clusters() -> () {
+    testing::assert_eq(
+        tokens("let _ = 0b101 + .5em; a.let(1..2) −= 2e+3", "code"),
+        "Let SpaceNoNewline Underscore SpaceNoNewline Eq SpaceNoNewline Int SpaceNoNewline Plus SpaceNoNewline Numeric Semicolon SpaceNoNewline Ident Dot Ident LeftParen Int Dots Int RightParen SpaceNoNewline HyphEq SpaceNoNewline Float",
+    );
+    testing::assert_eq(
+        tokens("alpha.alt_x^2⎰👩‍🔬⎱[|a|] != Ⓐ", "math"),
+        "MathFieldAccess Underscore MathLetter Hat MathNumber MathOpening MathSymbol MathClosing MathOpening MathLetter MathClosing SpaceNoNewline MathShorthand SpaceNoNewline MathSymbol",
+    );
+    testing::assert_eq(
+        syntax::next_token("1e-", 0, "code").error,
+        "invalid floating point number: `1e-`",
+    );
+    testing::assert_eq(
+        syntax::next_token("\\u{d800}", 0, "markup").error,
+        "invalid Unicode codepoint: d800",
+    );
+}
+
+#[test]
+fn raw_blocks_keep_dedent_and_line_offsets() -> () {
+    let src = "```typ\r\n  first\n    second\n  ```";
+    let t = syntax::next_token(src, 0, "markup");
+    let parts = syntax::raw_parts(t);
+    let kinds: Vec[string] = Vec::new();
+    let chunks: Vec[string] = Vec::new();
+    for p in parts {
+        kinds.push(p.kind);
+        chunks.push(p.text);
+    }
+    testing::assert_eq(
+        kinds.join(" "),
+        "RawDelim RawLang RawTrimmed Text RawTrimmed Text RawTrimmed RawDelim",
+    );
+    testing::assert_eq(chunks.join(""), src);
+    testing::assert_eq(parts[5].text, "  second");
+}

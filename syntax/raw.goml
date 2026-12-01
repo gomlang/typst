@@ -1,0 +1,108 @@
+package syntax;
+
+
+fn part(t: Token, start: isize, end: isize, kind: string) -> Token {
+    Token {
+        kind, start: t.start+start, end: t.start+end,
+        text: t.text.byte_slice(start,end), error: "",
+    }
+}
+
+struct RawLine {
+    start: isize,
+    end: isize,
+    indent: isize,
+    blank: bool,
+}
+
+// Keep delimiter, tag, trimmed ranges and text as lossless syntax leaves. A
+// RawTrimmed preceding each inner line includes its newline and dedent.
+pub fn raw_parts(t: Token) -> Vec[Token] {
+    let leaves: Vec[Token] = Vec::new();
+    if t.kind != "Raw" { return leaves; }
+    let s = Scan { source: t.text, start: 0 };
+    let n = t.text.byte_len();
+    let ticks = if n == 2 { 1 } else { s.take(0,|c| c == '`') };
+    let end = n-ticks;
+    leaves.push(part(t,0,ticks,"RawDelim"));
+    let mut i = ticks;
+    if ticks >= 3 && is_id_start(s.at(i)) {
+        i = s.take(s.advance(i),is_id_continue);
+        leaves.push(part(t,ticks,i,"RawLang"));
+    }
+    let mut prev = i;
+    if ticks < 3 {
+        while i < end {
+            if is_newline(s.at(i)) {
+                leaves.push(part(t,prev,i,"Text"));
+                let begin = i;
+                let crlf = s.has(i,"\r\n");
+                i = s.advance(i);
+                if crlf { i += 1; }
+                leaves.push(part(t,begin,i,"RawTrimmed"));
+                prev = i;
+            } else { i = s.advance(i); }
+        }
+        if n != 2 { leaves.push(part(t,prev,end,"Text")); }
+    } else {
+        let lines: Vec[RawLine] = Vec::new();
+        let mut dedent = n;
+        loop {
+            let start = i;
+            let mut indent = 0;
+            let mut blank = true;
+            while i < end && !is_newline(s.at(i)) {
+                if whitespace(s.at(i)) && blank { indent += 1; }
+                else { blank = false; }
+                i = s.advance(i);
+            }
+            if lines.len() > 0 && (!blank || i == end) && indent < dedent { dedent = indent; }
+            lines.push(RawLine { start, end: i, indent, blank });
+            if i == end { break; }
+            i = if s.has(i,"\r\n") { i+2 } else { s.advance(i) };
+        }
+        for index in 0..lines.len() {
+            let line = lines[index];
+            let mut stop = line.end;
+            let mut pos = line.start;
+            if index == lines.len()-1 {
+                if line.blank { break; }
+                if t.text.byte_slice(pos,stop).trim().ends_with("`") && s.has(stop-1," ") { stop -= 1; }
+            }
+            if index == 0 {
+                if line.blank { continue; }
+                if s.has(pos," ") { pos += 1; }
+                if pos > prev { leaves.push(part(t,prev,pos,"RawTrimmed")); }
+            } else {
+                for count in 0..dedent {
+                    if pos == stop { break; }
+                    pos = s.advance(pos);
+                }
+                leaves.push(part(t,prev,pos,"RawTrimmed"));
+            }
+            leaves.push(part(t,pos,stop,"Text"));
+            prev = stop;
+        }
+        if prev < end { leaves.push(part(t,prev,end,"RawTrimmed")); }
+    }
+    leaves.push(part(t,end,n,"RawDelim"));
+    leaves
+}
+
+pub fn math_parts(t: Token) -> Vec[Token] {
+    let leaves: Vec[Token] = Vec::new();
+    if t.kind == "MathFieldAccess" {
+        let mut pos = 0;
+        let s = Scan { source: t.text, start: 0 };
+        while pos < t.text.byte_len() {
+            let stop = s.take(pos,math_continue);
+            leaves.push(part(t,pos,stop,"MathIdent"));
+            if stop == t.text.byte_len() { break; }
+            leaves.push(part(t,stop,stop+1,"Dot"));
+            pos = stop+1;
+        }
+    } else if t.text == "[|" || t.text == "|]" {
+        leaves.push(part(t,0,2,"MathShorthand"));
+    }
+    leaves
+}

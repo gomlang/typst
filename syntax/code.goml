@@ -1,0 +1,101 @@
+package syntax;
+
+fn keyword(word: string) -> string {
+    match word {
+        "none" => "None",
+        "auto" => "Auto",
+        "true" => "Bool",
+        "false" => "Bool",
+        "not" => "Not",
+        "and" => "And",
+        "or" => "Or",
+        "let" => "Let",
+        "set" => "Set",
+        "show" => "Show",
+        "context" => "Context",
+        "if" => "If",
+        "else" => "Else",
+        "for" => "For",
+        "in" => "In",
+        "while" => "While",
+        "break" => "Break",
+        "continue" => "Continue",
+        "return" => "Return",
+        "import" => "Import",
+        "include" => "Include",
+        "as" => "As",
+        "_" => "Underscore",
+        _ => "Ident",
+    }
+}
+
+fn code(s: Scan, c: char, after: isize) -> Token {
+    if digit(c) || c == '.' && digit(s.at(after)) { return number(s,c,after); }
+    if is_id_start(c) {
+        let end = s.take(after,is_id_continue);
+        let word = s.source.byte_slice(s.start,end);
+        let field = s.start > 0 && (s.has(s.start-1,".") || s.has(s.start-1,"@")) && !(s.start >= 2 && s.has(s.start-2,".."));
+        return s.token(end, if field && word != "_" { "Ident" } else { keyword(word) });
+    }
+    if s.at(after) == '=' {
+        let k = match c {
+            '=' => "EqEq", '!' => "ExclEq", '<' => "LtEq", '>' => "GtEq",
+            '+' => "PlusEq", '-' | '−' => "HyphEq", '*' => "StarEq", '/' => "SlashEq", _ => "",
+        };
+        if k != "" { return s.token(after+1,k); }
+    }
+    if s.has(s.start,"..") { return s.token(after+1,"Dots"); }
+    if s.has(s.start,"=>") { return s.token(after+1,"Arrow"); }
+    let kind = match c {
+        '{' => "LeftBrace", '}' => "RightBrace", '[' => "LeftBracket", ']' => "RightBracket",
+        '(' => "LeftParen", ')' => "RightParen", '$' => "Dollar", ',' => "Comma", ';' => "Semicolon",
+        ':' => "Colon", '.' => "Dot", '+' => "Plus", '-' | '−' => "Minus", '*' => "Star",
+        '/' => "Slash", '=' => "Eq", '<' => "Lt", '>' => "Gt", _ => "",
+    };
+    if kind != "" { return s.token(after,kind); }
+    for bad in ["&&","||","~="] {
+        if !(s.start > 0 && s.has(s.start-1,"#")) && s.has(s.start,bad) { return s.fail(after+1,"`"+bad+"` is not valid in code"); }
+    }
+    s.fail(after,"the character `"+c.to_string()+"` is not valid in code")
+}
+
+fn number(s: Scan, c: char, after: isize) -> Token {
+    let mut i = after;
+    let mut base = "";
+    if c == '0' {
+        base = match s.at(i) { 'x' => "hexadecimal", 'o' => "octal", 'b' => "binary", _ => "" };
+        if base != "" { i += 1; }
+    }
+    let digits = i;
+    i = if base == "hexadecimal" { s.take(i,ascii_alnum) } else { s.take(i,digit) };
+    let mut float_kind = c == '.';
+    let mut bad_float = false;
+    if base == "" {
+        if c != '.' && s.at(i) == '.' && !s.has(i,"..") && !is_id_start(s.at(i+1)) {
+            i = s.take(i+1,digit);
+            float_kind = true;
+        }
+        if !s.has(i,"em") && (s.at(i) == 'e' || s.at(i) == 'E') {
+            i += 1;
+            float_kind = true;
+            if s.at(i) == '+' || s.at(i) == '-' { i += 1; }
+            let exp = i;
+            i = s.take(i,digit);
+            bad_float = exp == i;
+        }
+    }
+    let end = s.take(i,|ch| ascii_alnum(ch) || ch == '%');
+    let suffix = s.source.byte_slice(i,end);
+    if bad_float { return s.fail(end,"invalid floating point number: `"+s.source.byte_slice(s.start,i)+"`"); }
+    if base != "" {
+        if i == digits { return s.fail(end, if base == "octal" { "expected an octal number" } else { "expected a "+base+" number" }); }
+        if end != i { return s.fail(end,base+" numbers cannot have a suffix"); }
+    }
+    if suffix != "" {
+        for unit in ["pt","mm","cm","in","deg","rad","em","fr","%"] {
+            if suffix == unit { return s.token(end,"Numeric"); }
+        }
+        return s.fail(end,"invalid number suffix: `"+suffix+"`");
+    }
+    s.token(end,if float_kind { "Float" } else { "Int" })
+}
