@@ -33,7 +33,7 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
     let mut brackets = 0;
     loop {
         let t = peek(p, "markup");
-        if t.kind == "End" || (t.kind == stop && brackets == 0)
+        if t.kind == "End" || (t.kind == stop && (stop != "RightBracket" || brackets == 0))
             || (single_line
                 && ((newline(t) && trivia(t.kind) && t.kind != "BlockComment")
                     || t.kind == "RightBracket" && brackets == 0
@@ -46,83 +46,88 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
             break;
         }
         if (stop == "Star" || stop == "Underscore")
-            && (t.kind == "Parbreak" || t.kind == "RightBracket") {
+            && (t.kind == "Parbreak" || t.kind == "RightBracket" && brackets == 0) {
             if t.kind == "Parbreak" {
                 nodes.push(take(p, "markup"));
             }
             break;
         }
-        let node = take(p, "markup");
-        let children = Vec::from_array([node]);
-        match t.kind {
-            "Hash" => {
-                nodes.push(node);
-                embedded(p, nodes);
-            },
-            "Dollar" => {
-                nodes.push(equation(p, node));
-            },
-            "Star" | "Underscore" => {
-                children.push(markup(p, t.kind, false, false));
-                close(p, "markup", t.kind, children);
-                nodes.push(
-                    group(
-                        if t.kind == "Star" {
-                            "Strong"
-                        } else {
-                            "Emph"
-                        },
-                        children,
-                        t.start,
-                    ),
-                );
-            },
-            "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" if at_start => {
-                nodes.push(marked_item(p,t,children));
-            },
-            "RefMarker" => {
-                if peek(p, "markup").kind == "LeftBracket" {
-                    children.push(content(p, take(p, "markup")));
-                }
-                nodes.push(group("Ref", children, t.start));
-            },
-            "LeftBracket" | "RightBracket" | "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" | "Colon" => {
-                if t.kind == "LeftBracket" {
-                    brackets += 1;
-                }
-                if t.kind == "RightBracket" && brackets == 0 {
-                    nodes.push(
-                        Node {
-                            kind: "Error",
-                            start: t.start,
-                            end: t.end,
-                            children: Vec::new(),
-                            message: "unexpected closing bracket",
-                        },
-                    );
-                    at_start = false;
-                    continue;
-                }
-                if t.kind == "RightBracket" && brackets > 0 {
-                    brackets -= 1;
-                }
-                nodes.push(
-                    Node {
-                        kind: "Text",
-                        start: t.start,
-                        end: t.end,
-                        children: Vec::new(),
-                        message: "",
-                    },
-                );
-            },
-            _ => {
-                nodes.push(node);
-            },
-        }
+        brackets = markup_item(p, t, nodes, at_start, brackets);
         at_start = newline(t) || (at_start && trivia(t.kind));
     }
     group("Markup", nodes, start)
+}
+
+fn markup_item(p: State, t: syntax::Token, nodes: Vec[Node], at_start: bool, nesting: isize) -> isize {
+    let mut brackets = nesting;
+    let node = take(p, "markup");
+    let children = Vec::from_array([node]);
+    match t.kind {
+        "Hash" => {
+            nodes.push(node);
+            embedded(p, nodes);
+        },
+        "Dollar" => {
+            nodes.push(equation(p, node));
+        },
+        "Star" | "Underscore" => {
+            children.push(markup(p, t.kind, false, false));
+            close(p, "markup", t.kind, children);
+            nodes.push(
+                group(
+                    if t.kind == "Star" {
+                        "Strong"
+                    } else {
+                        "Emph"
+                    },
+                    children,
+                    t.start,
+                ),
+            );
+        },
+        "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" if at_start => {
+            nodes.push(marked_item(p,t,children));
+        },
+        "RefMarker" => {
+            if peek(p, "markup").kind == "LeftBracket" {
+                children.push(content(p, take(p, "markup")));
+            }
+            nodes.push(group("Ref", children, t.start));
+        },
+        "LeftBracket" | "RightBracket" | "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" | "Colon" => {
+            if t.kind == "LeftBracket" {
+                brackets += 1;
+            }
+            if t.kind == "RightBracket" && brackets == 0 {
+                nodes.push(
+                    Node {
+                        kind: "Error",
+                        start: t.start,
+                        end: t.end,
+                        children: Vec::new(),
+                        message: "unexpected closing bracket",
+                    },
+                );
+                return brackets;
+            }
+            if t.kind == "RightBracket" && brackets > 0 {
+                brackets -= 1;
+            }
+            nodes.push(
+                Node {
+                    kind: "Text",
+                    start: t.start,
+                    end: t.end,
+                    children: Vec::new(),
+                    message: "",
+                },
+            );
+        },
+        _ => {
+            nodes.push(node);
+        },
+    }
+    brackets
 }
 
 fn content(p: State, first: Node) -> Node {

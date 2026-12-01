@@ -1,0 +1,61 @@
+package parser;
+
+// Delimiter errors emitted for an unexpected grouping token prevent a
+// fragment from being reused in its enclosing syntactic context.
+
+fn balanced_fragment(n: Node) -> bool {
+    if n.kind == "Error" {
+        return !(n.message.starts_with("unexpected closing ")
+            || n.message.starts_with("unexpected opening "));
+    }
+    for child in n.children {
+        if !balanced_fragment(child) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn reparse_block(source: string, start: isize, end: isize) -> Option[Node] {
+    let p = scanner(source);
+    p.pos.set(start);
+    let n = primary_block(p);
+    if n.end != end || !balanced_fragment(n) {
+        return None;
+    }
+    Some(validate_underscores(n, false))
+}
+
+pub fn reparse_markup(
+    source: string,
+    start: isize,
+    end: isize,
+    initial: bool,
+    nesting: isize,
+    top: bool,
+) -> Option[(Node, bool, isize)] {
+    let p = scanner(source);
+    p.pos.set(start);
+    let out: Vec[Node] = Vec::new();
+    let mut brackets = nesting;
+    let mut line = initial;
+    loop {
+        let t = peek(p, "markup");
+        if t.kind == "End" {
+            break;
+        }
+        if !trivia(t.kind) && (t.start >= end || !top && brackets == 0 && t.kind == "RightBracket") {
+            break;
+        }
+        brackets = markup_item(p, t, out, line, brackets);
+        line = newline(t) || (line && trivia(t.kind));
+    }
+    if p.pos.get() != end {
+        return None;
+    }
+    let root = group("Markup", out, start);
+    if !balanced_fragment(root) {
+        return None;
+    }
+    Some((validate_underscores(root, false), line, brackets))
+}

@@ -20,7 +20,10 @@ fn code(p: State, stop: string) -> Node {
             spaces(p, nodes);
             nodes.push(take(p, "code"));
         } else if !terminator(look(p)) {
-            nodes.push(missing(p, "semicolon or line break"));
+            let next = look(p);
+            if atomic_start(next) || next == "Plus" || next == "Minus" || next == "Not" || next == "Underscore" {
+                nodes.push(missing(p, "semicolon or line break"));
+            }
         }
     }
     group("Code", nodes, start)
@@ -703,6 +706,11 @@ fn terminator(k: string) -> bool {
 }
 
 fn expected(p: State, nodes: Vec[Node], what: string) {
+    if look(p) == "Error" {
+        spaces(p, nodes);
+        nodes.push(take(p, "code"));
+        return;
+    }
     let mut i = nodes.len();
     while i > 0 && trivia(nodes[i - 1].kind) {
         i -= 1;
@@ -866,7 +874,7 @@ fn set_rule(p: State, n: Node) -> Node {
     }
     nodes.push(callee);
     if peek(p, "code").kind != "LeftParen" && peek(p, "code").kind != "LeftBracket" {
-        nodes.push(missing(p, "argument list"));
+        expected(p, nodes, "argument list");
     }
     let args: Vec[Node] = Vec::new();
     let start = p.pos.get();

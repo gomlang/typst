@@ -51,14 +51,14 @@ fn spans_follow_untouched_nodes_across_edits() -> () {
 }
 
 #[test]
-fn reparse_markup_leaf_and_fall_back_on_delimiter_change() -> () {
+fn reparse_markup_with_neighboring_delimiters() -> () {
     let src = source::Source::new("main.typ", "*hello* world!");
     let changed = src.edit(2, 3, "EY");
-    testing::assert(changed.reparsed_range == (1, 7));
+    testing::assert(changed.reparsed_range == (0, 9));
     let full = source::Source::new("oracle.typ", changed.text());
     testing::assert_eq(source::highlight_html(changed), source::highlight_html(full));
     let rebuilt = src.edit(2, 3, "#let ");
-    testing::assert(rebuilt.reparsed_range == (0, rebuilt.text().byte_len()));
+    testing::assert(rebuilt.reparsed_range == (0, 12));
 }
 
 #[test]

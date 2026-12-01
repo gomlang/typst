@@ -1,0 +1,157 @@
+package source;
+
+// Subtrees reserve intervals of span numbers. Each assignment uses the left
+// half when possible so neighboring subtrees have room to grow after an edit.
+
+fn stride(low: isize, high: isize, descendants: isize) -> isize {
+    let space = high - low;
+    let step = space / (2 * descendants);
+    if step > 0 {
+        step
+    } else {
+        space / descendants
+    }
+}
+
+fn number_tree(entries: Vec[Entry], index: isize, low: isize, high: isize) -> bool {
+    if high <= low {
+        return false;
+    }
+    let e = entries[index];
+    let inner = !e.node.children.is_empty()
+        || e.node.start == e.node.end && e.node.kind != "Error" && e.node.kind != "Text";
+    if !inner {
+        let num = (low + high) / 2;
+        entries[index] = Entry { span: Span { number: num, ..e.span }, upper: num + 1, ..e };
+        return true;
+    }
+    let step = stride(low, high, e.after - index);
+    if step == 0 {
+        return false;
+    }
+    entries[index] = Entry { span: Span { number: low + step / 2, ..e.span }, upper: high, ..e };
+    let mut next = low + step;
+    let mut child = index + 1;
+    while child < e.after {
+        let end = next + step * (entries[child].after - child);
+        if !number_tree(entries, child, next, end) {
+            return false;
+        }
+        next = end;
+        child = entries[child].after;
+    }
+    true
+}
+
+fn copy_number(old: Entry, fresh: Vec[Entry], i: isize) {
+    fresh[i] = Entry { span: old.span, upper: old.upper, ..fresh[i] };
+}
+
+fn copy_subtree(old: Vec[Entry], fresh: Vec[Entry], a: isize, b: isize) {
+    for offset in 0..old[a].after - a {
+        copy_number(old[a + offset], fresh, b + offset);
+    }
+}
+
+fn children_of(entries: Vec[Entry], i: isize) -> Vec[isize] {
+    let out = Vec::new();
+    let mut cursor = i + 1;
+    while cursor < entries[i].after {
+        out.push(cursor);
+        cursor = entries[cursor].after;
+    }
+    out
+}
+
+fn renumber(entries: Vec[Entry], node: isize, children: Vec[isize], first: isize, count: isize) -> bool {
+    if count == 0 {
+        return true;
+    }
+    let mut expansion = 0;
+    loop {
+        let a = if expansion < first {
+            first - expansion
+        } else {
+            0
+        };
+        let b = if first + count + expansion < children.len() {
+            first + count + expansion
+        } else {
+            children.len()
+        };
+        let low = if a == 0 {
+            entries[node].span.number + 1
+        } else {
+            entries[children[a - 1]].upper
+        };
+        let high = if b == children.len() {
+            entries[node].upper
+        } else {
+            entries[children[b]].span.number
+        };
+        let step = stride(low, high, entries[children[b - 1]].after - children[a]);
+        if step > 0 {
+            let mut ok = true;
+            let mut cursor = low;
+            for j in a..b {
+                let child = children[j];
+                let next = cursor + step * (entries[child].after - child);
+                if !number_tree(entries, child, cursor, next) {
+                    ok = false;
+                    break;
+                }
+                cursor = next;
+            }
+            if ok {
+                return true;
+            }
+        }
+        if a == 0 && b == children.len() {
+            break;
+        }
+        expansion = if expansion == 0 {
+            1
+        } else {
+            expansion * 2
+        };
+    }
+    false
+}
+
+fn preserve_numbers(
+    old: Vec[Entry],
+    fresh: Vec[Entry],
+    update: Reparsed,
+    a: isize,
+    b: isize,
+    depth: isize,
+) -> bool {
+    copy_number(old[a], fresh, b);
+    let before = children_of(old, a);
+    let after = children_of(fresh, b);
+    let at = if depth == 0 {
+        update.first
+    } else {
+        update.path[depth - 1]
+    };
+    let removed = if depth == 0 {
+        update.removed
+    } else {
+        1
+    };
+    let added = if depth == 0 {
+        update.inserted
+    } else {
+        1
+    };
+    for i in 0..at {
+        copy_subtree(old, fresh, before[i], after[i]);
+    }
+    for i in at + removed..before.len() {
+        copy_subtree(old, fresh, before[i], after[i - removed + added]);
+    }
+    if depth > 0 && preserve_numbers(old, fresh, update, before[at], after[at], depth - 1) {
+        return true;
+    }
+    renumber(fresh, b, after, at, added)
+}

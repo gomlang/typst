@@ -98,16 +98,16 @@ def fixtures(files):
             yield header[1], body
 
 
-def build_probes(upstream, work):
+def build_probes(upstream, work, packages=("syntax", "parser"), goml=GOML, rust=RUST):
     repo = Path(__file__).resolve().parents[1]
-    for package in ("syntax", "parser"):
+    for package in packages:
         directory = work / package
         directory.mkdir()
         for src in (repo / package).glob("*.goml"):
             if not src.name.endswith("_test.goml"):
                 shutil.copy(src, directory)
     (work / "goml.toml").write_text('[module]\npath = "ecosystem::typst"\n')
-    (work / "main.goml").write_text(GOML)
+    (work / "main.goml").write_text(goml)
     subprocess.run(["goml", "build"], cwd=work, check=True)
 
     crate = upstream / "crates/typst-syntax"
@@ -116,7 +116,7 @@ def build_probes(upstream, work):
         f'[dependencies]\ntypst-syntax={{path={json.dumps(str(crate))}}}\n'
     )
     (work / "src").mkdir()
-    (work / "src/main.rs").write_text(RUST)
+    (work / "src/main.rs").write_text(rust)
     shutil.copy(upstream / "Cargo.lock", work / "Cargo.lock")
     subprocess.run(["cargo", "build", "--ignore-rust-version"], cwd=work, check=True)
     target = work / os.environ.get("CARGO_TARGET_DIR", "target")

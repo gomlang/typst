@@ -1,49 +1,274 @@
 package source;
 
 use ecosystem::typst::parser;
-use ecosystem::typst::syntax;
 
 struct Reparsed {
     root: parser::Node,
     range: (isize, isize),
+    // The path runs from the replaced group's parent up to the root.
+    path: Vec[isize],
+    first: isize,
+    removed: isize,
+    inserted: isize,
+    full: bool,
 }
 
-fn shift_tree(n: parser::Node, start: isize, end: isize, delta: isize) -> parser::Node {
-    if n.end <= start || delta == 0 {
+struct Edit {
+    old: string,
+    text: string,
+    start: isize,
+    end: isize,
+    delta: isize,
+}
+
+fn trivia_kind(kind: string) -> bool {
+    match kind {
+        "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" | "LineComment" | "BlockComment" => true,
+        _ => false,
+    }
+}
+
+fn expand(edit: Edit, n: parser::Node) -> bool {
+    if trivia_kind(n.kind) || n.kind == "Error" || n.kind == "Semicolon" {
+        return true;
+    }
+    if n.children.len() > 0 {
+        return false;
+    }
+    let token = edit.old.byte_slice(n.start, n.end);
+    token == "/" || token == ":"
+}
+
+fn next_context(edit: Edit, n: parser::Node, line: bool, nesting: isize) -> (bool, isize) {
+    if trivia_kind(n.kind) {
+        return (line || n.kind == "Parbreak" || n.kind == "SpaceWithNewline", nesting);
+    }
+    if n.kind == "Text" {
+        let token = edit.old.byte_slice(n.start, n.end);
+        if token == "[" {
+            return (false, nesting + 1);
+        }
+        if token == "]" && nesting > 0 {
+            return (false, nesting - 1);
+        }
+    }
+    return (false, nesting);
+}
+
+fn shift(n: parser::Node, delta: isize) -> parser::Node {
+    if delta == 0 {
         return n;
     }
-    let children: Vec[parser::Node] = Vec::new();
+    let children = Vec::new();
     for child in n.children {
-        children.push(shift_tree(child, start, end, delta));
+        children.push(shift(child, delta));
     }
-    parser::Node {
-        kind: n.kind,
-        start: if n.start >= end {
-            n.start + delta
-        } else {
-            n.start
-        },
-        end: n.end + delta,
-        message: n.message,
-        children,
+    parser::Node { start: n.start + delta, end: n.end + delta, children, ..n }
+}
+
+fn replace_children(
+    n: parser::Node,
+    first: isize,
+    last: isize,
+    replacement: Vec[parser::Node],
+    delta: isize,
+) -> parser::Node {
+    let children = Vec::new();
+    for i in 0..first {
+        children.push(n.children[i]);
+    }
+    for child in replacement {
+        children.push(child);
+    }
+    for i in last..n.children.len() {
+        children.push(shift(n.children[i], delta));
+    }
+    parser::Node { children, end: n.end + delta, ..n }
+}
+
+fn spanless_equal(edit: Edit, old: parser::Node, fresh: parser::Node) -> bool {
+    if old.kind != fresh.kind || old.end - old.start != fresh.end - fresh.start
+        || old.message != fresh.message
+        || old.children.len() != fresh.children.len() {
+        return false;
+    }
+    if old.children.is_empty() {
+        return edit.old.byte_slice(old.start, old.end)
+            == edit.text.byte_slice(fresh.start, fresh.end);
+    }
+    for i in 0..old.children.len() {
+        if !spanless_equal(edit, old.children[i], fresh.children[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+fn updated_markup(
+    edit: Edit,
+    n: parser::Node,
+    first: isize,
+    last: isize,
+    fresh: parser::Node,
+    range: (isize, isize),
+) -> Reparsed {
+    let mut a = first;
+    let mut b = last;
+    let mut start = 0;
+    let mut end = fresh.children.len();
+    while a < b && start < end && spanless_equal(edit, n.children[a], fresh.children[start]) {
+        a += 1;
+        start += 1;
+    }
+    while a < b && start < end && spanless_equal(edit, n.children[b - 1], fresh.children[end - 1]) {
+        b -= 1;
+        end -= 1;
+    }
+    Reparsed {
+        root: replace_children(n, first, last, fresh.children, edit.delta),
+        range,
+        path: Vec::new(),
+        first: a,
+        removed: b - a,
+        inserted: end - start,
+        full: false,
     }
 }
 
-fn reparse(src: Source, text: string, start: isize, end: isize, delta: isize) -> Reparsed {
-    for entry in src.entries {
-        let leaf = entry.node;
-        if leaf.start < start && end < leaf.end && leaf.kind == "Text" && entry.parent >= 0 {
-            if src.entries[entry.parent].node.kind != "Markup" {
-                continue;
+fn expand_markup(edit: Edit, n: parser::Node, first: isize, last: isize, top: bool) -> Option[
+    Reparsed,
+] {
+    let mut expansion = 1;
+    let children = n.children;
+    loop {
+        let slack = if expansion < 2 {
+            2
+        } else {
+            expansion
+        };
+        let mut a = if first < slack {
+            0
+        } else {
+            first - slack
+        };
+        let mut b = if last + expansion < children.len() {
+            last + expansion
+        } else {
+            children.len()
+        };
+        while a > 0 && expand(edit, children[a]) {
+            a -= 1;
+        }
+        while b < children.len() && expand(edit, children[b]) {
+            b += 1;
+        }
+        if a > 0 && children[a - 1].kind == "Hash" {
+            a -= 1;
+        }
+        let mut context = (true, 0);
+        for i in 0..a {
+            context = next_context(edit, children[i], context.0, context.1);
+        }
+        let mut after = context;
+        for i in a..b {
+            after = next_context(edit, children[i], after.0, after.1);
+        }
+        let start = if a < children.len() {
+            children[a].start
+        } else {
+            n.start
+        };
+        let end = (if b > 0 {
+            children[b - 1].end
+        } else {
+            n.end
+        })
+            + edit.delta;
+        let at_end = b == children.len();
+        if let Some((root, line, nesting)) = parser::reparse_markup(
+            edit.text,
+            start,
+            end,
+            context.0,
+            context.1,
+            top,
+        ) {
+            if (at_end || line == after.0) && (at_end && top || nesting == after.1) {
+                return Some(updated_markup(edit, n, a, b, root, (start, end)));
             }
-            let token = syntax::next_token(text, leaf.start, "markup");
-            if token.kind == "Text" && token.end == leaf.end + delta {
-                return Reparsed {
-                    root: shift_tree(src.root(), start, end, delta),
-                    range: (leaf.start, token.end),
-                };
+        }
+        if a == 0 && at_end {
+            break;
+        }
+        expansion *= 2;
+    }
+    None
+}
+
+fn reparse_inner(edit: Edit, n: parser::Node, parent: string) -> Option[Reparsed] {
+    if n.start > edit.start || n.end < edit.end {
+        return None;
+    }
+    let mut a = 0;
+    let mut b = 0;
+    for i in 0..n.children.len() {
+        let child = n.children[i];
+        if child.start < edit.start {
+            a = i;
+        }
+        b = i + 1;
+        if edit.end < child.end {
+            break;
+        }
+    }
+    if a + 1 == b {
+        let child = n.children[a];
+        if child.start < edit.start && edit.end < child.end && child.children.len() > 0 {
+            if let Some(inner) = reparse_inner(edit, child, n.kind) {
+                inner.path.push(a);
+                return Some(
+                    Reparsed {
+                        root: replace_children(n, a, b, Vec::from_array([inner.root]), edit.delta),
+                        ..inner,
+                    },
+                );
+            }
+            if child.kind == "ContentBlock" || child.kind == "CodeBlock" {
+                let end = child.end + edit.delta;
+                if let Some(block) = parser::reparse_block(edit.text, child.start, end) {
+                    return Some(
+                        Reparsed {
+                            root: replace_children(n, a, b, Vec::from_array([block]), edit.delta),
+                            range: (child.start, end),
+                            path: Vec::new(),
+                            first: a,
+                            removed: 1,
+                            inserted: 1,
+                            full: false,
+                        },
+                    );
+                }
             }
         }
     }
-    Reparsed { root: parser::parse(text), range: (0, text.byte_len()) }
+    if n.kind == "Markup" && (parent == "" || parent == "ContentBlock") {
+        return expand_markup(edit, n, a, b, parent == "");
+    }
+    None
+}
+
+fn reparse(src: Source, text: string, start: isize, end: isize, delta: isize) -> Reparsed {
+    let edit = Edit { old: src.text(), text, start, end, delta };
+    if let Some(parsed) = reparse_inner(edit, src.root(), "") {
+        return parsed;
+    }
+    Reparsed {
+        root: parser::parse(text),
+        range: (0, text.byte_len()),
+        path: Vec::new(),
+        first: 0,
+        removed: 0,
+        inserted: 0,
+        full: true,
+    }
 }
