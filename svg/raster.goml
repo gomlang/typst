@@ -105,7 +105,7 @@ impl Canvas {
         self.pixels.set(index, clamp_coordinate(result + 0.5, 255).to_u8());
     }
 
-    fn paint(self: Canvas, edges: Vec[Edge], color: Paint) -> () {
+    fn paint(self: Canvas, edges: Vec[Edge], brush: Brush) -> () {
         if edges.len() == 0 { return }
         let mut left = edges[0].a.x;
         let mut right = left;
@@ -137,6 +137,7 @@ impl Canvas {
             }
             for x in x0..x1 {
                 let index = 3 * (y * self.width + x);
+                let color=brush.sample(x.to_f64()+0.5,y.to_f64()+0.5);
                 let alpha = coverage[x - x0] * color.alpha.to_f64() / 255.0;
                 if alpha > 0.0 {
                     self.mix(index, color.red, alpha);
@@ -169,7 +170,7 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
     let mut rule_index = 0;
     for i in 0..page.runs.len() + 1 {
         while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
-            canvas.shape(page.shapes[shape_index], pixels_per_pt);
+            canvas.shape(page,page.shapes[shape_index], pixels_per_pt);
             shape_index += 1;
         }
         while image_index < page.images.len() && page.images[image_index].before <= i {
@@ -180,12 +181,12 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
             let rule = page.rules[rule_index];
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, rule.x * pixels_per_pt, rule.y * pixels_per_pt, rule.width * pixels_per_pt, rule.height * pixels_per_pt, false, false);
-            canvas.paint(edges, paint("black"));
+            canvas.paint(edges, Brush{solid:paint("black"),ramp:None,scale:1.0});
             rule_index += 1;
         }
         if i == page.runs.len() { break }
         let run = page.runs[i];
-        let fill = paint(run.fill);
+        let fill=brush(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true,pixels_per_pt);
         let mut x = run.x * pixels_per_pt;
         let shaped_run = if run.math { book.shape_math(run.text, run.size, run.math_glyph) }
             else { book.shape_with(run.families,run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };

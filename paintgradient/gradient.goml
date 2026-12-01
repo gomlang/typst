@@ -1,0 +1,107 @@
+package paintgradient;
+
+use module::values;
+use std::math;
+use std::math::complex;
+use std::num::{ToFloat,TryToInt};
+
+pub struct Stop {
+    pub offset:f64,
+    pub hex:string,
+    pub r:f64, pub g:f64, pub b:f64, pub a:f64,
+}
+
+pub struct Area { pub x:f64,pub y:f64,pub width:f64,pub height:f64 }
+
+pub struct Ramp {
+    pub gradient:values::Gradient,
+    pub area:Area,
+    pub stops:Vec[Stop],
+    cos:f64, sin:f64,
+}
+
+fn abs(v:f64)->f64 {if v<0.0 {-v} else {v}}
+
+fn stop(t:f64,c:values::Color)->Stop {
+    let hex=values::color_hex(values::Value::Color(c)).unwrap_or("#000000");
+    let rgb=values::convert_color(c,"rgb").unwrap_or(c);
+    Stop {offset:t, hex, r:rgb.x,g:rgb.y,b:rgb.z,a:rgb.w}
+}
+
+impl Ramp {
+    pub fn new(g:values::Gradient,area:Area)->Ramp {
+        let w=if area.width==0.0 {1.0} else {area.width};
+        let h=if area.height==0.0 {1.0} else {area.height};
+        let dx=math::cos(g.angle);
+        let dy=math::sin(g.angle)*h/w;
+        let length=math::sqrt(dx*dx+dy*dy);
+        let stops=Vec::new();
+        for i in 0..g.stops.len() {
+            let b=g.stops[i];
+            if i>0 {
+                let a=g.stops[i-1];
+                if b.offset>a.offset && g.space!="rgb" {
+                    // SVG interpolates stops in sRGB. Sample each original
+                    // interval in its declared space, preserving repeated offsets.
+                    for n in 1..32 {
+                        let t=a.offset+(b.offset-a.offset)*n.to_f64()/32.0;
+                        if let Ok(c)=values::gradient_sample(g,t) {stops.push(stop(t,c));}
+                    }
+                }
+            }
+            stops.push(stop(b.offset,b.color));
+        }
+        Ramp{gradient:g,area:Area{width:w,height:h,..area},cos:dx/length,sin:dy/length,stops}
+    }
+
+    pub fn direction(self:Ramp)->(f64,f64,f64,f64) {
+        let x=if self.cos<0.0 {1.0} else {0.0};
+        let y=if self.sin<0.0 {1.0} else {0.0};
+        let length=abs(self.cos)+abs(self.sin);
+        (x,y,x+self.cos*length,y+self.sin*length)
+    }
+
+    pub fn position(self:Ramp,px:f64,py:f64)->f64 {
+        let g=self.gradient;
+        let a=self.area;
+        let x=(px-a.x)/a.width;
+        let y=(py-a.y)/a.height;
+        if g.kind=="linear" {
+            return ((if self.cos<0.0 {1.0-x} else {x})*abs(self.cos)
+                +(if self.sin<0.0 {1.0-y} else {y})*abs(self.sin))/(abs(self.cos)+abs(self.sin))
+        }
+        if g.kind=="conic" {
+            let theta=complex::atan2((y-g.center.1)*a.height,(x-g.center.0)*a.width);
+            let t=(math::PI+theta-g.angle)/math::TAU;
+            return t-math::floor(t)
+        }
+        let dx=x-g.focal_center.0;
+        let dy=y-g.focal_center.1;
+        let distance=math::sqrt(dx*dx+dy*dy);
+        if distance<=g.focal_radius {return 0.0}
+        let cx=x-g.center.0;
+        let cy=y-g.center.1;
+        if cx*cx+cy*cy>=g.radius*g.radius {return 1.0}
+        let qx=g.focal_center.0-g.center.0;
+        let qy=g.focal_center.1-g.center.1;
+        let az=(qx*dx+qy*dy)/distance;
+        let bz=math::sqrt(az*az+g.radius*g.radius-qx*qx-qy*qy)-az;
+        (distance-g.focal_radius)/(bz-g.focal_radius)
+    }
+
+    pub fn sample(self:Ramp,t:f64)->(f64,f64,f64,f64) {
+        let stops=self.stops;
+        let mut lo=0;
+        let mut hi=stops.len();
+        while lo<hi {
+            let mid=(lo+hi)/2;
+            if stops[mid].offset<=t {lo=mid+1;} else {hi=mid;}
+        }
+        let left=stops[if lo==0 {0} else {lo-1}];
+        if lo==0 || lo==stops.len() {return (left.r,left.g,left.b,left.a)}
+        let right=stops[lo];
+        let weight=(t-left.offset)/(right.offset-left.offset);
+        let w=1.0-weight;
+        (left.r*w+right.r*weight,left.g*w+right.g*weight,left.b*w+right.b*weight,left.a*w+right.a*weight)
+    }
+}

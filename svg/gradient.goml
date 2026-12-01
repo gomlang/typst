@@ -1,0 +1,89 @@
+package svg;
+
+use module::paintgradient;
+use module::layout;
+use std::math;
+use std::num::{ToFloat,TryToInt};
+
+fn area(x:f64,y:f64,w:f64,h:f64)->paintgradient::Area {
+    paintgradient::Area{x,y,width:w,height:h}
+}
+
+fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool)->Option[paintgradient::Ramp] {
+    let g=page.paints[key]?;
+    let parent=g.relative=="parent" || (g.relative=="" && on_text);
+    let box=if parent {area(0.0,0.0,page.width,page.height)} else {bounds};
+    Some(paintgradient::Ramp::new(g,box))
+}
+
+struct Brush { solid:Paint, ramp:Option[paintgradient::Ramp], scale:f64 }
+
+fn brush(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Brush {
+    Brush{solid:paint(key),ramp:selected_ramp(page,key,bounds,on_text),scale}
+}
+
+impl Brush {
+    fn visible(self:Brush)->bool {self.solid.alpha!=0 || self.ramp.is_some()}
+    fn sample(self:Brush,px:f64,py:f64)->Paint {
+        let Some(r)=self.ramp else {return self.solid};
+        let (a,b,c,d)=r.sample(r.position(px/self.scale,py/self.scale));
+        let channel=|v:f64|clamp_coordinate(v*255.0+0.5,255).to_u8();
+        Paint{red:channel(a),green:channel(b),blue:channel(c),alpha:channel(d)}
+    }
+}
+
+impl VectorOutput {
+    fn ramp(self:VectorOutput,r:paintgradient::Ramp,x:f64,y:f64,sx:f64,sy:f64)->string {
+        let a=r.area;
+        let bx=(a.x-x)/sx;
+        let by=(a.y-y)/sy;
+        let bw=a.width/sx;
+        let bh=a.height/sy;
+        let g=r.gradient;
+        let id=self.namespace+f"p{self.next_paint.get()}";
+        self.next_paint.set(self.next_paint.get()+1);
+        let transform=f"translate({bx} {by}) scale({bw} {bh})";
+        let result=f"url(#{id})";
+        if g.kind=="conic" {
+            self.defs.write_string(f"<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" width=\"1\" height=\"1\" patternTransform=\"{transform}\">");
+            let (cx,cy)=g.center;
+            let radius=2.0*(1.0+math::sqrt(cx*cx+cy*cy));
+            for i in 0..360 {
+                let angle=g.angle-math::PI+math::TAU*i.to_f64()/360.0;
+                let end=angle+math::TAU/360.0;
+                let ray=|angle:f64|{
+                    let u=math::cos(angle)*a.height;
+                    let v=math::sin(angle)*a.width;
+                    let length=math::sqrt(u*u+v*v);
+                    (cx+radius*u/length,cy+radius*v/length)
+                };
+                let (x1,y1)=ray(angle);
+                let (x2,y2)=ray(end);
+                let (cr,cg,cb,ca)=r.sample((i.to_f64()+0.5)/360.0);
+                let c=|v:f64|clamp_coordinate(v*255.0+0.5,255);
+                self.defs.write_string(f"<path d=\"M{cx} {cy}L{x1} {y1}L{x2} {y2}Z\" fill=\"rgb({c(cr)},{c(cg)},{c(cb)})\" fill-opacity=\"{ca}\" shape-rendering=\"crispEdges\"/>");
+            }
+            self.defs.write_string("</pattern>");
+            return result
+        }
+        let element=if g.kind=="radial" {"radialGradient"} else {"linearGradient"};
+        self.defs.write_string(f"<{element} id=\"{id}\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"{transform}\"");
+        if g.kind=="radial" {
+            self.defs.write_string(f" cx=\"{g.center.0}\" cy=\"{g.center.1}\" r=\"{g.radius}\" fx=\"{g.focal_center.0}\" fy=\"{g.focal_center.1}\" fr=\"{g.focal_radius}\">");
+        } else {
+            let (x1,y1,x2,y2)=r.direction();
+            self.defs.write_string(f" x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">");
+        }
+        for stop in r.stops {
+            let hex=stop.hex.byte_slice(0,7);
+            self.defs.write_string(f"<stop offset=\"{stop.offset}\" stop-color=\"{hex}\" stop-opacity=\"{stop.a}\"/>");
+        }
+        self.defs.write_string(f"</{element}>");
+        result
+    }
+
+    fn shape_paint(self:VectorOutput,page:layout::Page,key:string,bounds:paintgradient::Area)->string {
+        let Some(r)=selected_ramp(page,key,bounds,false) else {return key};
+        self.ramp(r,0.0,0.0,1.0,1.0)
+    }
+}

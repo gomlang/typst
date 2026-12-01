@@ -19,6 +19,7 @@ fn xml(value: string) -> string {
 }
 
 struct VectorOutput {
+    next_paint: Ref[isize],
     body: text::StringBuilder,
     defs: text::StringBuilder,
     glyphs: HashMap[string, string],
@@ -59,7 +60,9 @@ impl VectorOutput {
         let mut rule_index = 0;
         for i in 0..page.runs.len() + 1 {
             while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
-                out.write_string(shape_element(page.shapes[shape_index]));
+                let shape=page.shapes[shape_index];
+                let bounds=area(shape.x,shape.y,shape.width,shape.height);
+                out.write_string(shape_element(layout::Shape{fill:self.shape_paint(page,shape.fill,bounds),stroke:self.shape_paint(page,shape.stroke,bounds),..shape}));
                 shape_index += 1;
             }
             while image_index < page.images.len() && page.images[image_index].before <= i {
@@ -75,6 +78,7 @@ impl VectorOutput {
             let run = page.runs[i];
             if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(run.fill) + "\" aria-label=\"" + xml(run.text) + "\">");
+            let ramp=selected_ramp(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true);
             let mut x = run.x;
             let shaped_run = if run.math { self.book.shape_math(run.text, run.size, run.math_glyph) }
                 else { self.book.shape_with(run.families,run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
@@ -87,7 +91,8 @@ impl VectorOutput {
                     out.write_string(f"<text x=\"{px}\" y=\"{py}\" font-size=\"{run.size}\">" + xml(shaped.text) + "</text>");
                 } else {
                     let id = self.glyph(face, shaped.glyph);
-                    out.write_string(f"<use xlink:href=\"#{xml(id)}\" transform=\"translate({px} {py}) scale({scale} {-scale})\"/>");
+                    let fill=match ramp {Some(r)=> " fill=\"" + self.ramp(r,px,py,scale,-scale) + "\"",None=>""};
+                    out.write_string(f"<use xlink:href=\"#{xml(id)}\"{fill} transform=\"translate({px} {py}) scale({scale} {-scale})\"/>");
                 }
                 x += shaped.advance;
             }
@@ -108,7 +113,7 @@ pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
 }
 
 pub fn render_merged_checked(pages: Vec[layout::Page], gap: f64) -> Result[string,string] {
-    let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
+    let output = VectorOutput { next_paint: Ref::new(0), body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
         glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace: "" };
     let mut width = 0.0;
     let mut height = 0.0;
@@ -130,7 +135,7 @@ pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, name
     match render_frame_checked(page,em,id,style,namespace) {Ok(s)=>s,Err(message)=>svg_error(message)}
 }
 pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> Result[string,string] {
-    let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
+    let output = VectorOutput { next_paint: Ref::new(0), body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
         glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace };
     output.page(page, 0.0, false)?;
     let unit = if em > 0.0 { em } else { 1.0 };

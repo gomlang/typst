@@ -63,16 +63,17 @@ fn boundary(edges: Vec[Edge], x: f64, y: f64, w: f64, h: f64, ellipse: bool, rev
 }
 
 impl Canvas {
-    fn shape(self: Canvas, shape: layout::Shape, scale: f64) -> () {
+    fn shape(self: Canvas, page:layout::Page, shape: layout::Shape, scale: f64) -> () {
         let x = shape.x * scale;
         let y = shape.y * scale;
         let w = shape.width * scale;
         let h = shape.height * scale;
         let half = shape.thickness * scale * 0.5;
-        let stroke = paint(shape.stroke);
+        let bounds=area(shape.x,shape.y,shape.width,shape.height);
+        let stroke=brush(page,shape.stroke,bounds,false,scale);
         if shape.kind == "line" {
             let len = math::sqrt(w * w + h * h);
-            if half <= 0.0 || len <= 0.0 || stroke.alpha == 0 { return }
+            if half <= 0.0 || len <= 0.0 || !stroke.visible() { return }
             let dx = -h * half / len;
             let dy = w * half / len;
             let edges: Vec[Edge] = Vec::new();
@@ -84,13 +85,13 @@ impl Canvas {
         }
         let ellipse = shape.kind == "ellipse";
         if !ellipse && shape.kind != "rect" { return }
-        let fill = paint(shape.fill);
-        if fill.alpha != 0 {
+        let fill=brush(page,shape.fill,bounds,false,scale);
+        if fill.visible() {
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, x, y, w, h, ellipse, false);
             self.paint(edges, fill);
         }
-        if stroke.alpha != 0 && half > 0.0 {
+        if stroke.visible() && half > 0.0 {
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, x - half, y - half, w + 2.0 * half, h + 2.0 * half, ellipse, false);
             boundary(edges, x + half, y + half, w - 2.0 * half, h - 2.0 * half, ellipse, true);
