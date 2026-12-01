@@ -13,6 +13,9 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name=="title" && args.len()==1 {
+        if let Value::Auto=args[0] {return element("title",Vec::new(),named)}
+    }
     if name=="cite" {
         arity(args,1,1)?;
         let Value::Label(key)=args[0] else {return Err("expected citation key label")};

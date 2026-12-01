@@ -114,9 +114,10 @@ impl Vm {
         if parts[0].kind == "FieldAccess" {
             let field = significant(parts[0]);
             let name = spelling(source, field[2]);
-            let (receiver, args) = if name == "push" || name == "pop" || name == "remove"
+            let mut args: Option[Arguments] = None;
+            let receiver = if name == "push" || name == "pop" || name == "remove"
                 || name == "insert" {
-                let args = self.arguments(source, parts[1])?;
+                let ordered = self.arguments(source, parts[1])?;
                 let loc = self.location(source, field[0])?;
                 let mut receiver = self.lookup(loc.root, spelling(source, loc.root))?;
                 for step in loc.steps {
@@ -129,35 +130,26 @@ impl Vm {
                         at(step.node, values::method(receiver, step.name, step.args, Vec::new()))?
                     };
                 }
-                if let Some(pair) = mutating(node, receiver, name, args)? {
+                if let Some(pair) = mutating(node, receiver, name, ordered)? {
                     self.update_location(source, loc, "=", pair.0)?;
                     return Ok(pair.1)
-                };
-                (receiver, args)
-            } else {
-                (self.expr(source, field[0])?, self.arguments(source, parts[1])?)
-            };
-            if let Some(v) = builtin_field(receiver, name) {
-                return self.invoke_args(node, v, args)
-            }
-            if let Value::Symbol(_) = receiver {
-                let member = at(field[2], values::field(receiver, name))?;
-                return self.invoke_args(node, member, args)
-            }
-            if let Value::Module(_) = receiver {
-                let v = at(field[2], values::field(receiver, name))?;
-                match v {
-                    Value::PluginFunc(_) | Value::Symbol(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
-                        node,
-                        v,
-                        args,
-                    ),
-                    _ => (),
                 }
+                args = Some(ordered);
+                receiver
+            } else {
+                self.expr(source, field[0])?
+            };
+            let callee = field_callee(parts[0], field[2], receiver, name)?;
+            let args = match args {
+                Some(early) => early,
+                None => self.arguments(source, parts[1])?,
+            };
+            if let Some(func) = callee {
+                return self.invoke_args(node, func, args)
             }
             return self.method_call(node, receiver, name, args)
         }
-        let func = self.expr(source, parts[0])?;
+        let func = callable(parts[0], self.expr(source, parts[0])?)?;
         let args = self.arguments(source, parts[1])?;
         self.invoke_args(node, func, args)
     }
@@ -184,8 +176,18 @@ impl Vm {
     fn invoke_native(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
         let pos = args.pos;
         let named = args.named;
+        if name=="outline" {
+            if let Some(Value::Symbol(sym))=values::lookup(named,"indent") {
+                if !library::callable_symbol(sym) {return Err(error(node,"symbol "+sym.text+" is not callable"))}
+                let id=self.partials.len();
+                self.partials.push(Partial{func:Value::Symbol(sym),items:Vec::new()});
+                let fields=named.copy();
+                values::insert_entry(fields,"indent",values::function(-1-id,""));
+                return at(node,library::call(name,pos,fields))
+            }
+        }
         match name {
-            "bibliography" => self.bibliography(node,pos,named),
+            "bibliography" => self.bibliography(node, pos, named),
             "plugin" => self.load_plugin(node, pos, named),
             "plugin.transition" => plugin_transition(node, pos, named),
             "state" => {

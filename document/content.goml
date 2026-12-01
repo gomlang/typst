@@ -31,6 +31,9 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
     let start = children[0].start;
     let end = children[children.len() - 1].end;
     let node = content(kind, "", children, start, end);
+    if let Some(values::Value::Location(path))=values::lookup(children[0].fields,"__location") {
+        node.fields.push(values::Entry{key:"__location",value:values::Value::Location(path+"!"+kind)});
+    }
     for (k, v) in children[0].attrs.entries() {
         if k.starts_with("page.") || k.starts_with("par.") || k.starts_with("align.") {
             node.attrs.set(k, v);
@@ -47,7 +50,7 @@ fn block_node(node: Content) -> bool {
         };
     }
     match node.kind {
-        "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "page" | "v" | "align" | "stack" | "columns" => true,
         "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
     }

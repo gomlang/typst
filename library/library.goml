@@ -11,9 +11,9 @@ use std::num::{ToFloat};
 use std::text;
 use std::unicode;
 
-const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color gradient counter state location";
+const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color gradient counter state location selector";
 
-const ELEMENTS: string = "bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
+const ELEMENTS: string = "outline outline.entry title bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
 const LOADERS:string="read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
 const FUNCTIONS: string = "plugin plugin.transition type repr panic assert assert.eq assert.ne range array.range upper lower lorem eval target numbering query here locate direction.from direction.to";
@@ -28,7 +28,10 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if name.starts_with("selector.") && selector_method(name.byte_slice(9,name.byte_len())) {return Some(Value::Builtin(name))}
     if has("int.from-bytes float.from-bytes str.from-unicode datetime.today",name) {return Some(Value::Builtin(name))}
+    if name=="color.spot" {return Some(Value::Type(name))}
+    if name=="color.map" {return Some(color_maps())}
     if has("gradient.linear gradient.radial gradient.conic",name) {return Some(Value::Builtin(name))}
     if name == "image" { return Some(Value::Builtin(name)) }
     if name == "math" { return Some(math_module()) }
@@ -233,6 +236,9 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name=="selector" {return values::selector_create(name,args,named)}
+    if name.starts_with("selector.") && selector_method(name.byte_slice(9,name.byte_len())) {return values::selector_create(name.byte_slice(9,name.byte_len()),args,named)}
+    if name=="color.spot" {return values::spot_colorant(args,named)}
     if let Some(kind)=text::cut_prefix(name,"gradient.") {return values::construct_gradient(kind,args,named)}
     if name=="lorem" {
         named_keys(named,"")?;arity(args,1,1)?;

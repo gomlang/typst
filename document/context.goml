@@ -153,8 +153,8 @@ fn contextual_document(
         let errors = Vec::new();
         let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings, errors)?;
         let points = Vec::new();
-        capture_points(expanded, "", points);
         let blocks = paragraphs(expanded);
+        capture_points(blocks, "", points);
         prepare_citations(blocks)?;
         let index = RefIndex {
             labels: HashMap::new(),
@@ -164,6 +164,7 @@ fn contextual_document(
         for b in blocks {
             collect_numbers(contextual, b, index)?;
         }
+        let outline_locations=prepare_navigation(blocks,shell,timeline)?;
         let doc = Document { body: Content { children: blocks, ..shell } };
         let mut placements = unmeasured();
         let page_refs = Vec::new();
@@ -180,7 +181,7 @@ fn contextual_document(
                     break;
                 }
             }
-            if needed || page_refs.len() > 0 || has_marginals(shell, points) {
+            if needed || !outline_locations.is_empty() || page_refs.len() > 0 || has_marginals(shell, points) {
                 let provisional = Vec::new();
                 for block in blocks {
                     let resolved = resolve_ref(block, index, timeline).unwrap_or(block);
@@ -191,6 +192,9 @@ fn contextual_document(
         }
         let current = Timeline { points, vm: contextual, places: placements, paged: timeline.paged };
         let mut stable = true;
+        if placements.pages>0 {
+            for loc in outline_locations {if placement(current,loc).page!=placement(timeline,loc).page {stable=false;break}}
+        }
         for (selector, value) in observed {
             if !values::equal(value, query(doc, selector).map_err(|msg| at(shell, msg))?) {
                 stable = false;

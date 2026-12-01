@@ -1,0 +1,148 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value};
+use std::num;
+
+fn navigation_nodes(node: Content, items: Vec[Content]) -> () {
+    if node.kind == "outline" {
+        return ()
+    }
+    if node.kind == "heading" || node.kind == "figure" || node.kind == "equation" {
+        items.push(node);
+    }
+    for child in node.children {
+        navigation_nodes(child, items);
+    }
+}
+
+fn nav_body(
+    node: Content,
+    shell: Content,
+    items: Vec[Content],
+    timeline: Timeline,
+    locations: Vec[string],
+) -> Result[Content, eval::Error] {
+    if node.kind == "title" && node.children.is_empty() {
+        let title = attribute(node, "document.title", attribute(shell, "document.title", ""));
+        if title == "" {
+            return Err(at(node, "document title was not set"))
+        }
+        return Ok(Content { children: Vec::from_array([leaf(title, node)]), ..node })
+    }
+    if node.kind == "outline" {
+        let selector = values::lookup(node.fields, "target").unwrap_or(Value::Builtin("heading"));
+        let max_level = num::parse_int_structured(node_property(node, "depth", "none")).unwrap_or(
+            9223372036854775807,
+        );
+        let children = Vec::new();
+        let title = node_property(node, "title", "auto");
+        if title != "none" {
+            let name = if title == "auto" {
+                localized_name(
+                    "outline",
+                    attribute(node, "text.lang", "en"),
+                    attribute(node, "text.region", ""),
+                )
+            } else {
+                title
+            };
+            let h = content(
+                "heading",
+                "",
+                Vec::from_array([leaf(name, node)]),
+                node.start,
+                node.end,
+            );
+            h.attrs.set("depth", "1");
+            h.attrs.set("outlined", "false");
+            children.push(h);
+        }
+        for i in 0..items.len() {
+            let item = items[i];
+            if node_property(item, "outlined", "true") == "false" {
+                continue
+            }
+            let e = query_elements(Vec::from_array([item]))[0];
+            if !matches(e, selector).map_err(|m| at(node, m))? {
+                continue
+            }
+            let level = num::parse_int_structured(attribute(item, "depth", "1")).unwrap_or(1);
+            if level > max_level {
+                continue
+            }
+            let token = attribute(item, "label", "outline-" + (i + 1).to_string());
+            item.attrs.set("outline-id", token);
+            let kids = if item.kind == "figure" {
+                let result = Vec::new();
+                for child in item.children {
+                    if child.kind == "caption" || child.kind == "figure.caption" {
+                        for c in child.children {
+                            result.push(c);
+                        }
+                    }
+                }
+                if result.is_empty() {
+                    if let Some(Value::Content(c)) = values::lookup(item.fields, "caption") {
+                        for k in from_elements(c, node.start, node.end) {
+                            result.push(k);
+                        }
+                    }
+                }
+                result
+            } else {
+                item.children.copy()
+            };
+            let entry = content("outline.entry", "", kids, node.start, node.end);
+            entry.attrs.set("level", level.to_string());
+            entry.attrs.set("target", token);
+            let mut prefix = attribute(item, "number", "");
+            if item.kind == "figure" {
+                prefix = localized_name(
+                    figure_kind(item),
+                    attribute(item, "text.lang", "en"),
+                    attribute(item, "text.region", ""),
+                )
+                    + " "
+                    + prefix;
+            }
+            entry.attrs.set("prefix", prefix);
+            entry.attrs.set(
+                "separator",
+                if item.kind == "figure" {
+                    ": "
+                } else {
+                    " "
+                },
+            );
+            if let Some(Value::Location(p)) = values::lookup(item.fields, "__location") {
+                locations.push(p);
+                let place = placement(timeline, p);
+                entry.attrs.set("page", place.page.to_string());
+            }
+            children.push(entry);
+        }
+        return Ok(Content { children: children, ..node })
+    }
+    let children = Vec::new();
+    for child in node.children {
+        children.push(nav_body(child, shell, items, timeline, locations)?);
+    }
+    Ok(Content { children: children, ..node })
+}
+
+fn prepare_navigation(nodes: Vec[Content], shell: Content, t: Timeline) -> Result[
+    Vec[string],
+    eval::Error,
+] {
+    let items = Vec::new();
+    for node in nodes {
+        navigation_nodes(node, items);
+    }
+    let used = Vec::new();
+    for i in 0..nodes.len() {
+        nodes[i] = nav_body(nodes[i], shell, items, t, used)?;
+    }
+    Ok(used)
+}
