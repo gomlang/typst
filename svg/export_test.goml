@@ -5,7 +5,7 @@ use std::text;
 use module::layout;
 
 fn test_page() -> layout::Page {
-    layout::Page { width: 4.0, height: 2.0, runs: Vec::new(),
+    layout::Page { width: 4.0, height: 2.0, blocks: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 

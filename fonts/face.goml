@@ -2,6 +2,7 @@ package fonts;
 
 use std::bytes;
 use std::text;
+use std::num::{ToFloat};
 
 fn unsigned16(data: bytes::Bytes, pos: isize) -> isize {
     if pos < 0 || pos + 2 > data.len() { return 0 }
@@ -142,6 +143,18 @@ impl Face {
         if offset == 0 { return (codepoint + delta) & 65535 }
         let glyph = unsigned16(data, offset_pos + offset + 2 * (codepoint - first));
         if glyph == 0 { 0 } else { (glyph + delta) & 65535 }
+    }
+
+    pub fn cap_height(self: Face) -> f64 {
+        let os2 = self.table("OS/2");
+        if os2 != 0 && unsigned16(self.data, os2) >= 2 {
+            let cap = signed16(self.data, os2 + 88);
+            if cap > 0 { return cap.to_f64() / self.units.to_f64() }
+        }
+        let typo = if os2 != 0 { signed16(self.data, os2 + 68) } else { 0 };
+        let hhea = self.table("hhea");
+        let ascender = if typo > 0 { typo } else { signed16(self.data, hhea + 4) };
+        if ascender > 0 { ascender.to_f64() / self.units.to_f64() } else { 0.7 }
     }
 
     pub fn advance(self: Face, glyph: isize) -> isize {
