@@ -159,7 +159,7 @@ fn math_expr(p: State, prec: isize, stop: string, depth: isize) -> Node {
             } else { continuable = true; }
         },
         "MathOpening" | "LeftParen" => { node = math_delimited(p,first,depth); },
-        "RightParen" => { node = reclassify(first,"MathClosing"); },
+        "RightParen" | "MathClosing" => { node = math_mark(p,first,"MathClosing"); },
         "Bang" | "Comma" | "Semicolon" => { node = reclassify(first,"MathSymbol"); },
         "MathLetter" | "MathPrimes" | "Escape" | "Str" => { continuable = true; },
         "Root" => {
@@ -202,13 +202,14 @@ fn math_expr(p: State, prec: isize, stop: string, depth: isize) -> Node {
             let mut has_hat = k == "Hat";
             let mut has_sub = k == "Underscore";
             if k != "MathPrimes" { math_operand(p,2,if has_hat { "Underscore" } else { "Hat" },depth,out); }
-            loop {
+            let can_chain = k != "MathPrimes" || math_at(p).kind != stop;
+            while can_chain {
                 let following = math_at(p).kind;
-                if (k == "MathPrimes" && following == stop) || !((following == "Hat" && !has_hat) || (following == "Underscore" && !has_sub)) { break; }
+                if !((following == "Hat" && !has_hat) || (following == "Underscore" && !has_sub)) { break; }
                 math_space(p,out);
                 out.push(take(p,"math"));
                 if following == "Hat" { has_hat = true; } else { has_sub = true; }
-                math_operand(p,2,if following == "Hat" { "Underscore" } else { "Hat" },depth,out);
+                math_operand(p,2,if !has_hat { "Hat" } else if !has_sub { "Underscore" } else { "" },depth,out);
             }
             node = group("MathAttach",out,node.start);
         }
