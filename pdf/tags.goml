@@ -5,6 +5,7 @@ use std::text;
 use std::collections;
 
 struct Tags {
+    language: string,
     enabled: bool,
     document: isize,
     root: isize,
@@ -28,6 +29,7 @@ impl Tags {
             0
         };
         Tags {
+            language: "en",
             enabled,
             root,
             document,
@@ -80,7 +82,7 @@ impl Tags {
         );
         writer.define(
             self.root,
-            f"<< /Type /StructTreeRoot {ids} /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
+            f"<< /Type /StructTreeRoot {ids} /RoleMap << /Em /Span /Strong /Span >> /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
         );
         f"/MarkInfo << /Marked true >> /StructTreeRoot {self.root} 0 R"
     }
@@ -140,7 +142,7 @@ impl PageContent {
         }
     }
 
-    fn runs(self: PageContent, start: isize, end: isize, parent: isize, role: string) -> string {
+    fn runs(self: PageContent, start: isize, end: isize, parent: isize, role: string, block_lang: string) -> string {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
@@ -149,6 +151,9 @@ impl PageContent {
             let dest = first.link;
             let mut j = i + 1;
             while j < end && self.page.runs[j].link == dest
+                && self.page.runs[j].semantic == first.semantic
+                && self.page.runs[j].language_tag == first.language_tag
+                && (dest != "" || self.page.runs[j].y == first.y)
                 && self.page.runs[j].artifact == first.artifact
                 && self.graphics.get(j).is_none() {
                 j += 1;
@@ -161,10 +166,22 @@ impl PageContent {
             if artifact {
                 self.commands.write_line(artifact_start(first.artifact, self.writer.version));
             }
+            let mut container = parent;
+            let mut wrappers: Vec[isize] = Vec::new();
+            let mut roles: Vec[string] = Vec::new();
+            if tagged && first.semantic != "" {
+                for style in text::split(first.semantic, "/") {
+                    if style != "" {
+                        wrappers.push(self.writer.reserve());
+                        roles.push(style);
+                    }
+                }
+                if wrappers.len() > 0 { container = wrappers[wrappers.len()-1]; }
+            }
             let child = if tagged && linked {
                 self.writer.reserve()
             } else {
-                parent
+                container
             };
             let mcid = self.mcids.len();
             if tagged {
@@ -174,7 +191,10 @@ impl PageContent {
                 } else {
                     role
                 };
-                self.commands.write_line(f"/{tag} << /MCID {mcid} >> BDC");
+                let lang = if first.language_tag != "" && (first.language_tag != block_lang || wrappers.len() > 0) {
+                    f"/Lang {pdf_text(first.language_tag)}"
+                } else {""};
+                self.commands.write_line(f"/{tag} << /MCID {mcid} {lang} >> BDC");
             }
             let refs = text::StringBuilder::new();
             let mut k = i;
@@ -224,15 +244,23 @@ impl PageContent {
             }
             if tagged {
                 self.commands.write_line("EMC");
+                let mut content = self.reference(mcid);
                 if linked {
                     self.writer.define(
                         child,
-                        f"<< /Type /StructElem /S /Link /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}{refs.finish()}] >>",
+                        f"<< /Type /StructElem /S /Link /P {container} 0 R /Pg {self.id} 0 R /K [{content}{refs.finish()}] >>",
                     );
-                    kids.write_string(f" {child} 0 R");
-                } else {
-                    kids.write_string(f" {self.reference(mcid)}");
+                    content = f"{child} 0 R";
                 }
+                let mut depth = wrappers.len();
+                while depth > 0 {
+                    depth -= 1;
+                    let wrapper = wrappers[depth];
+                    let outer = if depth == 0 {parent} else {wrappers[depth-1]};
+                    self.writer.define(wrapper, f"<< /Type /StructElem /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>");
+                    content = f"{wrapper} 0 R";
+                }
+                kids.write_string(f" {content}");
             }
             if artifact {
                 self.commands.write_line("EMC");
@@ -262,7 +290,7 @@ impl PageContent {
             }
         }
         if !self.tags.enabled || decorative {
-            let _ = self.runs(start, end, 0, "");
+            let _ = self.runs(start, end, 0, "", self.tags.language);
             return
         }
         if role == "Header" || role == "Footer" || role == "Foreground" || role == "Background" {
@@ -277,7 +305,7 @@ impl PageContent {
                 ""
             };
             self.commands.write_line(f"/Artifact << /Type /{category} {subtype} >> BDC");
-            let _ = self.runs(start, end, 0, "");
+            let _ = self.runs(start, end, 0, "", self.tags.language);
             self.commands.write_line("EMC");
             return
         }
@@ -292,11 +320,21 @@ impl PageContent {
         } else {
             role
         };
-        let children = self.runs(start, end, body, actual);
+        let mut block_lang = self.page.runs[start].language_tag;
+        for i in start+1..end {
+            if self.page.runs[i].language_tag != block_lang {
+                block_lang = self.tags.language;
+                break
+            }
+        }
+        let lang = if block_lang != "" && block_lang != self.tags.language {
+            f"/Lang {pdf_text(block_lang)}"
+        } else {""};
+        let children = self.runs(start, end, body, actual, block_lang);
         if role == "LI" {
             self.writer.define(
                 body,
-                f"<< /Type /StructElem /S /LBody /P {id} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+                f"<< /Type /StructElem /S /LBody {lang} /P {id} 0 R /Pg {self.id} 0 R /K [{children}] >>",
             );
             self.writer.define(
                 id,
@@ -314,7 +352,7 @@ impl PageContent {
             };
             self.writer.define(
                 id,
-                f"<< /Type /StructElem {identity} /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+                f"<< /Type /StructElem {identity} {lang} /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
             );
         }
         siblings.write_string(f" {id} 0 R")

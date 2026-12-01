@@ -8,7 +8,7 @@ use std::testing;
 fn math_glyph_subpixel_coverage_matches_newcm_book() {
     let book = fonts::FontBook::system();
     let run = layout::TextRun {
-        artifact: "", families: Vec::new(), source_start: 0, source_end: 1,
+        semantic: "", language_tag: "en", artifact: "", families: Vec::new(), source_start: 0, source_end: 1,
         text: "𝑥", x: 10.0, y: 16.83, width: 5.72, size: 10.0,
         bold: false, italic: false, mono: false, math: true, rtl: false,
         math_glyph: book.math_face().glyph_id(0x1d465), fill: "black", link: "",

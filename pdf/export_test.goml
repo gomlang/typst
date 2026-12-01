@@ -60,7 +60,7 @@ fn coordinates_and_unicode_scalars() -> () {
 #[test]
 fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
-        artifact: "",
+        semantic: "", language_tag: "en", artifact: "",
         families: Vec::new(),
         source_start: 0,
         source_end: 5,
@@ -348,7 +348,7 @@ fn transformed_links_target_outer_page_and_keep_form_structure() {
     let child = empty_page();
     child.runs.push(
         layout::TextRun {
-            artifact: "",
+            semantic: "", language_tag: "en", artifact: "",
             families: Vec::new(),
             source_start: 0,
             source_end: 1,

@@ -278,7 +278,7 @@ fn export_with_settings(
     let resources_id = writer.reserve();
     let kids = text::StringBuilder::new();
     let resources = Resources::new(book, 0);
-    let tags = Tags::new(writer, tagged);
+    let tags = Tags {language: language(attrs), ..Tags::new(writer, tagged)};
     let bookmarks: Vec[Bookmark] = Vec::new();
     let ids: Vec[isize] = Vec::new();
     for _ in pages {

@@ -190,6 +190,8 @@ struct Style {
     list_depth: isize,
     marker_gap: f64,
     dictionaries: hyphenation::Dictionaries,
+    semantic: string,
+    region: string,
     language: string,
     hyphens: string,
     justified: bool,
@@ -226,6 +228,8 @@ fn regular() -> Style {
         list_depth: 0,
         marker_gap: 0.0,
         dictionaries: hyphenation::load_from("fonts/assets"),
+        semantic: "",
+        region: "",
         language: "en",
         hyphens: "auto",
         justified: false,
@@ -333,6 +337,8 @@ fn styled(node: document::Content, style: Style) -> Style {
         list_depth: style.list_depth,
         marker_gap: style.marker_gap,
         dictionaries: style.dictionaries,
+        semantic: style.semantic,
+        region: if node.kind == "text" {attr(node, "region", attr(node, "text.region", style.region))} else {attr(node, "text.region", style.region)},
         language: if lang != "" {
             lang
         } else {
@@ -375,5 +381,13 @@ fn styled(node: document::Content, style: Style) -> Style {
             _ => style.italic,
         },
         ..style,
+    }
+}
+
+fn language_tag(style: Style) -> string {
+    if style.region == "" || style.region == "none" {
+        style.language
+    } else {
+        style.language + "-" + text::to_ascii_uppercase(style.region)
     }
 }

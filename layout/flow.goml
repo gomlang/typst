@@ -261,6 +261,8 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
+                                    semantic: item.style.semantic,
+                                    language_tag: language_tag(item.style),
                                     artifact: item.style.artifact,
                                     families: item.style.families,
                                     source_start: item.style.source_start,
@@ -287,6 +289,8 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                semantic: item.style.semantic,
+                                language_tag: language_tag(item.style),
                                 artifact: item.style.artifact,
                                 families: item.style.families,
                                 source_start: item.style.source_start,
@@ -312,6 +316,8 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
+                            semantic: item.style.semantic,
+                            language_tag: language_tag(item.style),
                             artifact: item.style.artifact,
                             families: item.style.families,
                             source_start: item.style.source_start,
@@ -552,6 +558,8 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
+                    semantic: style.semantic,
+                    language_tag: language_tag(style),
                     artifact: style.artifact,
                     families: style.families,
                     source_start: node.start,
