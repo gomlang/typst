@@ -1,0 +1,51 @@
+package values;
+
+use std::testing;
+
+#[test]
+fn color_constructors_preserve_space_and_alpha() -> () {
+    let x = testing::expect_ok(
+        construct_color(
+            "rgb",
+            Vec::from_array([Value::Int(255), Value::Int(0), Value::Int(0), Value::Ratio(0.5)]),
+            Vec::new(),
+        ),
+        "rgb",
+    );
+    testing::assert_eq(testing::expect_ok(color_hex(x), "hex"), "#ff000080");
+    let blue = testing::expect_some(named_color("blue"), "blue");
+    testing::assert_eq(testing::expect_ok(color_hex(blue), "hex"), "#0074d9");
+    let red = testing::expect_ok(
+        construct_color("rgb", Vec::from_array([Value::Str("f00")]), Vec::new()),
+        "red",
+    );
+    let green = testing::expect_ok(
+        construct_color("rgb", Vec::from_array([Value::Str("0f0")]), Vec::new()),
+        "green",
+    );
+    let mixed = testing::expect_ok(
+        construct_color("color.mix", Vec::from_array([red, green]), Vec::new()),
+        "mix",
+    );
+    testing::assert_eq(testing::expect_ok(color_hex(mixed), "mix hex"), "#d0a800");
+}
+
+#[test]
+fn symbols_select_the_first_variant_with_fewest_extra_modifiers() -> () {
+    let e = testing::expect_ok(
+        custom_symbol(
+            Vec::from_array(
+                [
+                    Value::Str("🖂"),
+                    Value::Array(Vec::from_array([Value::Str("stamped"), Value::Str("🖃")])),
+                    Value::Array(Vec::from_array([Value::Str("stamped.pen"), Value::Str("🖆")])),
+                ],
+            ),
+        ),
+        "envelope",
+    );
+    let pen = testing::expect_ok(field(e, "pen"), "modified");
+    testing::assert_eq(equal(pen, symbol("", "🖆")), true);
+    testing::assert_err(field(pen, "unknown"));
+    testing::assert_eq(repr(symbol("amp", "&")), "symbol(\"&\", (\"inv\", \"⅋\"))");
+}

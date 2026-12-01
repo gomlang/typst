@@ -1,0 +1,196 @@
+package values;
+
+use module::symbols;
+use ecosystem::unicode_text;
+use std::text;
+use std::unicode;
+
+pub struct Symbol {
+    pub name: string,
+    pub text: string,
+    pub variants: Vec[Entry],
+    pub modifiers: Vec[string],
+}
+
+pub fn symbol(name: string, text: string) -> Value {
+    Value::Symbol(Symbol { name, text, variants: Vec::new(), modifiers: Vec::new() })
+}
+
+fn symbol_mods(key: string) -> Vec[string] {
+    if key == "" {
+        Vec::new()
+    } else {
+        text::split(key, ".")
+    }
+}
+
+fn includes_all(haystack: Vec[string], needles: Vec[string]) -> bool {
+    for n in needles {
+        let mut found = false;
+        for h in haystack {
+            if h == n {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return false
+        }
+    }
+    true
+}
+
+fn variant_choice(es: Vec[Entry], mods: Vec[string]) -> Option[string] {
+    let mut best = 9223372036854775807;
+    let mut selected: Option[string] = Option::None;
+    for e in es {
+        let keys = symbol_mods(e.key);
+        if keys.len() < best && includes_all(keys, mods) {
+            best = keys.len();
+            if let Value::Str(t) = e.value {
+                selected = Option::Some(t);
+            }
+        }
+    }
+    selected
+}
+
+pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
+    if args.len() == 0 {
+        return Err("expected at least one variant")
+    }
+    let es: Vec[Entry] = Vec::new();
+    for arg in args {
+        let (key, s) = match arg {
+            Value::Str(s) => ("", s),
+            Value::Array(pair) => {
+                if pair.len() != 2 {
+                    return Err("variant array must contain exactly two entries")
+                };
+                (string_value(pair[0])?, string_value(pair[1])?)
+            },
+            _ => return Err("expected string or array"),
+        };
+        if unicode_text::graphemes(s).len() != 1 {
+            return Err(f"invalid variant value: {repr(Value::Str(s))}")
+        }
+        let keys = symbol_mods(key);
+        for i in 0..keys.len() {
+            let k = keys[i];
+            let mut valid = k != "";
+            for (at, ch) in text::char_indices(k) {
+                if !(unicode::is_letter(ch) || ch == '_'
+                    || (at > 0 && (ch == '-' || unicode::is_number(ch) || unicode::is_mark(ch)))) {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid {
+                return Err(f"invalid symbol modifier: {repr(Value::Str(k))}")
+            }
+            for j in 0..i {
+                if keys[j] == k {
+                    return Err(f"duplicate modifier within variant: {repr(Value::Str(k))}")
+                }
+            }
+        }
+        for e in es {
+            let other = symbol_mods(e.key);
+            if other.len() == keys.len() && includes_all(other, keys) {
+                if key == "" {
+                    return Err("duplicate default variant")
+                }
+                return Err(f"duplicate variant: {repr(Value::Str(key))}")
+            }
+        }
+        es.push(Entry { key, value: Value::Str(s) });
+    }
+    let mods = Vec::new();
+    Ok(
+        Value::Symbol(
+            Symbol {
+                name: "",
+                text: variant_choice(es, mods).unwrap_or(""),
+                variants: es,
+                modifiers: mods,
+            },
+        ),
+    )
+}
+
+impl Symbol {
+    pub fn field(self: Symbol, key: string) -> Result[Value, string] {
+        let mods = append(self.modifiers, Vec::from_array([key]));
+        if self.name != "" {
+            let path = self.name + "." + key;
+            let s = symbols::resolve(path).ok_or("unknown symbol modifier")?;
+            return Ok(
+                Value::Symbol(
+                    Symbol { name: path, text: s, variants: self.variants, modifiers: mods },
+                ),
+            )
+        }
+        let s = variant_choice(self.variants, mods).ok_or("unknown symbol modifier")?;
+        Ok(Value::Symbol(Symbol { name: "", text: s, variants: self.variants, modifiers: mods }))
+    }
+}
+
+fn symbol_repr(s: Symbol) -> string {
+    let es = append(s.variants, Vec::new());
+    let mut applied = s.modifiers;
+    if s.name != "" {
+        let path = text::split(s.name, ".");
+        let mut end = path.len();
+        while end > 0 {
+            let base = Vec::new();
+            for i in 0..end {
+                base.push(path[i]);
+            }
+            let rows = symbols::variant_rows(base.join("."));
+            if rows != "" {
+                applied = Vec::new();
+                for i in end..path.len() {
+                    applied.push(path[i]);
+                }
+                for row in text::split(rows, "\n") {
+                    if let Some((key, t)) = text::cut(row, "\t") {
+                        es.push(
+                            Entry {
+                                key: text::cut_prefix(key, ".").unwrap_or(key),
+                                value: Value::Str(t),
+                            },
+                        );
+                    }
+                }
+                break;
+            }
+            end -= 1;
+        }
+    }
+    if es.len() == 0 {
+        return f"symbol({repr(Value::Str(s.text))})"
+    }
+    let parts = Vec::new();
+    for e in es {
+        let keys = symbol_mods(e.key);
+        if !includes_all(keys, applied) {
+            continue;
+        }
+        let rest = Vec::new();
+        for key in keys {
+            if !includes_all(applied, Vec::from_array([key])) {
+                rest.push(key);
+            }
+        }
+        if rest.len() == 0 {
+            parts.push(repr(e.value));
+        } else {
+            parts.push(repr(Value::Array(Vec::from_array([Value::Str(rest.join(".")), e.value]))));
+        }
+    }
+    let body = parts.join(", ");
+    if body.byte_len() > 50 {
+        return "symbol(\n  " + parts.join(",\n  ") + ",\n)"
+    }
+    f"symbol({body})"
+}

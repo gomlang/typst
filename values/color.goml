@@ -1,0 +1,487 @@
+package values;
+
+use ecosystem::color;
+use std::math;
+use std::num::{ToFloat};
+use std::text;
+
+pub struct Color {
+    pub space: string,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}
+
+fn channels(space: string, x: f64, y: f64, z: f64, w: f64) -> Color {
+    Color { space, x, y, z, w }
+}
+
+fn from_rgb(c: color::Srgb) -> Color {
+    channels("rgb", c.red(), c.green(), c.blue(), c.alpha())
+}
+
+pub fn named_color(name: string) -> Option[Value] {
+    let hex = match name {
+        "black" => return Some(Value::Color(channels("luma", 0.0, 0.0, 0.0, 1.0))),
+        "white" => return Some(Value::Color(channels("luma", 1.0, 0.0, 0.0, 1.0))),
+        "gray" => return Some(Value::Color(channels("luma", 0.6666666, 0.0, 0.0, 1.0))),
+        "silver" => return Some(Value::Color(channels("luma", 0.8666667, 0.0, 0.0, 1.0))),
+        "navy" => "#001f3f",
+        "blue" => "#0074d9",
+        "aqua" => "#7fdbff",
+        "teal" => "#39cccc",
+        "eastern" => "#239dad",
+        "purple" => "#b10dc9",
+        "fuchsia" => "#f012be",
+        "maroon" => "#85144b",
+        "red" => "#ff4136",
+        "orange" => "#ff851b",
+        "yellow" => "#ffdc00",
+        "olive" => "#3d9970",
+        "green" => "#2ecc40",
+        "lime" => "#01ff70",
+        _ => return Option::None,
+    };
+    match color::parse_hex(hex) {
+        Ok(c) => Some(Value::Color(from_rgb(c))),
+        Err(_) => Option::None,
+    }
+}
+
+fn srgb(c: Color) -> Result[color::Srgb, string] {
+    let gamut = color::Gamut::Clip;
+    match c.space {
+        "rgb" => color::Srgb::new(c.x, c.y, c.z, c.w),
+        "luma" => color::Srgb::new(c.x, c.x, c.x, c.w),
+        "color.linear-rgb" => color::LinearRgb::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb(gamut)),
+        "color.hsl" => color::Hsl::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb()),
+        "color.hsv" => color::Hsv::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb()),
+        "oklab" => color::Oklab::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb(gamut)),
+        "oklch" => color::Oklch::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb(gamut)),
+        "cmyk" => color::Srgb::new(
+            (1.0 - c.x) * (1.0 - c.w),
+            (1.0 - c.y) * (1.0 - c.w),
+            (1.0 - c.z) * (1.0 - c.w),
+            1.0,
+        ),
+        _ => return Err("unknown color space"),
+    }.map_err(|e| e.to_string())
+}
+
+pub fn color_hex(v: Value) -> Result[string, string] {
+    if let Value::Color(c) = v {
+        let rgb = srgb(c)?;
+        return Ok(
+            if rgb.to_rgba8().3 == 255 {
+                rgb.to_hex()
+            } else {
+                rgb.to_hex_alpha()
+            },
+        )
+    }
+    Err("expected color")
+}
+
+fn unit_component(v: Value, bytes: bool) -> Result[f64, string] {
+    match v {
+        Value::Int(i) => if bytes && i >= 0 && i <= 255 {
+            Ok(i.to_f64() / 255.0)
+        } else {
+            Err("expected color component in range")
+        },
+        Value::Ratio(r) => if r >= 0.0 && r <= 1.0 {
+            Ok(r)
+        } else {
+            Err("ratio must be between 0% and 100%")
+        },
+        _ => Err("expected color component"),
+    }
+}
+
+fn hue_degrees(v: Value) -> Result[f64, string] {
+    match v {
+        Value::Angle(a) => Ok(a * 180.0 / math::PI),
+        _ => Err("expected angle"),
+    }
+}
+
+fn chroma(v: Value) -> Result[f64, string] {
+    match v {
+        Value::Ratio(r) => Ok(r * 0.4),
+        Value::Float(x) => Ok(x),
+        Value::Int(i) => Ok(i.to_f64()),
+        _ => Err("expected ratio or number"),
+    }
+}
+
+fn convert_color(c: Color, space: string) -> Result[Color, string] {
+    if c.space == space {
+        return Ok(c)
+    }
+    let rgb = srgb(c)?;
+    let a = rgb.alpha();
+    Ok(
+        match space {
+            "rgb" => from_rgb(rgb),
+            "luma" => channels(
+                space,
+                color::encode_srgb(rgb.relative_luminance()).map_err(|e| e.to_string())?,
+                0.0,
+                0.0,
+                a,
+            ),
+            "color.linear-rgb" => {
+                let v = rgb.to_linear();
+                channels(space, v.red(), v.green(), v.blue(), a)
+            },
+            "color.hsl" => {
+                let v = rgb.to_hsl();
+                channels(space, v.hue(), v.saturation(), v.lightness(), a)
+            },
+            "color.hsv" => {
+                let v = rgb.to_hsv();
+                channels(space, v.hue(), v.saturation(), v.value(), a)
+            },
+            "oklab" => {
+                let v = rgb.to_oklab();
+                channels(space, v.lightness(), v.a(), v.b(), a)
+            },
+            "oklch" => {
+                let v = rgb.to_oklch();
+                channels(space, v.lightness(), v.chroma(), v.hue(), a)
+            },
+            "cmyk" => {
+                if c.space == "luma" {
+                    let v = 1.0 - c.x;
+                    channels(space, v * 0.75, v * 0.68, v * 0.67, v * 0.90)
+                } else {
+                    let mut max = rgb.red();
+                    if max < rgb.green() {
+                        max = rgb.green();
+                    }
+                    if max < rgb.blue() {
+                        max = rgb.blue();
+                    }
+                    if max == 0.0 {
+                        channels(space, 0.0, 0.0, 0.0, 1.0)
+                    } else {
+                        channels(
+                            space,
+                            1.0 - rgb.red() / max,
+                            1.0 - rgb.green() / max,
+                            1.0 - rgb.blue() / max,
+                            1.0 - max,
+                        )
+                    }
+                }
+            },
+            _ => return Err("unknown color space"),
+        },
+    )
+}
+
+pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let c = Call { args, named };
+    if space == "color.mix" {
+        return color_mix(c)
+    }
+    if args.len() == 1 && named.len() == 0 {
+        if let Value::Color(v) = args[0] {
+            return Ok(Value::Color(convert_color(v, space)?))
+        }
+        if let Value::Str(hex) = args[0] {
+            if space != "rgb" {
+                return Err("expected color components")
+            }
+            let s = if hex.starts_with("#") {
+                hex
+            } else {
+                "#" + hex
+            };
+            return Ok(
+                Value::Color(
+                    from_rgb(color::parse_hex(s).map_err(|_| "invalid hexadecimal color")?),
+                ),
+            )
+        }
+    }
+    let n = match space {
+        "luma" => 1,
+        "cmyk" => 4,
+        _ => 3,
+    };
+    c.check(
+        n,
+        if space == "cmyk" {
+            n
+        } else {
+            n + 1
+        },
+        "",
+    )?;
+    let bytes = space == "rgb" || space == "color.linear-rgb" || space == "luma";
+    let alpha = if args.len() > n {
+        unit_component(args[n], bytes)?
+    } else {
+        1.0
+    };
+    let chan = |i| unit_component(args[i], bytes);
+    let color = match space {
+        "luma" => channels(space, chan(0)?, 0.0, 0.0, alpha),
+        "rgb" | "color.linear-rgb" => channels(space, chan(0)?, chan(1)?, chan(2)?, alpha),
+        "cmyk" => channels(space, chan(0)?, chan(1)?, chan(2)?, chan(3)?),
+        "color.hsl" | "color.hsv" => channels(
+            space,
+            hue_degrees(args[0])?,
+            chan(1)?,
+            chan(2)?,
+            alpha,
+        ),
+        "oklab" => channels(space, chan(0)?, chroma(args[1])?, chroma(args[2])?, alpha),
+        "oklch" => channels(space, chan(0)?, chroma(args[1])?, hue_degrees(args[2])?, alpha),
+        _ => return Err("unknown color space"),
+    };
+    Ok(Value::Color(color))
+}
+
+fn color_equal(a: Color, b: Color) -> bool {
+    if a.space != b.space {
+        return false
+    }
+    if a.space == "rgb" {
+        return color_hex(Value::Color(a)).unwrap_or("") == color_hex(Value::Color(b)).unwrap_or("")
+    }
+    if a.space == "luma" {
+        return math::round(a.x * 255.0) == math::round(b.x * 255.0)
+    }
+    a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w
+}
+
+fn color_components(c: Color, alpha: bool) -> Vec[Value] {
+    let parts = Vec::new();
+    let hue = |h| Value::Angle(h * math::PI / 180.0);
+    match c.space {
+        "luma" => parts.push(Value::Ratio(c.x)),
+        "oklab" | "oklch" => {
+            parts.push(Value::Ratio(c.x));
+            parts.push(Value::Float(c.y));
+            parts.push(
+                if c.space == "oklab" {
+                    Value::Float(c.z)
+                } else {
+                    hue(c.z)
+                },
+            );
+        },
+        _ => {
+            parts.push(
+                if c.space == "color.hsv" || c.space == "color.hsl" {
+                    hue(c.x)
+                } else {
+                    Value::Ratio(c.x)
+                },
+            );
+            parts.push(Value::Ratio(c.y));
+            parts.push(Value::Ratio(c.z));
+        },
+    }
+    if c.space == "cmyk" || alpha {
+        parts.push(Value::Ratio(c.w));
+    }
+    parts
+}
+
+fn color_repr(c: Color) -> string {
+    if c.space == "rgb" {
+        let hex = color_hex(Value::Color(c)).unwrap_or("");
+        return f"rgb(\"{hex}\")"
+    }
+    let parts = Vec::new();
+    for v in color_components(c, c.w != 1.0 || c.space == "oklab" || c.space == "oklch") {
+        parts.push(repr(v));
+    }
+    let body = parts.join(", ");
+    f"{c.space}({body})"
+}
+
+fn clamp_unit(x: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else if x > 1.0 {
+        1.0
+    } else {
+        x
+    }
+}
+
+fn change(x: f64, f: f64) -> f64 {
+    clamp_unit(
+        if f > 0.0 {
+            x + (1.0 - x) * f
+        } else {
+            x + x * f
+        },
+    )
+}
+
+fn named_space(c: Call) -> Result[string, string] {
+    match lookup(c.named, "space") {
+        Option::None | Some(Value::Auto) => Ok("oklab"),
+        Some(Value::Builtin(s)) => Ok(s),
+        _ => Err("expected color space"),
+    }
+}
+
+fn color_mix(c: Call) -> Result[Value, string] {
+    c.check(1, 9223372036854775807, " space ")?;
+    let space = named_space(c)?;
+    let sums = Vec::from_array([0.0, 0.0, 0.0, 0.0]);
+    let mut total: f64 = 0.0;
+    let hue = match space {
+        "color.hsl" | "color.hsv" => 0,
+        "oklch" => 2,
+        _ => -1,
+    };
+    if hue >= 0 && c.args.len() > 2 {
+        return Err("cannot mix more than two colors in a hue-based space")
+    }
+    let mut first = 0.0;
+    for arg in c.args {
+        let (v, weight) = match arg {
+            Value::Array(pair) => {
+                if pair.len() != 2 {
+                    return Err("expected color and weight")
+                }
+                let w = match pair[1] {
+                    Value::Int(n) => n.to_f64(),
+                    Value::Float(x) => x,
+                    Value::Ratio(x) => x,
+                    _ => return Err("expected weight"),
+                };
+                (pair[0], w)
+            },
+            _ => (arg, 1.0),
+        };
+        let col = match v {
+            Value::Color(col) => convert_color(col, space)?,
+            _ => return Err("expected color"),
+        };
+        let cs = Vec::from_array([col.x, col.y, col.z, col.w]);
+        if hue >= 0 {
+            if total == 0.0 {
+                first = cs[hue];
+            } else {
+                let d = cs[hue] - first;
+                cs[hue] = first + d - 360.0 * math::floor((d + 180.0) / 360.0);
+            }
+        }
+        for i in 0..4 {
+            sums[i] = sums[i] + cs[i] * weight;
+        }
+        total += weight;
+    }
+    if total <= 0.0 {
+        return Err("the sum of weights must be positive")
+    }
+    Ok(
+        Value::Color(
+            channels(space, sums[0] / total, sums[1] / total, sums[2] / total, sums[3] / total),
+        ),
+    )
+}
+
+fn color_method(c: Color, name: string, call: Call) -> Result[Value, string] {
+    if name == "to-hex" || name == "space" {
+        call.check(0, 0, "")?;
+        return Ok(
+            if name == "to-hex" {
+                Value::Str(color_hex(Value::Color(c))?)
+            } else {
+                Value::Builtin(c.space)
+            },
+        )
+    }
+    if name == "components" {
+        call.check(0, 0, " alpha ")?;
+        return Ok(Value::Array(color_components(c, call.named_bool("alpha", true)?)))
+    }
+    if name == "mix" {
+        return color_mix(
+            Call { args: append(Vec::from_array([Value::Color(c)]), call.args), named: call.named },
+        )
+    }
+    if name == "negate" {
+        call.check(0, 0, " space ")?;
+        let space = named_space(call)?;
+        let b = convert_color(c, space)?;
+        let k = match space {
+            "oklab" => channels(space, 1.0 - b.x, -b.y, -b.z, b.w),
+            "oklch" => channels(space, 1.0 - b.x, b.y, b.z + 180.0, b.w),
+            "color.hsl" | "color.hsv" => channels(space, b.x + 180.0, b.y, b.z, b.w),
+            _ => channels(
+                space,
+                1.0 - b.x,
+                1.0 - b.y,
+                1.0 - b.z,
+                if space == "cmyk" {
+                    1.0 - b.w
+                } else {
+                    b.w
+                },
+            ),
+        };
+        return Ok(Value::Color(convert_color(k, c.space)?))
+    }
+    call.check(1, 1, "")?;
+    if name == "rotate" {
+        let h = convert_color(c, "oklch")?;
+        return Ok(
+            Value::Color(
+                convert_color(
+                    channels(h.space, h.x, h.y, h.z + hue_degrees(call.args[0])?, h.w),
+                    c.space,
+                )?,
+            ),
+        )
+    }
+    let mut f = match call.args[0] {
+        Value::Ratio(r) => r,
+        _ => return Err("expected ratio"),
+    };
+    if name == "darken" || name == "transparentize" || name == "desaturate" {
+        f = -f;
+    }
+    let out = match name {
+        "transparentize" | "opacify" => {
+            if c.space == "cmyk" {
+                return Err("CMYK colors do not have an alpha component")
+            }
+            channels(c.space, c.x, c.y, c.z, change(c.w, f))
+        },
+        "lighten" | "darken" => match c.space {
+            "cmyk" => channels(
+                c.space,
+                change(c.x, -f),
+                change(c.y, -f),
+                change(c.z, -f),
+                change(c.w, -f),
+            ),
+            "color.hsl" | "color.hsv" => channels(c.space, c.x, c.y, change(c.z, f), c.w),
+            "rgb" | "color.linear-rgb" => channels(
+                c.space,
+                change(c.x, f),
+                change(c.y, f),
+                change(c.z, f),
+                c.w,
+            ),
+            _ => channels(c.space, change(c.x, f), c.y, c.z, c.w),
+        },
+        "saturate" | "desaturate" => {
+            let h = convert_color(c, "color.hsl")?;
+            convert_color(channels(h.space, h.x, change(h.y, f), h.z, h.w), c.space)?
+        },
+        _ => return Err(f"color does not have method {name}"),
+    };
+    Ok(Value::Color(out))
+}
