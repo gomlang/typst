@@ -1,0 +1,49 @@
+package math;
+
+use std::testing;
+
+#[test]
+fn resolution_preserves_modifier_semantics() {
+    testing::assert_eq(symbol("arrow.l.double"),symbol("arrow.double.l"));
+    testing::assert_eq(symbol("arrow.double.l"),"⇐");
+    testing::assert_eq(symbol("beta"),"β");
+    testing::assert_eq(symbol("->"),"→");
+    testing::assert_eq(italic("f"),"𝑓");
+}
+
+#[test]
+fn fractions_use_font_axis_and_math_styles() {
+    let f = equation("(x + y)/2",10.0,true);
+    testing::assert_eq(f.items.len(),5);
+    testing::assert_eq(f.items[0].kind,"rule");
+    testing::assert_eq(f.items[0].y,-2.7);
+    testing::assert_eq(f.items[1].text,"𝑥");
+    testing::assert(f.items[1].y<0.0);
+    testing::assert(f.items[4].y>0.0);
+    testing::assert_eq(f.items[4].size,10.0);
+    let inline = equation("frac(1,2)",10.0,false);
+    testing::assert_eq(inline.items[1].size,7.0);
+    testing::assert_eq(inline.items[2].size,7.0);
+}
+
+#[test]
+fn scripts_share_baseline_origin() {
+    let f = equation("x_i^2",10.0,true);
+    testing::assert_eq(f.items.len(),3);
+    testing::assert_eq(f.items[0].y,0.0);
+    testing::assert_eq(f.items[1].x,f.items[2].x);
+    testing::assert(f.items[1].y<0.0);
+    testing::assert(f.items[2].y>0.0);
+}
+
+#[test]
+fn roots_and_matrices_emit_positioned_primitives() {
+    let r = equation("sqrt(a/b)",12.0,true);
+    testing::assert_eq(r.items[0].text,"√");
+    testing::assert_eq(r.items[r.items.len()-1].kind,"rule");
+    let m = equation("mat(1,2;3,4)",12.0,true);
+    testing::assert_eq(m.items.len(),6);
+    testing::assert_eq(m.items[1].x,m.items[3].x);
+    testing::assert_eq(m.items[1].y,m.items[2].y);
+    testing::assert(m.items[3].y>m.items[1].y);
+}

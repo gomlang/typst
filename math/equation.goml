@@ -1,0 +1,166 @@
+package math;
+
+use ecosystem::typst::parser;
+use std::text;
+
+struct Style { em: f64, level: isize, variant: string, bold: bool, posture: string }
+
+fn at_level(s: Style, level: isize) -> Style {
+    Style {em:s.em,level, variant:s.variant,bold:s.bold,posture:s.posture}
+}
+
+fn alphabet(value: string, s: Style, text: bool) -> string {
+    let posture = if text && s.posture == "auto" { "upright" } else { s.posture };
+    styled(value,s.variant,s.bold,posture)
+}
+
+fn points(s: Style) -> f64 {
+    s.em * (if s.level <= 1 { 1.0 } else if s.level == 2 { 0.7 } else { 0.5 })
+}
+
+fn script(s: Style) -> Style { at_level(s,if s.level <= 1 { 2 } else { 3 }) }
+fn fraction_style(s: Style) -> Style { at_level(s,s.level+1) }
+
+fn lexeme(src: string, n: parser::Node) -> string { src.byte_slice(n.start,n.end) }
+fn ignored(kind: string) -> bool {
+    match kind {
+        "Space" | "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" | "BlockComment" | "LineComment" | "LeftParen" | "RightParen" |
+        "Hash" | "Dollar" | "Error" | "End" => true,
+        _ => false,
+    }
+}
+
+fn spacing(left: string, right: string, s: Style) -> f64 {
+    if left == "" || right == "p" || left == "o" || right == "c" { return 0.0 }
+    let size = points(s);
+    if left == "p" && s.level < 2 { return size/6.0 }
+    if left == "r" && right == "r" { return 0.0 }
+    if (left == "r" || right == "r") && s.level < 2 { return size*5.0/18.0 }
+    if (left == "b" || right == "b") && s.level < 2 { return size*2.0/9.0 }
+    if left == "l" && (right == "o" || right == "f") { return 0.0 }
+    if left == "l" || right == "l" { return size/6.0 }
+    0.0
+}
+
+fn sequence(src: string, nodes: Vec[parser::Node], s: Style) -> Formula {
+    let mut out = empty();
+    let mut row = empty();
+    let mut previous = "";
+    let mut baseline = 0.0;
+    let mut new_row = false;
+    for n in nodes {
+        if n.kind == "Linebreak" {
+            out = place(out,row,0.0,baseline);
+            baseline = out.descent+0.25*points(s);
+            row = empty();
+            new_row = true;
+            previous = "";
+            continue;
+        }
+        if ignored(n.kind) || n.kind == "MathAlignPoint" { continue; }
+        let f = render(src,n,s);
+        if f.items.len() == 0 && f.width == 0.0 { continue; }
+        let mut c = "n";
+        if f.items.len()>0 && f.items[0].text != "" {
+            c = class(f.items[0].text.get(0));
+            if n.kind == "MathFrac" || n.kind == "MathRoot" { c = "n"; }
+        }
+        if c == "v" && (previous == "a" || previous == "n" || previous == "c" || previous == "f") { c = "b"; }
+        row = place(row,f,row.width+spacing(previous,c,s),0.0);
+        previous = c;
+        if new_row { baseline = maximum(baseline,out.descent+0.25*points(s)+row.ascent); }
+    }
+    place(out,row,0.0,baseline)
+}
+
+fn fence(body: Formula, left: string, right: string, size: f64) -> Formula {
+    let height = maximum(body.ascent-0.25*size,body.descent+0.25*size)*2.0;
+    let mut out = empty();
+    if left != "" {
+        let (w,a,d) = measure(left.get(0));
+        let glyph = glyphs(left,maximum(size,(height-0.1*size)/maximum(0.1,a+d)));
+        out = place(out,glyph,0.0,(glyph.ascent-glyph.descent)/2.0-0.25*size);
+    }
+    out = place(out,body,out.width,0.0);
+    if right != "" {
+        let (w,a,d) = measure(right.get(0));
+        let glyph = glyphs(right,maximum(size,(height-0.1*size)/maximum(0.1,a+d)));
+        out = place(out,glyph,out.width,(glyph.ascent-glyph.descent)/2.0-0.25*size);
+    }
+    out
+}
+
+fn render(src: string, n: parser::Node, s: Style) -> Formula {
+    let size = points(s);
+    let v = lexeme(src,n);
+    match n.kind {
+        "Math" | "Equation" => sequence(src,n.children,s),
+        "MathDelimited" if n.children.len() == 3 => {
+            fence(render(src,n.children[1],s),symbol(lexeme(src,n.children[0])),symbol(lexeme(src,n.children[2])),size)
+        },
+        "MathCall" if n.children.len() == 2 => call(src,lexeme(src,n.children[0]),n.children[1],s),
+        "MathFrac" => {
+            let mut top = empty();
+            let mut bottom = empty();
+            let mut slash = false;
+            for child in n.children {
+                if ignored(child.kind) { continue; }
+                if child.kind == "Slash" { slash = true; }
+                else if slash { bottom = render(src,child,fraction_style(s)); }
+                else { top = render(src,child,fraction_style(s)); }
+            }
+            fraction(top,bottom,size,s.level==0,true)
+        },
+        "MathAttach" => {
+            let base = render(src,n.children[0],s);
+            let mut top = empty();
+            let mut bottom = empty();
+            let mut position = "";
+            for i in 1..n.children.len() {
+                let child = n.children[i];
+                if ignored(child.kind) { continue; }
+                match child.kind {
+                    "Hat" | "Underscore" => { position = child.kind; },
+                    "MathPrimes" => { top = glyphs(text::replace(lexeme(src,child),"'","′"),points(script(s))); },
+                    _ if position == "Hat" => { let f = render(src,child,script(s)); top = place(top,f,top.width,0.0); },
+                    _ if position == "Underscore" => { bottom = render(src,child,script(s)); },
+                    _ => {},
+                }
+            }
+            let base_text = lexeme(src,n.children[0]);
+            let limits = match base_text {
+                "sum" | "product" | "prod" | "lim" | "min" | "max" | "sup" | "inf" | "union.big" | "inter.big" => s.level == 0,
+                _ => false,
+            };
+            attachments(base,top,bottom,size,limits)
+        },
+        "MathRoot" => {
+            let mut degree = empty();
+            let mut body = empty();
+            for child in n.children {
+                if child.kind == "Root" {
+                    let root = lexeme(src,child);
+                    if root == "∛" || root == "∜" { degree = glyphs(if root == "∛" { "3" } else { "4" },0.5*s.em); }
+                } else if !ignored(child.kind) { body = render(src,child,s); }
+            }
+            radical(body,degree,size,s.level==0)
+        },
+        "MathIdent" | "MathFieldAccess" => {
+            let value = symbol(v);
+            let sign_size = if value != "" && class(value.get(0)) == "l" && s.level==0 { size*1.3 } else { size };
+            glyphs(alphabet(value,s,value == v),sign_size)
+        },
+        "MathLetter" => glyphs(alphabet(v,s,false),size),
+        "MathSymbol" | "MathShorthand" | "MathOpening" | "MathClosing" => glyphs(alphabet(symbol(v),s,false),size),
+        "Str" if v.byte_len()>=2 => glyphs(alphabet(v.byte_slice(1,v.byte_len()-1),s,true),size),
+        "Escape" if v.byte_len()>1 => glyphs(v.byte_slice(1,v.byte_len()),size),
+        "MathPrimes" => glyphs(text::replace(v,"'","′"),size),
+        _ if ignored(n.kind) => empty(),
+        _ if n.children.len()>0 => sequence(src,n.children,s),
+        _ => glyphs(alphabet(v,s,true),size),
+    }
+}
+
+pub fn equation(source: string, size: f64, display: bool) -> Formula {
+    render(source,parser::parse_math(source),Style {em:size, level:if display { 0 } else { 1 }, variant:"serif",bold:false,posture:"auto"})
+}
