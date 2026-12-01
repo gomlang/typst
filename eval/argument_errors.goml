@@ -78,6 +78,7 @@ impl Vm {
             return err
         }
         match name {
+            "str.from-unicode" if msg.ends_with("is not a valid codepoint") => return error(node,msg),
             "decimal" | "float" | "str" | "array" | "bytes" | "str.from-unicode" => if args.pos.len()
                 == 1 {
                 return error(positional_site(node, 0), msg)
