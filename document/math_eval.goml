@@ -437,9 +437,48 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
 fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
     let target = n.children[0];
     let name = spelling(src, target);
+    let parts = name.split(".");
+    if parts.len() > 1 {
+        let field = parts[parts.len() - 1];
+        let receiver_name = name.byte_slice(0, name.byte_len() - field.byte_len() - 1);
+        let receiver = math_lookup(vm, target, receiver_name)?;
+        match receiver {
+            Value::Array(_) | Value::Dict(_) if " push pop insert remove ".contains(
+                " " + field + " ",
+            ) => return Err(math_error(n, "cannot call mutating methods in math")),
+            _ => (),
+        }
+        if eval::math_method_name(receiver, field) {
+            let args = math_arguments(vm, src, n.children[1], true)?;
+            return Ok(
+                math_value(eval::math_method_call(vm, n, receiver, field, args.pos, args.named)?),
+            )
+        }
+        match receiver {
+            Value::Dict(_) | Value::Array(_) | Value::Args(_) | Value::Content(_) => {
+                if values::field(receiver, field).is_ok() {
+                    let label = match receiver {
+                        Value::Dict(_) => "dictionary keys",
+                        Value::Args(_) => "argument fields",
+                        _ => "content fields",
+                    };
+                    return Err(
+                        math_error(target, "cannot directly call " + label + " as functions"),
+                    )
+                }
+                return Err(
+                    math_error(
+                        target,
+                        "type " + values::type_name(receiver) + " has no method `" + field + "`",
+                    ),
+                )
+            },
+            _ => (),
+        }
+    }
     let v = math_lookup(vm, target, name)?;
     let callable = match v {
-        Value::Func(_) | Value::Builtin(_) | Value::Type(_) => true,
+        Value::PluginFunc(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => true,
         Value::Symbol(sym) => library::callable_symbol(sym),
         _ => false,
     };

@@ -20,18 +20,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
         s.settings.get("math." + name + "." + key).unwrap_or(fallback),
     );
     let delim = setting("delim", default_delim);
-    let (open, close) = match symbol(delim) {
-        "none" => ("", ""),
-        "[" | "]" => ("[", "]"),
-        "{" | "}" => ("{", "}"),
-        "⟦" | "⟧" => ("⟦", "⟧"),
-        "⟨" | "⟩" => ("⟨", "⟩"),
-        "|" => ("|", "|"),
-        "‖" => ("‖", "‖"),
-        "⌈" | "⌉" => ("⌈", "⌉"),
-        "⌊" | "⌋" => ("⌊", "⌋"),
-        _ => ("(", ")"),
-    };
+    let (open, close) = delimiter_pair(delim);
     let mut left = open;
     let mut right = close;
     if name == "cases" {
@@ -239,4 +228,45 @@ fn augmentation_offsets(text: string, n: isize) -> Vec[isize] {
         }
     }
     result
+}
+
+fn delimiter_text(raw: string) -> string {
+    let mut text = raw.trim();
+    if text.starts_with("sym.") {
+        text = text.byte_slice(4, text.byte_len());
+    }
+    if text.len() > 1 && text.starts_with("\"") && text.ends_with("\"") {
+        text = text.byte_slice(1, text.byte_len() - 1);
+    }
+    if text == "none" {
+        ""
+    } else {
+        symbol(text)
+    }
+}
+
+fn delimiter_pair(raw: string) -> (string, string) {
+    if raw.len() > 1 && raw.starts_with("(") && raw.ends_with(")") {
+        let pair = raw.byte_slice(1, raw.byte_len() - 1).split(",");
+        if pair.len() >= 2 {
+            return (delimiter_text(pair[0]), delimiter_text(pair[1]))
+        }
+    }
+    let left = delimiter_text(raw);
+    if left == "" {
+        return ("", "")
+    }
+    let c = left.get(0);
+    let right = match c {
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        _ => match class(c) {
+            "o" => char_from_u32(c.to_u32() + 1).unwrap_or(c),
+            "c" => char_from_u32(c.to_u32() - 1).unwrap_or(c),
+            _ => c,
+        },
+    };
+    (left, right.to_string())
 }
