@@ -705,7 +705,7 @@ fn paragraph(
         let end = page.runs.len();
         if end > start {
             if new_span {
-                page.blocks.push(BlockSpan { paragraph: Some(paragraph), heading_title, list: if role == "LI" {style.list_tag} else {None}, cell: None, start, end, role, title, level });
+                page.blocks.push(BlockSpan { caption_group: None, paragraph: Some(paragraph), heading_title, list: if role == "LI" {style.list_tag} else {None}, cell: None, start, end, role, title, level });
                 title = "";
                 new_span = false;
             } else {

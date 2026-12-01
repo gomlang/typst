@@ -269,7 +269,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if node.kind=="table" {
             let frame=flow.page.get();
             let i=frame.runs.len();
-            frame.blocks.push(BlockSpan{paragraph: None, heading_title: None, role:"Table",list:None,cell:None,start:i,end:i,title:attr(node,"pdf-summary",""),level:0});
+            frame.blocks.push(BlockSpan{ caption_group: None,paragraph: None, heading_title: None, role:"Table",list:None,cell:None,start:i,end:i,title:attr(node,"pdf-summary",""),level:0});
         }
         return
     }
@@ -397,9 +397,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 let frame=cell_frame(flow.left()+x,y,w,h,stroke,s.size,section);
                 let cell=CellTag{frame:Some(frame),table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
                     columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",c.level)};
-                page.blocks.push(BlockSpan{paragraph: None, heading_title: None, list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});
+                page.blocks.push(BlockSpan{ caption_group: None,paragraph: None, heading_title: None, list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});
             } else if page.runs.len()>first {
-                page.blocks.push(BlockSpan {paragraph: None, heading_title: None, list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
+                page.blocks.push(BlockSpan { caption_group: None,paragraph: None, heading_title: None, list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
             }
         }
         explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);

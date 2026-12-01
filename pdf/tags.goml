@@ -11,7 +11,16 @@ struct SplitParagraph {
     kids: text::StringBuilder,
 }
 
+struct CaptionedImage {
+    id: isize,
+    caption: isize,
+    parent: isize,
+    body: text::StringBuilder,
+    caption_kids: text::StringBuilder,
+}
+
 struct Tags {
+    captioned_images: HashMap[(Ref[bool], isize, isize, isize), CaptionedImage],
     paragraphs: HashMap[(Ref[bool], isize), SplitParagraph],
     descriptions: HashMap[string, string],
     language: string,
@@ -41,6 +50,7 @@ impl Tags {
             0
         };
         Tags {
+            captioned_images: HashMap::new(),
             paragraphs: HashMap::new(),
             namespace: if enabled && writer.version == "2.0" {
                 writer.object("<< /Type /Namespace /NS (http://iso.org/pdf2/ssn) >>")
@@ -75,6 +85,16 @@ impl Tags {
         let nums = text::StringBuilder::new();
         for k in 0..self.parents.len() {
             nums.write_string(f" {k} {self.parents[k]}");
+        }
+        for (_, figure) in self.captioned_images.entries() {
+            writer.define(
+                figure.caption,
+                f"<< /Type /StructElem /S /Caption /P {figure.id} 0 R /K [{figure.caption_kids.finish()}] >>",
+            );
+            writer.define(
+                figure.id,
+                f"<< /Type /StructElem /S /Div /P {figure.parent} 0 R /K [{figure.caption} 0 R {figure.body.finish()}] >>",
+            );
         }
         for (_, paragraph) in self.paragraphs.entries() {
             writer.define(
@@ -149,6 +169,21 @@ struct PageContent {
 }
 
 impl PageContent {
+    fn captioned_image(self: PageContent, key: Ref[bool], parent: isize, siblings: text::StringBuilder) -> CaptionedImage {
+        let location = (key, self.id, self.stream, parent);
+        if let Some(figure) = self.tags.captioned_images.get(location) { return figure }
+        let figure = CaptionedImage {
+            id: self.writer.reserve(),
+            caption: self.writer.reserve(),
+            parent,
+            body: text::StringBuilder::new(),
+            caption_kids: text::StringBuilder::new(),
+        };
+        self.tags.captioned_images.set(location, figure);
+        siblings.write_string(f" {figure.id} 0 R");
+        figure
+    }
+
     fn vector_figure(self: PageContent, figure: VectorFigure, parent: isize, siblings: text::StringBuilder) {
         let tagged = self.tags.enabled && parent != 0;
         let id = if tagged { self.writer.reserve() } else { 0 };
@@ -209,34 +244,47 @@ impl PageContent {
                     let mut marked = false;
                     if let Some(im) = graphic.image {
                         if im.alt != "" && parent != 0 {
-                            let x = im.clip_x;
-                            let y = im.clip_y;
-                            let right = x + im.clip_width;
-                            let bottom = y + im.clip_height;
-                            let rect = bounds(
-                                Vec::from_array(
-                                    [
-                                        self.coordinates.point(x, y),
-                                        self.coordinates.point(right, y),
-                                        self.coordinates.point(x, bottom),
-                                        self.coordinates.point(right, bottom),
-                                    ],
-                                ),
-                            );
-                            let attr = f"/A [<< /O /Layout /Placement /Block /BBox [{rect}] >>]";
+                            let bbox = if self.writer.accessible {
+                                let x = im.clip_x;
+                                let y = im.clip_y;
+                                let right = x + im.clip_width;
+                                let bottom = y + im.clip_height;
+                                let rect = bounds(
+                                    Vec::from_array(
+                                        [
+                                            self.coordinates.point(x, y),
+                                            self.coordinates.point(right, y),
+                                            self.coordinates.point(x, bottom),
+                                            self.coordinates.point(right, bottom),
+                                        ],
+                                    ),
+                                );
+                                f"/BBox [{rect}]"
+                            } else {
+                                ""
+                            };
+                            let attr = f"/A [<< /O /Layout /Placement /Block {bbox} >>]";
                             let lang = if im.language_tag != ""
                                 && im.language_tag != self.tags.language {
                                 f"/Lang {pdf_text(im.language_tag)}"
                             } else {
                                 ""
                             };
+                            let (figure_parent, figure_kids) = match im.caption_group {
+                                Some(key) => {
+                                    let owner = self.block_owner.unwrap_or((parent, kids));
+                                    let group = self.captioned_image(key, owner.0, owner.1);
+                                    (group.id, group.body)
+                                },
+                                None => (parent, kids),
+                            };
                             let alt = pdf_text(im.alt);
                             let mcid = self.mcids.len();
                             let fig = self.writer.object(
-                                f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {alt} {attr} {lang} >>",
+                                f"<< /Type /StructElem /S /Figure /P {figure_parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {alt} {attr} {lang} >>",
                             );
                             self.mcids.push(fig);
-                            kids.write_string(f" {fig} 0 R");
+                            figure_kids.write_string(f" {fig} 0 R");
                             self.commands.write_line(f"/Figure << /MCID {mcid} /Alt {alt} >> BDC");
                             marked = true;
                         }
@@ -611,6 +659,19 @@ impl PageContent {
             }
             self.block(cursor, span.start, "P", "", None, parent, siblings);
             if self.tags.enabled {
+                if let Some(key) = span.caption_group {
+                    let group = self.captioned_image(key, parent, siblings);
+                    let id = self.writer.reserve();
+                    let content = PageContent { block_owner: Some((parent, siblings)), ..self };
+                    let children = content.runs(span.start, span.end, id, "Span", self.tags.language);
+                    self.writer.define(
+                        id,
+                        f"<< /Type /StructElem /S /Span /P {group.caption} 0 R /Pg {self.id} 0 R /A [<< /O /Layout /Placement /Block >>] /K [{children}] >>",
+                    );
+                    group.caption_kids.write_string(f" {id} 0 R");
+                    cursor = span.end;
+                    continue
+                }
                 if span.role == "Table" && span.start == span.end {
                     let summary = if span.title == "" {
                         ""

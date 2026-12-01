@@ -79,6 +79,7 @@ pub struct ListTag {
 }
 
 pub struct BlockSpan {
+    pub caption_group: Option[Ref[bool]],
     pub paragraph: Option[Ref[bool]],
     pub heading_title: Option[string],
     pub list: Option[ListTag],
@@ -127,6 +128,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub caption_group: Option[Ref[bool]],
     pub families: Vec[string],
     pub language_tag: string,
     pub page:isize,

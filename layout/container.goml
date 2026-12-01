@@ -69,9 +69,9 @@ fn grow_axis(inner: f64, start: string, end: string, em: f64, geometric: f64) ->
     if relative == 1.0 { 0.0 } else { (inner + absolute) / (1.0 - relative) }
 }
 
-fn figure_parts(node: document::Content, s: Style) -> Vec[document::Content] {
+fn figure_parts(node: document::Content, s: Style) -> (Vec[document::Content], Option[isize]) {
     let Some(values::Value::Content(elems)) = values::lookup(node.fields, "caption") else {
-        return node.children;
+        return (node.children, None);
     };
     let contents = document::from_elements(elems, node.start, node.end);
     let caption = if contents.len() == 1 && contents[0].kind == "figure.caption" {
@@ -128,11 +128,12 @@ fn figure_parts(node: document::Content, s: Style) -> Vec[document::Content] {
     if property(caption, "position", attr(node, "figure.caption.position", "bottom")) == "top" {
         parts.insert(0, spacer);
         parts.insert(0, final);
+        (parts, Some(0))
     } else {
         parts.push(spacer);
         parts.push(final);
+        (parts, Some(parts.len() - 1))
     }
-    parts
 }
 
 fn block_height(node: document::Content, s: Style) -> Option[f64] {
@@ -180,17 +181,37 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     } else {
         p
     };
-    let blocks = if figure {
+    let (blocks, caption_index) = if figure {
         figure_parts(node, s)
     } else {
-        document::paragraphs(node.children)
+        (document::paragraphs(node.children), Option::None)
     };
     let child_style=Style {expand_layout_height:height.is_some() && substantive_count(blocks)==1,..s};
-    for part in blocks {
-        block(local, part, child_style, par, 0.0);
+    let mut caption_start = -1;
+    let mut caption_end = -1;
+    for i in 0..blocks.len() {
+        let first = local.page.get().runs.len();
+        block(local, blocks[i], child_style, par, 0.0);
+        if caption_index.unwrap_or(-1) == i {
+            caption_start = first;
+            caption_end = local.page.get().runs.len();
+        }
     }
     finish_notes(local);
     let child = local.page.get();
+    if figure && child.images.len() == 1 && child.shapes.is_empty() && child.groups.is_empty()
+        && caption_start >= 0 && caption_end > caption_start
+        && caption_end - caption_start == child.runs.len() {
+        for i in 0..child.blocks.len() {
+            let span = child.blocks[i];
+            if span.start == caption_start && span.end == caption_end {
+                let key: Option[Ref[bool]] = Some(Ref::new(false));
+                child.blocks[i] = BlockSpan { caption_group: key, ..span };
+                child.images[0] = Image { caption_group: key, ..child.images[0] };
+                break
+            }
+        }
+    }
     if figure && child.runs.is_empty() && child.images.is_empty() && child.groups.is_empty()
         && !child.shapes.is_empty() {
         let alt = property(node, "alt", "");
