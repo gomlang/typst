@@ -3,6 +3,7 @@ package document;
 use module::values;
 use module::values::{Value, Entry};
 use module::eval;
+use module::bibliography;
 use std::text;
 use std::num;
 
@@ -15,16 +16,11 @@ struct Works {
 }
 
 fn bib_value(v: Value) -> string {
-    match v {
-        Value::Str(s) => s,
-        Value::Int(i) => i.to_string(),
-        Value::Dict(d) => bib_value(values::lookup(d, "value").unwrap_or(Value::None)),
-        _ => "",
-    }
+    bibliography::field_text(v)
 }
 
 fn bib_field(work: Value, k: string) -> string {
-    let s = bib_value(values::field(work, k).unwrap_or(Value::None));
+    let s = bib_value(bibliography::work_field(work, k));
     text::replace(
         text::replace(text::replace(text::replace(s, "{", ""), "}", ""), "--", "–"),
         "\\&",

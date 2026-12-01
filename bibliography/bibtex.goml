@@ -191,5 +191,64 @@ pub fn parse_bibtex(source: string) -> Result[Vec[Entry], string] {
         }
         entries.push(Entry { key: key, value: Value::Dict(fields) });
     }
-    Ok(entries)
+    resolve_inheritance(entries)
+}
+
+fn inherit_fields(
+    key: string,
+    works: HashMap[string, Value],
+    cache: HashMap[string, Value],
+    visiting: HashMap[string, bool],
+) -> Result[Value, string] {
+    if let Some(v) = cache.get(key) {
+        return Ok(v);
+    }
+    if visiting.get(key).unwrap_or(false) {
+        return Err("cyclic BibLaTeX cross-reference: " + key);
+    }
+    let Some(Value::Dict(fields)) = works.get(key) else {
+        return Err("unknown BibLaTeX cross-reference: " + key);
+    };
+    visiting.set(key, true);
+    let out = fields.copy();
+    for reference in["crossref", "xref", "xdata"] {
+        if let Some(Value::Str(names)) = values::lookup(fields, reference) {
+            for name in names.split(",") {
+                let Value::Dict(parent) = inherit_fields(text::trim(name), works, cache, visiting)? else {
+                    continue;
+                };
+                for field in parent {
+                    let dest = match field.key {
+                        "crossref" | "xref" | "xdata" | "type" | "ids" => "",
+                        "title" if reference != "xdata" => "booktitle",
+                        _ => field.key,
+                    };
+                    if dest != "" && values::lookup(out, dest).is_none() {
+                        values::insert_entry(out, dest, field.value);
+                    }
+                }
+            }
+        }
+    }
+    visiting.set(key, false);
+    let value = Value::Dict(out);
+    cache.set(key, value);
+    Ok(value)
+}
+
+fn resolve_inheritance(entries: Vec[Entry]) -> Result[Vec[Entry], string] {
+    let works = HashMap::new();
+    let cache = HashMap::new();
+    let visiting = HashMap::new();
+    let out = Vec::new();
+    for e in entries {
+        works.set(e.key, e.value);
+    }
+    for e in entries {
+        if field_text(work_field(e.value, "type")) == "xdata" {
+            continue;
+        }
+        out.push(Entry { key: e.key, value: inherit_fields(e.key, works, cache, visiting)? });
+    }
+    Ok(out)
 }

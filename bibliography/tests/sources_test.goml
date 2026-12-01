@@ -1,0 +1,35 @@
+package tests;
+
+use module::bibliography;
+use module::values;
+use std::testing;
+use std::utf8;
+
+#[test]
+fn hayagriva_parents_and_composite_fields() -> () {
+    let raw = "paper:\n  type: Article\n  title: {value: Research, verbatim: true}\n  author: John Doe\n  parent:\n    title: Journal\n    volume: 12\n    date: 2008\n";
+    let rows = testing::expect_ok(
+        bibliography::decode(utf8::encode(raw), Some("papers.YAML")),
+        "parse YAML",
+    );
+    let w = rows[0].value;
+    for pair in[("title", "Research"), ("journal", "Journal"), ("volume", "12"), ("date", "2008")] {
+        testing::assert_eq(bibliography::field_text(bibliography::work_field(w, pair.0)), pair.1);
+    }
+}
+
+#[test]
+fn biblatex_crossref_and_byte_detection() -> () {
+    let raw = "% bibliography\n@inproceedings{child,title={Part},crossref={book}}\n@proceedings{book,title={Volume},year=2001}";
+    let rows = testing::expect_ok(bibliography::decode(utf8::encode(raw), None), "parse BibLaTeX");
+    let child = rows[0].value;
+    testing::assert_eq(
+        bibliography::field_text(bibliography::work_field(child, "booktitle")),
+        "Volume",
+    );
+    testing::assert_eq(bibliography::field_text(bibliography::work_field(child, "year")), "2001");
+    match bibliography::decode(utf8::encode("\"\":\n  type: Book"), None) {
+        Err(msg) => testing::assert_eq(msg, "bibliography contains entry with empty key"),
+        Ok(_) => testing::assert(false),
+    }
+}

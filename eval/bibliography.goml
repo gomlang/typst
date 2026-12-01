@@ -1,12 +1,9 @@
 package eval;
 
 use module::bibliography;
-use module::loading;
 use module::parser::{Node};
 use module::values;
 use module::values::{Value, Entry, Element};
-use std::text;
-use std::utf8;
 
 impl Vm {
     fn bibliography(self: Vm, node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[
@@ -20,6 +17,15 @@ impl Vm {
             Value::Array(v) => v,
             _ => Vec::from_array([args[0]]),
         };
+        let mut location = node;
+        for part in node.children {
+            if part.kind == "Args" {
+                let args = significant(part);
+                if args.len() > 0 {
+                    location = args[0];
+                }
+            }
+        }
         let works = Vec::new();
         let duplicates = Vec::new();
         for src in sources {
@@ -29,23 +35,11 @@ impl Vm {
                 Value::Path(root, path) => self.read_bytes(node, root, path)?,
                 _ => return Err(error(node, "expected bibliography path or bytes")),
             };
-            let raw = utf8::decode(bytes).map_err(|_| error(node, "bibliography is not UTF-8"))?;
-            let bib = match src {
-                Value::Str(p) | Value::Path(_, p) => p.ends_with(".bib"),
-                _ => text::trim(raw).starts_with("@"),
+            let path: Option[string] = match src {
+                Value::Str(p) | Value::Path(_, p) => Some(p),
+                _ => None,
             };
-            let entries = if bib {
-                at(node, bibliography::parse_bibtex(raw))?
-            } else {
-                let v = at(
-                    node,
-                    loading::builtin("yaml", Vec::from_array([Value::Bytes(bytes)]), Vec::new()),
-                )?;
-                let Value::Dict(d) = v else {
-                    return Err(error(node, "bibliography must contain a mapping of keys to works"))
-                };
-                d
-            };
+            let entries = at(location, bibliography::decode(bytes, path))?;
             for work in entries {
                 if values::lookup(works, work.key).is_some() {
                     duplicates.push(work.key);
@@ -55,7 +49,7 @@ impl Vm {
             }
         }
         if !duplicates.is_empty() {
-            return Err(error(node, "duplicate bibliography keys: " + duplicates.join(", ")))
+            return Err(error(location, "duplicate bibliography keys: " + duplicates.join(", ")))
         }
         let fields = named.copy();
         values::insert_entry(fields, "sources", args[0]);
