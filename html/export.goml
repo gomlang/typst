@@ -4,7 +4,6 @@ use ecosystem::typst::document;
 use std::num;
 
 struct Context {
-    targets: HashMap[string, bool],
     serial: Ref[isize],
     notes: Notes,
     locations: Locations,
@@ -42,21 +41,6 @@ fn heading(c: document::Content) -> Node {
     element("h" + (depth + 1).to_string())
 }
 
-fn collect_targets(c: document::Content, ctx: Context) {
-    if c.kind == "ref" {
-        ctx.targets.set(property(c, "target", c.text), true);
-    }
-    if c.kind == "link" {
-        let dest = property(c, "dest", "");
-        if dest.starts_with("#") {
-            ctx.targets.set(dest.byte_slice(1, dest.len()), true);
-        }
-    }
-    for child in c.children {
-        collect_targets(child, ctx);
-    }
-}
-
 fn breaks_adjacent_space(c: document::Content) -> bool {
     if c.kind == "html.elem" {
         let tag = property(c, "tag", "");
@@ -66,6 +50,20 @@ fn breaks_adjacent_space(c: document::Content) -> bool {
 }
 
 fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    if c.kind == "html.elem" || c.kind == "block" {
+        for child in c.children {
+            if child.kind != "html.elem"
+                && (document::block_node(child) || child.kind == "parbreak"
+                    || child.kind == "list.item"
+                    || child.kind == "enum.item"
+                    || child.kind == "terms.item") {
+                for block in document::paragraphs(c.children) {
+                    append(block, out, ctx)?;
+                }
+                return Ok(())
+            }
+        }
+    }
     for i in 0..c.children.len() {
         let child = c.children[i];
         if child.kind == "space" {
@@ -120,12 +118,12 @@ fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), str
     Ok(())
 }
 
-fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
     if c.kind == "text" && c.children.len() > 0 {
         return convert_children(c, out, ctx)
     }
-    let mut n = match c.kind {
-        "text" | "smartquote" => characters(c.text),
+    let n = match c.kind {
+        "text" | "symbol" | "smartquote" => characters(c.text),
         "space" => characters(" "),
         "linebreak" => element("br"),
         "par" => element("p"),
@@ -139,6 +137,7 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
         "link" | "ref" => element("a"),
         "cite" => return cite_nodes(c, out, ctx),
         "bibliography" => bibliography_node(c, ctx)?,
+        "outline" => outline_node(c, ctx)?,
         "footnote" => {
             if out.len() > 0 && out[out.len() - 1].tag == "" && out[out.len() - 1].value == " " {
                 let _ = out.pop();
@@ -170,15 +169,8 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
             return Ok(())
         },
     };
-    let label = property(c, "label", "");
-    if label != "" && ctx.targets.get(label).is_some() {
-        if n.tag == "" {
-            n = wrapped_node("span", n);
-        }
-        n.attrs.push(("id", label));
-    }
     match c.kind {
-        "bibliography" | "figure" | "box" | "block" | "image" | "html.frame" | "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
+        "outline" | "bibliography" | "figure" | "box" | "block" | "image" | "html.frame" | "raw" | "text" | "symbol" | "space" | "linebreak" | "smartquote" => {},
         "equation" => {
             if property(c, "block", "false") == "true" {
                 n.attrs.push(("display", "block"));
@@ -204,10 +196,18 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
                         i += 1;
                     }
                 },
-                "link" => copy_attr(n, c, "dest", "href"),
-                "ref" => n.attrs.push(("href", "#" + property(c, "target", c.text))),
+                "link" | "ref" => n.attrs.push(("href", href(c, ctx))),
                 "underline" | "overline" => n.attrs.push(("style", "text-decoration: " + c.kind)),
-                "smallcaps" => n.attrs.push(("style", "font-variant-caps: small-caps")),
+                "smallcaps" => n.attrs.push(
+                    (
+                        "style",
+                        if model_field(c, "all", "false") == "true" {
+                            "font-variant-caps: all-small-caps"
+                        } else {
+                            "font-variant-caps: small-caps"
+                        },
+                    ),
+                ),
                 _ => {},
             }
             if c.children.len() == 0 && c.text != "" {
@@ -231,12 +231,10 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
     let locations = document_locations(doc.body);
     let ctx = Context {
         locations,
-        targets: HashMap::new(),
         serial: Ref::new(0),
         notes: collect_notes(doc.body, locations)?,
         quote_depth: 0,
     };
-    collect_targets(doc.body, ctx);
     let mut body = element("body");
     convert_children(doc.body, body.children, ctx)?;
     for child in body.children {
@@ -250,6 +248,14 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
                 return Err("`" + child.tag + "` element must be the only element in the document")
             }
             if child.tag == "html" {
+                if has_math(child) {
+                    for inner in child.children {
+                        if inner.tag == "head" {
+                            inner.children.push(wrapped_node("style", characters(math_css())));
+                            break
+                        }
+                    }
+                }
                 preserve_whitespace(child);
                 return Ok(child)
             }
@@ -260,7 +266,18 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
         body.children.push(endnotes(ctx)?);
     }
     let root = element("html");
-    root.attrs.push(("lang", property(doc.body, "text.lang", "en")));
+    let lang = property(doc.body, "text.lang", "en");
+    let region = property(doc.body, "text.region", "none");
+    root.attrs.push(
+        (
+            "lang",
+            if region == "" || region == "none" {
+                lang
+            } else {
+                lang + "-" + region.to_ascii_uppercase()
+            },
+        ),
+    );
     let head = element("head");
     let charset = element("meta");
     charset.attrs.push(("charset", "utf-8"));

@@ -1,0 +1,75 @@
+package html;
+
+use module::document;
+use std::num;
+
+fn outline_link(entry: document::Content, ctx: Context) -> Result[Node, string] {
+    let target = property(entry, "target", "");
+    let id = ctx.locations.ids.get("outline." + target).unwrap_or(target);
+    let link = element("a");
+    link.attrs.push(("href", "#" + id));
+    let prefix = property(entry, "prefix", "");
+    let mut skip = 0;
+    if prefix != "" {
+        let span = wrapped_node("span", characters(prefix));
+        span.attrs.push(("class", "prefix"));
+        link.children.push(span);
+        link.children.push(characters(property(entry, "separator", " ")));
+        if entry.children.len() > 0 && entry.children[0].kind == "text"
+            && entry.children[0].text == prefix {
+            skip = 1;
+            if entry.children.len() > 1 && entry.children[1].kind == "space" {
+                skip = 2;
+            }
+        }
+    }
+    for i in skip..entry.children.len() {
+        append(entry.children[i], link.children, ctx)?;
+    }
+    Ok(located(link, entry))
+}
+
+fn outline_depth(entry: document::Content) -> isize {
+    num::parse_int_structured(property(entry,"tree-level",property(entry,"level","1"))).unwrap_or(1)
+}
+
+fn outline_list(items: Vec[document::Content], at: Ref[isize], parent: isize, ctx: Context) -> Result[
+    Node,
+    string,
+] {
+    let list = element("ol");
+    list.attrs.push(("style", "list-style-type: none"));
+    while at.get() < items.len() {
+        let item = items[at.get()];
+        let level = outline_depth(item);
+        if level <= parent {
+            break
+        }
+        at.set(at.get() + 1);
+        let link = outline_link(item, ctx)?;
+        let li = element("li");
+        if at.get() < items.len() && outline_depth(items[at.get()]) > level {
+            li.children.push(wrapped_node("div", link));
+            li.children.push(outline_list(items, at, level, ctx)?);
+        } else {
+            li.children.push(link);
+        }
+        list.children.push(li);
+    }
+    Ok(list)
+}
+
+fn outline_node(node: document::Content, ctx: Context) -> Result[Node, string] {
+    let nav = element("nav");
+    nav.attrs.push(("role", "doc-toc"));
+    let items = Vec::new();
+    for child in node.children {
+        if child.kind == "outline.entry" {
+            items.push(child);
+        } else {
+            append(child, nav.children, ctx)?;
+        }
+    }
+    nav.children.push(outline_list(items, Ref::new(0), -1, ctx)?);
+    Ok(nav)
+}

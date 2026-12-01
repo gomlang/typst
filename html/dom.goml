@@ -143,13 +143,14 @@ fn indent(out: text::StringBuilder, level: isize) -> () {
 }
 
 fn forbidden_closer(value: string, tag: string) -> bool {
+    let lower = value.to_ascii_lowercase();
     let end = value.byte_len() - tag.byte_len();
     for i in 2..end {
         if value.byte_get(i - 2) != b'<' || value.byte_get(i - 1) != b'/' {
             continue
         }
         let next = i + tag.byte_len();
-        if !text::eq_ignore_ascii_case(value.byte_slice(i, next), tag) {
+        if !lower.starts_with_at(i, tag) {
             continue
         }
         let b = value.byte_get(next);

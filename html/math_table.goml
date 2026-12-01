@@ -1,0 +1,149 @@
+package html;
+
+use module::parser;
+use module::math;
+
+fn cell_class(index: isize, total: isize) -> string {
+    let a = if index % 2 == 0 {
+        "right-align "
+    } else {
+        "left-align "
+    };
+    a
+        + if index == 0 {
+            "right-flush"
+        } else if index + 1 == total {
+            "left-flush"
+        } else {
+            "flushed"
+        }
+}
+
+fn matrix_part(style: MathStyle, src: string, arg: parser::Node) -> Vec[Node] {
+    let raw = if arg.kind == "Math" {
+        arg.children
+    } else {
+        Vec::from_array([arg])
+    };
+    let nodes = Vec::new();
+    for child in raw {
+        if child.kind != "Linebreak" {
+            nodes.push(child);
+        }
+    }
+    aligned_row(style, src, nodes).children
+}
+
+fn math_table(
+    name: string,
+    style: MathStyle,
+    src: string,
+    call: parser::Node,
+    settings: HashMap[string, string],
+) -> Node {
+    let rows = Vec::new();
+    let widths: Vec[isize] = Vec::new();
+    let mut row: Vec[Vec[Node]] = Vec::new();
+    let inner = MathStyle {
+        level: if style.level >= 3 {
+            3
+        } else {
+            style.level + 1
+        },
+        ..style,
+    };
+    for arg in call.children {
+        if skip_math(arg.kind) || arg.kind == "Comma" {
+            continue
+        }
+        if arg.kind == "Named" {
+            let key = arg.children[0];
+            let last = arg.children[arg.children.len() - 1];
+            settings.set(src.byte_slice(key.start, key.end), src.byte_slice(last.start, last.end));
+            continue
+        }
+        if arg.kind == "Semicolon" {
+            rows.push(row);
+            row = Vec::new();
+            continue
+        }
+        let cells = matrix_part(inner, src, arg);
+        let col = row.len();
+        if widths.len() <= col {
+            widths.push(cells.len());
+        } else if widths[col] < cells.len() {
+            widths[col] = cells.len();
+        }
+        row.push(cells);
+        if name != "mat" {
+            rows.push(row);
+            row = Vec::new();
+        }
+    }
+    if row.len() > 0 || rows.len() == 0 && name == "mat" {
+        rows.push(row);
+    }
+    let table = element("mtable");
+    for raw_row in rows {
+        let tr = element("mtr");
+        for col in 0..widths.len() {
+            let width = widths[col];
+            for j in 0..width {
+                let td = if col < raw_row.len() && j < raw_row[col].len() {
+                    raw_row[col][j]
+                } else {
+                    element("mtd")
+                };
+                if name != "cases" && width > 1 && widths.len() > 1 {
+                    td.attrs.push(("class", cell_class(j, width)));
+                }
+                tr.children.push(td);
+            }
+        }
+        table.children.push(tr);
+    }
+    let align = settings.get("align").unwrap_or(
+        if name == "cases" {
+            "left"
+        } else {
+            "center"
+        },
+    );
+    let class = if name == "cases" && widths.len() == 1 {
+        "cases"
+    } else if widths.len() == 1 && widths[0] > 1 {
+        "aligned"
+    } else if align == "left" || align == "start" {
+        "left-align"
+    } else if align == "right" || align == "end" {
+        "right-align"
+    } else {
+        ""
+    };
+    if class != "" {
+        table.attrs.push(("class", class));
+    }
+    let (left, right) = math::delimiter_pair(
+        settings.get("delim").unwrap_or(
+            if name == "cases" {
+                "{"
+            } else {
+                "("
+            },
+        ),
+    );
+    let reverse = settings.get("reverse").unwrap_or("false") == "true";
+    fence(
+        if name == "cases" && reverse {
+            ""
+        } else {
+            left
+        },
+        Vec::from_array([table]),
+        if name == "cases" && !reverse {
+            ""
+        } else {
+            right
+        },
+    )
+}

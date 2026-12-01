@@ -1,0 +1,132 @@
+package html;
+
+use module::document;
+use module::values;
+use std::unicode;
+
+fn path_field(c: document::Content, key: string) -> string {
+    match values::lookup(c.fields, key) {
+        Some(values::Value::Location(path)) => path,
+        _ => "",
+    }
+}
+
+fn link_key(c: document::Content) -> string {
+    if c.kind == "ref" {
+        return "label." + property(c, "target", c.text)
+    }
+    if c.kind == "link" {
+        let path = path_field(c, "dest");
+        if path != "" {
+            return "point." + path
+        }
+        let dest = property(c, "dest", "");
+        if dest.starts_with("#") {
+            return "label." + dest.byte_slice(1, dest.len())
+        }
+    }
+    ""
+}
+
+fn legal_label(id: string) -> bool {
+    if id == "" {
+        return false
+    }
+    let first = id.decode_at(0).unwrap_or((' ', 1)).0;
+    if first == '-' || unicode::is_number(first) {
+        return false
+    }
+    for c in id.chars() {
+        if !unicode::is_letter(c) && !unicode::is_number(c) && c != '-' && c != '_' {
+            return false
+        }
+    }
+    true
+}
+
+fn anchor_name(c: document::Content, loc: Locations, label: string) -> string {
+    if c.kind == "html.elem" {
+        let mut i = 0;
+        while let Some(k) = c.attrs.get("html.attr." + i.to_string() + ".name") {
+            if k == "id" {
+                return property(c, "html.attr." + i.to_string() + ".value", "")
+            }
+            i += 1;
+        }
+    }
+    if !legal_label(label) {
+        return location_id(loc.counter, loc.reserved)
+    }
+    if loc.label_counts.get(label).unwrap_or(0) <= 1 {
+        return label
+    }
+    let mut k = loc.allocated.get(label).unwrap_or(0);
+    loop {
+        k += 1;
+        let name = label + "-" + k.to_string();
+        if !loc.reserved.contains(name) {
+            loc.allocated.set(label, k);
+            return name
+        }
+    }
+}
+
+fn node_keys(c: document::Content, loc: Locations) -> Vec[string] {
+    let keys = Vec::new();
+    let label = property(c, "label", "");
+    let outline = property(c, "outline-id", label);
+    let path = path_field(c, "__location");
+    if path != "" && loc.targets.contains("point." + path) {
+        keys.push("point." + path);
+    }
+    if label != "" && loc.targets.contains("label." + label) {
+        keys.push("label." + label);
+    }
+    if outline != "" && loc.outlined.contains(outline) {
+        keys.push("outline." + outline);
+    }
+    keys
+}
+
+fn anchor_for(c: document::Content, loc: Locations) -> string {
+    for key in node_keys(c, loc) {
+        if let Some(id) = loc.ids.get(key) {
+            return id
+        }
+    }
+    ""
+}
+
+fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    let id = anchor_for(c, ctx.locations);
+    if id == "" {
+        return append_inner(c, out, ctx)
+    }
+    let rendered = Vec::new();
+    append_inner(c, rendered, ctx)?;
+    if rendered.len() == 0 {
+        rendered.push(located(element("span"), c));
+    }
+    let mut first = rendered[0];
+    if first.tag == "" {
+        first = located(wrapped_node("span", first), c);
+    }
+    if attr(first, "id").is_none() {
+        first.attrs.insert(0, ("id", id));
+    }
+    rendered[0] = first;
+    for n in rendered {
+        out.push(n);
+    }
+    Ok(())
+}
+
+fn href(c: document::Content, ctx: Context) -> string {
+    if let Some(id) = ctx.locations.ids.get(link_key(c)) {
+        return "#" + id
+    }
+    if c.kind == "ref" {
+        return "#" + property(c, "target", c.text)
+    }
+    property(c, "dest", "")
+}

@@ -12,6 +12,7 @@ struct Endnote {
 
 struct Notes {
     entries: Vec[Endnote],
+    marker_order: Vec[isize],
     labels: HashMap[string, isize],
     next: Ref[isize],
 }
@@ -26,10 +27,42 @@ fn location_id(counter: Ref[isize], reserved: HashMap[string, bool]) -> string {
     }
 }
 
+fn collect_note_tree(
+    c: document::Content,
+    defs: Vec[document::Content],
+    children: Vec[Vec[isize]],
+    siblings: Vec[isize],
+) {
+    let mut group = siblings;
+    if c.kind == "footnote" && property(c, "body", "") == "" {
+        siblings.push(defs.len());
+        defs.push(c);
+        group = Vec::new();
+        children.push(group);
+    }
+    for child in c.children {
+        collect_note_tree(child, defs, children, group);
+    }
+}
+
 fn collect_notes(body: document::Content, loc: Locations) -> Result[Notes, string] {
     let defs = Vec::new();
-    assign_locations(body, loc, defs);
-    let notes = Notes { entries: Vec::new(), labels: HashMap::new(), next: Ref::new(0) };
+    let children = Vec::new();
+    let order = Vec::new();
+    collect_note_tree(body, defs, children, order);
+    for group in children {
+        for i in group {
+            order.push(i);
+        }
+    }
+    let at = Ref::new(0);
+    assign_locations(body, loc, order, at);
+    let notes = Notes {
+        entries: Vec::new(),
+        marker_order: order,
+        labels: HashMap::new(),
+        next: Ref::new(0),
+    };
     for i in 0..defs.len() {
         let note = defs[i];
         let label = property(note, "label", "");
@@ -43,6 +76,9 @@ fn collect_notes(body: document::Content, loc: Locations) -> Result[Notes, strin
                 number,
             },
         );
+        for child in note.children {
+            assign_locations(child, loc, order, at);
+        }
         if label != "" {
             notes.labels.set(label, i);
         }
@@ -91,7 +127,7 @@ fn note_marker(c: document::Content, ctx: Context) -> Result[Node, string] {
         return Err("footnote entry is missing")
     }
     ctx.notes.next.set(i + 1);
-    Ok(note_link(ctx.notes.entries[i], true, true))
+    Ok(note_link(ctx.notes.entries[ctx.notes.marker_order[i]], true, true))
 }
 
 fn endnotes(ctx: Context) -> Result[Node, string] {

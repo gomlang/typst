@@ -81,20 +81,7 @@ fn box_fragment(c: document::Content, ctx: Context) -> Result[Node, string] {
             "div"
         },
     );
-    let mut paragraphs = false;
-    for child in c.children {
-        if child.kind == "parbreak" || child.kind == "block" {
-            paragraphs = true;
-            break
-        }
-    }
-    if paragraphs && !inline && c.children.len() > 1 {
-        for child in document::paragraphs(c.children) {
-            append(child, wrapper.children, ctx)?;
-        }
-    } else {
-        convert_children(c, wrapper.children, ctx)?;
-    }
+    convert_children(c, wrapper.children, ctx)?;
     if wrapper.children.len() == 1 {
         let child = wrapper.children[0];
         if child.tag != "" {
