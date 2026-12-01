@@ -4,9 +4,8 @@ use std::testing;
 
 #[test]
 fn rooted_path_is_lexical_and_carries_its_package_root() {
-    let roots: HashMap[string, string] = HashMap::new();
-    roots.set("/cache/book/src/module.typ", "/cache/book");
-    let w = World { root: "/project", main: "/project/main.typ", roots, sources: HashMap::new() };
+    let w = testing::expect_ok(open("", "."), "create project world");
+    w.roots.set("/cache/book/src/module.typ", "/cache/book");
     let (root, path) = testing::expect_ok(
         w.resolve_path("/cache/book/src/module.typ", "../fig/./cover.svg"),
         "lexical path",
@@ -22,7 +21,7 @@ fn rooted_path_is_lexical_and_carries_its_package_root() {
     );
     testing::assert(escaped.contains("would escape the package root"));
     testing::assert_eq(
-        testing::expect_err(w.resolve_path("/project/main.typ", "x\\y"), "backslash"),
+        testing::expect_err(w.resolve_path(w.main, "x\\y"), "backslash"),
         "path must not contain a backslash",
     );
 }
