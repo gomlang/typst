@@ -1,0 +1,125 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value};
+use std::unicode;
+
+struct BundleTarget {
+    file: string,
+    member_root: bool,
+    node: Content,
+}
+
+struct BundleLinks {
+    by_label: HashMap[string, BundleTarget],
+    by_location: HashMap[string, BundleTarget],
+    duplicates: HashMap[string, bool],
+    reserved: HashMap[(string, string), bool],
+    counters: HashMap[(string, string), isize],
+    ordered: Vec[BundleTarget],
+    links: Vec[(string, Content)],
+}
+
+fn scan_bundle_links(node: Content, enclosing: string, index: BundleLinks) {
+    let root = (node.kind == "document" || node.kind == "asset") && node.attrs.contains("path");
+    let file = if root { attribute(node, "path", "") } else { enclosing };
+    if file != "" {
+        let target = BundleTarget { file, member_root: root, node };
+        let label = attribute(node, "label", "");
+        if label != "" {
+            if index.by_label.contains(label) { index.duplicates.set(label, true); }
+            index.by_label.set(label, target);
+            let key = (file, label);
+            index.reserved.set(key, index.reserved.contains(key));
+        }
+        if let Some(Value::Location(loc)) = values::lookup(node.fields, "__location") {
+            index.by_location.set(loc, target);
+        }
+        index.ordered.push(target);
+        if node.kind == "link" { index.links.push((file, node)); }
+    }
+    for child in node.children { scan_bundle_links(child, file, index); }
+}
+
+pub fn valid_anchor_label(label: string) -> bool {
+    if label == "" { return false }
+    let first = label.decode_at(0).unwrap_or((' ', 1)).0;
+    if first == '-' || unicode::is_number(first) { return false }
+    for c in label.chars() {
+        if !unicode::is_letter(c) && !unicode::is_number(c) && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
+fn bundle_anchor(target: BundleTarget, index: BundleLinks) -> string {
+    if target.member_root { return "" }
+    if let Some(anchor) = target.node.attrs.get("__bundle_anchor") { return anchor }
+    let label = attribute(target.node, "label", "");
+    let mut id = label;
+    if !valid_anchor_label(label) || index.reserved.get((target.file, label)).unwrap_or(false) {
+        let base = if valid_anchor_label(label) { label } else { "loc" };
+        let key = (target.file, base);
+        let mut n = index.counters.get(key).unwrap_or(0);
+        loop {
+            n += 1;
+            id = base + "-" + n.to_string();
+            if !index.reserved.contains((target.file, id)) { break }
+        }
+        index.counters.set(key, n);
+    }
+    if target.node.kind == "html.elem" {
+        let mut i = 0;
+        while let Some(key) = target.node.attrs.get("html.attr." + i.to_string() + ".name") {
+            if key == "id" {
+                id = attribute(target.node, "html.attr." + i.to_string() + ".value", id);
+                break
+            }
+            i += 1;
+        }
+    }
+    target.node.attrs.set("__bundle_anchor", id);
+    id
+}
+
+fn resolve_bundle_links(body: Content, errors: Vec[eval::Error]) {
+    let index = BundleLinks {
+        by_label: HashMap::new(), by_location: HashMap::new(), duplicates: HashMap::new(),
+        reserved: HashMap::new(), counters: HashMap::new(), links: Vec::new(), ordered: Vec::new(),
+    };
+    scan_bundle_links(body, "", index);
+    let requests: Vec[(string, Content, BundleTarget)] = Vec::new();
+    for (file, link) in index.links {
+        let target = match values::lookup(link.fields, "dest") {
+            Some(Value::Label(name)) => {
+                let site = context_site(link);
+                if index.duplicates.contains(name) {
+                    errors.push(eval::diagnostic(site.start, site.end, f"label `<{name}>` occurs multiple times in the document"));
+                    continue
+                }
+                let Some(found) = index.by_label.get(name) else {
+                    errors.push(eval::diagnostic(site.start, site.end, f"label `<{name}>` does not exist in the document"));
+                    continue
+                };
+                found
+            },
+            Some(Value::Location(loc)) => {
+                let Some(found) = index.by_location.get(loc) else { continue };
+                found
+            },
+            _ => continue,
+        };
+        requests.push((file, link, target));
+        target.node.attrs.set("__bundle_linked", "true");
+    }
+    for target in index.ordered {
+        if target.node.attrs.contains("__bundle_linked") { let _ = bundle_anchor(target, index); }
+    }
+    for (file, link, target) in requests {
+        let anchor = attribute(target.node, "__bundle_anchor", "");
+        let path = bundle_file_href(file, target.file);
+        let uri = if anchor == "" { path } else if file == target.file { "#" + anchor } else { path + "#" + anchor };
+        link.attrs.set("dest", uri);
+        values::insert_entry(link.fields, "dest", Value::Str(uri));
+    }
+}

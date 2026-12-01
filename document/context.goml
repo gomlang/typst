@@ -163,11 +163,11 @@ fn contextual_document(
     target: string,
     measure: Option[Measure],
 ) -> Result[Document, eval::Error] {
-    contextual_member(vm, nodes, shell, target, measure, None)
+    contextual_member(vm, nodes, shell, target, measure, false)
 }
 
 fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: string,
-                     measure: Option[Measure], bundle: Option[BundleOrigin]) -> Result[Document, eval::Error] {
+                     measure: Option[Measure], bundle_member: bool) -> Result[Document, eval::Error] {
     let prefix=match values::lookup(shell.fields,"__location") {Some(values::Value::Location(p))=>p,_=>""};
     let mut previous = unformatted(Content { children: Vec::new(), ..shell });
     let points = Vec::new();
@@ -192,7 +192,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         prepare_citations(blocks)?;
 
         let index = RefIndex {
-            bundle,
+            bundle_member,
             labels: HashMap::new(),
             duplicates: HashMap::new(),
             counters: HashMap::new(),

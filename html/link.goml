@@ -2,7 +2,6 @@ package html;
 
 use module::document;
 use module::values;
-use std::unicode;
 
 fn path_field(c: document::Content, key: string) -> string {
     match values::lookup(c.fields, key) {
@@ -28,22 +27,6 @@ fn link_key(c: document::Content) -> string {
     ""
 }
 
-fn legal_label(id: string) -> bool {
-    if id == "" {
-        return false
-    }
-    let first = id.decode_at(0).unwrap_or((' ', 1)).0;
-    if first == '-' || unicode::is_number(first) {
-        return false
-    }
-    for c in id.chars() {
-        if !unicode::is_letter(c) && !unicode::is_number(c) && c != '-' && c != '_' {
-            return false
-        }
-    }
-    true
-}
-
 fn anchor_name(c: document::Content, loc: Locations, label: string) -> string {
     if c.kind == "html.elem" {
         let mut i = 0;
@@ -54,7 +37,7 @@ fn anchor_name(c: document::Content, loc: Locations, label: string) -> string {
             i += 1;
         }
     }
-    if !legal_label(label) {
+    if !document::valid_anchor_label(label) {
         return location_id(loc.counter, loc.reserved)
     }
     if loc.label_counts.get(label).unwrap_or(0) <= 1 {
@@ -89,6 +72,7 @@ fn node_keys(c: document::Content, loc: Locations) -> Vec[string] {
 }
 
 fn anchor_for(c: document::Content, loc: Locations) -> string {
+    if let Some(id) = c.attrs.get("__bundle_anchor") { return id }
     for key in node_keys(c, loc) {
         if let Some(id) = loc.ids.get(key) {
             return id

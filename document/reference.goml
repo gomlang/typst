@@ -7,7 +7,7 @@ use module::parser;
 use std::num;
 
 struct RefIndex {
-    bundle: Option[BundleOrigin],
+    bundle_member: bool,
     labels: HashMap[string, Content],
     duplicates: HashMap[string, bool],
     counters: HashMap[string, Vec[isize]],
@@ -244,18 +244,9 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
     if node.kind=="footnote" {
         if let Some(values::Value::Label(body))=values::lookup(node.fields,"body"){return footnote_reference(node,index,body);}
     }
-    if node.kind == "link" {
+    if node.kind == "link" && !index.bundle_member {
         if let Some(values::Value::Label(label)) = values::lookup(node.fields, "dest") {
-            if let Some(origin) = index.bundle {
-                if let Some(file) = origin.files.paths.get(label) {
-                    if origin.files.duplicates.contains(label) || index.labels.contains(label) {
-                        return Err(at(node, f"label `<{label}>` occurs multiple times in the document"))
-                    }
-                    let dest = bundle_file_href(origin.name, file);
-                    node.attrs.set("dest", dest);
-                    values::insert_entry(node.fields, "dest", values::Value::Str(dest));
-                } else { let _ = lookup_target(node, index, label)?; }
-            } else { let _ = lookup_target(node, index, label)?; }
+            let _ = lookup_target(node, index, label)?;
         }
     }
     if node.kind == "ref" {
