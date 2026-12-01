@@ -188,14 +188,24 @@ fn shape_geometry(n: Node, w: f64, h: f64, em: f64) -> (string, Box, Vec[Segment
             path = rect_path(b, rx, ry);
         },
         "circle" | "ellipse" => {
-            let r = get("r", math::sqrt((w * w + h * h) * 0.5), 0.0);
-            let rx = get("rx", w, r);
-            let ry = get("ry", h, r);
-            return (
-                "ellipse",
-                box(get("cx", w, 0.0) - rx, get("cy", h, 0.0) - ry, rx * 2.0, ry * 2.0),
-                path,
-            )
+            let cx = get("cx", w, 0.0);
+            let cy = get("cy", h, 0.0);
+            let (rx, ry) = if n.tag == "circle" {
+                let r = get("r", math::sqrt((w*w + h*h)*0.5), 0.0);
+                (r, r)
+            } else {
+                let raw_x = get("rx", w, -1.0);
+                let raw_y = get("ry", h, -1.0);
+                (if raw_x >= 0.0 {raw_x} else {raw_y}, if raw_y >= 0.0 {raw_y} else {raw_x})
+            };
+            if rx > 0.0 && ry > 0.0 {
+                path.push(Segment::Move(cx + rx, cy));
+                ellipse_arc(path, cx+rx, cy, rx, ry, 0.0, false, true, cx, cy+ry);
+                ellipse_arc(path, cx, cy+ry, rx, ry, 0.0, false, true, cx-rx, cy);
+                ellipse_arc(path, cx-rx, cy, rx, ry, 0.0, false, true, cx, cy-ry);
+                ellipse_arc(path, cx, cy-ry, rx, ry, 0.0, false, true, cx+rx, cy);
+                path.push(Segment::Close);
+            }
         },
         "line" => {
             path.push(Segment::Move(get("x1", w, 0.0), get("y1", h, 0.0)));

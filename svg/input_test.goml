@@ -40,3 +40,16 @@ fn image_resize_filters_reconstruct_and_reduce_the_source_samples() -> () {
     let nearest = testing::expect_ok(resize_image(src, 4, 1, true), "nearest");
     testing::assert_eq(testing::expect_some(nearest.at(1, 0), "pixel").red(), 0);
 }
+
+#[test]
+fn svg_ellipse_inherits_a_single_radius() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='8'><ellipse cx='3' cy='4' ry='2' fill='red'/><ellipse cx='7' cy='4' rx='2' fill='blue'/></svg>";
+    let img = testing::expect_ok(raster_svg(bytes::Bytes::from_string(source), 10, 8), "ellipses");
+    let red = testing::expect_some(img.at(3, 4), "vertical radius");
+    let blue = testing::expect_some(img.at(7, 4), "horizontal radius");
+    testing::assert_eq(red.red(), 255);
+    testing::assert_eq(red.alpha(), 255);
+    testing::assert_eq(blue.blue(), 255);
+    testing::assert_eq(blue.alpha(), 255);
+    testing::assert_eq(testing::expect_some(img.at(7, 0), "exterior").alpha(), 0);
+}

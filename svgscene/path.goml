@@ -177,14 +177,10 @@ fn ellipse_arc(
     } else if !sweep && delta > 0.0 {
         delta -= math::TAU;
     }
-    let count = math::ceil(
-        (if delta < 0.0 {
-            -delta
-        } else {
-            delta
-        })
-            / (math::PI * 0.5),
-    ).try_to_isize().unwrap_or(1);
+    // Keep the control-polygon error below the SVG parser's 0.1 user-unit tolerance.
+    let subdivisions = max(3.999999, math::pow(1.1163 * max(rx, ry) / 0.1, 1.0 / 6.0));
+    let sweep_angle = if delta < 0.0 { -delta } else { delta };
+    let count = min(16384.0, math::ceil(subdivisions * sweep_angle / math::TAU)).try_to_isize().unwrap_or(1);
     if count <= 0 {
         return
     }
