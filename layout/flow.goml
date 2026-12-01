@@ -284,6 +284,7 @@ impl Flow {
                                     math_glyph: glyph.glyph,
                                     rtl: false,
                                     link: item.style.link,
+                                    link_alt: item.style.link_alt,
                                     fill: item.style.fill,
                                 },
                             );
@@ -314,6 +315,7 @@ impl Flow {
                                 math_glyph: 0,
                                 rtl: item.style.level % 2 == 1,
                                 link: item.style.link,
+                                    link_alt: item.style.link_alt,
                                 fill: item.style.fill,
                             },
                         );
@@ -343,6 +345,7 @@ impl Flow {
                             math_glyph: 0,
                             rtl: item.style.level % 2 == 1,
                             link: item.style.link,
+                                    link_alt: item.style.link_alt,
                             fill: item.style.fill,
                         },
                     );
@@ -439,7 +442,7 @@ fn paragraph(
     let hang = if node.kind == "par" {
         dimension(property(node, "hanging-indent", "0pt"), style.size, flow.span(), 0.0)
     } else {
-        0.0
+        dimension(attr(node, "bibliography-indent", "0pt"), style.size, flow.span(), 0.0)
     };
     let first_rule = property(node, "first-line-indent", "0pt");
     let first_size = attr(node, "par.first-line-indent.amount", first_rule);
@@ -586,7 +589,8 @@ fn paragraph(
                     math: false,
                     math_glyph: 0,
                     rtl: style.rtl,
-                    link: "",
+                    link: if role=="LI" && attr(node,"citation-backlink","")!="" {"#"+attr(node,"citation-backlink","")} else {""},
+                    link_alt: annotation,
                     fill: style.fill,
                 },
             );
@@ -829,6 +833,17 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             grid(flow, node, style, p, indent);
         },
         "bibliography" => {
+            let group=f"bibliography/{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}";
+            let mut column_width = 0.0;
+            for entry in node.children {
+                if entry.kind == "bibliography.entry" {
+                    let marker = attr(entry, "prefix", "");
+                    if marker != "" {
+                        column_width = max_length(column_width, measured(flow.book, marker, style).width);
+                    }
+                }
+            }
+            let mut item_index=0;
             for child in node.children {
                 if child.kind != "bibliography.entry" {
                     block(flow, child, style, p, indent);
@@ -838,12 +853,14 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 let n = attr(child, "number", "");
                 let entry = document::Content { kind: "item", ..child };
                 let marker = attr(child, "prefix", if n == "" { "" } else { "[" + n + "]" });
-                let gap = if marker == "" {
-                    0.0
-                } else {
-                    style.size * 0.5
-                };
-                let x = indent + measured(flow.book, marker, style).width + gap;
+                let item_tag=ListTag{bibliography:true,group,parent:"",numbering:if n=="" {"None"} else {"Decimal"},item:item_index,paragraphs:false};
+                item_index+=1;
+                let gutter = if column_width > 0.0 { style.size * 0.65 } else { 0.0 };
+                let gap = column_width - measured(flow.book, marker, style).width + gutter;
+                let x = indent + column_width + gutter;
+                if column_width == 0.0 && attr(node, "hanging-indent", "false") == "true" {
+                    entry.attrs.set("bibliography-indent", attr(node, "par.hanging-indent", "1.5em"));
+                }
                 let first = document::content(
                     "context.anchor",
                     "",
@@ -857,11 +874,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 paragraph(
                     flow,
                     document::Content { children, ..entry },
-                    Style { marker_gap: gap, ..style },
+                    Style { list_tag:Some(item_tag), marker_gap: gap, ..style },
                     p,
                     x,
-                    p.leading,
-                    p.leading,
+                    p.spacing,
+                    p.spacing,
                     false,
                     marker,
                 );

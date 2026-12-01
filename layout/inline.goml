@@ -109,7 +109,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "strong" => { style = Style {bold:true,semantic:style.semantic + "/Strong",..style}; },
         "term" => { style = Style {bold:true,semantic:if style.list_tag.is_some() {"/Lbl/Strong"} else {style.semantic + "/Strong"},..style}; },
         "emph" => { style = Style {italic:!style.italic,semantic:style.semantic + "/Em",..style}; },
-        "link" => { style = Style {link:attr(node,"dest",node.text),..style}; },
+        "link" => { style = Style {link:attr(node,"dest",node.text),link_alt:attr(node,"alt",""),..style}; },
         "raw" => {
             let raw=Style{mono:true,size:style.size*0.8,hyphens:"false",language:"en",..style};
             if node.children.len()>0 {
@@ -139,10 +139,12 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break,..measured(book,"",style)}); return },
         "space" => { words(book," ",style,output,false); return },
         "cite" => {
-            words(book,attr(node,"link-prefix",""),style,output,false);
-            let linked=Style{link:"#bibliography/"+attr(node,"bibliography-link",attr(node,"key","")),..style};
+            let anchor=attr(node,"citation-anchor","");
+            if anchor!="" {output.push(control(InlineKind::Anchor(anchor),style,0.0));}
+            let linked=Style{link:"#bibliography/"+attr(node,"bibliography-link",attr(node,"key","")),link_alt:attr(node,"link-alt",""),..style};
+            words(book,attr(node,"link-prefix",""),linked,output,false);
             for child in node.children {collect_inline(book,child,linked,output);}
-            words(book,attr(node,"link-suffix",""),style,output,false);
+            words(book,attr(node,"link-suffix",""),linked,output,false);
             return
         },
         "ref" => {

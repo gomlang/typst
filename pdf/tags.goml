@@ -5,6 +5,7 @@ use std::text;
 use std::collections;
 
 struct Tags {
+    descriptions: HashMap[string, string],
     language: string,
     enabled: bool,
     document: isize,
@@ -31,6 +32,7 @@ impl Tags {
             0
         };
         Tags {
+            descriptions: HashMap::new(),
             language: "en",
             enabled,
             root,
@@ -194,6 +196,7 @@ impl PageContent {
             let dest = first.link;
             let mut j = i + 1;
             while j < end && self.page.runs[j].link == dest
+                && self.page.runs[j].link_alt == first.link_alt
                 && self.page.runs[j].semantic == first.semantic
                 && self.page.runs[j].language_tag == first.language_tag
                 && (dest != "" || self.page.runs[j].y == first.y)
@@ -309,6 +312,11 @@ impl PageContent {
                 let annot = annotation(
                     self.writer,
                     dest,
+                    if first.link_alt != "" {
+                        first.link_alt
+                    } else {
+                        self.tags.descriptions.get(dest).unwrap_or("")
+                    },
                     boxes,
                     self.coordinates,
                     self.id,

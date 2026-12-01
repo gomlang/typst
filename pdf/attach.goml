@@ -138,5 +138,53 @@ pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged
     }
     let files = HashMap::new();
     collect_files(doc.body, files)?;
-    export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files)
+    let labels = HashMap::new();
+    let lang = document::attribute(doc.body, "text.lang", "en");
+    let region = document::attribute(doc.body, "text.region", "");
+    let page_name = document::localized_name("page", lang, region);
+    for i in 0..pages.len() {
+        for anchor in pages[i].anchors {
+            labels.set("#" + anchor.label, f"{page_name} {i+1}");
+        }
+    }
+    describe_targets(doc.body, labels);
+    export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files, labels)
+}
+
+fn describe_targets(node: document::Content, labels: HashMap[string, string]) {
+    let key = "#" + document::attribute(node, "label", document::attribute(node, "outline-id", ""));
+    if let Some(page_name) = labels.get(key) {
+        if node.kind == "heading" || node.kind == "figure" || node.kind == "equation" {
+            let kind = if node.kind == "figure" {
+                document::figure_kind(node)
+            } else {
+                node.kind
+            };
+            let localized = document::localized_name(
+                kind,
+                document::attribute(node, "text.lang", "en"),
+                document::attribute(node, "text.region", ""),
+            );
+            let fallback = document::attribute(node, node.kind + ".supplement", localized);
+            let supplement = document::attribute(node, "supplement", fallback);
+            let name = if supplement == "auto" {
+                localized
+            } else if supplement == "none" {
+                ""
+            } else {
+                supplement
+            };
+            let number = document::attribute(node, "reference-number", "");
+            if name != "" && number != "" {
+                labels.set(key, name + " " + number);
+            } else if name != "" {
+                labels.set(key, name + ", " + page_name);
+            } else if number != "" {
+                labels.set(key, number);
+            }
+        }
+    }
+    for child in node.children {
+        describe_targets(child, labels);
+    }
 }

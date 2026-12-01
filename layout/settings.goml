@@ -219,6 +219,7 @@ struct Style {
     bold: bool,
     italic: bool,
     mono: bool,
+    link_alt: string,
     link: string,
 }
 
@@ -257,6 +258,7 @@ fn regular() -> Style {
         bold: false,
         italic: false,
         mono: false,
+        link_alt: "",
         link: "",
     }
 }

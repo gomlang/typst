@@ -113,7 +113,7 @@ fn write_run(
     }
     let size = real(run.size);
     let shaped = if run.math {
-        fonts_used.book.shape_math_with(run.families,run.text, run.size, run.math_glyph)
+        fonts_used.book.shape_math_with(run.families, run.text, run.size, run.math_glyph)
     } else {
         fonts_used.book.shape_with(
             run.families,
@@ -181,6 +181,7 @@ struct LinkArea {
 fn annotation(
     writer: Writer,
     target: string,
+    description: string,
     areas: Vec[LinkArea],
     coordinates: Coordinates,
     page: isize,
@@ -214,7 +215,9 @@ fn annotation(
             0.0
         },
     );
-    let description = if target.starts_with("mailto:") {
+    let description = if description != "" {
+        description
+    } else if target.starts_with("mailto:") {
         "Email " + target.byte_slice(7, target.byte_len())
     } else if target.starts_with("tel:") {
         "Telephone " + target.byte_slice(4, target.byte_len())
@@ -238,7 +241,7 @@ pub fn export_with_options(
     book: fonts::FontBook,
     attrs: HashMap[string, string],
 ) -> Result[bytes::Bytes, string] {
-    export_with_settings(pages, book, attrs, true, HashMap::new())
+    export_with_settings(pages, book, attrs, true, HashMap::new(), HashMap::new())
 }
 
 fn export_with_settings(
@@ -247,6 +250,7 @@ fn export_with_settings(
     attrs: HashMap[string, string],
     tagged: bool,
     files: HashMap[string, Attachment],
+    descriptions: HashMap[string, string],
 ) -> Result[bytes::Bytes, string] {
     let standards = attrs.get("pdf.standard").unwrap_or("");
     let profile = pdfformat::standards(
@@ -301,6 +305,7 @@ fn export_with_settings(
     };
     if profile.accessible {
         check_headings(pages)?;
+        if attrs.get("document.title").unwrap_or("") == "" {return Err("PDF/UA-1 error: missing document title")}
     }
     let writer = Writer {
         objects: Vec::new(),
@@ -314,7 +319,7 @@ fn export_with_settings(
     let resources_id = writer.reserve();
     let kids = text::StringBuilder::new();
     let resources = Resources::new(book, 0);
-    let tags = Tags { language: language(attrs), ..Tags::new(writer, tagged) };
+    let tags = Tags { descriptions, language: language(attrs), ..Tags::new(writer, tagged) };
     let bookmarks: Vec[Bookmark] = Vec::new();
     let ids: Vec[isize] = Vec::new();
     for _ in pages {
@@ -435,5 +440,12 @@ pub fn export_configured(pages: Vec[layout::Page], attrs: HashMap[string, string
     bytes::Bytes,
     string,
 ] {
-    export_with_settings(pages, fonts::FontBook::system(), attrs, tagged, HashMap::new())
+    export_with_settings(
+        pages,
+        fonts::FontBook::system(),
+        attrs,
+        tagged,
+        HashMap::new(),
+        HashMap::new(),
+    )
 }

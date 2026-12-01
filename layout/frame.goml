@@ -5,6 +5,7 @@ use module::values;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub link_alt: string,
     pub link_above: f64,
     pub link_below: f64,
     pub semantic: string,
@@ -53,6 +54,7 @@ pub struct CellTag {
 }
 
 pub struct ListTag {
+    pub bibliography: bool,
     pub group: string,
     pub parent: string,
     pub numbering: string,

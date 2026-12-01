@@ -98,7 +98,7 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
     for i in 0..node.children.len() {
         let item = node.children[i];
         let parts = list_item_parts(node, item);
-        let tag = ListTag {group,parent,numbering,item:i,paragraphs:!tight || parts.len()>1};
+        let tag = ListTag {bibliography:false,group,parent,numbering,item:i,paragraphs:!tight || parts.len()>1};
         let inner = Style {list_tag:Some(tag),..base_style};
         let mut mark = markers[i];
         for part in parts {

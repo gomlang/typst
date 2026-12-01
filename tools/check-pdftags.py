@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare PDF structure trees with the upstream Typst pdftags snapshots."""
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -51,7 +52,9 @@ def main():
                     continue
                 end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
                 src = path.with_name(".pdftags-" + name + ".typ")
-                src.write_text(prelude + text[hdr.end():end])
+                # tests/src/run.rs sets the case name as a fallback document title.
+                src.write_text(prelude + "#set document(title: " + json.dumps(name) + ")\n"
+                               + text[hdr.end():end])
                 cases[name] = src
 
         def check(name):

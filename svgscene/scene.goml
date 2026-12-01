@@ -103,6 +103,7 @@ impl Scene {
             )?;
             page.runs.push(
                 layout::TextRun {
+                    link_alt: "",
                     semantic: "",
                     language_tag: "",
                     artifact: "",
