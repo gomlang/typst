@@ -169,8 +169,8 @@ fn decimal_binary(op: string, left: Value, right: Value) -> Result[Value, string
         "*" => a.mul(b),
         "/" => return Ok(Value::Decimal(decimal_div(a, b)?)),
         _ => return Err(f"invalid decimal operator: {op}"),
-    }.map_err(|_| "number too large")?;
-    Ok(Value::Decimal(decimal_fit(x)?))
+    }.map_err(|_| "value is too large")?;
+    Ok(Value::Decimal(decimal_fit(x).map_err(|_|"value is too large")?))
 }
 
 pub fn decimal_calc(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {

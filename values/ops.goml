@@ -63,7 +63,7 @@ fn scale(q: Quantity, factor: f64) -> Value {
 fn checked(i: Option[i64]) -> Result[Value, string] {
     match i {
         Option::Some(x) => Result::Ok(Value::Int(x)),
-        Option::None => Result::Err("number too large"),
+        Option::None => Result::Err("value is too large"),
     }
 }
 
@@ -97,7 +97,8 @@ pub fn unary(op: string, v: Value) -> Result[Value, string] {
             return Result::Ok(scale(q, -1.0))
         }
     }
-    Result::Err(f"cannot apply '{op}' to {type_name(v)}")
+    if op=="+" {return Err("cannot apply unary '+' to "+describe_type(v))}
+    Result::Err(f"cannot apply '{op}' to {describe_type(v)}")
 }
 
 fn append[T](a: Vec[T], b: Vec[T]) -> Vec[T] {
@@ -149,7 +150,7 @@ pub fn join(a: Value, b: Value) -> Result[Value, string] {
                 }
                 Value::Dict(out)
             },
-            _ => return Result::Err(f"cannot join {type_name(a)} with {type_name(b)}"),
+            _ => return Result::Err(f"cannot join {describe_type(a)} with {describe_type(b)}"),
         },
     )
 }
@@ -187,6 +188,18 @@ fn repeat_items[T](xs: Vec[T], n: i64) -> Result[Vec[T], string] {
         }
     }
     Result::Ok(out)
+}
+
+fn mismatch(op:string, left:string, right:string) -> string {
+    let a=long_name(left);
+    let b=long_name(right);
+    match op {
+        "+"=>f"cannot add {a} and {b}",
+        "-"=>f"cannot subtract {b} from {a}",
+        "*"=>f"cannot multiply {a} with {b}",
+        "/"=>f"cannot divide {a} by {b}",
+        _=>f"cannot apply '{op}' to {a} and {b}",
+    }
 }
 
 fn combine(op: string, a: Quantity, b: Quantity) -> Result[Value, string] {
@@ -245,7 +258,10 @@ fn combine(op: string, a: Quantity, b: Quantity) -> Result[Value, string] {
             }
         }
     }
-    Result::Err(f"cannot apply '{op}' to {a.kind} and {b.kind}")
+    if op=="/" && a.kind==b.kind && relative(a.kind) {
+        return Err(f"cannot divide these two {long_name(a.kind)}s")
+    }
+    Result::Err(mismatch(op,a.kind,b.kind))
 }
 
 pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
@@ -308,17 +324,17 @@ pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
         return combine(op, x, y)
     }
     if op == "+" {
-        return join(a, b)
+        return join(a, b).map_err(|_|mismatch(op,type_name(a),type_name(b)))
     }
     if op == "*" {
-        if let Value::Int(i) = a {
+        if let (Value::Int(i),Value::Str(_)|Value::Array(_)|Value::Content(_))=(a,b) {
             return repeat_value(b, i)
         }
-        if let Value::Int(i) = b {
+        if let (Value::Int(i),Value::Str(_)|Value::Array(_)|Value::Content(_))=(b,a) {
             return repeat_value(a, i)
         }
     }
-    Result::Err(f"cannot apply '{op}' to {type_name(a)} and {type_name(b)}")
+    Err(mismatch(op,type_name(a),type_name(b)))
 }
 
 pub fn contains(haystack: Value, needle: Value) -> Result[bool, string] {
@@ -343,7 +359,7 @@ pub fn contains(haystack: Value, needle: Value) -> Result[bool, string] {
                 _ => return Result::Err("expected string pattern"),
             },
             _ => return Result::Err(
-                f"cannot apply 'in' to {type_name(needle)} and {type_name(haystack)}",
+                f"cannot apply 'in' to {describe_type(needle)} and {describe_type(haystack)}",
             ),
         },
     )
