@@ -1,5 +1,6 @@
 package pdf;
 
+use module::document;
 use module::layout;
 use module::pdfread;
 use module::values;
@@ -446,4 +447,23 @@ fn embeds_svg_paths_as_vector_forms() {
     let out = testing::expect_ok(export(Vec::from_array([page])), "SVG image").as_slice();
     testing::assert(bytes::contains(out, b"/Subtype /Form".as_slice()));
     testing::assert(!bytes::contains(out, b"/Subtype /Image".as_slice()));
+}
+
+#[test]
+fn link_rectangles_across_lines_follow_the_accessibility_profile() {
+    let children = Vec::new();
+    for (kind, value) in [("text", "First"), ("linebreak", ""), ("text", "Second")] {
+        children.push(document::content(kind, value, Vec::new(), 0, 0));
+    }
+    let link = document::content("link", "", children, 0, 0);
+    link.attrs.set("dest", "https://typst.app");
+    let body = document::content("document", "", Vec::from_array([link]), 0, 0);
+    let pages = layout::paginate(document::Document { body });
+    body.attrs.set("document.title", "Links");
+    for (profile, expected) in [("1.7", 2), ("ua-1", 1)] {
+        body.attrs.set("pdf.standard", profile);
+        let data = testing::expect_ok(export_configured(pages, body.attrs, true), "export").as_slice();
+        testing::assert_eq(bytes::count(data, b"/Subtype /Link".as_slice()).unwrap_or(0), expected);
+        testing::assert_eq(bytes::contains(data, b"/QuadPoints".as_slice()), profile == "ua-1");
+    }
 }

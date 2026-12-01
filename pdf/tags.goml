@@ -294,7 +294,9 @@ impl PageContent {
                 k = next;
             }
             let refs = text::StringBuilder::new();
-            let combined = self.writer.version != "1.4" && self.writer.version != "1.5";
+            // Ordinary viewers may activate the entire bounding rectangle of a multiline link.
+            let combined = self.writer.accessible && self.writer.version != "1.4"
+                && self.writer.version != "1.5";
             for n in 0..areas.len() {
                 if combined && n > 0 {
                     break
