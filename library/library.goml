@@ -13,10 +13,10 @@ use std::unicode;
 
 const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color counter state location";
 
-const ELEMENTS: string = "text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
+const ELEMENTS: string = "asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
 const LOADERS:string="read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
-const FUNCTIONS: string = "type repr panic assert assert.eq assert.ne range array.range upper lower lorem eval target numbering query here locate direction.from direction.to";
+const FUNCTIONS: string = "plugin plugin.transition type repr panic assert assert.eq assert.ne range array.range upper lower lorem eval target numbering query here locate direction.from direction.to";
 
 fn has(names: string, name: string) -> bool {
     for item in text::split(names, " ") {
@@ -28,7 +28,7 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
-    if has("int.from-bytes float.from-bytes str.from-unicode",name) {return Some(Value::Builtin(name))}
+    if has("int.from-bytes float.from-bytes str.from-unicode datetime.today",name) {return Some(Value::Builtin(name))}
     if name == "image" { return Some(Value::Builtin(name)) }
     if name == "math" { return Some(math_module()) }
     if name == "sym" { return Some(symbol_module("")) }
@@ -265,6 +265,7 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         return range_value(args, named)
     }
     if has(ELEMENTS, name) {
+        if name=="asset" || name=="document" {return bundle_element(name,args,named)}
         return element(name, args, named)
     }
     if name=="datetime" || name=="duration" {

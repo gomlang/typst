@@ -119,13 +119,13 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             "pdf"
         };
     }
-    if format != "pdf" && format != "png" && format != "svg" && format != "html" {
+    if format != "pdf" && format != "png" && format != "svg" && format != "html" && format != "bundle" {
         return Err(f"unknown output format '{format}'")
     }
     let output = if paths.len() == 2 {
         paths[1]
     } else {
-        path::with_extension(input, format)
+        path::with_extension(input, if format=="bundle" {""} else {format})
     };
     if output == "" {
         return Err("output path must not be empty")

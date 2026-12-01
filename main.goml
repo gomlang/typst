@@ -1,6 +1,9 @@
 package main;
 
+use module::bundle;
 use module::cli;
+use module::clock;
+use std::num;
 use module::fonts;
 use module::loading;
 use module::document;
@@ -31,13 +34,28 @@ fn diagnostic(name:string,source:string,error:eval::Error) -> string {
     f"{name}:{line+1}:{column+1}: {error.message}"
 }
 
-fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string) -> Result[document::Document,string] {
+fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,snapshot:clock::Clock) -> Result[document::Document,string] {
     let source=project.main_source();
-    document::compile_target(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target).map_err(|e|diagnostic(project.main,source,e))
+    let measure:Option[document::Measure]=if target=="paged" {Some(layout::locate)} else {None};
+    document::compile_target_at(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target,snapshot,measure).map_err(|e|diagnostic(project.main,source,e))
 }
 
 fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string]) -> Result[(),string] {
-    let doc=compile_world(project,opts.inputs,if opts.format=="html" {"html"} else {"paged"})?;
+    let snapshot=clock::snapshot(opts.creation_timestamp);
+    let doc=compile_world(project,opts.inputs,if opts.format=="html" || opts.format=="bundle" {opts.format} else {"paged"},snapshot)?;
+    if opts.format=="bundle" {
+        if opts.output=="-" {return Err("cannot write bundle to standard output")}
+        let files=bundle::export(doc,opts.pretty,opts.tagged,opts.ppi,snapshot)?;
+        fs::create_dir_all(opts.output).map_err(|e|e.to_string())?;
+        let root=fs::canonicalize(opts.output).map_err(|e|e.to_string())?;
+        for file in files {
+            let dest=world::output_path(root,file.name)?;
+            write_output(dest,file.data)?;
+            outputs.push(path::join(opts.output,file.name));
+        }
+        return Ok(())
+    }
+    bundle::reject_nested(doc.body)?;
     if opts.format=="html" {
         outputs.push(opts.output);
         return write_output(opts.output,bytes::Bytes::from_string(html::export(doc,opts.pretty)?))
@@ -52,7 +70,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
         }
     }
     if opts.format=="pdf" {
-        pdf::creation_time(doc.body.attrs,opts.creation_timestamp)?;
+        pdf::creation_time_at(doc.body.attrs,snapshot)?;
         outputs.push(opts.output);
         return write_output(opts.output,pdf::export_document(selected,doc,opts.tagged)?)
     }
@@ -67,9 +85,10 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     Ok(())
 }
 
-fn compile(args:Vec[string],watching:bool) -> Result[(),string] {
+fn compile(args:Vec[string],watching:bool,packages:Vec[string]) -> Result[(),string] {
     let opts=cli::compile_options(args)?;
-    let mut project=world::open(opts.input,opts.root)?;
+    let opened=world::open(opts.input,opts.root)?;
+    let mut project=opened.with_packages(packages);
     loop {
         let outputs=Vec::new();
         let result=export_files(opts,project,outputs);
@@ -107,10 +126,11 @@ fn query_result(doc:document::Document,selector:values::Value,field:Option[strin
     Ok(values::Value::Array(filtered))
 }
 
-fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
+fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),string] {
     let positionals:Vec[string]=Vec::new();
     let mut input="";
     let mut root=env::var_structured("TYPST_ROOT").unwrap_or("");
+    let mut epoch:Option[string]=match env::var_structured("SOURCE_DATE_EPOCH") {Ok(s)=>Some(s),Err(_)=>None};
     let mut field:Option[string]=None;
     let mut one=false;
     let inputs:Vec[values::Entry]=Vec::new();
@@ -138,6 +158,7 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
             match key {
                 "--in" if !query=>{input=value;},
                 "--field" if query=>{field=Some(value);},
+                "--creation-timestamp"=>{epoch=Some(value);},
                 "--root"=>{root=value;},
                 "--target"=>{
                     if value!="paged" && value!="html" && value!="bundle" {return Err(f"unknown target '{value}'");}
@@ -161,9 +182,12 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
         positionals[0]
     };
     if format=="" {format=if output=="-" {"json"} else {text::to_ascii_lowercase(path::extension(output).unwrap_or(""))};}
-    let project=world::open(input,root)?;
-    let doc=compile_world(project,inputs,target)?;
-    let evaluated=document::evaluate_in_world(source,doc,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target).map_err(|e|diagnostic("<input-expression>",source,e))?;
+    let opened=world::open(input,root)?;
+    let project=opened.with_packages(packages);
+    let timestamp:Option[i64]=match epoch {Some(s)=>Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?),None=>None};
+    let snapshot=clock::snapshot(timestamp);
+    let doc=compile_world(project,inputs,target,snapshot)?;
+    let evaluated=document::evaluate_in_world_at(source,doc,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target,snapshot).map_err(|e|diagnostic("<input-expression>",source,e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};
     if format=="raw" {if let values::Value::Bytes(data)=value {return write_output(output,bytes::Bytes::from_vec(data))}}
     let result=match format {
@@ -182,7 +206,26 @@ fn run() -> Result[(),string] {
         return Ok(())
     }
     let unfiltered=Vec::new();
-    for i in 2..argv.len() {unfiltered.push(argv[i]);}
+    let packages=world::package_dirs();
+    let mut idx=2;
+    let mut options=true;
+    while idx<argv.len() {
+        let arg=argv[idx];
+        idx+=1;
+        if arg=="--" {options=false;}
+        let (key,inline)=text::cut(arg,"=").map(|pair|(pair.0,Option::Some(pair.1))).unwrap_or((arg,Option::None));
+        if options && (key=="--package-path" || key=="--package-cache-path" || key=="--features") {
+            let dir=match inline {
+                Some(dir)=>dir,
+                None=>{if idx>=argv.len() {return Err(f"missing value for {key}")} idx+=1;argv[idx-1]},
+            };
+            if key=="--features" {
+                for feature in text::split(dir,",") {
+                    if feature!="bundle" && feature!="html" && feature!="a11y-extras" {return Err(f"unknown feature '{feature}'")}
+                }
+            } else {packages[if key=="--package-path" {0} else {1}]=dir;}
+        } else {unfiltered.push(arg);}
+    }
     let parsed=cli::font_args(unfiltered)?;
     fonts::configure(parsed.options);
     let args=parsed.rest;
@@ -195,10 +238,16 @@ fn run() -> Result[(),string] {
             }
             write_output("-",bytes::Bytes::from_string(fonts::listing(parsed.options,variants)))
         },
-        "compile"|"c"=>compile(args,false),
-        "watch"|"w"=>compile(args,true),
-        "eval"=>evaluate(args,false),
-        "query"=>evaluate(args,true),
+        "compile"|"c"=>compile(args,false,packages),
+        "watch"|"w"=>compile(args,true,packages),
+        "eval"=>evaluate(args,false,packages),
+        "query"=>evaluate(args,true,packages),
+        "init"=>{
+            if args.is_empty() || args.len()>2 {return Err("expected template name and optional project directory")}
+            let dir=if args.len()==2 {args[1]} else {""};
+            println(world::init_project(args[0],dir,packages)?);
+            Ok(())
+        },
         "--version"|"-V"=>{println("typst 0.15.1 (GoML port)"); Ok(())},
         _=>Err(f"unknown command '{argv[1]}'"),
     }
