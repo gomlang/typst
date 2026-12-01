@@ -359,3 +359,29 @@ fn first_line_indent_applies_only_to_consecutive_paragraphs() {
     testing::assert_eq(page.runs[0].x,2.0);
     testing::assert_eq(page.runs[1].x,12.0);
 }
+
+#[test]
+fn raw_block_preserves_expanded_spaces_and_highlight_styles() {
+    let code=leaf("raw","let x = 1\n\tx");
+    code.attrs.set("lang","typc");
+    code.attrs.set("block","true");
+    let page=paginate(body(Vec::from_array([code]),"200pt","auto"))[0];
+    testing::assert_eq(page.runs[0].text,"let");
+    testing::assert_eq(page.runs[0].fill,"#d73948");
+    let last=page.runs[page.runs.len()-1];
+    testing::assert(last.y>page.runs[0].y);
+    testing::assert(last.x>page.runs[0].x);
+}
+
+#[test]
+fn strong_vertical_space_adds_to_paragraph_spacing() {
+    let a=leaf("par","A");
+    let b=leaf("par","B");
+    let normal=paginate(body(Vec::from_array([a,b]),"200pt","auto"))[0];
+    let space=leaf("v","3pt");
+    let strong=paginate(body(Vec::from_array([a,space,b]),"200pt","auto"))[0];
+    testing::assert_eq(strong.height,normal.height+3.0);
+    space.attrs.set("weak","true");
+    let weak=paginate(body(Vec::from_array([a,space,b]),"200pt","auto"))[0];
+    testing::assert(weak.height<normal.height);
+}

@@ -1,0 +1,48 @@
+package layout;
+
+struct GridBand {
+    start: isize,
+    end: isize,
+    header: bool,
+    level: isize,
+    repeat: bool,
+}
+
+fn grid_bands(cells: Vec[Cell]) -> Vec[GridBand] {
+    let indices: HashMap[isize, isize] = HashMap::new();
+    let result: Vec[GridBand] = Vec::new();
+    for c in cells {
+        if c.group == 0 {
+            continue;
+        }
+        if let Some(i) = indices.get(c.group) {
+            let b = result[i];
+            result[i] = GridBand {
+                start: min_index(b.start, c.row),
+                end: max_index(b.end, c.row + c.rows),
+                ..b,
+            };
+        } else {
+            indices.set(c.group, result.len());
+            result.push(
+                GridBand {
+                    start: c.row,
+                    end: c.row + c.rows,
+                    header: c.header,
+                    level: c.level,
+                    repeat: c.repeat,
+                },
+            );
+        }
+    }
+    result
+}
+
+fn footer_band(bands: Vec[GridBand], rows: isize) -> Option[GridBand] {
+    for b in bands {
+        if !b.header && b.repeat && b.end == rows {
+            return Some(b);
+        }
+    }
+    None
+}

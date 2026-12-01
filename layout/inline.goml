@@ -91,7 +91,18 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "emph" => { style = Style {italic:!style.italic,..style}; },
         "link" => { style = Style {link:attr(node,"dest",node.text),..style}; },
         "raw" => {
-            words(book,node.text,Style {mono:true,size:style.size*0.8,..style},output,true);
+            let raw=Style{mono:true,size:style.size*0.8,hyphens:"false",language:"en",..style};
+            if node.children.len()>0 {
+                for child in node.children {collect_inline(book,child,raw,output);}
+                return
+            }
+            let mut offset=0;
+            for run in document::raw_runs(node) {
+                let end=offset+run.text.byte_len();
+                let next=Style {fill:if run.fill=="" {raw.fill} else {run.fill},bold:raw.bold || run.bold,italic:raw.italic || run.italic,underline:raw.underline || run.underline,..range_style(raw,node.text.byte_len(),offset,end)};
+                words(book,run.text,next,output,true);
+                offset=end;
+            }
             return
         },
         "equation" => {

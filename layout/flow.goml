@@ -656,10 +656,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             if attr(node, "weak", "false") == "true" {
                 if flow.used.get() {
                     flow.gap.set(
-                        max_length(
-                            flow.gap.get(),
-                            dimension(spec, style.size, flow.region_height, 0.0),
-                        ),
+                        dimension(spec, style.size, flow.region_height, 0.0),
                     );
                 }
             } else {
@@ -669,6 +666,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                         style.size,
                         1.0,
                         0.0,
+                    flow.block_gap.set(true);
                     );
                     if share > 0.0 {
                         flow.flexes.push(vertical_cut(flow.page.get(), share));
@@ -680,8 +678,8 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
                 }
                 flow.used.set(true);
+                        flow.gap.set(0.0);
                 flow.block_gap.set(true);
-                flow.gap.set(0.0);
             }
         },
         "title" => {
@@ -761,6 +759,23 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 _ => 1.0,
             };
             let above = if depth == "1" {
+        "raw" if property(node,"block","false")=="true" => {
+            let parts:Vec[Inline]=Vec::new();
+            collect_inline(flow.book,node,style,parts);
+            let stream=opportunities(flow.book,parts,style.rtl);
+            let natural=compose_lines(stream,1e100,style.size*0.8,false,false);
+            let mut w=0.0;
+            for line in natural {w=max_length(w,line.width);}
+            w=min_length(w,style.available);
+            let lines=compose_lines(stream,w,style.size*0.8,false,false);
+            let local=flow_in(canvas(w,1e100),flow.book);
+            for j in 0..lines.len() {
+                if j>0 {local.cursor.set(local.cursor.get()+p.leading*0.8);}
+                local.render(lines[j],0.0,w,property(node,"align","start"),false);
+            }
+            let frame=Page{width:w,height:local.extent_y.get(),..local.page.get()};
+            place_frame(flow,node,style,p,indent,frame);
+        },
                 1.8
             } else {
                 1.44

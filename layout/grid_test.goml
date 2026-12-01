@@ -61,3 +61,15 @@ fn explicit_grid_rule_replaces_the_cell_strokes_in_its_range() {
     testing::assert_eq(page.shapes[0].height,2.0);
     testing::assert_eq(page.rules.len(),5);
 }
+
+#[test]
+fn table_head_and_foot_repeat_around_body_rows() {
+    let header=document::content("table.header","",Vec::from_array([cell("Head")]),0,4);
+    let footer=document::content("table.footer","",Vec::from_array([cell("Foot")]),0,4);
+    let parts=Vec::from_array([header,cell("A"),cell("B"),cell("C"),cell("D"),footer]);
+    let t=document::content("table","",parts,0,4);
+    t.attrs.set("rows","10pt");t.attrs.set("inset","0pt");
+    let pages=paginate(body(Vec::from_array([t]),"100pt","46pt"));
+    testing::assert_eq(pages.len(),2);
+    for page in pages {testing::assert_eq(page.runs[0].text,"Head");testing::assert_eq(page.runs[page.runs.len()-1].text,"Foot");}
+}
