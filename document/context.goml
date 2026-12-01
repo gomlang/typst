@@ -22,24 +22,37 @@ fn expand(
         let n = traced(nodes[i], path);
         let fields = inherited.copy();
         for field in n.fields {
+            if n.kind == "text" && field.key != "body" && field.key != "text" && !field.key.contains(".") && !field.key.starts_with("__") {
+                values::insert_entry(fields, "text."+field.key, field.value);
+            }
             if field.key.contains(".") {
                 values::insert_entry(fields, field.key, field.value);
             }
         }
-        if n.kind == "context" || n.kind == "counter.display" {
+        if n.kind == "context" || n.kind == "counter.display" || n.kind == "layout" {
             let first = readings.len();
             if depth >= 64 {
                 return Err(at(n, "maximum context depth exceeded"));
             }
             let ctx = vm.contextual().styled(fields).introspecting(
                 |method, receiver, args, named| {
+                    if method == "measure" {
+                        return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named);
+                    }
                     let actual = introspect(timeline, path, method, receiver, args, named)?;
                     readings.push(Reading { method, receiver, args, named, path, actual });
                     Ok(actual)
                 },
             );
             let span = span_for(n);
-            let v = if n.kind == "context" {
+            let v = if n.kind == "layout" {
+                let size = region_size(timeline,path);
+                readings.push(Reading {method:"region-size",receiver:values::Value::None,args:Vec::new(),named:Vec::new(),path,actual:size});
+                let func = values::lookup(n.fields,"func").ok_or(at(n,"missing layout function"))?;
+                if timeline.places.regions.contains(path) {
+                    ctx.invoke(span,func,Vec::from_array([size]),Vec::new())
+                } else { Ok(values::Value::None) }
+            } else if n.kind == "context" {
                 let func = values::lookup(n.fields, "func").ok_or(
                     at(n, "missing context expression"),
                 )?;
@@ -92,6 +105,10 @@ fn expand(
                 readings,
                 errors,
             )?;
+            if n.kind == "layout" {
+                result.push(Content { children:built, ..n });
+                continue;
+            }
             for c in built {
                 for (k, value) in n.attrs.entries() {
                     if k.contains(".") && !c.attrs.contains(k) {

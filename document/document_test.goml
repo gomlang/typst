@@ -134,7 +134,7 @@ fn measured_page_reads_and_references() {
                 |doc| {
                     let locations = HashMap::new();
                     mock_positions(doc.body, locations);
-                    Placements { locations, pages: 4 }
+                    Placements { regions: HashMap::new(), locations, pages: 4 }
                 },
             ),
         ),
@@ -202,7 +202,7 @@ fn marginal_context_sees_updates_in_page_order() {
                 |doc| {
                     let locations = HashMap::new();
                     mock_positions(doc.body, locations);
-                    Placements { locations, pages: 3 }
+                    Placements { regions: HashMap::new(), locations, pages: 3 }
                 },
             ),
         ),
@@ -230,7 +230,7 @@ fn expression_queries_use_layout_without_source_bindings() {
     let v = testing::expect_ok(evaluate_query_measured(vm, "(locate(<t>).page(), state(\"x\",1).at(<t>))", doc, Some(|doc| {
         let locations=HashMap::new();
         mock_positions(doc.body,locations);
-        Placements{locations,pages:3}
+        Placements{regions:HashMap::new(),locations,pages:3}
     })), "external expression");
     testing::assert_eq(values::repr(v), "(3, 8)");
     testing::assert(evaluate_query(vm, "secret", doc).is_err());

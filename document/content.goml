@@ -50,7 +50,7 @@ pub fn block_node(node: Content) -> bool {
         };
     }
     match node.kind {
-        "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "page" | "v" | "align" | "stack" | "columns" => true,
         "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
     }

@@ -2,6 +2,7 @@ package main;
 
 use module::clock;
 use module::document;
+use module::layout;
 use module::eval;
 use module::parser;
 use module::syntax;
@@ -35,7 +36,7 @@ fn reporting_vm(project: world::World, inputs: Vec[values::Entry], target: strin
     document::world_vm(
         project.main, |from, name| project.load(from, name),
         |from, name| project.read(from, name), |from, name| project.resolve_path(from, name), inputs, target, snapshot,
-    ).reporting(|name, source, diagnostics| report_syntax(errors, name, source, diagnostics))
+    ).measuring(layout::measure_content).reporting(|name, source, diagnostics| report_syntax(errors, name, source, diagnostics))
 }
 
 fn syntax_or_eval_error(errors: Vec[string], name: string, source: string, err: eval::Error) -> string {

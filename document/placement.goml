@@ -8,6 +8,7 @@ pub struct Placement {
 }
 
 pub struct Placements {
+    pub regions: HashMap[string,(f64,f64)],
     pub locations: HashMap[string, Placement],
     pub pages: isize,
 }
@@ -15,5 +16,5 @@ pub struct Placements {
 pub type Measure = (Document) -> Placements;
 
 fn unmeasured() -> Placements {
-    Placements { locations: HashMap::new(), pages: 0 }
+    Placements { regions: HashMap::new(), locations: HashMap::new(), pages: 0 }
 }

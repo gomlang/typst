@@ -71,6 +71,7 @@ fn page_counter(key: Value) -> bool {
 }
 
 fn physical_read(r: Reading) -> bool {
+    if r.method == "region-size" { return true; }
     match r.receiver {
         Value::Location(_) => r.method == "page" || r.method == "position"
             || r.method == "page-numbering",
@@ -458,6 +459,7 @@ fn introspect(
     args: Vec[Value],
     named: Vec[Entry],
 ) -> Result[Value, string] {
+    if name == "region-size" { return Ok(region_size(t,here)); }
     if name == "here" {
         return Ok(Value::Location(here));
     }
