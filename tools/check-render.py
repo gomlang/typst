@@ -7,34 +7,26 @@ test-runner overlay.
 """
 import argparse
 import concurrent.futures
-import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
+
+from snapshot_world import prepare
 
 from PIL import Image, ImageChops
 
 HEADERS = re.compile(r"^--- ([\w-]+) ([^\n]*?) ---\s*$", re.M)
-PRELUDE = """#set page(width: 120pt, height: auto, margin: 10pt)
-#set text(size: 10pt)
-#let conifer = rgb("#9feb52")
-#let forest = rgb("#43a127")
-#let lines(n, ..args) = range(1, n + 1).map(i => numbering(args.pos().at(0, default: "A"), i)).join("\\n")
-#let test = assert.eq
-#let test-repr(a,b) = assert.eq(repr(a),repr(b))
-"""
 
 
 def check(case, root, binary, env):
     name, body, reference, folder, tolerance = case
     src = folder / f".render-{name}.typ"
-    src.write_text(PRELUDE + body)
+    src.write_text(body)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         out = Path(tmp)
         try:
-            p = subprocess.run([binary, "compile", "--features", "html,bundle", "--root", root, "--ppi", "72",
+            p = subprocess.run([binary, "compile", "--features", "html,bundle,a11y-extras", "--root", root, "--ppi", "72",
                                 "--creation-timestamp", "43200", src, out / "{p}.png"],
                                cwd=root, capture_output=True, timeout=30, env=env)
         except subprocess.TimeoutExpired:
@@ -72,17 +64,7 @@ def main():
             if re.search(args.filter, p.stem)}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        shutil.copytree(args.upstream / "tests/suite", root / "tests/suite")
-        if args.assets:
-            shutil.copytree(args.assets, root / "assets")
-        for pkg in (args.upstream / "tests/packages").iterdir():
-            name, version = pkg.name.rsplit("-", 1)
-            shutil.copytree(pkg, root / "packages/test" / name / version)
-        env = {**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages")}
-        env["TYPST_IGNORE_SYSTEM_FONTS"] = "true"
-        if args.assets and (args.assets / "fonts").is_dir():
-            env["TYPST_FONT_PATHS"] = str((args.assets / "fonts").resolve())
-        env.setdefault("TYPST_ASSET_DIR", str(Path(__file__).resolve().parents[1] / "fonts/assets"))
+        env = prepare(root, args.upstream.resolve(), args.assets)
         cases = []
         for path in sorted((root / "tests/suite").rglob("*.typ")):
             src = path.read_text()

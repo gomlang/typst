@@ -3,23 +3,18 @@
 import argparse
 import json
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import subprocess
 import tempfile
+
+from snapshot_world import prepare
 
 # The HTML and pdftags runners both hash a Rust String.
 html = runpy.run_path(str(Path(__file__).with_name("check-html.py")))
 section = html["HEADER"]
 typst_hash = html["typst_hash"]
-prelude = html["SETUP"] + """#let conifer = rgb("#9feb52")
-#let forest = rgb("#43a127")
-#let eastern = rgb("#239dad")
-#let lines(n, ..args) = range(1, n+1).map(i => numbering(args.pos().at(0, default: "A"), i)).join("\\n")
-"""
 
 
 def main():
@@ -39,9 +34,7 @@ def main():
             if re.search(args.filter, name)}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        shutil.copytree(upstream / "tests/suite", root / "tests/suite")
-        if args.assets:
-            shutil.copytree(args.assets, root / "assets")
+        env = prepare(root, upstream, args.assets)
         cases = {}
         for path in (root / "tests/suite").rglob("*.typ"):
             text = path.read_text()
@@ -53,7 +46,7 @@ def main():
                 end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
                 src = path.with_name(".pdftags-" + name + ".typ")
                 # tests/src/run.rs sets the case name as a fallback document title.
-                src.write_text(prelude + "#set document(title: " + json.dumps(name) + ")\n"
+                src.write_text("#set document(title: " + json.dumps(name) + ")\n"
                                + text[hdr.end():end])
                 cases[name] = src
 
@@ -63,9 +56,10 @@ def main():
             src = cases[name]
             pdf = src.with_suffix(".pdf")
             try:
-                proc = subprocess.run([binary, "compile", "--root", root, "--features", "a11y-extras",
+                proc = subprocess.run([binary, "compile", "--root", root, "--features", "html,bundle,a11y-extras",
+                                       "--creation-timestamp", "43200",
                                        src, pdf], cwd=root, capture_output=True, timeout=30,
-                                      env={**os.environ, "SOURCE_DATE_EPOCH": "0"})
+                                      env=env)
                 if proc.returncode:
                     return (proc.stderr.decode(errors="replace").strip() or "compiler failed").splitlines()[0]
                 tree = subprocess.run([formatter, "pdftags", pdf], capture_output=True, timeout=30)

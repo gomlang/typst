@@ -4,17 +4,13 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 
+from snapshot_world import prepare
+
 MASK = (1 << 64) - 1
 HEADER = re.compile(r"^--- ([\w-]+) [^\n]* ---\s*$", re.M)
-SETUP = """#set page(width: 120pt, height: auto, margin: 10pt)
-#set text(size: 10pt)
-#let test = assert.eq
-#let test-repr(a,b) = assert.eq(repr(a),repr(b))
-"""
 
 
 def typst_hash(output):
@@ -70,9 +66,7 @@ def main():
             if re.search(args.filter, name)}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        shutil.copytree(upstream / "tests/suite", root / "tests/suite")
-        if args.assets:
-            shutil.copytree(args.assets, root / "assets")
+        env = prepare(root, upstream, args.assets)
         cases = {}
         for path in sorted((root / "tests/suite").rglob("*.typ")):
             source = path.read_text()
@@ -87,10 +81,11 @@ def main():
             if name not in cases:
                 return "section missing"
             path, body = cases[name]
-            path.write_text(SETUP + body)
+            path.write_text(body)
             try:
-                proc = subprocess.run([binary, "compile", "--features", "html,bundle", "--root", root, "--pretty", "-f",
-                                       "html", path, "-"], cwd=root, capture_output=True, timeout=20)
+                proc = subprocess.run([binary, "compile", "--creation-timestamp", "43200",
+                                       "--features", "html,bundle,a11y-extras", "--root", root, "--pretty", "-f",
+                                       "html", path, "-"], cwd=root, env=env, capture_output=True, timeout=20)
             except subprocess.TimeoutExpired:
                 return "timeout"
             if proc.returncode:
