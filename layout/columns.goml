@@ -4,6 +4,7 @@ use module::document;
 use module::fonts;
 use module::values;
 use std::num;
+use std::num::{ToFloat};
 
 struct ColumnSeparator {
     content: document::Content,
@@ -35,8 +36,10 @@ fn style_separator_lines(n: document::Content) {
 }
 
 fn finish_column(flow: Flow) {
-    let Some(separator) = flow.separator.get() else { return };
+    if flow.geometry.columns <= 1 { return; }
     let height = flow.cursor.get() - flow.geometry.top;
+    flow.total_column_height.set(flow.total_column_height.get() + height);
+    let Some(separator) = flow.separator.get() else { return };
     let previous = flow.previous_column_height.get();
     flow.previous_column_height.set(height);
     if flow.column.get() == 0 || previous <= 0.0 || height <= 0.0 { return; }
@@ -68,6 +71,7 @@ fn layout_columns(
     h: f64,
     count: isize,
     gutter: f64,
+    balance_target: Option[f64],
     separator: Option[ColumnSeparator],
 ) -> Flow {
     let g = Geometry {
@@ -78,7 +82,7 @@ fn layout_columns(
         fit_height: h >= 1e99,
         ..canvas(w, h),
     };
-    let flow = flow_in(g, book);
+    let flow = Flow { balance_target, ..flow_in(g, book) };
     flow.separator.set(separator);
     for b in blocks {
         block(flow, b, s, p, 0.0);
@@ -88,22 +92,18 @@ fn layout_columns(
     flow
 }
 
-fn balanced_column_height(book: fonts::FontBook, blocks: Vec[document::Content], s: Style, p: Paragraph, w: f64, limit: f64, count: isize, gutter: f64) -> f64 {
-    let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter, None);
-    let mut high = min_length(limit, natural.extent_y.get());
-    let initial = layout_columns(book, blocks, s, p, w, high, count, gutter, None);
-    if !initial.pages.is_empty() || initial.extent_y.get() > high { return limit; }
-    let mut low = 0.0;
-    for _ in 0..22 {
-        let mid = (low + high) * 0.5;
-        let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter, None);
-        if trial.pages.is_empty() && trial.extent_y.get() <= mid {
-            high = mid;
-        } else {
-            low = mid;
+fn column_balance_target(book: fonts::FontBook, blocks: Vec[document::Content], s: Style, p: Paragraph, w: f64, h: f64, count: isize, gutter: f64) -> Option[f64] {
+    let mut target: Option[f64] = None;
+    while true {
+        let trial = layout_columns(book, blocks, s, p, w, h, count, gutter, target, None);
+        if !trial.pages.is_empty() { return None; }
+        let average = trial.total_column_height.get() / count.to_f64();
+        if let Some(previous) = target {
+            if average <= previous + 0.000001 { return target; }
         }
+        target = Some(average);
     }
-    high
+    target
 }
 
 fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Paragraph) -> Vec[Page] {
@@ -114,11 +114,11 @@ fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Parag
     }
     let gutter = dimension(property(n, "gutter", "4%"), s.size, w, 0.04 * w);
     let blocks = document::paragraphs(n.children);
-    let mut h = s.height;
-    if count > 1 && property(n, "balanced", "false") == "true" {
-        h = balanced_column_height(book, blocks, s, p, w, h, count, gutter);
-    }
-    let f = layout_columns(book, blocks, s, p, w, h, count, gutter, column_separator(n, s, p, true));
+    let h = s.height;
+    let target = if count > 1 && property(n, "balanced", "false") == "true" {
+        column_balance_target(book, blocks, s, p, w, h, count, gutter)
+    } else { None };
+    let f = layout_columns(book, blocks, s, p, w, h, count, gutter, target, column_separator(n, s, p, true));
     f.pages.push(
         Page {
             width: if w >= 1e99 {

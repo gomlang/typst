@@ -29,7 +29,8 @@ fn blank_page(g: Geometry) -> Page {
 
 struct Flow {
     size_fragments: bool,
-    sheet: Option[Geometry],
+    balance_target: Option[f64],
+    total_column_height: Ref[f64],
     shrink_width:bool,
     geometry: Geometry,
     region_height: f64,
@@ -62,7 +63,7 @@ impl Flow {
         finish_notes(self);
         finish_column(self);
         let page = self.page.get();
-        let g = self.sheet.unwrap_or(self.geometry);
+        let g = self.geometry;
         let width = if g.fit_width || self.size_fragments {
             g.left + self.extent_x.get() + g.right
         } else {
@@ -139,6 +140,12 @@ impl Flow {
             self.column.get()
         };
         self.geometry.left + i.to_f64() * (self.span() + self.geometry.gutter)
+    }
+
+    fn exceeds_column_target(self: Flow, gap: f64) -> bool {
+        let Some(target) = self.balance_target else { return false };
+        self.column.get() + 1 < self.geometry.columns
+            && self.cursor.get() - self.geometry.top + gap > target + 0.000001
     }
 
     fn room(self: Flow) -> f64 {
@@ -565,7 +572,7 @@ fn paragraph(
             }
             required += below + style.size * 0.67;
         }
-        if (flow.used.get() || flow.cursor.get() > flow.geometry.top) && required > flow.room() {
+        if (flow.used.get() || flow.cursor.get() > flow.geometry.top) && (required > flow.room() || flow.exceeds_column_target(gap)) {
             let old_count = flow.pages.len();
             flow.next_region();
             if flow.pages.len() != old_count {
@@ -1011,7 +1018,8 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
         size_fragments: false,
-        sheet: None,
+        balance_target: None,
+        total_column_height: Ref::new(0.0),
         shrink_width:g.fit_width,
         geometry: g,
         region_height: if g.fit_height {
@@ -1066,7 +1074,7 @@ fn page_configuration(root: document::Content, child: document::Content) -> docu
     document::Content { attrs, ..child }
 }
 
-fn balanced_page_height(root: document::Content, start: isize, source: document::Content, g: Geometry, book: fonts::FontBook, s: Style, p: Paragraph) -> f64 {
+fn page_balance_target(root: document::Content, start: isize, source: document::Content, g: Geometry, book: fonts::FontBook, s: Style, p: Paragraph) -> Option[f64] {
     let blocks = Vec::new();
     if source.kind == "page" {
         for child in document::paragraphs(source.children) { blocks.push(child); }
@@ -1081,8 +1089,8 @@ fn balanced_page_height(root: document::Content, start: isize, source: document:
         }
     }
     let limit = if g.fit_height { 1e100 } else { max_length(0.0, g.height - g.top - g.bottom) };
-    if blocks.is_empty() { return limit; }
-    balanced_column_height(book, blocks, s, p, g.width - g.left - g.right, limit, g.columns, g.gutter)
+    if blocks.is_empty() { return None; }
+    column_balance_target(book, blocks, s, p, g.width - g.left - g.right, limit, g.columns, g.gutter)
 }
 
 fn paginate_document(
@@ -1120,7 +1128,6 @@ fn paginate_document(
     );
     let mut flow = flow_in(g, book);
     let mut config = doc.body;
-    let mut physical = g;
     let mut config_key = marginal_key(config);
     let settings: Vec[document::Content] = Vec::new();
     let mut explicit = false;
@@ -1137,7 +1144,7 @@ fn paginate_document(
         trailing_weak = child.kind == "pagebreak" && attr(child, "weak", "false") == "true";
         let key = marginal_key(source);
         let next = geometry(source);
-        if next != physical || key != config_key || explicit {
+        if next != flow.geometry || key != config_key || explicit {
             if flow.has_content() || flow.column.get() != 0 {
                 flow.add_page();
             }
@@ -1146,7 +1153,7 @@ fn paginate_document(
             }
             flow = Flow {
                 geometry: next,
-                sheet: None,
+                balance_target: None,
                 region_height: if next.fit_height {
                     1e100
                 } else {
@@ -1159,17 +1166,12 @@ fn paginate_document(
             flow.extent_y.set(next.top);
             flow.reset_region();
         }
-        physical = next;
         if next.columns > 1 && flow.column.get() == 0 && !flow.has_content() {
             flow.separator.set(column_separator(source, styled(source, s), p, false));
-            let full = if next.fit_height { 1e100 } else { max_length(0.0, next.height - next.top - next.bottom) };
-            let balanced = if child.kind != "pagebreak" && attr(source, "columns.balanced", "false") == "true" {
-                balanced_page_height(doc.body, child_index, source, next, book, s, p)
-            } else { full };
-            let region = if balanced < full {
-                Geometry { height: next.top + balanced + next.bottom, fit_height: false, ..next }
-            } else { next };
-            flow = Flow { geometry: region, sheet: Some(next), region_height: balanced, ..flow };
+            let target = if child.kind != "pagebreak" && attr(source, "columns.balanced", "false") == "true" {
+                page_balance_target(doc.body, child_index, source, next, book, s, p)
+            } else { None };
+            flow = Flow { balance_target: target, ..flow };
         } else if next.columns == 1 {
             flow.separator.set(None);
         }

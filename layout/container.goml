@@ -391,7 +391,7 @@ fn place_frame(
     let floating = node.kind == "place" && property(node, "float", "false") != "true";
     let (above, below) = frame_spacing(flow, node, s, p);
     let gap = if floating { 0.0 } else { frame_gap(flow, above) };
-    if !floating && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && gap + frame.height > flow.room() {
+    if !floating && (flow.used.get() || flow.cursor.get() > flow.geometry.top) && (gap + frame.height > flow.room() || flow.exceeds_column_target(gap)) {
         flow.next_region();
     }
     let y = if floating && align.contains("bottom") && !flow.geometry.fit_height {
