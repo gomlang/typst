@@ -41,12 +41,20 @@ pub fn decode(data: bytes::Bytes, mime: string) -> Result[Image,string] {
             let dims = identify(data)?;
             let w = math::ceil(dims.width).try_to_isize().map_err(|_|"invalid SVG width")?;
             let h = math::ceil(dims.height).try_to_isize().map_err(|_|"invalid SVG height")?;
-            let _ = Rect::new(0,0,w,h).map_err(|e|e.to_string())?;
-            let args = Vec::from_array(["-v","error","-nostdin","-f","image2pipe","-frame_size",f"{data.len()}","-c:v","librsvg","-i","pipe:0","-frames:v","1","-vf",f"scale={w}:{h}","-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"]);
-            let result = process::Command::new("ffmpeg").args(args).input(data).output_structured().map_err(|e|e.to_string())?;
-            if !result.status().success() { return Err("failed to render SVG with librsvg") }
-            raw_image(result.stdout(),w,h,"rgba8")
+            render_svg(data,w,h)
         },
         _ => Err("unsupported image format"),
     }
+}
+
+// Rasterize vector input at the output resolution so fine paths stay sharp
+// when an image is enlarged or exported at a high pixel density.
+pub fn render_svg(data:bytes::Bytes,w:isize,h:isize)->Result[Image,string] {
+    if w<1 || h<1 || w>268435456/h {return Err("invalid SVG raster dimensions")}
+    let args = Vec::from_array(["-v","error","-nostdin","-f","image2pipe","-frame_size",f"{data.len()}","-c:v","librsvg",
+        "-width",f"{w}","-height",f"{h}","-keep_ar","0","-i","pipe:0","-frames:v","1",
+        "-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"]);
+    let result=process::Command::new("ffmpeg").args(args).input(data).output_structured().map_err(|e|e.to_string())?;
+    if !result.status().success() {return Err("failed to render SVG with librsvg")}
+    raw_image(result.stdout(),w,h,"rgba8")
 }

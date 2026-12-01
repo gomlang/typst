@@ -54,7 +54,9 @@ impl Canvas {
     fn draw_image(self: Canvas, item: layout::Image, scale: f64) -> Result[(),string] {
         if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
         let (data,mime)=media::web_data(item.data,item.mime,item.page)?;
-        let img = media::decode(data,mime)?;
+        let img=if mime=="image/svg+xml" {
+            media::render_svg(data,raster_dimension(item.width*scale)?,raster_dimension(item.height*scale)?)?
+        } else {media::decode(data,mime)?};
         let w = img.bounds().width();
         let h = img.bounds().height();
         let l = scale * if item.x > item.clip_x {item.x} else {item.clip_x};
