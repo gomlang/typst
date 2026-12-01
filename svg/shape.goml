@@ -71,7 +71,7 @@ impl Canvas {
         let half = shape.thickness * scale * 0.5;
         let bounds=area(shape.x,shape.y,shape.width,shape.height);
         let stroke=brush(self,page,shape.stroke,bounds,false,scale)?;
-        if shape.kind=="path" || shape.pen.is_some() || ((shape.kind=="line" || shape.kind=="rect") && shape.stroke!="none" && shape.thickness*scale<=1.0) {
+        if shape.kind=="path" || (shape.kind=="ellipse" && (shape.stroke=="none" || shape.thickness*scale<=1.0)) || shape.pen.is_some() || ((shape.kind=="line" || shape.kind=="rect") && shape.stroke!="none" && shape.thickness*scale<=1.0) {
             let path=if shape.kind=="path" {shape} else {primitive_path(shape)};
             self.path(path,scale,brush(self,page,shape.fill,bounds,false,scale)?,stroke);
             return Ok(())

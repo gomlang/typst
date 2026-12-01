@@ -74,10 +74,17 @@ fn rect_layers(n: document::Content, em: f64, shape: Shape) -> Vec[Shape] {
     let middle: Vec[Segment] = Vec::new();
     rounded_contour(middle, w, h, radii, half, half);
     let dashed = match shape.pen { Some(p) => !p.dash.is_empty(), None => false };
-    if dashed || shape.fill != "none" {
-        result.push(Shape { kind: "path", path: middle, stroke: if dashed { shape.stroke } else { "none" }, ..shape });
+    // When the inner arc fits at every corner, the border follows the
+    // contour as a stroke. Tighter solid corners need separate boundaries.
+    let stroke_contour = dashed || (radii.top_left >= 2.0 * half && radii.top_right >= 2.0 * half
+        && radii.bottom_right >= 2.0 * half && radii.bottom_left >= 2.0 * half);
+    if shape.fill != "none" {
+        result.push(Shape { kind: "path", path: middle.copy(), stroke: "none", ..shape });
     }
-    if !dashed && half > 0.0 {
+    if stroke_contour && half > 0.0 {
+        let _ = middle.pop();
+        result.push(Shape { kind: "path", path: middle, fill: "none", ..shape });
+    } else if half > 0.0 {
         let ring: Vec[Segment] = Vec::new();
         rounded_contour(ring, w, h, radii, half, 0.0);
         rounded_contour(ring, w, h, radii, half, 2.0 * half);

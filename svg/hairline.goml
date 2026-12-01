@@ -55,3 +55,26 @@ impl Canvas {
         }
     }
 }
+
+// Subdivide each quarter arc on the same dyadic parameter grid as the
+// upstream hairline scanner. Direction affects endpoint coverage at joints.
+fn flatten_hair_cubic(points: Vec[Vertex], a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
+    let first = blend_vertex(a,d,1.0/3.0);
+    let second = blend_vertex(a,d,2.0/3.0);
+    let magnitude = |value: f64| if value < 0.0 { -value } else { value };
+    let deviation = higher(higher(magnitude(b.x-first.x),magnitude(b.y-first.y)),
+        higher(magnitude(c.x-second.x),magnitude(c.y-second.y)));
+    let mut tolerance = 0.125;
+    let mut steps = 1;
+    while deviation >= tolerance && steps < 512 { steps *= 2; tolerance *= 4.0; }
+    let coordinate = |p:f64,q:f64,r:f64,s:f64,t:f64| {
+        let cubic = s-p+3.0*(q-r);
+        let quad = 3.0*(p-2.0*q+r);
+        (((cubic*t+quad)*t+3.0*(q-p))*t+p).to_f32().to_f64()
+    };
+    for i in 1..steps {
+        let t = i.to_f64()/steps.to_f64();
+        points.push(vertex(coordinate(a.x,b.x,c.x,d.x,t), coordinate(a.y,b.y,c.y,d.y,t)));
+    }
+    points.push(d);
+}

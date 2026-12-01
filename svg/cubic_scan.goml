@@ -1,0 +1,141 @@
+package svg;
+
+use module::layout;
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+// Fixed-point forward differencing from tiny-skia's CubicEdge.
+// See LICENSE-tiny-skia.txt for attribution and license.
+struct Differences { position: isize, first: isize, second: isize, third: isize }
+
+fn differences(a: isize, b: isize, c: isize, d: isize, shift: isize) -> Differences {
+    let up = if shift < 4 { 10 - shift } else { 6 };
+    let linear = (3 * (b - a)) << up;
+    let quadratic = (3 * (a - 2*b + c)) << up;
+    let cubic = (d + 3*(b-c) - a) << up;
+    let third = (3*cubic) >> (shift-1);
+    Differences {
+        position: a << 10,
+        first: linear + (quadratic >> shift) + (cubic >> (2*shift)),
+        second: 2*quadratic + third,
+        third,
+    }
+}
+
+fn step_difference(v: Differences, shift: isize) -> Differences {
+    let down = if shift > 4 { shift - 4 } else { 0 };
+    Differences {
+        position: v.position + (v.first >> down),
+        first: v.first + (v.second >> shift),
+        second: v.second + v.third,
+        ..v
+    }
+}
+
+fn cubic_deviation(a: isize, b: isize, c: isize, d: isize) -> isize {
+    let one = ((8*a - 15*b + 6*c + d)*19) >> 9;
+    let two = ((a + 6*b - 15*c + 8*d)*19) >> 9;
+    let u = if one >= 0 { one } else { -one };
+    let v = if two >= 0 { two } else { -two };
+    if u > v { u } else { v }
+}
+
+fn monotone_edges(edges: Vec[Edge], start: Vertex, c1: Vertex, c2: Vertex, end: Vertex, factor: f64) {
+    let reverse = start.y > end.y;
+    let (a,b,c,d) = if reverse { (end,c2,c1,start) } else { (start,c1,c2,end) };
+    let fixed = |v: f64| (v.to_f32().to_f64()*factor).try_to_isize().unwrap_or(0);
+    let (x0,x1,x2,x3) = (fixed(a.x),fixed(b.x),fixed(c.x),fixed(d.x));
+    let (y0,y1,y2,y3) = (fixed(a.y),fixed(b.y),fixed(c.y),fixed(d.y));
+    let dx = cubic_deviation(x0,x1,x2,x3);
+    let dy = cubic_deviation(y0,y1,y2,y3);
+    let distance = if dx > dy { dx + (dy >> 1) } else { dy + (dx >> 1) };
+    let mut dist = (distance + 16) >> 5;
+    let mut shift = 1;
+    while dist >= 2 && shift < 6 { dist = dist >> 2; shift += 1; }
+    let count = 1 << shift;
+    let mut x = differences(x0,x1,x2,x3,shift);
+    let mut y = differences(y0,y1,y2,y3,shift);
+    let mut prev = vertex(x0.to_f64()/factor, y0.to_f64()/factor);
+    for i in 1..count+1 {
+        x = step_difference(x,shift);
+        let old_y = y.position;
+        y = step_difference(y,shift);
+        let nx = if i == count { x3 } else { x.position >> 10 };
+        let new_y = if i == count { y3 << 10 } else { y.position };
+        y = Differences { position: if new_y < old_y { old_y } else { new_y }, ..y };
+        let next = vertex(nx.to_f64()/factor, (y.position >> 10).to_f64()/factor);
+        edges.push(if reverse { Edge { a: next, b: prev } } else { Edge { a: prev, b: next } });
+        prev = next;
+    }
+}
+
+fn blend_vertex(a: Vertex, b: Vertex, t: f64) -> Vertex {
+    vertex(a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t)
+}
+
+fn curve_edges(edges: Vec[Edge], a: Vertex, b: Vertex, c: Vertex, d: Vertex, factor: f64) {
+    // Split at vertical extrema so each forward-differenced edge has a single winding.
+    let coeff = d.y - a.y + 3.0*(b.y-c.y);
+    let linear = 2.0*(a.y - 2.0*b.y + c.y);
+    let constant = b.y - a.y;
+    let roots: Vec[f64] = Vec::new();
+    if coeff == 0.0 {
+        if linear != 0.0 { roots.push(-constant/linear); }
+    } else {
+        let disc = linear*linear - 4.0*coeff*constant;
+        if disc >= 0.0 {
+            let root = math::sqrt(disc);
+            let q = -0.5 * (if linear < 0.0 { linear-root } else { linear+root });
+            if q != 0.0 {
+                let t = q/coeff;
+                let u = constant/q;
+                if t < u { roots.push(t); roots.push(u); } else { roots.push(u); roots.push(t); }
+            }
+        }
+    }
+    let mut first = a;
+    let mut left = b;
+    let mut right = c;
+    let mut last_t = 0.0;
+    for root in roots {
+        if root > last_t && root < 1.0 {
+            let t = (root-last_t)/(1.0-last_t);
+            let ab = blend_vertex(first,left,t);
+            let bc = blend_vertex(left,right,t);
+            let cd = blend_vertex(right,d,t);
+            let abc = blend_vertex(ab,bc,t);
+            let bcd = blend_vertex(bc,cd,t);
+            let middle = blend_vertex(abc,bcd,t);
+            monotone_edges(edges,first,ab,vertex(abc.x,middle.y),middle,factor);
+            first = middle;
+            left = vertex(bcd.x,middle.y);
+            right = cd;
+            last_t = root;
+        }
+    }
+    monotone_edges(edges,first,left,right,d,factor);
+}
+
+fn path_fill_edges(shape: layout::Shape, scale: f64, aa: bool) -> Vec[Edge] {
+    let edges: Vec[Edge] = Vec::new();
+    let point = |x:f64,y:f64| vertex((shape.x+x)*scale, (shape.y+y)*scale);
+    let mut start = point(0.0,0.0);
+    let mut prev = start;
+    for segment in shape.path {
+        match segment {
+            Move(x,y) => {
+                if !same(prev,start) { edges.push(Edge { a:prev, b:start }); }
+                start = point(x,y); prev = start;
+            },
+            Line(x,y) => { let next = point(x,y); edges.push(Edge { a:prev, b:next }); prev = next; },
+            Cubic(x1,y1,x2,y2,x,y) => {
+                let next = point(x,y);
+                curve_edges(edges,prev,point(x1,y1),point(x2,y2),next,if aa {256.0} else {64.0});
+                prev = next;
+            },
+            Close => { edges.push(Edge { a:prev, b:start }); prev = start; },
+        }
+    }
+    if !same(prev,start) { edges.push(Edge { a:prev, b:start }); }
+    edges
+}

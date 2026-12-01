@@ -28,7 +28,7 @@ fn flatten_cubic(points:Vec[Vertex],a:Vertex,b:Vertex,c:Vertex,d:Vertex,depth:is
     flatten_cubic(points,a,ab,abc,m,depth+1);flatten_cubic(points,m,bcd,cd,d,depth+1);
 }
 struct Polyline {points:Vec[Vertex],closed:bool}
-fn polylines(shape:layout::Shape,scale:f64)->Vec[Polyline] {
+fn polylines(shape:layout::Shape,scale:f64,hairline:bool)->Vec[Polyline] {
     let paths:Vec[Polyline]=Vec::new();let mut points:Vec[Vertex]=Vec::new();
     let v=|x:f64,y:f64|vertex((x+shape.x)*scale,(y+shape.y)*scale);
     for s in shape.path {
@@ -40,7 +40,9 @@ fn polylines(shape:layout::Shape,scale:f64)->Vec[Polyline] {
             Line(x,y)=>{let p=v(x,y);if points.is_empty() || !same(points[points.len()-1],p) {points.push(p);}},
             Cubic(x1,y1,x2,y2,x,y)=>{
                 if points.is_empty() {points.push(v(0.0,0.0));}
-                flatten_cubic(points,points[points.len()-1],v(x1,y1),v(x2,y2),v(x,y),0);
+                let start=points[points.len()-1];
+                if hairline {flatten_hair_cubic(points,start,v(x1,y1),v(x2,y2),v(x,y));}
+                else {flatten_cubic(points,start,v(x1,y1),v(x2,y2),v(x,y),0);}
             },
             Close=>{
                 if points.len()>1 && same(points[0],points[points.len()-1]) {let _=points.pop();}
@@ -140,14 +142,13 @@ fn dashed(line:Polyline,pen:layout::PathStroke,scale:f64)->Vec[Polyline] {
 fn default_pen()->layout::PathStroke {layout::PathStroke{cap:"butt",join:"miter",miter:4.0,dash:Vec::new(),phase:0.0}}
 impl Canvas {
     fn path(self:Canvas,shape:layout::Shape,scale:f64,fill:Brush,stroke:Brush)->() {
-        let paths=polylines(shape,scale);
         if fill.visible() {
-            let edges=Vec::new();for path in paths {contour(edges,path.points,false);}
-            self.paint_rule(edges,fill,shape.even_odd);
+            let aa=match fill.ramp {Some(r)=>r.gradient.smooth,None=>true};
+            self.paint_scan(path_fill_edges(shape,scale,aa),fill,shape.even_odd,aa);
         }
         if stroke.visible() && shape.thickness>0.0 {
             let pen=shape.pen.unwrap_or(default_pen());let edges=Vec::new();
-            for path in paths {
+            for path in polylines(shape,scale,shape.thickness*scale<=1.0 && pen.dash.is_empty()) {
                 for span in dashed(path,pen,scale) {
                     let width=shape.thickness*scale;
                     if width<=1.0 {self.hair_path(span,width,pen.cap,stroke);}
@@ -188,13 +189,12 @@ fn primitive_path(s:layout::Shape)->layout::Shape {
         out.push(layout::Segment::Close);
     } else if s.kind=="ellipse" {
         let rx=w*0.5;let ry=h*0.5;
-        let x=rx*0.5522847498307936;let y=ry*0.5522847498307936;
-        out.push(layout::Segment::Move(w,ry));
-        out.push(layout::Segment::Cubic(w,ry+y,rx+x,h,rx,h));
-        out.push(layout::Segment::Cubic(rx-x,h,0.0,ry+y,0.0,ry));
+        let x=rx*0.551784;let y=ry*0.551784;
+        out.push(layout::Segment::Move(0.0,ry));
         out.push(layout::Segment::Cubic(0.0,ry-y,rx-x,0.0,rx,0.0));
         out.push(layout::Segment::Cubic(rx+x,0.0,w,ry-y,w,ry));
-        out.push(layout::Segment::Close);
+        out.push(layout::Segment::Cubic(w,ry+y,rx+x,h,rx,h));
+        out.push(layout::Segment::Cubic(rx-x,h,0.0,ry+y,0.0,ry));
     }
     layout::Shape{path:out,kind:"path",..s}
 }
