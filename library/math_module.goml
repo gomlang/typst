@@ -60,6 +60,7 @@ pub fn math_binding(name: string) -> Option[Value] {
     if let Some(glyph) = symbols::resolve(name) {
         return Some(values::symbol(name, glyph))
     }
+    if name == "text" {return Some(Value::Builtin("text"))}
     if has(MATH_FUNCTIONS, name) {
         return Some(Value::Builtin("math." + name))
     }
@@ -147,7 +148,7 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
     for field in named {
         check_math_setting("math." + name, field.key, field.value)?;
     }
-    if name == "equation" || name == "text" {
+    if name == "equation" {
         arity(args, 1, 1)?;
         values::insert_entry(fields, "body", args[0]);
         return Ok(math_fragment("equation", math_source(args[0]), fields))

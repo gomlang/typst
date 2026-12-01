@@ -218,7 +218,19 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
     string,
 ] {
     if let Some(svg) = node.frame {
-        out.write_string(svg);
+        if pretty {
+            let lines = svg.replace("><", ">\n<").split("\n");
+            let mut depth = level;
+            for i in 0..lines.len() {
+                let line = lines[i];
+                if line.starts_with("</") { depth -= 1; }
+                if i > 0 { indent(out, depth); }
+                out.write_string(line);
+                if !line.starts_with("</") && !line.ends_with("/>") && !line.contains("</") { depth += 1; }
+            }
+        } else {
+            out.write_string(svg);
+        }
         return Ok(())
     }
     if node.tag == "" {
@@ -266,7 +278,7 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
         let mut nested = false;
         if pretty && pretty_inside(node.tag) {
             for child in node.children {
-                if pretty_around(child) {
+                if child.frame.is_some() || pretty_around(child) {
                     nested = true;
                     break
                 }

@@ -19,7 +19,7 @@ fn frame_content(c: document::Content) -> document::Content {
     document::Content { attrs, children, ..c }
 }
 
-fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
+fn frame_document(c: document::Content) -> document::Document {
     let root = frame_content(c);
     root.attrs.set("page.width", "auto");
     root.attrs.set("page.height", "auto");
@@ -29,7 +29,33 @@ fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
         children: document::paragraphs(root.children),
         ..root,
     };
-    let pages = layout::paginate_checked(document::Document { body })?;
+    document::Document { body }
+}
+
+fn collect_frame_positions(node: document::Content, result: document::Placements) {
+    if node.kind == "html.frame" {
+        let measured = layout::locate(frame_document(node));
+        for (path, placement) in measured.locations.entries() {
+            result.locations.set(path, placement);
+        }
+        for (path, size) in measured.regions.entries() {
+            result.regions.set(path, size);
+        }
+    } else {
+        for child in node.children {
+            collect_frame_positions(child, result);
+        }
+    }
+}
+
+pub fn locate_frames(doc: document::Document) -> document::Placements {
+    let result = document::Placements { locations: HashMap::new(), regions: HashMap::new(), pages: 0 };
+    collect_frame_positions(doc.body, result);
+    result
+}
+
+fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
+    let pages = layout::paginate_checked(frame_document(c))?;
     if pages.len() != 1 {
         return Err("content does not fit inside a single HTML frame")
     }

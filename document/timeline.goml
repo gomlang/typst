@@ -545,6 +545,11 @@ fn introspect(
                                 ],
                             ),
                         )
+                    } else if let Some(local) = t.places.locations.get(location) {
+                        Value::Dict(Vec::from_array([
+                            Entry { key: "x", value: Value::Length(local.x, 0.0) },
+                            Entry { key: "y", value: Value::Length(local.y, 0.0) },
+                        ]))
                     } else {
                         Value::None
                     },

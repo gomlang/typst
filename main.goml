@@ -33,7 +33,7 @@ fn write_output(name:string, data:bytes::Bytes) -> Result[(),string] {
 
 fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,snapshot:clock::Clock) -> Result[document::Document,string] {
     let source=project.main_source();
-    let measure:Option[document::Measure]=if target!="html" {Some(layout::locate)} else {None};
+    let measure:Option[document::Measure]=if target!="html" {Some(layout::locate)} else {Some(html::locate_frames)};
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
     document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
@@ -225,7 +225,7 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
     let snapshot=clock::snapshot(timestamp);
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
-    let measure: Option[document::Measure] = if target != "html" {Some(layout::locate)} else {None};
+    let measure: Option[document::Measure] = if target != "html" {Some(layout::locate)} else {Some(html::locate_frames)};
     let doc = document::compile_measured(project.main_source(),vm.fresh_scope(),target,measure).map_err(|e|syntax_or_eval_error(errors,project.main,project.main_source(),e))?;
     let evaluated = document::evaluate_query_measured(vm, source, doc, measure).map_err(|e| syntax_or_eval_error(errors, "<input-expression>", source, e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};

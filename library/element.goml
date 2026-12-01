@@ -7,6 +7,7 @@ use module::values::{Value, Element, Entry};
 fn children_of(value: Value) -> Result[Vec[Element], string] {
     match value {
         Value::Content(items) => Ok(items),
+        Value::Symbol(sym) => Ok(Vec::from_array([values::symbol_element(sym.text)])),
         Value::Str(s) => Ok(Vec::from_array([values::text_element(s)])),
         Value::None => Ok(Vec::new()),
         _ => Err(f"expected content, found {values::type_name(value)}"),

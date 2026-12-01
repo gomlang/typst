@@ -268,9 +268,14 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
     let parts: Vec[Inline] = Vec::new();
     let inside_height=if h>=0.0 { max_length(0.0,h*(1.0-2.0*ratio)-2.0*inset) } else { s.height };
     let child_style=Style {available:inner,height:inside_height,region_height:if h>=0.0 {inside_height} else {s.region_height},..s};
-    let mut has_layout=false;
-    for child in node.children {if child.kind=="layout" {has_layout=true;break;}}
-    if has_layout {
+    let mut block_body = false;
+    for child in node.children {
+        if document::block_node(child) {
+            block_body = true;
+            break;
+        }
+    }
+    if block_body {
         parts.push(shape_block_body(book,node,child_style,h>=0.0));
     } else {
         for child in node.children {collect_inline(book,child,child_style,parts);}

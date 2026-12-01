@@ -57,6 +57,12 @@ impl VectorOutput {
         let out = self.body;
         let overflow=if visible {" overflow=\"visible\""} else {""};
         out.write_string(f"<svg x=\"0\" y=\"{y}\" width=\"{page.width}\" height=\"{page.height}\"{overflow}>");
+        self.page_items(page, background, false)?;
+        out.write_string("</svg>");
+        Ok(())
+    }
+    fn page_items(self: VectorOutput, page: layout::Page, background: bool, embedded: bool) -> Result[(),string] {
+        let out = self.body;
         if background && !page.transparent { out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>"); }
         for anchor in page.anchors {
             out.write_string(f"<g id=\"{xml(anchor.label)}\" transform=\"translate({anchor.x} {anchor.y})\"/>");
@@ -69,7 +75,8 @@ impl VectorOutput {
             while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
                 let shape=page.shapes[shape_index];
                 let bounds=area(shape.x,shape.y,shape.width,shape.height);
-                out.write_string(shape_element(layout::Shape{fill:self.shape_paint(page,shape.fill,bounds)?,stroke:self.shape_paint(page,shape.stroke,bounds)?,..shape}));
+                let shape = layout::Shape{fill:self.shape_paint(page,shape.fill,bounds)?,stroke:self.shape_paint(page,shape.stroke,bounds)?,..shape};
+                out.write_string(if embedded && shape.kind=="rect" {frame_rect(shape)} else {shape_element(shape)});
                 shape_index += 1;
             }
             while group_index<page.groups.len() && page.groups[group_index].before<=i {
@@ -116,9 +123,17 @@ impl VectorOutput {
             out.write_string("</g>");
             if run.link != "" { out.write_string("</a>"); }
         }
-        out.write_string("</svg>");
         Ok(())
     }
+}
+
+fn frame_rect(s: layout::Shape) -> string {
+    let fill = if s.fill=="none" {" fill=\"none\""} else {f" fill=\"{xml(s.fill)}\" fill-rule=\"nonzero\""};
+    let stroke = if s.stroke=="none" {""} else {
+        let pen = match s.pen {Some(p)=>pen_attrs(p),None=>" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\""};
+        f" stroke=\"{xml(s.stroke)}\" stroke-width=\"{s.thickness}\"" + pen
+    };
+    f"<path{fill}{stroke} d=\"M {s.x} {s.y}v {s.height}h {s.width}v {-s.height}Z \"/>"
 }
 
 fn svg_error(error:string)->string {
@@ -155,12 +170,22 @@ pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, name
 pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> Result[string,string] {
     let output = VectorOutput { tile_frames:HashMap::new(),pending_tiles:HashMap::new(),next_paint: Ref::new(0), body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
         glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace };
-    output.page(page, 0.0, false)?;
+    output.page_items(page, false, true)?;
     let unit = if em > 0.0 { em } else { 1.0 };
-    let size = f"overflow: visible; width: {page.width / unit}em; height: {page.height / unit}em;";
+    let width = std::math::round(page.width / unit * 1e9) / 1e9;
+    let height = std::math::round(page.height / unit * 1e9) / 1e9;
+    let size = f"overflow: visible; width: {width}em; height: {height}em";
+    let css = if style=="" {size} else {size+"; "+text::trim_chars(style,"; ")};
     let id_attr = if id == "" { "" } else { " id=\"" + xml(id) + "\"" };
-    Ok(f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {page.width} {page.height}\"" +
-        id_attr + " style=\"" + xml(size + " " + style) + "\"><defs>" + output.defs.finish() + "</defs>" + output.body.finish() + "</svg>")
+    let w = if page.width <= 0.0 {1.0} else {page.width};
+    let h = if page.height <= 0.0 {1.0} else {page.height};
+    let root = f"<svg{id_attr} style=\"{xml(css)}\" viewBox=\"0 0 {w} {h}\" width=\"{w}pt\" height=\"{h}pt\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:h5=\"http://www.w3.org/1999/xhtml\"";
+    let defs = output.defs.finish();
+    let body = output.body.finish();
+    if body == "" && defs == "" {
+        return Ok(if page.width > 0.0 || page.height > 0.0 || !page.blocks.is_empty() {root+"><g/></svg>"} else {root+"/>"})
+    }
+    Ok(root + ">" + body + (if defs=="" {""} else {"<defs>"+defs+"</defs>"}) + "</svg>")
 }
 
 pub fn render_checked(page:layout::Page)->Result[string,string] {render_merged_checked(Vec::from_array([page]),0.0)}
