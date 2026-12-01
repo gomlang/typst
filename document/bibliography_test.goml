@@ -98,3 +98,61 @@ fn deprecated_style_warning_selects_the_style_argument() -> () {
         "\"chicago-fullnotes\"=style `\"chicago-fullnotes\"` has been deprecated in favor of `\"chicago-notes\"`",
     );
 }
+
+#[test]
+fn citation_forms_follow_the_selected_csl_style() -> () {
+    let bib = "#bibliography(bytes(\"@article{p,author={Smith, Jane and Jones, John},title={Hello},year={2000}}\"),title:none)";
+    let body = "#cite(<p>,form:\"author\") / #cite(<p>,form:\"prose\")\n";
+    for test in[
+        ("apa", "Smith & Jones (2000)", "Smith & Jones"),
+        ("ieee", "J. Smith and J. Jones [1]", "J. Smith and J. Jones"),
+    ] {
+        let doc = testing::expect_ok(
+            compile("#set bibliography(style:\"" + test.0 + "\")\n" + body + bib),
+            "format citation",
+        );
+        let rows = Vec::new();
+        bibliography_rows(doc.body, "cite", rows);
+        testing::assert_eq(rows.join(";"), "0/p=" + test.2 + ";0/p=" + test.1);
+    }
+}
+
+#[test]
+fn bibliography_entries_link_back_to_their_first_citation_cluster() -> () {
+    let doc = testing::expect_ok(
+        compile(
+            "@a @b[p.~2], @a.\n#bibliography(bytes(\"@book{a,title={One}} @book{b,title={Two}}\"))",
+        ),
+        "compile accessible citations",
+    );
+    let par = doc.body.children[0];
+    let cites = Vec::new();
+    for c in par.children {
+        if c.kind == "cite" {
+            cites.push(c);
+        }
+    }
+    testing::assert_eq(cites.len(), 3);
+    let first = attribute(cites[0], "citation-anchor", "");
+    testing::assert(first != "");
+    testing::assert_eq(attribute(cites[1], "link-alt", ""), "[2, p. 2]");
+    let bib = doc.body.children[1];
+    for e in bib.children {
+        if e.kind == "bibliography.entry" {
+            testing::assert_eq(attribute(e, "citation-backlink", ""), first);
+        }
+    }
+}
+
+#[test]
+fn ambiguous_dates_get_suffixes_in_first_citation_order() -> () {
+    let doc = testing::expect_ok(
+        compile(
+            "@z, @a.\n#bibliography(bytes(\"@book{a,author={Lee, Jane},title={A},year={2000}} @book{z,author={Lee, Jane},title={Z},year={2000}}\"),style:\"apa\")",
+        ),
+        "disambiguate author and year",
+    );
+    let rows = Vec::new();
+    bibliography_rows(doc.body, "cite", rows);
+    testing::assert_eq(rows.join(";"), "0/z=Lee, 2000a;0/a=Lee, 2000b");
+}

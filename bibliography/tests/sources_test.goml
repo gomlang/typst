@@ -33,3 +33,25 @@ fn biblatex_crossref_and_byte_detection() -> () {
         Ok(_) => testing::assert(false),
     }
 }
+
+#[test]
+fn hayagriva_serials_publisher_and_contributor_roles() -> () {
+    let source = "k:\n  type: Article\n  affiliated:\n    - role: Director\n      names: Doe, Jane\n  serial-number: {doi: 10.123/456}\n  url: {value: 'https://example.org', date: '2021-01-02'}\n  parent:\n    publisher: {name: Foundation, location: London}\n";
+    let rows = testing::expect_ok(
+        bibliography::decode(utf8::encode(source), None),
+        "parse Hayagriva nested metadata",
+    );
+    for pair in[
+        ("doi", "10.123/456"),
+        ("director", "Doe, Jane"),
+        ("url", "https://example.org"),
+        ("accessed", "2021-01-02"),
+        ("publisher", "Foundation"),
+        ("publisher-place", "London"),
+    ] {
+        testing::assert_eq(
+            bibliography::field_text(bibliography::work_field(rows[0].value, pair.0)),
+            pair.1,
+        );
+    }
+}

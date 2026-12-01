@@ -140,7 +140,7 @@ fn find_bibliographies(item: Content, w: Works) -> () {
             }
             node.attrs.set("bibliography-index", w.nodes.len().to_string());
             w.nodes.push(node);
-            w.dictionaries.push(works);
+            w.dictionaries.push(works.copy());
             w.cited.push(Vec::new());
         }
     }
@@ -153,7 +153,7 @@ fn cite_key(node: Content) -> string {
     if node.kind == "cite" {
         return attribute(node, "key", "")
     }
-    if node.kind == "ref" && node_property(node,"form","normal")!="page" {
+    if node.kind == "ref" && node_property(node, "form", "normal") != "page" {
         return attribute(node, "target", node.text)
     }
     ""
@@ -276,8 +276,6 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
             break
         }
     }
-    let who = authors(work, true);
-    let date = year(work);
     let mut supplement = attribute(node, "supplement", "");
     if supplement == "" {
         for c in node.children {
@@ -304,23 +302,7 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
     }
     let cx = CitationContext { locator: supplement, position, ..cx };
     let layout = csl::child(style.citation, "layout");
-    let items = match form {
-        "none" => Vec::new(),
-        "year" => plain_csl(date, cx),
-        "author" => plain_csl(who, cx),
-        "prose" => plain_csl(
-            (if node_property(w.nodes[i], "style", "ieee") == "apa" {
-                text::replace(who, " and ", " & ")
-            } else {
-                who
-            })
-                + " ("
-                + date
-                + ")",
-            cx,
-        ),
-        _ => csl_series(layout, cx),
-    };
+    let items = citation_form(cx, form);
     let cite = Content { kind: "cite", text: "", children: items, ..node };
     cite.attrs.set("key", key);
     cite.attrs.set("bibliography-link", i.to_string() + "/" + key);
@@ -421,8 +403,8 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
     for node in nodes {
         find_bibliographies(node, w);
     }
-    if !w.keys.is_empty() {
-        check_ambiguous_citations(nodes,w)?;
+    if w.keys.len() > 0 {
+        check_ambiguous_citations(nodes, w)?;
     }
     select_targets(nodes, w)?;
     let cursor = Ref::new(0);
@@ -462,6 +444,7 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
                 }
             }
         }
+        assign_csl_suffixes(order, style, w.dictionaries[i], node);
         sort_bibliography(order, style, w.dictionaries[i], node);
         if group != "none"
             && (csl_numbered(style, csl::child(style.citation, "layout"), 0)
@@ -475,8 +458,14 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         }
     }
     if !w.nodes.is_empty() {
+        let first = HashMap::new();
+        let seen = HashMap::new();
         for i in 0..nodes.len() {
             nodes[i] = render_bibliography(nodes[i], w);
+            citation_anchors(nodes[i], first, seen);
+        }
+        for node in nodes {
+            citation_backlinks(node, first);
         }
     }
     Ok(())
@@ -543,4 +532,41 @@ fn select_targets(nodes: Vec[Content], w: Works) -> Result[(), eval::Error] {
         }
     }
     Ok(())
+}
+
+fn citation_anchors(node: Content, first: HashMap[string, string], seen: HashMap[string, bool]) {
+    if node.kind == "cite" {
+        let key = attribute(node, "bibliography-link", "");
+        let cluster = attribute(node, "citation-cluster", "");
+        if key != "" && cluster != "" {
+            let anchor = "bibliography-citation/" + cluster;
+            if !first.contains(key) {
+                first.set(key, anchor);
+            }
+            if !seen.contains(cluster) {
+                seen.set(cluster, true);
+                node.attrs.set("citation-anchor", anchor);
+            }
+            node.attrs.set(
+                "link-alt",
+                attribute(node, "link-prefix", "") + text_value(node)
+                    + attribute(node, "link-suffix", ""),
+            );
+        }
+    }
+    for child in node.children {
+        citation_anchors(child, first, seen);
+    }
+}
+
+fn citation_backlinks(node: Content, first: HashMap[string, string]) {
+    if node.kind == "bibliography.entry" {
+        if let Some(anchor) = first.get(attribute(node, "bibliography-link", "")) {
+            node.attrs.set("citation-backlink", anchor);
+        }
+    } else {
+        for child in node.children {
+            citation_backlinks(child, first);
+        }
+    }
 }

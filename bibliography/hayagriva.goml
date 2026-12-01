@@ -120,6 +120,54 @@ pub fn work_field(work: Value, key: string) -> Value {
     let Value::Dict(fields) = work else {
         return Value::None;
     };
+    if key == "publisher-place" || key == "publisher" {
+        if let Some(Value::Dict(publisher)) = values::lookup(fields, "publisher") {
+            if let Some(value) = values::lookup(
+                publisher,
+                if key == "publisher" {
+                    "name"
+                } else {
+                    "location"
+                },
+            ) {
+                return value;
+            }
+        }
+    }
+    if key == "accessed" {
+        if let Some(Value::Dict(url)) = values::lookup(fields, "url") {
+            if let Some(date) = values::lookup(url, "date") {
+                return date;
+            }
+        }
+    }
+    if key == "doi" || key == "isbn" || key == "issn" || key == "pmid" || key == "pmcid"
+        || key == "arxiv"
+        || key == "eid" {
+        if let Some(Value::Dict(serials)) = values::lookup(fields, "serial-number") {
+            if let Some(id) = values::lookup(serials, key) {
+                return id;
+            }
+        }
+    }
+    if let Some(people) = values::lookup(fields, "affiliated") {
+        let roles = match people {
+            Value::Array(list) => list,
+            _ => Vec::from_array([people]),
+        };
+        for role in roles {
+            if let Value::Dict(person) = role {
+                let kind = text::to_ascii_lowercase(
+                    field_text(values::lookup(person, "role").unwrap_or(Value::None)),
+                );
+                if text::replace(kind, "-", "") == text::replace(key, "-", "") {
+                    if let Some(names) = values::lookup(person, "names") {
+                        return names;
+                    }
+                }
+            }
+        }
+    }
     if let Some(v) = values::lookup(fields, key) {
         return v;
     }
@@ -129,6 +177,13 @@ pub fn work_field(work: Value, key: string) -> Value {
         "number" => "issue",
         "url" => "URL",
         "location" => "address",
+        "accessed" => "urldate",
+        "original-date" => "origdate",
+        "event-date" => "eventdate",
+        "title-short" => "shorttitle",
+        "archive_location" => "archive-location",
+        "number-of-pages" => "page-total",
+        "number-of-volumes" => "volume-total",
         "booktitle" => "container-title",
         _ => "",
     };
@@ -146,7 +201,7 @@ pub fn work_field(work: Value, key: string) -> Value {
                 return work_field(p, "title");
             }
             match key {
-                "volume" | "number" | "publisher" | "date" | "location" | "editor" | "journal" | "booktitle" => {
+                "volume" | "number" | "publisher-place" | "publisher" | "date" | "location" | "editor" | "journal" | "booktitle" => {
                     let v = work_field(p, key);
                     if let Value::None = v {} else {
                         return v;

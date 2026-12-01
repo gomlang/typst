@@ -20,6 +20,9 @@ struct CitationContext {
     position: string,
     delimiter: string,
     name_options: csl::Node,
+    author: Ref[string],
+    suppress_author: bool,
+    date_rendered: Ref[bool],
     source: Content,
     depth: isize,
     queried: Ref[isize],
@@ -44,6 +47,9 @@ fn csl_context(
         position: "first",
         delimiter: "",
         name_options: csl::empty(""),
+        author: Ref::new(""),
+        suppress_author: false,
+        date_rendered: Ref::new(false),
         source,
         depth: 0,
         queried: Ref::new(0),
@@ -53,8 +59,34 @@ fn csl_context(
 
 fn csl_type(work: Value) -> string {
     let kind = bib_field(work, "type");
+    let parents = match bibliography::work_field(work, "parent") {
+        Value::Array(rows) => rows,
+        _ => Vec::new(),
+    };
+    for parent in parents {
+        let ty = bib_field(parent, "type");
+        if kind == "article" {
+            if ty == "newspaper" {
+                return "article-newspaper";
+            }
+            if ty == "proceedings" {
+                return "paper-conference";
+            }
+            if ty == "blog" {
+                return "post-weblog";
+            }
+        }
+        if kind == "entry" && ty == "reference" {
+            return "entry-encyclopedia";
+        }
+    }
     match kind {
         "article" => "article-journal",
+        "anthos" => "chapter",
+        "anthology" => "collection",
+        "repository" => "software",
+        "exhibition" => "event",
+        "proceedings" => "book",
         "inproceedings" | "conference" => "paper-conference",
         "incollection" | "inbook" => "chapter",
         "periodical" => "periodical",
@@ -107,8 +139,18 @@ fn variable(cx: CitationContext, key: string) -> string {
         "issue" => bib_field(cx.work, "number"),
         "part-number" if bib_field(cx.work, "maintitle") != "" => bib_field(cx.work, "volume"),
         "number" if csl_type(cx.work) == "article-journal" => bib_field(cx.work, "eid"),
-        "publisher-place" => bib_field(cx.work, "location"),
-        "DOI" | "URL" | "ISBN" | "ISSN" => bib_field(cx.work, text::to_ascii_lowercase(key)),
+        "publisher-place" => {
+            let location = bib_field(cx.work, "publisher-place");
+            if location != "" {
+                location
+            } else {
+                bib_field(cx.work, "location")
+            }
+        },
+        "DOI" | "URL" | "ISBN" | "ISSN" | "PMID" | "PMCID" => bib_field(
+            cx.work,
+            text::to_ascii_lowercase(key),
+        ),
         _ => bib_field(cx.work, key),
     }
 }
@@ -355,7 +397,9 @@ fn csl_condition(n: csl::Node, cx: CitationContext) -> bool {
                     match key {
                         "type" => csl_type(cx.work) == value,
                         "variable" => variable(cx, value) != "",
-                        "position" => cx.position == value,
+                        "position" => cx.position == value
+                            || value == "subsequent" && cx.position != "first"
+                            || value == "ibid" && cx.position == "ibid-with-locator",
                         "is-numeric" => num::parse_int_bits(variable(cx, value), 10, 64).is_ok(),
                         "locator" => cx.locator != "" && value == "page",
                         _ => false,
@@ -449,6 +493,9 @@ fn csl_date(n: csl::Node, cx: CitationContext) -> Vec[Content] {
             continue;
         }
         let mut v = parts[i];
+        if key == "year" {
+            cx.date_rendered.set(true);
+        }
         if key == "month" && csl::attr(p, "form", "long") != "numeric" {
             let idx = num::parse_int_bits(v, 10, 32).unwrap_or(0);
             let suffix = if idx < 10 {
@@ -484,11 +531,12 @@ fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
                 }
             } else {
                 let s = if let Some(key) = n.attrs.get("variable") {
-                    marked(cx, variable(cx, key))
-                } else if let Some(term) = n.attrs.get("term") {
-                    if term == "no date" {
-                        cx.found.set(cx.found.get() + 1);
+                    if key == "year-suffix" {
+                        variable(cx, key)
+                    } else {
+                        marked(cx, variable(cx, key))
                     }
+                } else if let Some(term) = n.attrs.get("term") {
                     csl::term(
                         cx.style,
                         term,
@@ -520,7 +568,26 @@ fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
             }
         },
         "names" => {
-            items = plain_csl(marked(cx, csl_names(n, cx)), cx);
+            let author = (" " + csl::attr(n, "variable", "") + " ").contains(" author ");
+            if cx.suppress_author {
+                let probe = CitationContext {
+                    suppress_author: false,
+                    author: Ref::new(""),
+                    queried: Ref::new(0),
+                    found: Ref::new(0),
+                    ..cx,
+                };
+                let result = csl_render(n, probe);
+                if probe.author.get() != "" {
+                    return Vec::new();
+                }
+                return result;
+            }
+            let names = csl_names(n, cx);
+            if author && cx.author.get() == "" && names != "" {
+                cx.author.set(names);
+            }
+            items = plain_csl(marked(cx, names), cx);
             if items.is_empty() {
                 for sub in csl::child(n, "substitute").children {
                     let own = csl::child(n, "name");
@@ -595,6 +662,94 @@ fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
         _ => (),
     }
     fmt_csl(n, cx, items)
+}
+
+fn citation_form(cx: CitationContext, form: string) -> Vec[Content] {
+    let layout = csl::child(cx.scope, "layout");
+    if form == "none" {
+        return Vec::new();
+    }
+    if form == "year" {
+        let date = year(cx.work);
+        return plain_csl(
+            if date != "" {
+                date
+            } else {
+                csl::term(cx.style, "no date", "long", false)
+            },
+            cx,
+        );
+    }
+    if form == "full" && cx.style.bibliography.name != "" {
+        let entry = rendered_entry(cx.style, cx.work, cx.key, cx.number, cx.source);
+        let items = entry.children.copy();
+        let pre = attribute(entry, "prefix", "");
+        if pre != "" {
+            items.insert(0, leaf(pre + " ", cx.source));
+        }
+        return items;
+    }
+    let regular = csl_series(layout, cx);
+    if form != "author" && form != "prose" {
+        return regular;
+    }
+    if cx.author.get() == "" {
+        let scope = cx.style.bibliography;
+        let _ = csl_series(csl::child(scope, "layout"), CitationContext { scope, ..cx });
+    }
+    let byline = if cx.author.get() == "" {
+        authors(cx.work, true)
+    } else {
+        cx.author.get()
+    };
+    if form == "author" {
+        return plain_csl(byline, cx);
+    }
+    let mut numbered = false;
+    for category in csl::child(cx.style.root, "info").children {
+        let format = csl::attr(category, "citation-format", "");
+        if category.name == "category" && (format == "numeric" || format == "label") {
+            numbered = true;
+        }
+    }
+    let body = if numbered {
+        regular
+    } else {
+        csl_series(layout, CitationContext { suppress_author: true, ..cx })
+    };
+    let pre = csl::attr(
+        layout,
+        "prefix",
+        if numbered {
+            ""
+        } else {
+            "("
+        },
+    );
+    let post = csl::attr(
+        layout,
+        "suffix",
+        if numbered {
+            ""
+        } else {
+            ")"
+        },
+    );
+    let out = plain_csl(
+        byline
+            + (if byline != "" {
+                " "
+            } else {
+                ""
+            })
+            + citation_prefix(pre),
+        cx,
+    );
+    out.extend(body);
+    if post != "" {
+        out.push(leaf(post, cx.source));
+    }
+    out
 }
 
 fn csl_style(source: Content) -> Result[csl::Style, eval::Error] {
@@ -676,6 +831,59 @@ fn rendered_entry(style: csl::Style, work: Value, key: string, number: string, s
         node.attrs.set("number", number);
     }
     node
+}
+
+fn assign_csl_suffixes(
+    order: Vec[string],
+    style: csl::Style,
+    works: Vec[values::Entry],
+    src: Content,
+) {
+    if order.len() < 2
+        || csl::attr(style.citation, "disambiguate-add-year-suffix", "false") != "true" {
+        return;
+    }
+    let groups: HashMap[string, Vec[string]] = HashMap::new();
+    for key in order {
+        let work = values::lookup(works, key).unwrap_or(Value::None);
+        let cx = csl_context(style, style.citation, work, "", key, src);
+        let parts = csl_series(csl::child(style.citation, "layout"), cx);
+        if !cx.date_rendered.get() {
+            continue;
+        }
+        let rendered = Vec::new();
+        for part in parts {
+            rendered.push(text_value(part));
+        }
+        let id = rendered.join("");
+        let keys = groups.get(id).unwrap_or(Vec::new());
+        keys.push(key);
+        groups.set(id, keys);
+    }
+    let alphabet = "abcdefghijklmnopqrstuvwxyz";
+    for (_, keys) in groups.entries() {
+        if keys.len() < 2 {
+            continue;
+        }
+        for i in 0..keys.len() {
+            let key = keys[i];
+            if let Some(Value::Dict(fields)) = values::lookup(works, key) {
+                let annotated = fields.copy();
+                let mut suffix = "";
+                let mut j = i;
+                loop {
+                    let n = j % 26;
+                    suffix = alphabet.byte_slice(n, n + 1) + suffix;
+                    if j < 26 {
+                        break;
+                    }
+                    j = (j - 26) / 26;
+                }
+                values::insert_entry(annotated, "year-suffix", Value::Str(suffix));
+                values::insert_entry(works, key, Value::Dict(annotated));
+            }
+        }
+    }
 }
 
 fn csl_sort_part(cx: CitationContext, key: csl::Node) -> string {
