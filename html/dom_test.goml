@@ -172,3 +172,13 @@ fn html_inline_fraction_style() {
         "<!DOCTYPE html><math><mi>𝑎</mi><mo lspace=\"0em\" rspace=\"0em\">/</mo><mi>𝑏</mi></math>",
     );
 }
+
+#[test]
+fn html_trim_markup_spaces_after_hidden_content() {
+    let literal = characters(" ");
+    let soft = Node { source_space: true, ..characters(" ") };
+    let children = Vec::from_array([literal, soft, characters("")]);
+    trim_markup_space(children);
+    testing::assert_eq(children.len(), 1);
+    testing::assert_eq(children[0].value, " ");
+}

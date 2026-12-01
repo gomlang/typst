@@ -98,7 +98,10 @@ fn anchor_for(c: document::Content, loc: Locations) -> string {
 }
 
 fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
-    let id = anchor_for(c, ctx.locations);
+    append_with_anchor(c, out, ctx, anchor_for(c, ctx.locations))
+}
+
+fn append_with_anchor(c: document::Content, out: Vec[Node], ctx: Context, id: string) -> Result[(), string] {
     if id == "" {
         return append_inner(c, out, ctx)
     }

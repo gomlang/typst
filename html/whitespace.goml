@@ -1,5 +1,20 @@
 package html;
 
+// Empty realization output can follow markup spaces at the end of a custom
+// HTML element. Literal whitespace in strings retains its original meaning.
+fn trim_markup_space(nodes: Vec[Node]) {
+    let mut i = nodes.len();
+    while i > 0 {
+        i -= 1;
+        let child = nodes[i];
+        if child.source_space || child.tag == "" && child.value == "" {
+            let _ = nodes.remove(i);
+        } else {
+            break
+        }
+    }
+}
+
 fn pre_wrap(value:string) -> Node {
     let span=wrapped_node("span",characters(value));
     span.attrs.push(("style","white-space: pre-wrap"));

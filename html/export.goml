@@ -64,14 +64,26 @@ fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Resul
             }
         }
     }
-    for i in 0..c.children.len() {
+    let mut i = 0;
+    while i < c.children.len() {
         let child = c.children[i];
-        if child.kind == "space" {
-            if i > 0 && breaks_adjacent_space(c.children[i - 1])
-                || i + 1 < c.children.len() && breaks_adjacent_space(c.children[i + 1]) {
+        i += 1;
+        if child.kind == "context.anchor" && i < c.children.len() {
+            let target = c.children[i];
+            let id = anchor_for(child, ctx.locations);
+            if id != "" && target.start == child.start && target.end == child.end
+                && target.kind != "context.anchor" && anchor_for(target, ctx.locations) == "" {
+                append_with_anchor(target, out, ctx, id)?;
+                i += 1;
                 continue
             }
-            if (c.kind == "html.elem" || c.kind == "quote") && (i == 0 || i + 1 == c.children.len()) {
+        }
+        if child.kind == "space" {
+            if i > 1 && breaks_adjacent_space(c.children[i - 2])
+                || i < c.children.len() && breaks_adjacent_space(c.children[i]) {
+                continue
+            }
+            if (c.kind == "html.elem" || c.kind == "quote") && (i == 1 || i == c.children.len()) {
                 continue
             }
         }
@@ -124,7 +136,7 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
     }
     let n = match c.kind {
         "text" | "symbol" | "smartquote" => characters(c.text),
-        "space" => characters(" "),
+        "space" => Node { source_space: true, ..characters(" ") },
         "linebreak" => element("br"),
         "par" => element("p"),
         "emph" => element("em"),
@@ -214,6 +226,9 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
                 n.children.push(characters(c.text));
             }
             convert_children(c, n.children, ctx)?;
+            if c.kind == "html.elem" {
+                trim_markup_space(n.children);
+            }
         },
     }
     out.push(located(n, c));
