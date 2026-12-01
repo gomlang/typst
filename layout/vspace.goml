@@ -32,7 +32,7 @@ fn finish_vspace(flow: Flow) {
     }
     let p = flow.page.get();
     let spare = flow.geometry.height - flow.geometry.bottom - flow.cursor.get()
-        - flow.note_height.get();
+        - flow.note_height.get() - float_height(flow, false);
     if spare > 0.0 && spare < 1e99 {
         let mut total = 0.0;
         for cut in flow.flexes {

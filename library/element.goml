@@ -15,7 +15,7 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
-    if name == "divider" {
+    if name == "divider" || name == "place.flush" {
         arity(args, 0, 0)?;
         named_keys(named, "")?;
     }

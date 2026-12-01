@@ -217,6 +217,7 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    horizontal_align: string,
     attrs: Option[TextAttributes],
     line_numbers: LineNumberStyle,
     block_above: string,
@@ -267,6 +268,7 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        horizontal_align: "start",
         line_numbers: LineNumberStyle { clearance_length: None, function: "", pattern: "none", margin: "start", align: "auto", clearance: "auto", scope: "document" },
         block_above: "auto",
         block_below: "auto",
@@ -397,6 +399,9 @@ fn styled(node: document::Content, style: Style) -> Style {
     let baseline=text_property(node,"baseline",style.baseline_rule);
     let block_spacing = attr(node, "block.spacing", "");
     Style {
+        horizontal_align: attr(node, "align.alignment", if node.kind == "align" {
+            attr(node, "alignment", style.horizontal_align)
+        } else { style.horizontal_align }),
         line_numbers: LineNumberStyle {
             function: attr(node, "par.line.numbering.func", if node.attrs.contains("par.line.numbering") { "" } else { style.line_numbers.function }),
             pattern: attr(node, "par.line.numbering", style.line_numbers.pattern),

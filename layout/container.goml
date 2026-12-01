@@ -385,6 +385,13 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
 }
 
 fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
+    if let Some(plan) = flow.floats {
+        if (node.kind == "place" && property(node, "float", "false") == "true")
+            || (node.kind == "figure" && property(node, "placement", "none") != "none") {
+            schedule_float(flow, plan, node, s, p);
+            return;
+        }
+    }
     let height = block_height(node, s);
     if node.kind == "block" && height.is_none() && !node.children.is_empty()
         && property(node, "breakable", "true") != "false"

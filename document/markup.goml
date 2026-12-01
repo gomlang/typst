@@ -143,7 +143,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                         eval::diagnostic(site.start, site.end, "unexpected argument"),
                     ),
                 },
-                "align" => "alignment",
+                "align" | "place" => "alignment",
                 _ => return Err(
                     eval::diagnostic(site.start, site.end, "unexpected argument"),
                 ),

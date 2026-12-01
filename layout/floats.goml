@@ -1,0 +1,173 @@
+package layout;
+
+use module::document;
+use std::num::{ToFloat};
+
+struct FloatEntry {
+    page: isize,
+    column: isize,
+    parent: bool,
+    top: bool,
+    frame: Page,
+    clearance: f64,
+    align: string,
+    rtl: bool,
+    dx: string,
+    dy: string,
+    em: f64,
+    label: string,
+}
+
+struct FloatPlan {
+    entries: Vec[FloatEntry],
+    seen: Ref[isize],
+    changed: Ref[bool],
+}
+
+fn reserved_floats(entries: Vec[FloatEntry], page: isize, column: isize, top: bool) -> f64 {
+    let mut height = 0.0;
+    for e in entries {
+        if e.page == page && (e.parent || e.column == column) && e.top == top {
+            height += e.frame.height + e.clearance;
+        }
+    }
+    height
+}
+
+fn float_height(flow: Flow, top: bool) -> f64 {
+    let Some(plan) = flow.floats else { return 0.0 };
+    reserved_floats(plan.entries, flow.pages.len(), flow.column.get(), top)
+}
+
+fn float_width(flow: Flow) -> f64 {
+    let Some(plan) = flow.floats else { return 0.0 };
+    let mut width = 0.0;
+    for e in plan.entries { if e.page == flow.pages.len() { width = max_length(width, e.frame.width); } }
+    width
+}
+
+fn flush_floats(flow: Flow) {
+    let Some(plan) = flow.floats else { return };
+    let i = plan.seen.get() - 1;
+    if i < 0 || i >= plan.entries.len() { return; }
+    let e = plan.entries[i];
+    while flow.pages.len() < e.page || (flow.pages.len() == e.page && flow.column.get() < e.column) {
+        flow.next_region();
+    }
+    if flow.pages.len() == e.page { flow.placed.set(true); }
+}
+
+fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style, p: Paragraph) {
+    let i = plan.seen.get();
+    plan.seen.set(i + 1);
+    if i < plan.entries.len() || plan.changed.get() { flow.placed.set(true); return; }
+    let g = flow.geometry;
+    let parent = property(node, "scope", "column") == "parent";
+    let align = if node.kind == "figure" { property(node, "placement", "auto") }
+        else { property(node, "alignment", "start") };
+    let width = if parent && !g.fit_width { g.width - g.left - g.right } else { flow.span() };
+    let clearance = dimension(if node.kind == "figure" { attr(node, "place.clearance", "1.5em") }
+        else { property(node, "clearance", "1.5em") }, s.size, width, 1.5 * s.size);
+    let base = flow.region_height;
+    let horizontal = if node.kind == "figure" || align == "auto" || align.contains("center") { "center" }
+        else if align.contains("end") { "end" } else if align.contains("right") { "right" }
+        else if align.contains("left") { "left" } else { "start" };
+    let body = Style { available: width, height: base, horizontal_align: horizontal, ..s };
+    let mut frame = container_frame(flow.book, node, body, p);
+    if node.kind == "figure" && width < 1e90 { frame = Page { width, ..frame }; }
+    let mut page = flow.pages.len();
+    let mut col = flow.column.get();
+    let mut remaining = flow.room();
+    if parent && !g.fit_height {
+        for c in col + 1..g.columns {
+            remaining += base - reserved_floats(plan.entries, page, c, true) - reserved_floats(plan.entries, page, c, false);
+        }
+        remaining /= g.columns.to_f64();
+    }
+    let mut need = frame.height + if flow.used.get() { clearance } else { 0.0 };
+    if i > 0 {
+        let last = plan.entries[i - 1];
+        if last.page > page || last.page == page && last.column > col {
+            page = last.page;
+            col = last.column;
+            remaining = base - reserved_floats(plan.entries, page, col, true) - reserved_floats(plan.entries, page, col, false);
+            need = frame.height;
+        }
+    }
+    while !g.fit_height && need > remaining + 0.000001 && remaining < base - 0.000001 {
+        col += 1;
+        if parent || col >= g.columns { page += 1; col = 0; }
+        remaining = base - reserved_floats(plan.entries, page, col, true) - reserved_floats(plan.entries, page, col, false);
+        need = frame.height;
+    }
+    let top = if align == "auto" {
+        !g.fit_height && base - remaining + 0.5 * need <= 0.5 * base
+    } else { align.contains("top") };
+    let realign_body = g.fit_width && flow.used.get() && frame.width > max_length(flow.extent_x.get(), float_width(flow));
+    plan.entries.push(FloatEntry {
+        page, column: col, parent, top, frame, clearance,
+        align: horizontal,
+        rtl: s.rtl, dx: property(node, "dx", "0pt"), dy: property(node, "dy", "0pt"),
+        em: s.size, label: attr(node, "label", ""),
+    });
+    flow.placed.set(true);
+    if page != flow.pages.len() || (!parent && col != flow.column.get()) { return; }
+    if (parent && flow.column.get() > 0) || realign_body {
+        // A parent float shrinks the completed columns of this page as well.
+        // Redistribute their contents with the shared reservation in place.
+        plan.changed.set(true);
+    } else if top {
+        let delta = frame.height + clearance;
+        if let Some(start) = flow.float_origin.get() {
+            let body = flow.page.get();
+            translate_range(body, start, vertical_cut(body, 0.0), delta);
+        }
+        flow.cursor.set(flow.cursor.get() + delta);
+        flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
+    }
+}
+
+fn finish_floats(page: Page, plan: FloatPlan, index: isize, g: Geometry) -> Page {
+    if plan.entries.is_empty() { return page; }
+    let w = page.width - g.left - g.right;
+    let h = page.height - g.top - g.bottom;
+    let span = (w - (g.columns - 1).to_f64() * g.gutter) / g.columns.to_f64();
+    for col in 0..g.columns {
+        for parent in [true, false] {
+            if parent && col != 0 { continue; }
+            let mut top = g.top;
+            let mut bottom = page.height - g.bottom;
+            for e in plan.entries {
+                if e.page != index { continue; }
+                if !parent && e.parent {
+                    if e.top { top += e.frame.height + e.clearance; } else { bottom -= e.frame.height + e.clearance; }
+                }
+                if e.parent == parent && (parent || e.column == col) && !e.top {
+                    bottom -= e.frame.height + e.clearance;
+                }
+            }
+            for e in plan.entries {
+                if e.page != index || e.parent != parent || !parent && e.column != col { continue; }
+                let physical = if g.rtl_columns { g.columns - col - 1 } else { col };
+                let width = if parent { w } else { span };
+                let left = if parent { g.left } else { g.left + physical.to_f64() * (span + g.gutter) };
+                let end = e.align.contains("right") || e.align.contains("end") && !e.rtl
+                    || e.rtl && !e.align.contains("left") && !e.align.contains("end");
+                let x = left + dimension(e.dx,e.em,width,0.0) + if e.align.contains("center") {
+                    (width - e.frame.width) * 0.5
+                } else if end { width - e.frame.width } else { 0.0 };
+                let y = dimension(e.dy,e.em,h,0.0) + if e.top { top } else { bottom + e.clearance };
+                let before = page.runs.len();
+                let markers = page.line_markers.len();
+                insert_frame(page,e.frame,x,y);
+                for b in e.frame.blocks { page.blocks.push(offset_block(b,x,y,before)); }
+                for i in markers..page.line_markers.len() {
+                    page.line_markers[i] = LineMarker { column: col, ..page.line_markers[i] };
+                }
+                if e.label != "" { page.anchors.push(Anchor { label:e.label, x, y }); }
+                if e.top { top += e.frame.height + e.clearance; } else { bottom += e.frame.height + e.clearance; }
+            }
+        }
+    }
+    page
+}

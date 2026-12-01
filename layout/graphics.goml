@@ -327,7 +327,9 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
         if i > 0 {
             local.cursor.set(local.cursor.get() + leading);
         }
-        local.render(lines[i], left, inner, "left", false);
+        let align = if s.rtl && s.horizontal_align == "start" { "right" }
+            else if s.rtl && s.horizontal_align == "end" { "left" } else { s.horizontal_align };
+        local.render(lines[i], left, inner, align, false);
     }
     let outset = side_lengths(node, "outset", "0pt").resolve(s.size, w, h);
     let page = if property(node, "clip", "false") == "true" {

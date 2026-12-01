@@ -1,0 +1,16 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn flush_advances_to_queued_float_before_following_paragraph() {
+    let source = "#set page(width:120pt,height:120pt,margin:10pt)\n#set text(size:10pt)\n#place(top,float:true,rect(width:60pt,height:30pt))\nA\n\n#place(bottom,float:true,rect(width:60pt,height:50pt))\n#place.flush()\nB";
+    let doc = testing::expect_ok(document::compile(source), "compile floating placements");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 2);
+    testing::assert_eq(pages[0].runs[0].text, "A");
+    testing::assert_eq(pages[1].runs[0].text, "B");
+    testing::assert_eq(pages[0].shapes[0].y, 10.0);
+    testing::assert_eq(pages[1].shapes[0].y, 60.0);
+}
