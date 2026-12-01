@@ -252,3 +252,21 @@ fn compound_queries_keep_document_order_and_nesting() {
         testing::assert_eq(values::repr(value),expected);
     }
 }
+
+#[test]
+fn page_paper_resets_dimensions_and_margin_rules_fold() {
+    let s="#set page(width: 10pt, height: 20pt, margin: 10pt)\n#set page(\"a11\", width: 30pt, margin:(inside:30pt))\n#context page.width";
+    let doc=testing::expect_ok(compile(s),"paper fold");
+    testing::assert_eq(flat(doc.body),"30pt");
+    testing::assert_eq(attribute(doc.body,"page.margin.inside",""),"30pt");
+    testing::assert_eq(attribute(doc.body,"page.margin.top",""),"10pt");
+    testing::assert_eq(attribute(doc.body,"page.margin.outside",""),"10pt");
+    testing::assert(attribute(doc.body,"page.height","")!="20pt");
+}
+
+#[test]
+fn replaced_heading_still_has_a_location_counter_and_reference() {
+    let s="#set heading(numbering:\"1.\")\n#show heading: it => [Custom]\n= Original <h>\n@h / #context query(heading).first().body / #context counter(heading).get().first()";
+    let doc=testing::expect_ok(compile(s),"replaced heading");
+    testing::assert(flat(doc.body).contains("Section 1 / Original / 1"));
+}

@@ -82,7 +82,7 @@ pub fn evaluate_query_measured(vm: eval::Vm, expression: string, doc: Document, 
 
 fn query_points(node: Content, out: Vec[Point]) {
     if let Some(Value::Location(path)) = values::lookup(node.fields, "__location") {
-        out.push(Point {path,node});
+        out.push(Point {path,node:tag_content(node).unwrap_or(node)});
     }
     for part in node.children { query_points(part,out); }
 }

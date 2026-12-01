@@ -102,6 +102,22 @@ fn update_numbered_counter(vm: eval::Vm, node: Content, index: RefIndex) -> Resu
 }
 
 fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), eval::Error] {
+    number_element(vm, node, index, true)
+}
+
+fn number_element(vm: eval::Vm, node: Content, index: RefIndex, recurse: bool) -> Result[
+    (),
+    eval::Error,
+] {
+    if let Some(original) = tag_content(node) {
+        number_element(vm, original, index, false)?;
+        values::insert_entry(
+            node.fields,
+            "__original",
+            values::Value::Content(to_elements(Vec::from_array([original]))),
+        );
+        return Ok(())
+    }
     if node.kind == "counter.update" || node.kind == "counter.step" {
         update_numbered_counter(vm, node, index)?;
     }
@@ -125,7 +141,7 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
             return Err(at(node, "heading level must be positive"));
         }
         if node.kind == "heading" {
-            synthesize_heading(vm,node,level,depth)?;
+            synthesize_heading(vm, node, level, depth)?;
             node.attrs.set("depth", level.to_string());
         }
         let numbering = node_property(
@@ -183,8 +199,10 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
             }
         }
     }
-    for child in node.children {
-        collect_numbers(vm, child, index)?;
+    if recurse {
+        for child in node.children {
+            collect_numbers(vm, child, index)?;
+        }
     }
     Ok(())
 }
@@ -230,10 +248,23 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             } else {
                 sup + " " + scalar(label)
             };
-            return Ok(Content { text: "", children: Vec::from_array([content("text", text, Vec::new(), node.start, node.end)]), ..node })
+            return Ok(
+                Content {
+                    text: "",
+                    children: Vec::from_array(
+                        [content("text", text, Vec::new(), node.start, node.end)],
+                    ),
+                    ..node,
+                },
+            )
         }
-        if target.kind != "heading" && target.kind != "figure" && target.kind != "equation"
-            && target.kind != "footnote" {
+        if target.kind == "footnote" {
+            let fields = node.fields.copy();
+            values::insert_entry(fields, "body", values::Value::Label(label));
+            node.attrs.set("body", label);
+            return Ok(Content { kind: "footnote", text: "", fields, children: Vec::new(), ..node })
+        }
+        if target.kind != "heading" && target.kind != "figure" && target.kind != "equation" {
             return Err(at(node, "cannot reference " + target.kind));
         }
         let number = target.attrs.get("reference-number").ok_or(

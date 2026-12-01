@@ -73,7 +73,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                     eval::diagnostic(
                         c.start,
                         c.end,
-                        "expected boolean, found " + values::type_name(value),
+                        "expected boolean, found " + values::describe_type(value),
                     ),
                 ),
             }
@@ -94,7 +94,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             eval::diagnostic(
                 function.start,
                 function.end,
-                "expected function, found " + values::type_name(v),
+                "expected function, found " + values::describe_type(v),
             ),
         ),
     };
@@ -103,6 +103,10 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             continue;
         }
         let (pos, named) = vm.eval_args(source, args)?;
+        if target == "page" {
+            if let Some(paper)=values::lookup(named,"paper") { set_paper(styles,paper,args)?; }
+            else if pos.len()>0 { set_paper(styles,pos[0],args)?; }
+        }
         for field in named {
             let mut span = args;
             for pair in args.children {
@@ -118,17 +122,18 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                 "page" => "paper",
                 "text" => match v {
                     values::Value::Length(_, _) => "size",
-                    values::Value::Color(_) => "fill",
+                    values::Value::Color(_) | values::Value::Gradient(_) | values::Value::Tiling(_) => "fill",
                     values::Value::Str(_) | values::Value::Array(_) => "font",
                     _ => return Err(
-                        eval::diagnostic(args.start, args.end, "unexpected positional argument"),
+                        eval::diagnostic(args.start, args.end, "unexpected argument"),
                     ),
                 },
                 "align" => "alignment",
                 _ => return Err(
-                    eval::diagnostic(args.start, args.end, "unexpected positional argument"),
+                    eval::diagnostic(args.start, args.end, "unexpected argument"),
                 ),
             };
+            if values::lookup(named,key).is_some() {return Err(eval::diagnostic(args.start,args.end,"unexpected argument"))}
             set_field(styles, target, values::Entry { key, value: v }, args)?;
         }
     }
@@ -277,8 +282,13 @@ fn sequence(
                     }
                 }
             }
+            let mut at_start = true;
+            for item in result {
+                if item.kind != "space" && item.kind != "parbreak" { at_start=false;break; }
+            }
+            let first_locale = !initial.contains("text.lang") && !initial.contains("text.region");
             for (k, v) in styles.attrs.entries() {
-                if result.len() == 0 || k.starts_with("document.") {
+                if at_start || k.starts_with("document.") || first_locale && (k=="text.lang" || k=="text.region") {
                     initial.set(k, v);
                 }
             }

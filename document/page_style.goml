@@ -1,0 +1,98 @@
+package document;
+
+use module::values;
+use module::values::{Value, Entry};
+use module::parser;
+use module::eval;
+
+fn side_from(entries: Vec[Entry], side: string, fallback: Value) -> Value {
+    let rest = values::lookup(entries, "rest").unwrap_or(fallback);
+    let horizontal = side == "left" || side == "right";
+    let axis = values::lookup(
+        entries,
+        if horizontal {
+            "x"
+        } else {
+            "y"
+        },
+    ).unwrap_or(rest);
+    if horizontal {
+        let edge = if side == "left" {
+            "inside"
+        } else {
+            "outside"
+        };
+        if let Some(v) = values::lookup(entries, edge) {
+            return v;
+        }
+    }
+    values::lookup(entries, side).unwrap_or(axis)
+}
+
+fn page_margin(old: Value, inner: Value) -> Result[Value, string] {
+    let Value::Dict(entries) = inner else { return Ok(inner) };
+    let mut logical = false;
+    let mut physical = false;
+    for e in entries {
+        match e.key {
+            "inside" | "outside" => {
+                logical = true;
+            },
+            "left" | "right" => {
+                physical = true;
+            },
+            "rest" | "x" | "y" | "top" | "bottom" => (),
+            _ => return Err("unexpected key " + values::repr(Value::Str(e.key))),
+        }
+    }
+    if physical && logical {
+        return Err("`inside` and `outside` are mutually exclusive with `left` and `right`");
+    }
+    let inherited = match old {
+        Value::Dict(es) => es,
+        Value::None => Vec::new(),
+        _ => Vec::from_array([Entry { key: "rest", value: old }]),
+    };
+    let two_sided = logical
+        || !physical
+            && (values::lookup(inherited, "inside").is_some()
+                || values::lookup(inherited, "outside").is_some());
+    let sides = Vec::new();
+    for side in["top", "bottom", "left", "right"] {
+        let outer = side_from(inherited, side, Value::None);
+        let v = side_from(entries, side, outer);
+        if let Value::None = v {
+            continue;
+        }
+        let key = if two_sided && side == "left" {
+            "inside"
+        } else if two_sided && side == "right" {
+            "outside"
+        } else {
+            side
+        };
+        sides.push(Entry { key, value: v });
+    }
+    if !two_sided && sides.len() == 4 && values::equal(sides[0].value, sides[1].value)
+        && values::equal(sides[1].value, sides[2].value)
+        && values::equal(sides[2].value, sides[3].value) {
+        return Ok(sides[0].value)
+    }
+    Ok(Value::Dict(sides))
+}
+
+fn set_paper(styles: Styles, paper: Value, at: parser::Node) -> Result[(), eval::Error] {
+    let Value::Str(name) = paper else {
+        return Err(
+            eval::diagnostic(
+                at.start,
+                at.end,
+                "expected string, found " + values::describe_type(paper),
+            ),
+        )
+    };
+    let (w, h) = paper_mm(name).ok_or(eval::diagnostic(at.start, at.end, "unknown paper size"))?;
+    let mm = 72.0 / 25.4;
+    set_field(styles, "page", Entry { key: "width", value: Value::Length(w * mm, 0.0) }, at)?;
+    set_field(styles, "page", Entry { key: "height", value: Value::Length(h * mm, 0.0) }, at)
+}

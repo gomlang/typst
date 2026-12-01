@@ -1,0 +1,54 @@
+package document;
+
+use module::values;
+use module::values::{Value, Element, Entry};
+
+// A show transformation can replace every visible part of a locatable
+// element. Keep its original fields and position for counters and queries.
+
+fn contains_element(nodes: Vec[Content], original: Element) -> bool {
+    for n in nodes {
+        if n.kind == original.name {
+            let candidate = to_elements(Vec::from_array([n]));
+            if values::equal(Value::Content(candidate), Value::Content(Vec::from_array([original]))) {
+                return true;
+            }
+        }
+        if contains_element(n.children, original) {
+            return true;
+        }
+    }
+    false
+}
+
+fn preserved_tag(n: Content, after: Vec[Content]) -> Option[Content] {
+    if !locatable(n.kind) && !n.attrs.contains("label") {
+        return None;
+    }
+    let original = to_elements(Vec::from_array([n]))[0];
+    if contains_element(after, original) {
+        return None;
+    }
+    let fields = Vec::from_array(
+        [Entry { key: "__original", value: Value::Content(Vec::from_array([original])) }],
+    );
+    Some(Content { kind: "context.anchor", text: "", fields, children: Vec::new(), ..n })
+}
+
+fn tag_content(n: Content) -> Option[Content] {
+    if n.kind != "context.anchor" {
+        return None;
+    }
+    let Some(Value::Content(items)) = values::lookup(n.fields, "__original") else {
+        return None
+    };
+    if items.len() != 1 {
+        return None;
+    }
+    let source = from_elements(items, n.start, n.end)[0];
+    let fields = source.fields.copy();
+    if let Some(loc) = values::lookup(n.fields, "__location") {
+        values::insert_entry(fields, "__location", loc);
+    }
+    Some(Content { fields, attrs: n.attrs, ..source })
+}

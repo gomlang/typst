@@ -8,6 +8,15 @@ use module::values::{Value, Entry, Element};
 // carries inherited styles and preformatted strings for the exporters.
 
 fn projected(e: Element) -> Element {
+    if e.name=="context.anchor" {
+        if let Some(Value::Content(items))=values::lookup(e.fields,"__original") {
+            if items.len()==1 {
+                let original=projected(items[0]);
+                if let Some(loc)=values::lookup(e.fields,"__location"){values::insert_entry(original.fields,"__location",loc);}
+                return Element {children:Vec::new(),..original}
+            }
+        }
+    }
     let fields = Vec::new();
     let kids = Vec::new();
     for k in e.children {

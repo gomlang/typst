@@ -58,7 +58,7 @@ fn capture_points(nodes: Vec[Content], prefix: string, out: Vec[Point]) {
             Some(Value::Location(s)) => s,
             _ => child_path(prefix, i),
         };
-        out.push(Point { path, node: n });
+        out.push(Point { path, node: tag_content(n).unwrap_or(n) });
         capture_points(n.children, path, out);
     }
 }

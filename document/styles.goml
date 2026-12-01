@@ -89,11 +89,23 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     (),
     eval::Error,
 ] {
+    library::validate_setting(target, field.key, field.value).map_err(
+        |msg| eval::diagnostic(at.start, at.end, msg),
+    )?;
     if target.starts_with("math.") {
         library::check_math_setting(target, field.key, field.value).map_err(
             |msg| eval::diagnostic(at.start, at.end, msg),
         )?;
     }
+    let field = if target == "page" && field.key == "margin" {
+        let value = page_margin(
+            styles.typed.get("page.margin").unwrap_or(values::Value::None),
+            field.value,
+        ).map_err(|msg| eval::diagnostic(at.start, at.end, msg))?;
+        values::Entry { value, ..field }
+    } else {
+        field
+    };
     let key = target + "." + field.key;
     if key == "html.elem.attrs" {
         let merged: Vec[values::Entry] = match styles.typed.get(key) {
@@ -193,7 +205,7 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
                 eval::diagnostic(
                     at.start,
                     at.end,
-                    "expected datetime, none, or auto, found " + values::type_name(field.value),
+                    "expected datetime, none, or auto, found " + values::describe_type(field.value),
                 ),
             ),
         }
@@ -214,7 +226,7 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
                     eval::diagnostic(
                         at.start,
                         at.end,
-                        "expected string, found " + values::type_name(item),
+                        "expected string, found " + values::describe_type(item),
                     ),
                 )
             };
@@ -241,7 +253,9 @@ fn fold_html_attributes(item: Content, styles: Styles) {
         _ => Vec::new(),
     };
     for entry in inherited {
-        if values::lookup(merged, entry.key).is_none() {merged.push(entry);}
+        if values::lookup(merged, entry.key).is_none() {
+            merged.push(entry);
+        }
     }
     for i in 0..merged.len() {
         let key = "html.attr." + i.to_string();
