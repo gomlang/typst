@@ -15,10 +15,17 @@ struct State {
     pos: Ref[isize],
     depth: isize,
     newlines: string,
+    predictions: HashMap[isize, (Node, isize)],
 }
 
 fn scanner(source: string) -> State {
-    State { source, pos: Ref::new(0), depth: 0, newlines: "contextual" }
+    State {
+        source,
+        pos: Ref::new(0),
+        depth: 0,
+        newlines: "contextual",
+        predictions: HashMap::new(),
+    }
 }
 
 fn peek(p: State, mode: string) -> syntax::Token {
@@ -62,13 +69,34 @@ fn leaf(token: syntax::Token) -> Node {
     }
 }
 
-fn group(kind: string, children: Vec[Node], start: isize) -> Node {
+fn group(kind: string, original: Vec[Node], start: isize) -> Node {
+    let mut children = original;
+    for child in original {
+        if child.kind == "Ungrouped" {
+            children = Vec::new();
+            for item in original {
+                if item.kind == "Ungrouped" {
+                    for nested in item.children {
+                        children.push(nested);
+                    }
+                } else {
+                    children.push(item);
+                }
+            }
+            break;
+        }
+    }
     let end = if children.len() > 0 {
         children[children.len() - 1].end
     } else {
         start
     };
-    Node { kind, start, end, children, message: "" }
+    let begin = if children.len() > 0 {
+        children[0].start
+    } else {
+        start
+    };
+    Node { kind, start: begin, end, children, message: "" }
 }
 
 fn missing(p: State, expected: string) -> Node {
@@ -90,6 +118,7 @@ fn close(p: State, mode: string, kind: string, nodes: Vec[Node]) {
             || (kind == "RightBrace" && nodes[0].kind == "LeftBrace")
             || ((kind == "Star" || kind == "Underscore" || kind == "Dollar")
                 && nodes[0].kind == kind)) {
+        rewind_trivia(p, nodes);
         let first = nodes[0];
         nodes.set(
             0,
@@ -113,10 +142,7 @@ fn trivia(kind: string) -> bool {
 }
 
 fn newline(token: syntax::Token) -> bool {
-    token.kind == "SpaceWithNewline" || token.kind == "Parbreak" || token.text.contains("\n")
-        || token.text.contains("\r")
-        || token.text.contains(" ")
-        || token.text.contains(" ")
+    token.kind == "SpaceWithNewline" || token.kind == "Parbreak"
 }
 
 fn spaces(p: State, nodes: Vec[Node]) {
@@ -145,19 +171,25 @@ fn look(p: State) -> string {
 }
 
 pub fn parse(source: string) -> Node {
-    validate_underscores(markup(scanner(source), "End", false, true),false)
+    validate_underscores(markup(scanner(source), "End", false, true), false)
 }
 
 pub fn parse_code(source: string) -> Node {
-    validate_underscores(code(scanner(source), "End"),false)
+    validate_underscores(code(scanner(source), "End"), false)
 }
 
 pub fn parse_math(source: string) -> Node {
-    validate_underscores(math(scanner(source), "End"),false)
+    validate_underscores(math(scanner(source), "End"), false)
 }
 
 fn nested(p: State) -> State {
-    State { source: p.source, pos: p.pos, depth: p.depth + 1, newlines: p.newlines }
+    State {
+        source: p.source,
+        pos: p.pos,
+        depth: p.depth + 1,
+        newlines: p.newlines,
+        predictions: p.predictions,
+    }
 }
 
 fn depth_error(p: State, mode: string) -> Node {
@@ -188,7 +220,7 @@ fn depth_error(p: State, mode: string) -> Node {
 }
 
 fn line_mode(p: State, mode: string) -> State {
-    State { source: p.source, pos: p.pos, depth: p.depth, newlines: mode }
+    State { newlines: mode, ..p }
 }
 
 // Move leading trivia to the enclosing node and return trailing trivia to its
@@ -199,7 +231,6 @@ fn split_body(nodes: Vec[Node], body: Node) -> Vec[Node] {
     while end > 0 && trivia(children[end - 1].kind) {
         end -= 1;
     }
-
     let mut first = 0;
     while first < end && trivia(children[first].kind) {
         nodes.push(children[first]);
@@ -209,9 +240,12 @@ fn split_body(nodes: Vec[Node], body: Node) -> Vec[Node] {
     for i in first..end {
         inside.push(children[i]);
     }
-    let start = if first < end { children[first].start } else { body.start };
+    let start = if first < end {
+        children[first].start
+    } else {
+        body.start
+    };
     nodes.push(group(body.kind, inside, start));
-
     let trailing: Vec[Node] = Vec::new();
     for i in end..children.len() {
         trailing.push(children[i]);
@@ -226,14 +260,36 @@ fn delimited_body(nodes: Vec[Node], body: Node) {
 }
 
 fn validate_underscores(node: Node, pattern: bool) -> Node {
-    if node.kind == "Underscore" && !pattern {return invalid(node,"expected expression, found underscore");}
-    let mut accept = pattern || node.kind == "Emph" || node.kind == "MathAttach" || node.kind == "Params" || node.kind == "LetBinding" || node.kind == "ForLoop" || node.kind == "DestructAssignment";
+    if node.kind == "Underscore" && !pattern {
+        return invalid(node, "expected expression, found underscore");
+    }
+    let mut accept = pattern || node.kind == "Emph" || node.kind == "MathAttach"
+        || node.kind == "Params"
+        || node.kind == "LetBinding"
+        || node.kind == "ForLoop"
+        || node.kind == "DestructAssignment";
     for i in 0..node.children.len() {
         let child = node.children[i];
-        if child.kind == "Eq" || child.kind == "In" {accept = false;}
+        if child.kind == "Eq" || child.kind == "In" {
+            accept = false;
+        }
         if child.children.len() > 0 || child.kind == "Underscore" {
-            node.children.set(i,validate_underscores(child,accept && !(node.kind == "Params" && child.kind == "Named")));
+            node.children.set(
+                i,
+                validate_underscores(
+                    child,
+                    accept && !(node.kind == "Params" && child.kind == "Named"),
+                ),
+            );
         }
     }
     node
+}
+
+fn rewind_trivia(p: State, nodes: Vec[Node]) {
+    while nodes.len() > 0 && trivia(nodes[nodes.len() - 1].kind) {
+        let trailing = nodes[nodes.len() - 1];
+        nodes.pop();
+        p.pos.set(trailing.start);
+    }
 }

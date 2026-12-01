@@ -47,6 +47,9 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
         }
         if (stop == "Star" || stop == "Underscore")
             && (t.kind == "Parbreak" || t.kind == "RightBracket") {
+            if t.kind == "Parbreak" {
+                nodes.push(take(p, "markup"));
+            }
             break;
         }
         let node = take(p, "markup");

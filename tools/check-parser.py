@@ -2,6 +2,7 @@
 """Compare GoML parser node kinds and UTF-8 byte spans to upstream typst-syntax."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -90,7 +91,8 @@ def build_probes(upstream, work):
     (work / "src/main.rs").write_text(RUST)
     shutil.copy(upstream / "Cargo.lock", work / "Cargo.lock")
     subprocess.run(["cargo", "build", "--ignore-rust-version"], cwd=work, check=True)
-    return work / "_artifact/bin/typst", work / "target/debug/parseoracle"
+    target = work / os.environ.get("CARGO_TARGET_DIR", "target")
+    return work / "_artifact/bin/typst", target / "debug/parseoracle"
 
 
 def compare(paths, local, upstream, folder):
