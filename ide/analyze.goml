@@ -9,7 +9,7 @@ use module::symbols;
 fn analyze_value(project: Project, src: source::Source, visible: Vec[Binding], expression: string) -> Option[
     values::Value,
 ] {
-    let vm = eval::Vm::new().loading(src.id, project.load);
+    let vm = analysis_vm(project, src);
     let done: HashMap[string, bool] = HashMap::new();
     for b in visible {
         let decl = b.src.entries[b.declaration].node;
@@ -36,6 +36,7 @@ fn analyze_value(project: Project, src: source::Source, visible: Vec[Binding], e
 fn add_value_fields(c: Candidates, v: values::Value) -> () {
     let rows = match v {
         Dict(entries) => entries,
+        Args(items) => values::argument_parts(items).1,
         Module(m) => m.get().fields,
         Content(nodes) => if nodes.len() == 1 {
             nodes[0].fields
@@ -125,7 +126,9 @@ pub fn definition(project: Project, src: source::Source, cursor: isize, before: 
     if let Some(b) = binding_at(project, src, at, visible) {
         let parent = src.entries[at].parent;
         let closure = child(b.src, b.declaration, "Closure");
-        if b.src.id != src.id && kind(src, parent) == "FieldAccess" && closure >= 0 {
+        if b.src.id != src.id
+            && (kind(src, parent) == "FieldAccess" || kind(src, parent) == "MathFieldAccess")
+            && closure >= 0 {
             return Some(Definition::Span(b.src.entries[closure].span));
         }
         return Some(Definition::Span(b.src.entries[b.ident].span));
@@ -153,6 +156,17 @@ pub struct Tooltip {
 }
 
 fn value_tip(v: values::Value) -> Option[Tooltip] {
+    if let values::Value::Builtin(f) = v {
+        let path = f.split(".");
+        let row = if path.len() > 1 {
+            record(path[0], path[path.len() - 1])
+        } else {
+            record("std", f)
+        };
+        if row.len() > 2 && row[2] != "" {
+            return Some(Tooltip { kind: "text", text: row[2] });
+        }
+    }
     Some(Tooltip { kind: "code", text: values::repr(v) })
 }
 
@@ -177,11 +191,48 @@ pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: boo
     if k == "Numeric" {
         return length_tip(project, src, at);
     }
-    let parent_kind = kind(src, src.entries[at].parent);
-    if (k == "Dot" || k == "MathIdent") && parent_kind == "MathFieldAccess" {
-        let parent = src.entries[at].parent;
+    let parent = src.entries[at].parent;
+    let parent_kind = kind(src, parent);
+    if (k == "Ident" || k == "MathIdent") && parent_kind == "Named" && direct(src, parent)[0] == at {
+        let name = callee(src, at);
+        let name = if name == "hat" && ancestor(src, at, "|MathArgs|") >= 0 {
+            "math.accent"
+        } else {
+            name
+        };
+        for p in signature_parameters(project, src, at, name) {
+            if p.name == text && p.documentation != "" {
+                let first = p.documentation.split(". ")[0];
+                return Some(
+                    Tooltip {
+                        kind: "text",
+                        text: if first.byte_len() < p.documentation.byte_len() {
+                            first + "."
+                        } else {
+                            first
+                        },
+                    },
+                );
+            }
+        }
+    }
+    if parent_kind == "MathFieldAccess" || parent_kind == "FieldAccess" {
         if direct(src, parent)[0] != at {
-            return symbol_tip(slice(src, parent));
+            let base = slice(src, parent);
+            let visible = bindings(project, src, cursor);
+            let last = direct(src, parent);
+            if let Some(binding) = binding_at(project, src, last[last.len() - 1], visible) {
+                let docs = doc_comment(binding.src, binding.declaration);
+                if docs != "" {
+                    return Some(Tooltip { kind: "text", text: docs });
+                }
+            }
+            if let Some(v) = analyze_value(project, src, visible, base) {
+                return value_tip(v);
+            }
+            if let Some(tip) = symbol_tip(base) {
+                return Some(tip);
+            }
         }
     }
     if k == "Ident" || k == "MathIdent" {
@@ -229,15 +280,37 @@ pub fn tooltip(project: Project, src: source::Source, cursor: isize, before: boo
             return Some(Tooltip { kind: "text", text: row[2] });
         }
         if k == "MathIdent" {
+            let hits = analyze_expr(project, src, at);
+            if !hits.is_empty() {
+                return value_tip(hits[0].0);
+            }
             if let Some(tip) = symbol_tip(text) {
                 return Some(tip);
             }
         }
+        if ancestor(src, at, "|ImportItems|") >= 0 {
+            for item in named_items(project, src, at) {
+                if item.name() == text {
+                    if let Some(v) = item.value() {
+                        return value_tip(v);
+                    }
+                }
+            }
+        }
         return analyze_value(project, src, visible, text).and_then(|v| value_tip(v));
     }
-    if k == "Dot" || k == "Comma" || k == "LeftParen" || k == "RightParen" || k == "Colon" {
-        let expr = ancestor(src, at, "|FuncCall|Parenthesized|FieldAccess|Array|Dict|");
-        if expr >= 0 {
+    let punctuation = "|Dot|Comma|Semicolon|Dots|Colon|LeftParen|RightParen|LeftBracket|RightBracket|LeftBrace|RightBrace|Hash|";
+    if punctuation.contains("|" + k + "|") {
+        let expr = ancestor(
+            src,
+            at,
+            "|ContentBlock|CodeBlock|FuncCall|MathCall|Parenthesized|FieldAccess|MathFieldAccess|Array|Dict|SetRule|",
+        );
+        if expr >= 0 && kind(src, expr) != "SetRule" {
+            let hits = analyze_expr(project, src, expr);
+            if !hits.is_empty() {
+                return value_tip(hits[0].0);
+            }
             return analyze_value(project, src, bindings(project, src, cursor), slice(src, expr)).and_then(
                 |v| value_tip(v),
             );

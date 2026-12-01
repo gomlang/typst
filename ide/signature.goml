@@ -1,0 +1,166 @@
+package ide;
+
+use module::source;
+use std::num;
+
+pub struct Parameter {
+    pub name: string,
+    pub positional: bool,
+    pub named: bool,
+    pub variadic: bool,
+    pub required: bool,
+    pub types: Vec[string],
+    pub default_value: string,
+    pub documentation: string,
+}
+
+pub struct Signature {
+    pub name: string,
+    pub parameters: Vec[Parameter],
+    pub active: Option[isize],
+}
+
+fn native_parameters(name: string) -> Vec[Parameter] {
+    let params = Vec::new();
+    for id in native_signature(name).split(",") {
+        let Ok(idx) = num::parse_int_structured(id) else {
+            continue;
+        };
+        let cols = parameter_rows(idx / 32).split("\n")[idx % 32].split("\t");
+        if cols.len() < 5 {
+            continue;
+        }
+        let flags = cols[1];
+        params.push(
+            Parameter {
+                name: cols[0],
+                positional: flags.contains("p"),
+                named: flags.contains("n"),
+                variadic: flags.contains("v"),
+                required: flags.contains("r"),
+                types: cols[2].split("|"),
+                default_value: cols[4],
+                documentation: cols[3],
+            },
+        );
+    }
+    params
+}
+
+fn signature_parameters(project: Project, src: source::Source, at: isize, name: string) -> Vec[
+    Parameter,
+] {
+    let visible = bindings(project, src, src.entries[at].node.start);
+    let parts = name.split(".");
+    let mut b = lookup(visible, parts[0]);
+    for i in 1..parts.len() {
+        if let Some(file) = b.and_then(|item| item.module) {
+            b = lookup(bindings(project, file, file.text().byte_len()), parts[i]);
+        } else {
+            b = None;
+            break;
+        }
+    }
+    if let Some(found) = b {
+        let base = found.src;
+        let func = child(base, found.declaration, "Closure");
+        if func >= 0 {
+            let out = Vec::new();
+            for param in direct(base, child(base, func, "Params")) {
+                let k = kind(base, param);
+                if k == "Comma" || k == "LeftParen" || k == "RightParen" {
+                    continue;
+                }
+                let p = direct(base, param);
+                let named = k == "Named";
+                let variadic = k == "Spread";
+                let label = if named && !p.is_empty() {
+                    slice(base, p[0])
+                } else if variadic && p.len() > 1 {
+                    slice(base, p[1])
+                } else {
+                    slice(base, param)
+                };
+                let d = if named && p.len() > 2 {
+                    slice(base, p[2])
+                } else {
+                    ""
+                };
+                out.push(
+                    Parameter {
+                        name: label,
+                        required: !named && !variadic,
+                        named,
+                        positional: !named,
+                        variadic,
+                        types: Vec::from_array(["any"]),
+                        default_value: d,
+                        documentation: doc_comment(base, param),
+                    },
+                );
+            }
+            return out;
+        }
+    }
+    let math = ancestor(src, at, "|MathArgs|") >= 0;
+    let key = if math && !name.contains(".") && native_signature("math." + name) != "" {
+        "math." + name
+    } else {
+        name
+    };
+    native_parameters(
+        if key.starts_with("std.") {
+            key.byte_slice(4, key.byte_len())
+        } else {
+            key
+        },
+    )
+}
+
+pub fn signature(project: Project, src: source::Source, cursor: isize) -> Option[Signature] {
+    let at = leaf_at(src, cursor, true);
+    let args = ancestor(src, at, "|Args|MathArgs|");
+    if args < 0 || (kind(src, at) == "RightParen" && src.entries[at].parent == args) {
+        return None;
+    }
+    let name = callee(src, args);
+    if name == "" {
+        return None;
+    }
+    let params = signature_parameters(project, src, args, name);
+    let mut positional = 0;
+    let mut named = "";
+    for c in direct(src, args) {
+        let n = src.entries[c].node;
+        if n.start >= cursor {
+            break;
+        }
+        if n.kind == "Named" {
+            let entries = direct(src, c);
+            if n.end >= cursor && !entries.is_empty() {
+                named = slice(src, entries[0]);
+            }
+        } else if n.kind != "Comma" && n.kind != "Semicolon" && n.kind != "LeftParen"
+            && n.kind != "RightParen"
+            && n.end < cursor {
+            positional += 1;
+        }
+    }
+    let mut active: Option[isize] = None;
+    for i in 0..params.len() {
+        let p = params[i];
+        if named != "" {
+            if p.name == named {
+                active = Some(i);
+                break;
+            }
+        } else if p.positional {
+            if positional == 0 || p.variadic {
+                active = Some(i);
+                break;
+            }
+            positional -= 1;
+        }
+    }
+    Some(Signature { name, parameters: params, active })
+}

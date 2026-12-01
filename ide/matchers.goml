@@ -1,0 +1,228 @@
+package ide;
+
+use module::source;
+use module::values;
+use module::values::{Value};
+use std::path;
+
+pub enum DerefTarget {
+    VarAccess(isize),
+    Callee(isize),
+    ImportPath(isize),
+    IncludePath(isize),
+    Code(isize),
+    Label(isize),
+    Ref(isize),
+}
+
+pub fn deref_target(src: source::Source, index: isize) -> Option[DerefTarget] {
+    let mut i = index;
+    while i >= 0 && i < src.entries.len() {
+        let parent = src.entries[i].parent;
+        match kind(src, i) {
+            "Label" => return Some(DerefTarget::Label(i)),
+            "Ref" => return Some(DerefTarget::Ref(i)),
+            "Ident" | "FieldAccess" | "MathIdent" | "MathFieldAccess" => return Some(
+                DerefTarget::VarAccess(i),
+            ),
+            "FuncCall" | "SetRule" => {
+                let parts = direct(src, i);
+                let offset = if kind(src, i) == "SetRule" {
+                    1
+                } else {
+                    0
+                };
+                if parts.len() > offset {
+                    return Some(DerefTarget::Callee(parts[offset]));
+                }
+                return None;
+            },
+            "Str" => return Some(
+                match kind(src, parent) {
+                    "ModuleImport" => DerefTarget::ImportPath(i),
+                    "ModuleInclude" => DerefTarget::IncludePath(i),
+                    _ => DerefTarget::Code(i),
+                },
+            ),
+            "None" | "Auto" | "Bool" | "Int" | "Float" | "Numeric" | "CodeBlock" | "ContentBlock" | "Array" | "Dict" | "Parenthesized" | "LetBinding" | "ShowRule" | "Contextual" | "Conditional" | "WhileLoop" | "ForLoop" | "ModuleImport" | "ModuleInclude" | "LoopBreak" | "LoopContinue" | "FuncReturn" => return Some(
+                DerefTarget::Code(i),
+            ),
+            "Text" | "Strong" | "Emph" | "Raw" | "Equation" | "Space" | "MathLetter" | "MathSymbol" | "MathNumber" | "MathShorthand" | "MathDelimited" | "MathAttach" | "MathFrac" | "MathCall" | "Heading" | "ListItem" | "EnumItem" | "TermsItem" | "Unary" | "Binary" | "Closure" | "Link" | "Linebreak" | "Escape" | "Shorthand" | "SmartQuote" => return None,
+            _ => {
+                i = parent;
+            },
+        }
+    }
+    None
+}
+
+pub enum NamedItem {
+    Var(string, source::Span),
+    Fn(string, source::Span),
+    Module(string, source::Span, Option[Value]),
+    Import(string, source::Span, Option[Value]),
+}
+
+impl NamedItem {
+    pub fn name(self: NamedItem) -> string {
+        match self {
+            Var(n, _) | Fn(n, _) | Module(n, _, _) | Import(n, _, _) => n,
+        }
+    }
+
+    pub fn span(self: NamedItem) -> source::Span {
+        match self {
+            Var(_, s) | Fn(_, s) | Module(_, s, _) | Import(_, s, _) => s,
+        }
+    }
+
+    pub fn value(self: NamedItem) -> Option[Value] {
+        match self {
+            Module(_, _, v) | Import(_, _, v) => v,
+            _ => None,
+        }
+    }
+}
+
+fn pattern_items(src: source::Source, at: isize, closure: bool, out: Vec[NamedItem]) {
+    let entries = Vec::new();
+    push_pattern(entries, src, at, at);
+    for b in entries {
+        out.push(
+            if closure {
+                NamedItem::Fn(b.name, src.entries[b.ident].span)
+            } else {
+                NamedItem::Var(b.name, src.entries[b.ident].span)
+            },
+        );
+    }
+}
+
+fn import_items(project: Project, src: source::Source, at: isize, out: Vec[NamedItem]) {
+    let parts = direct(src, at);
+    if parts.len() < 2 {
+        return;
+    }
+    let target = parts[1];
+    let source_value = analyze_import(project, src, target);
+    let alias = child(src, at, "Ident");
+    let items = child(src, at, "ImportItems");
+    let star = child(src, at, "Star");
+    let other = import_source(project, src, at);
+    if alias >= 0 || items < 0 && star < 0 {
+        let idx = if alias >= 0 {
+            alias
+        } else {
+            target
+        };
+        let name = if alias >= 0 {
+            slice(src, alias)
+        } else {
+            path::file_stem(unquote(slice(src, target))).unwrap_or("")
+        };
+        if name != "" {
+            out.push(NamedItem::Module(name, src.entries[idx].span, source_value));
+        }
+    }
+    if star >= 0 {
+        if let Some(imported) = other {
+            for b in bindings(project, imported, imported.text().byte_len()) {
+                out.push(
+                    NamedItem::Import(
+                        b.name,
+                        b.src.entries[b.ident].span,
+                        source_value.and_then(|v| optional(values::field(v, b.name))),
+                    ),
+                );
+            }
+        }
+    }
+    for item in direct(src, items) {
+        if kind(src, item) != "ImportItemPath" && kind(src, item) != "RenamedImportItem" {
+            continue;
+        }
+        let path_node = if kind(src, item) == "ImportItemPath" {
+            item
+        } else {
+            child(src, item, "ImportItemPath")
+        };
+        let mut bound = child(src, item, "Ident");
+        let mut value = source_value;
+        let mut imported = other;
+        let mut actual: Option[source::Span] = None;
+        for seg in direct(src, path_node) {
+            if kind(src, seg) != "Ident" {
+                continue;
+            }
+            if path_node == item || bound < 0 {
+                bound = seg;
+            }
+            let name = slice(src, seg);
+            value = value.and_then(|v| optional(values::field(v, name)));
+            if let Some(file) = imported {
+                let b = lookup(bindings(project, file, file.text().byte_len()), name);
+                imported = b.and_then(|binding| binding.module);
+                actual = b.map(|binding| binding.src.entries[binding.ident].span);
+            }
+        }
+        if bound >= 0 {
+            out.push(
+                NamedItem::Import(
+                    slice(src, bound),
+                    actual.unwrap_or(src.entries[bound].span),
+                    value,
+                ),
+            );
+        }
+    }
+}
+
+pub fn named_items(project: Project, src: source::Source, index: isize) -> Vec[NamedItem] {
+    let out = Vec::new();
+    let mut at = index;
+    while at >= 0 && at < src.entries.len() {
+        let parent = src.entries[at].parent;
+        let siblings = if parent >= 0 {
+            direct(src, parent)
+        } else {
+            Vec::from_array([at])
+        };
+        let mut i = siblings.len();
+        while i > 0 {
+            i -= 1;
+            let s = siblings[i];
+            if s > at {
+                continue;
+            }
+            if kind(src, s) == "ModuleImport" {
+                import_items(project, src, s, out);
+            }
+            if kind(src, s) == "LetBinding" {
+                let parts = direct(src, s);
+                if parts.len() > 1 {
+                    let is_fn = kind(src, parts[1]) == "Closure";
+                    let name = if is_fn {
+                        child(src, parts[1], "Ident")
+                    } else {
+                        parts[1]
+                    };
+                    if name >= 0 {
+                        pattern_items(src, name, is_fn, out);
+                    }
+                }
+            }
+        }
+        let body = direct(src, parent);
+        if kind(src, parent) == "Closure" && body.len() > 0 && body[body.len() - 1] == at {
+            let params = child(src, parent, "Params");
+            if params >= 0 {
+                pattern_items(src, params, false, out);
+            }
+        }
+        if kind(src, parent) == "ForLoop" && body.len() > 2 && body[body.len() - 1] == at {
+            pattern_items(src, body[1], false, out);
+        }
+        at = parent;
+    }
+    out
+}

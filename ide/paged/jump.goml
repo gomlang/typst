@@ -22,16 +22,47 @@ fn contains(run: layout::TextRun, point: Position) -> bool {
         && point.y <= run.y
 }
 
+fn transformed(g: layout::Group, p: Position) -> Position {
+    Position { x: g.a * p.x + g.c * p.y + g.e, y: g.b * p.x + g.d * p.y + g.f, ..p }
+}
+
+fn inverse(g: layout::Group, p: Position) -> Option[Position] {
+    let det = g.a * g.d - g.b * g.c;
+    if det == 0.0 {
+        return None;
+    }
+    let x = p.x - g.e;
+    let y = p.y - g.f;
+    let local = Position { x: (g.d * x - g.c * y) / det, y: (g.a * y - g.b * x) / det, ..p };
+    if g.clip_width >= 0.0
+        && (local.x < 0.0 || local.x > g.clip_width || local.y < 0.0 || local.y > g.clip_height) {
+        return None;
+    }
+    Some(local)
+}
+
+fn anchor_in(frame: layout::Page, page: isize, name: string) -> Option[Position] {
+    for a in frame.anchors {
+        if a.label == name {
+            return Some(Position { page, x: a.x, y: a.y });
+        }
+    }
+    for g in frame.groups {
+        if let Some(p) = anchor_in(g.frame.get(), page, name) {
+            return Some(transformed(g, p));
+        }
+    }
+    None
+}
+
 fn link(pages: Vec[layout::Page], target: string) -> Option[Jump] {
     if !target.starts_with("#") {
         return Some(Jump::Url(target));
     }
     let name = target.byte_slice(1, target.byte_len());
     for i in 0..pages.len() {
-        for anchor in pages[i].anchors {
-            if anchor.label == name {
-                return Some(Jump::Position(Position { page: i + 1, x: anchor.x, y: anchor.y }));
-            }
+        if let Some(p) = anchor_in(pages[i], i + 1, name) {
+            return Some(Jump::Position(p));
         }
     }
     None
@@ -54,7 +85,15 @@ fn offset(book: fonts::FontBook, src: source::Source, run: layout::TextRun, x: f
         start
     };
     let mut left = run.x;
-    for glyph in book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl) {
+    for glyph in book.shape_with(
+        run.families,
+        run.text,
+        run.size,
+        run.bold,
+        run.italic,
+        run.mono,
+        run.rtl,
+    ) {
         let length = glyph.text.byte_len();
         let right = left + glyph.advance;
         let next = if run.rtl {
@@ -83,19 +122,65 @@ pub fn jump_from_click(pages: Vec[layout::Page], src: source::Source, point: Pos
     if point.page < 1 || point.page > pages.len() {
         return None;
     }
-    let runs = pages[point.page - 1].runs;
-    for run in runs {
-        if run.link != "" && contains(run, point) {
-            return link(pages, run.link);
+    jump_from_click_in_frame(pages, src, pages[point.page - 1], point)
+}
+
+pub fn jump_from_click_in_frame(
+    pages: Vec[layout::Page],
+    src: source::Source,
+    frame: layout::Page,
+    point: Position,
+) -> Option[Jump] {
+    for run in frame.runs {
+        if run.link != "" && run.x <= point.x && point.x <= run.x + run.width
+            && point.y >= run.y - run.link_above
+            && point.y <= run.y + run.link_below {
+            if let Some(target) = link(pages, run.link) {
+                return Some(target);
+            }
         }
     }
-    let mut i = runs.len();
-    while i > 0 {
+    let mut i = frame.runs.len();
+    loop {
+        let mut j = frame.groups.len();
+        while j > 0 {
+            j -= 1;
+            let g = frame.groups[j];
+            if g.before == i {
+                if let Some(local) = inverse(g, point) {
+                    if let Some(hit) = jump_from_click_in_frame(pages, src, g.frame.get(), local) {
+                        return Some(hit);
+                    }
+                }
+            }
+        }
+        if i == 0 {
+            break;
+        }
         i -= 1;
-        let run = runs[i];
+        let run = frame.runs[i];
         if contains(run, point) {
             if let Some(pos) = offset(fonts::FontBook::system(), src, run, point.x) {
                 return Some(Jump::File(src.id, pos));
+            }
+        }
+    }
+    None
+}
+
+fn find_span(frame: layout::Page, page: isize, start: isize, end: isize) -> Option[Position] {
+    for i in 0..frame.runs.len() + 1 {
+        for g in frame.groups {
+            if g.before == i {
+                if let Some(p) = find_span(g.frame.get(), page, start, end) {
+                    return Some(transformed(g, p));
+                }
+            }
+        }
+        if i < frame.runs.len() {
+            let run = frame.runs[i];
+            if run.source_start < end && start < run.source_end {
+                return Some(Position { page, x: run.x, y: run.y });
             }
         }
     }
@@ -110,11 +195,8 @@ pub fn jump_from_cursor(pages: Vec[layout::Page], src: source::Source, cursor: i
         return positions;
     };
     for i in 0..pages.len() {
-        for run in pages[i].runs {
-            if run.source_start < end && start < run.source_end {
-                positions.push(Position { page: i + 1, x: run.x, y: run.y });
-                break;
-            }
+        if let Some(p) = find_span(pages[i], i + 1, start, end) {
+            positions.push(p);
         }
     }
     positions

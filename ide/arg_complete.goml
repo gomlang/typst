@@ -1,0 +1,183 @@
+package ide;
+
+use module::source;
+use module::library;
+use module::document;
+use module::values;
+use module::values::{Value};
+
+fn accepts_type(v: Value, types: Vec[string], depth: isize) -> bool {
+    if types.contains("any") || types.contains(values::type_name(v)) {
+        return true;
+    }
+    if depth < 2 {
+        let rows = match v {
+            Value::Dict(es) => es,
+            Value::Module(m) => m.get().fields,
+            _ => Vec::new(),
+        };
+        for e in rows {
+            if accepts_type(e.value, types, depth + 1) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn complete_type(
+    c: Candidates,
+    project: Project,
+    src: source::Source,
+    visible: Vec[Binding],
+    func: string,
+    p: Parameter,
+    cursor: isize,
+) {
+    for t in p.types {
+        if t.starts_with("=") {
+            c.add("constant", t.byte_slice(1, t.byte_len()), "", p.documentation);
+            continue;
+        }
+        match t {
+            "bool" => {
+                c.add("constant", "true", "", "");
+                c.add("constant", "false", "", "");
+            },
+            "int" => c.add("syntax", "integer", "${0}", ""),
+            "str" => c.add("syntax", "string", "\"${}\"", ""),
+            "any" => {
+                add_catalog(c, "std", "code");
+                c.add("syntax", "string", "", "");
+                c.add("syntax", "float", "", "");
+            },
+            "content" if func == "figure" => {
+                c.add("func", "image", "image(\"${}\"),", "");
+                c.add("func", "table", "table(\n  ${}\n),", "");
+            },
+            _ => c.add("syntax", t, "", ""),
+        }
+    }
+    if func == "text" && p.name == "font" {
+        let prefix = src.text().byte_slice(0, cursor);
+        let math = prefix.contains("show math.equation:");
+        for font in project.fonts {
+            if !math || font.contains("Math") {
+                c.add("font", "\"" + font + "\"", "", "");
+            }
+        }
+    }
+    for row in catalog("std").split("\n") {
+        let cols = row.split("\t");
+        if cols.len() > 2 && cols[1] == "constant" {
+            if let Some(v) = library::lookup(cols[0]) {
+                if accepts_type(v, p.types, 0) {
+                    c.add("constant", cols[0], "", cols[2]);
+                }
+            }
+        }
+    }
+    for b in visible {
+        if let Some(v) = analyze_value(project, src, visible, b.name) {
+            if accepts_type(v, p.types, 0) {
+                add_binding(c, b, "code");
+            }
+        }
+    }
+}
+
+fn argument_completions(
+    c: Candidates,
+    project: Project,
+    output: Option[document::Document],
+    src: source::Source,
+    at: isize,
+    cursor: isize,
+    word: isize,
+    explicit: bool,
+    visible: Vec[Binding],
+) -> Option[Completions] {
+    if at < 0 {
+        return None;
+    }
+    let mut parent = src.entries[at].parent;
+    if kind(src, parent) == "Named" {
+        parent = src.entries[parent].parent;
+    }
+    if kind(src, parent) != "Args" {
+        return None;
+    }
+    let func = callee(src, parent);
+    let mut deciding = at;
+    while deciding > parent {
+        let k = kind(src, deciding);
+        if k == "Colon" || k == "Comma" || k == "LeftParen" || k == "RightParen" {
+            break;
+        }
+        deciding -= 1;
+    }
+    let k = kind(src, deciding);
+    if k == "RightParen" {
+        return None;
+    }
+    let done = Completions { from: word, items: c.items };
+    if k == "Comma" && !explicit && cursor == src.entries[deciding].node.end {
+        return Some(done);
+    }
+    let params = signature_parameters(project, src, at, func);
+    if k == "Colon" {
+        let named = src.entries[deciding].parent;
+        for p in params {
+            if p.name == slice(src, direct(src, named)[0]) {
+                complete_type(c, project, src, visible, func, p, cursor);
+            }
+        }
+        return Some(done);
+    }
+    let mut count = 0;
+    let named = Vec::new();
+    for arg in direct(src, parent) {
+        let kind = kind(src, arg);
+        if kind == "Named" {
+            named.push(slice(src, direct(src, arg)[0]));
+        } else if kind != "LeftParen" && kind != "RightParen" && kind != "Comma" && kind != "Spread"
+            && src.entries[arg].node.end < cursor {
+            count += 1;
+        }
+    }
+    let ext = path_filter(func);
+    if ext != "-" {
+        add_paths(c, project, src, "", ext);
+    }
+    for p in params {
+        if p.positional {
+            if count > 0 && !p.variadic {
+                count -= 1;
+            } else {
+                complete_type(c, project, src, visible, func, p, cursor);
+            }
+        }
+        if p.named && !named.contains(p.name) {
+            c.add(
+                "param",
+                p.name,
+                if p.name == "caption" {
+                    "caption: [${}]"
+                } else {
+                    p.name + ": ${}"
+                },
+                p.documentation,
+            );
+        }
+    }
+    if func == "cite" {
+        if let Some(doc) = output {
+            let (labels, split) = analyze_labels(doc);
+            for i in split..labels.len() {
+                let item = labels[i];
+                c.add("label", item.label, "<" + item.label + ">", item.detail.unwrap_or(""));
+            }
+        }
+    }
+    Some(done)
+}

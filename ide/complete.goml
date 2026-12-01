@@ -1,6 +1,9 @@
 package ide;
 
 use module::source;
+use module::symbols;
+use module::values;
+use module::document;
 use std::path;
 
 #[derive(Debug, PartialEq)]
@@ -179,6 +182,23 @@ fn add_fields(
             return;
         }
     }
+    let sym = if key.starts_with("sym.") {
+        key.byte_slice(4, key.byte_len())
+    } else {
+        key
+    };
+    if symbols::has_symbol(sym) {
+        for row in symbols::variant_rows(sym).split("\n") {
+            let cols = row.split("\t");
+            if cols.len() > 1 {
+                for modifier in cols[0].split(".") {
+                    if modifier != "" {
+                        c.add("symbol", modifier, "", cols[1]);
+                    }
+                }
+            }
+        }
+    }
     add_catalog(c, key, "code");
     if key == "assert" {
         c.add("func", "eq", "eq(${})", "");
@@ -228,6 +248,19 @@ pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explic
     if !src.text().is_char_boundary(cursor) {
         return None;
     }
+    return autocomplete_with_output(project, None, src, cursor, explicit);
+}
+
+pub fn autocomplete_with_output(
+    project: Project,
+    output: Option[document::Document],
+    src: source::Source,
+    cursor: isize,
+    explicit: bool,
+) -> Option[Completions] {
+    if !src.text().is_char_boundary(cursor) {
+        return None;
+    }
     let at = leaf_at(src, cursor, true);
     let k = kind(src, at);
     if k == "BlockComment" || k == "LineComment" || k == "Shebang" {
@@ -255,7 +288,8 @@ pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explic
             dot -= 1;
         }
     }
-    if dot > 0 && t.byte_get(dot - 1) == b'.' {
+    if k != "Str" && dot > 0 && t.byte_get(dot - 1) == b'.'
+        && (dot < 2 || t.byte_get(dot - 2) != b'.') {
         let mut end = dot - 1;
         if m == "code" {
             while end > 0 && t.byte_get(end - 1) == b' ' {
@@ -280,6 +314,21 @@ pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explic
         }
         if base != ""
             && (m != "markup" || start > 0 && t.byte_get(start - 1) == b'#' || base == "()") {
+            let rule = ancestor(src, at, "|ShowRule|");
+            let closure = ancestor(src, at, "|Closure|");
+            if rule >= 0 && closure >= 0 {
+                let params = child(src, closure, "Params");
+                if params >= 0 && slice(src, params) == base {
+                    let parts = direct(src, rule);
+                    if parts.len() > 1 {
+                        let selector = slice(src, parts[1]);
+                        add_catalog(c, std::text::replace(selector, ".", "-"), "code");
+                        for field in values::element_fields(selector).unwrap_or("").split(" ") {
+                            c.add("constant", field, "", "");
+                        }
+                    }
+                }
+            }
             add_fields(c, project, src, base, visible);
             return Some(Completions { from: word, items: c.items });
         }
@@ -293,7 +342,7 @@ pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explic
             path_filter(name)
         };
         if ext != "-" {
-            let prefix = t.byte_slice(n.start + 1, cursor).split("\"")[0];
+            let prefix = unquote(slice(src, at));
             add_paths(c, project, src, prefix, ext);
         } else if name == "text" {
             for font in project.fonts {
@@ -321,6 +370,44 @@ pub fn autocomplete(project: Project, src: source::Source, cursor: isize, explic
                 items: c.items,
             },
         );
+    }
+    if let Some(done) = argument_completions(
+        c,
+        project,
+        output,
+        src,
+        at,
+        cursor,
+        word,
+        explicit,
+        visible,
+    ) {
+        return Some(done);
+    }
+    if ancestor(src, at, "|Destructuring|") >= 0 {
+        return Some(Completions { from: cursor, items: c.items });
+    }
+    let collection = ancestor(src, at, "|Dict|Array|");
+    if collection >= 0 {
+        let mut previous = at;
+        while previous >= 0
+            && (kind(src, previous).starts_with("Space")
+                || !src.entries[previous].node.children.is_empty()) {
+            previous -= 1;
+        }
+        let pk = kind(src, previous);
+        let slot = if kind(src, collection) == "Dict" {
+            pk == "Colon"
+        } else {
+            pk == "LeftParen" || pk == "Comma"
+        };
+        if !slot || !explicit {
+            return Some(Completions { from: cursor, items: c.items });
+        }
+        m = "code";
+    }
+    if k == "MathIdent" {
+        m = "math";
     }
     if k == "Ident" || k == "MathLetter" || k == "MathIdent" {
         from = src.entries[at].node.start;

@@ -129,3 +129,15 @@ fn path_and_export_completions_in_imports() -> () {
     testing::assert(items.contains("*") && items.contains("this") && items.contains("that"));
     testing::assert(!items.contains("figure"));
 }
+
+#[test]
+fn signature_tracks_named_arguments_and_local_defaults() -> () {
+    let project = ide::Project::empty();
+    let text = "#let f(x, y: 3) = x + y; #f(1, y: 2)";
+    let src = source::Source::new("main.typ", text);
+    let sig = testing::expect_some(ide::signature(project, src, text.byte_len() - 1), "signature");
+    testing::assert_eq(sig.name, "f");
+    testing::assert_eq(sig.parameters.len(), 2);
+    testing::assert_eq(sig.parameters[1].default_value, "3");
+    testing::assert_eq(sig.active, Option::Some(1));
+}

@@ -1,0 +1,173 @@
+package ide;
+
+use module::document;
+use module::eval;
+use module::clock;
+use module::source;
+use module::values;
+use module::values::{Value, Entry};
+use std::bytes;
+use std::path;
+
+fn analysis_vm(project: Project, src: source::Source) -> eval::Vm {
+    document::world_vm(
+        src.id,
+        project.load,
+        |from, name| (project.load)(from, name).map(
+            |pair| bytes::Bytes::from_string(pair.1).to_vec(),
+        ),
+        |from, name| Ok(("", path::join(path::parent(from).unwrap_or(""), name))),
+        Vec::new(),
+        "paged",
+        clock::snapshot(None),
+    )
+}
+
+pub type Observation = (Value, Option[Vec[Entry]]);
+
+fn style_value(styles: Option[Vec[Entry]]) -> Value {
+    match styles {
+        Some(fields) => Value::Dict(fields),
+        None => Value::None,
+    }
+}
+
+pub fn analyze_expr(project: Project, src: source::Source, index: isize) -> Vec[Observation] {
+    let out: Vec[Observation] = Vec::new();
+    if index < 0 || index >= src.entries.len() {
+        return out;
+    }
+    let n = src.entries[index].node;
+    let vm = analysis_vm(project, src);
+    match n.kind {
+        "None" | "Auto" | "Bool" | "Int" | "Float" | "Numeric" | "Str" => {
+            if let Ok(v) = vm.eval(src.text(), n) {
+                out.push((v, None));
+            }
+            return out;
+        },
+        "Contextual" => {
+            let body = direct(src, index);
+            if body.len() > 1 {
+                return analyze_expr(project, src, body[body.len() - 1]);
+            }
+        },
+        _ => (),
+    }
+    let parent = src.entries[index].parent;
+    if kind(src, parent) == "FieldAccess" || kind(src, parent) == "MathFieldAccess" {
+        if direct(src, parent)[0] != index {
+            return analyze_expr(project, src, parent);
+        }
+    }
+    let traced = vm.tracing(
+        src.id,
+        n,
+        |value, styles| {
+            if out.len() < 10 {
+                let mut seen = false;
+                for o in out {
+                    if values::equal(o.0, value)
+                        && values::equal(style_value(o.1), style_value(styles)) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if !seen {
+                    out.push((value, styles));
+                }
+            }
+        },
+    );
+    let _ = document::compile_measured(src.text(), traced, "paged", None);
+    out
+}
+
+pub fn analyze_import(project: Project, src: source::Source, index: isize) -> Option[Value] {
+    if index < 0 || index >= src.entries.len() {
+        return None;
+    }
+    let expression = slice(src, index);
+    let v = analyze_value(
+        project,
+        src,
+        bindings(project, src, src.entries[index].node.start),
+        expression,
+    )?;
+    match v {
+        Value::Str(name) => optional(analysis_vm(project, src).analysis_import(src.id, name)),
+        Value::Module(_) | Value::Builtin(_) | Value::Type(_) => Some(v),
+        _ => None,
+    }
+}
+
+pub struct LabelInfo {
+    pub label: string,
+    pub detail: Option[string],
+}
+
+fn plain(n: document::Content) -> string {
+    if n.kind == "space" || n.kind == "linebreak" {
+        return " ";
+    }
+    let mut s = n.text;
+    for child in n.children {
+        s += plain(child);
+    }
+    s
+}
+
+fn label_info(
+    n: document::Content,
+    seen: HashMap[string, bool],
+    labels: Vec[LabelInfo],
+    bib: Vec[LabelInfo],
+) {
+    let label = document::attribute(n, "label", "");
+    if label != "" && !seen.contains(label) {
+        seen.set(label, true);
+        let mut description = plain(n);
+        if n.kind == "figure" {
+            if let Some(Value::Content(elems)) = values::lookup(n.fields, "caption") {
+                let parts = document::from_elements(elems, n.start, n.end);
+                description = "";
+                for part in parts {
+                    description += plain(part);
+                }
+            }
+        }
+        labels.push(LabelInfo { label, detail: Some(description) });
+    }
+    if let Some(Value::Dict(works)) = values::lookup(n.fields, "__works") {
+        for work in works {
+            let title = optional(values::field(work.value, "title")).map(
+                |v| match v {
+                    Value::Str(s) => s,
+                    _ => values::repr(v),
+                },
+            );
+            bib.push(LabelInfo { label: work.key, detail: title });
+        }
+    }
+    for child in n.children {
+        label_info(child, seen, labels, bib);
+    }
+}
+
+pub fn analyze_labels(doc: document::Document) -> (Vec[LabelInfo], isize) {
+    let out = Vec::new();
+    let bib = Vec::new();
+    label_info(doc.body, HashMap::new(), out, bib);
+    let split = out.len();
+    for entry in bib {
+        out.push(entry);
+    }
+    return (out, split)
+}
+
+fn optional[T, E](result: Result[T, E]) -> Option[T] {
+    match result {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}

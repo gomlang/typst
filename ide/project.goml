@@ -158,8 +158,9 @@ fn doc_comment(src: source::Source, index: isize) -> string {
     for j in 0..lines.len() {
         result.push(lines[lines.len() - 1 - j]);
     }
-    let first = result.join(" ").split(". ")[0];
-    if first != "" && result.join(" ").byte_len() > first.byte_len() {
+    let summary = std::text::replace(std::text::replace(result.join(" "), "*", ""), "_", "");
+    let first = summary.split(". ")[0];
+    if first != "" && summary.byte_len() > first.byte_len() {
         first + "."
     } else {
         first
