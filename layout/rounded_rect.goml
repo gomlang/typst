@@ -1,0 +1,87 @@
+package layout;
+
+use module::document;
+use std::text;
+
+struct CornerRadii {
+    top_left: f64,
+    top_right: f64,
+    bottom_right: f64,
+    bottom_left: f64,
+}
+
+fn corner_radius(spec: string, name: string, inherited: f64, em: f64, limit: f64) -> f64 {
+    let mut value = spec;
+    if spec.starts_with("(") {
+        let fields: HashMap[string, string] = HashMap::new();
+        for pair in text::split(text::trim_chars(spec, "()"), ",") {
+            if let Some((key, val)) = text::split_once(pair, ":") {
+                fields.set(key.trim(), val.trim());
+            }
+        }
+        let (vertical, horizontal) = text::split_once(name, "-").unwrap_or(("", ""));
+        let horizontal_spec = fields.get(horizontal).unwrap_or("");
+        let vertical_spec = fields.get(vertical).unwrap_or(fields.get("rest").unwrap_or(horizontal_spec));
+        value = fields.get(name).unwrap_or(vertical_spec);
+    }
+    max_length(0.0, min_length(limit, dimension(value, em, 2.0 * limit, inherited)))
+}
+
+fn corner_radii(n: document::Content, em: f64, limit: f64) -> CornerRadii {
+    let inherited = attr(n, n.kind + ".radius", "");
+    let local = attr(n, "radius", "");
+    let resolve = |name: string| corner_radius(local, name, corner_radius(inherited, name, 0.0, em, limit), em, limit);
+    CornerRadii {
+        top_left: resolve("top-left"), top_right: resolve("top-right"),
+        bottom_right: resolve("bottom-right"), bottom_left: resolve("bottom-left"),
+    }
+}
+
+// The specified radius follows the outside of the border. Each inset
+// contour shares its arc centers with the outer contour until it becomes square.
+fn rounded_contour(path: Vec[Segment], w: f64, h: f64, radii: CornerRadii, half: f64, inset: f64) {
+    let l = inset - half;
+    let r = w - l;
+    let b = h - l;
+    if r <= l || b <= l { return }
+    let tl = max_length(0.0, radii.top_left - inset);
+    let tr = max_length(0.0, radii.top_right - inset);
+    let br = max_length(0.0, radii.bottom_right - inset);
+    let bl = max_length(0.0, radii.bottom_left - inset);
+    let k = 0.5522847498307936;
+    path.push(Segment::Move(l + tl, l));
+    path.push(Segment::Line(r - tr, l));
+    if tr > 0.0 { path.push(Segment::Cubic(r - tr + k*tr, l, r, l + tr - k*tr, r, l + tr)); }
+    path.push(Segment::Line(r, b - br));
+    if br > 0.0 { path.push(Segment::Cubic(r, b - br + k*br, r - br + k*br, b, r - br, b)); }
+    path.push(Segment::Line(l + bl, b));
+    if bl > 0.0 { path.push(Segment::Cubic(l + bl - k*bl, b, l, b - bl + k*bl, l, b - bl)); }
+    path.push(Segment::Line(l, l + tl));
+    if tl > 0.0 { path.push(Segment::Cubic(l, l + tl - k*tl, l + tl - k*tl, l, l + tl, l)); }
+    path.push(Segment::Close);
+}
+
+fn rect_layers(n: document::Content, em: f64, shape: Shape) -> Vec[Shape] {
+    let result: Vec[Shape] = Vec::new();
+    let w = shape.width;
+    let h = shape.height;
+    let half = if shape.stroke == "none" { 0.0 } else { shape.thickness * 0.5 };
+    let radii = corner_radii(n, em, min_length(w, h) * 0.5 + half);
+    if radii.top_left == 0.0 && radii.top_right == 0.0 && radii.bottom_right == 0.0 && radii.bottom_left == 0.0 {
+        result.push(shape);
+        return result
+    }
+    let middle: Vec[Segment] = Vec::new();
+    rounded_contour(middle, w, h, radii, half, half);
+    let dashed = match shape.pen { Some(p) => !p.dash.is_empty(), None => false };
+    if dashed || shape.fill != "none" {
+        result.push(Shape { kind: "path", path: middle, stroke: if dashed { shape.stroke } else { "none" }, ..shape });
+    }
+    if !dashed && half > 0.0 {
+        let ring: Vec[Segment] = Vec::new();
+        rounded_contour(ring, w, h, radii, half, 0.0);
+        rounded_contour(ring, w, h, radii, half, 2.0 * half);
+        result.push(Shape { kind: "path", path: ring, even_odd: true, fill: shape.stroke, stroke: "none", pen: None, ..shape });
+    }
+    result
+}

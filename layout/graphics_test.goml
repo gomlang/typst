@@ -41,3 +41,31 @@ fn line_geometry_and_text_decorations() {
     testing::assert_eq(page.shapes[1].width, 8.0);
     testing::assert_eq(page.shapes[1].height, 5.0);
 }
+
+#[test]
+fn rounded_shape_keeps_outer_radii_for_thick_borders() {
+    let rect = leaf("rect", "");
+    rect.attrs.set("width", "20pt");
+    rect.attrs.set("height", "10pt");
+    rect.attrs.set("rect.radius", "50%");
+    rect.attrs.set("radius", "(top-left: 1pt, bottom: 3pt)");
+    rect.attrs.set("fill", "red");
+    rect.attrs.set("stroke", "4pt");
+    let page = paginate(body(Vec::from_array([rect]), "auto", "auto"))[0];
+    let border = page.shapes[page.shapes.len() - 1];
+    let interior = page.shapes[page.shapes.len() - 2];
+    testing::assert_eq(interior.kind, "path");
+    testing::assert_eq(interior.fill, "#ff4136");
+    testing::assert_eq(border.fill, "#000000");
+    testing::assert_eq(border.even_odd, true);
+    // The outer contour begins 1pt after the top-left corner and
+    // ends its first straight edge 7pt before the outer top-right corner.
+    match border.path[0] {
+        Segment::Move(x, y) => { testing::assert_eq(x, -1.0); testing::assert_eq(y, -2.0); },
+        _ => testing::assert_eq(false, true),
+    }
+    match border.path[1] {
+        Segment::Line(x, y) => { testing::assert_eq(x, 15.0); testing::assert_eq(y, -2.0); },
+        _ => testing::assert_eq(false, true),
+    }
+}

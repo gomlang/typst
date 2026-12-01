@@ -333,8 +333,7 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
     let page = local.page.get();
     let outset = dimension(property(node, "outset", ""), s.size, min_length(w, h), 0.0);
     if fill != "none" || color != "none" {
-        page.shapes.push(
-            Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
+        let shape = Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
                 before: 0,
                 kind: if round {
                     "ellipse"
@@ -348,8 +347,12 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
                 fill,
                 stroke: color,
                 thickness,
-            },
-        );
+            };
+        if round {
+            page.shapes.push(shape);
+        } else {
+            for layer in rect_layers(node, s.size, shape) { page.shapes.push(layer); }
+        }
     }
     let left = inset + ratio * w;
     inner = max_length(0.0, w - 2.0 * left);
