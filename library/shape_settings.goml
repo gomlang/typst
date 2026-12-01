@@ -44,6 +44,9 @@ fn validate_shape_setting(target: string, key: string, v: Value) -> Result[(), s
             _ => return Err(expected("length or auto", v)),
         }
     }
+    if key == "stroke" && has("rect square ellipse circle line polygon curve", target) {
+        let _ = shape_stroke(v)?;
+    }
     if target == "line" && (key == "start" || key == "end") {
         if key == "end" {
             if let Value::None = v {

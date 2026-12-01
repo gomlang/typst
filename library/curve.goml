@@ -8,7 +8,11 @@ use std::num::{ToFloat};
 fn coordinate(v:Value)->bool {
     match v {Value::Length(_,_)|Value::Relative(_,_,_)|Value::Ratio(_)=>true,_=>false}
 }
-fn check_point(v:Value)->Result[(),string] {
+pub fn point_hint() -> string {
+    "the first item determines the value for the X axis and the second item the value for the Y axis"
+}
+
+pub fn check_point(v:Value)->Result[(),string] {
     let Value::Array(p)=v else {return Err(expected("array",v))};
     if p.len()!=2 {return Err("array must contain exactly two items")}
     for axis in p {if !coordinate(axis) {return Err(expected("relative length",axis))}}

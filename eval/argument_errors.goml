@@ -71,6 +71,17 @@ impl Vm {
                 }
             }
         }
+        if name == "polygon" {
+            for i in 0..args.pos.len() {
+                if let Err(reason) = library::check_point(args.pos[i]) {
+                    if reason == msg {
+                        let err = error(positional_site(node, i), msg);
+                        if msg == "array must contain exactly two items" { return err.with_hint(library::point_hint()) }
+                        return err
+                    }
+                }
+            }
+        }
         if name == "math.accent" && args.pos.len() >= 2 && (msg == "expected exactly one character" || msg == "expected a single-codepoint symbol") {
             return error(positional_site(node, 1), msg)
         }
@@ -156,6 +167,8 @@ impl Vm {
                 if name == "str.from-unicode" && msg.ends_with("is not a valid codepoint") { return Some(node) }
                 if pos.len() == 1 { return Some(positional_site(node, 0)) }
             },
+            "stroke" => { if pos.len() == 1 && msg != "unexpected argument" { return Some(positional_site(node, 0)) } },
+            "space" => { if msg == "unexpected argument" && !pos.is_empty() { return Some(positional_site(node, 0)) } },
             "assert" => {
                 if msg.starts_with("expected boolean") { return Some(positional_site(node, 0)) }
             },
