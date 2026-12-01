@@ -70,7 +70,7 @@ impl Vm {
                         Value::Dict(fields) => for field in fields {
                             items.push(Argument { key: Some(field.key), value: field.value });
                         },
-                        v => return Err(error(child, "cannot spread " + values::type_name(v))),
+                        v => return Err(error(child, "cannot spread " + values::describe_type(v))),
                     }
                 },
                 _ => items.push(Argument { key: None, value: self.expr(source, child)? }),
@@ -106,13 +106,22 @@ impl Vm {
                 params.push(Parameter { pattern: p, default_value: Option::None });
             }
         }
-        Ok(self.capture(source, name, params, parts[parts.len() - 1]))
+        Ok(self.capture(source, name, params, parts[parts.len() - 1], false))
     }
 
-    fn capture(self: Vm, source: string, name: string, params: Vec[Parameter], body: Node) -> Value {
+    fn capture(
+        self: Vm,
+        source: string,
+        name: string,
+        params: Vec[Parameter],
+        body: Node,
+        context_body: bool,
+    ) -> Value {
         let captures = capture_scope(self, source, name, params, body);
         let index = self.closures.len();
-        self.closures.push(Closure { origin: self.origin, name, source, params, body, captures });
+        self.closures.push(
+            Closure { origin: self.origin, name, source, params, body, captures, context_body },
+        );
         values::function(index, name)
     }
 
@@ -184,7 +193,7 @@ impl Vm {
             Value::Builtin(name) => self.invoke_native(node, name, args),
             Value::Func(f) if f.id < 0 => self.invoke_partial(node, f.id, args),
             Value::Func(f) => self.invoke_closure(node, f.id, args),
-            _ => Err(error(node, "expected function, found " + values::type_name(callee))),
+            _ => Err(error(node, "expected function, found " + values::describe_type(callee))),
         }
     }
 
@@ -314,6 +323,7 @@ impl Vm {
         let scopes = Vec::from_array([closure.captures, Scope::new()]);
         let child = Vm {
             origin: closure.origin,
+            context_body: closure.context_body,
             scopes,
             flow: Ref::new(Flow::Normal),
             depth: self.depth + 1,

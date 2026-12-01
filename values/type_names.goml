@@ -1,0 +1,15 @@
+package values;
+
+pub fn long_name(name: string) -> string {
+    match name {
+        "bool" => "boolean",
+        "int" => "integer",
+        "str" => "string",
+        "relative" => "relative length",
+        _ => name,
+    }
+}
+
+pub fn describe_type(value: Value) -> string {
+    long_name(type_name(value))
+}

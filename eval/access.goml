@@ -21,7 +21,10 @@ struct Location {
 impl Vm {
     fn location(self: Vm, source: string, node: Node) -> Result[Location, Error] {
         match node.kind {
-            "Ident" => Ok(Location { root: node, steps: Vec::new() }),
+            "Ident" => {
+                let _ = self.writable(node, spelling(source, node))?;
+                Ok(Location { root: node, steps: Vec::new() })
+            },
             "Parenthesized" => self.location(source, significant(node)[0]),
             "FieldAccess" => {
                 let parts = significant(node);
@@ -72,7 +75,8 @@ impl Vm {
         let name = spelling(source, loc.root);
         let root = self.lookup(loc.root, name)?;
         let result = replace_path(loc.root, root, loc.steps, 0, op, value)?;
-        self.assign(loc.root, name, result)
+        self.writable(loc.root, name)?.set(name, result);
+        Ok(())
     }
 }
 
@@ -129,6 +133,6 @@ fn replace_path(node: Node, old: Value, path: Vec[Step], i: isize, op: string, v
             insert_named(copy, key, v);
             Ok(Value::Dict(copy))
         },
-        _ => Err(error(step.node, "cannot mutate field of " + values::type_name(old))),
+        _ => Err(error(step.node, "cannot mutate field of " + values::describe_type(old))),
     }
 }

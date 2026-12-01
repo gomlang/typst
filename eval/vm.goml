@@ -83,6 +83,7 @@ struct Closure {
     params: Vec[Parameter],
     body: Node,
     captures: Scope,
+    context_body: bool,
 }
 
 enum Flow {
@@ -130,6 +131,7 @@ pub struct Vm {
     flow: Ref[Flow],
     loops: isize,
     depth: isize,
+    context_body: bool,
     markup: Option[MarkupHandler],
     rules: Option[RuleHandler],
 }
@@ -157,6 +159,7 @@ impl Vm {
             flow: Ref::new(Flow::Normal),
             loops: 0,
             depth: 0,
+            context_body: false,
             markup: Option::None,
             rules: Option::None,
         }
@@ -167,7 +170,9 @@ impl Vm {
         Vm { markup: Option::Some(handler), ..vm }
     }
 
-    pub fn at_time(self: Vm, snapshot:clock::Clock) -> Vm {Vm { clock:snapshot, ..self }}
+    pub fn at_time(self: Vm, snapshot: clock::Clock) -> Vm {
+        Vm { clock: snapshot, ..self }
+    }
 
     pub fn targeting(self: Vm, target: string) -> Vm {
         Vm { target, ..self }
@@ -267,25 +272,34 @@ impl Vm {
             self.globals.set(name, v);
             return Ok(v)
         }
-        Err(error(node, "unknown variable: " + name))
+        Err(error(node, "unknown variable `" + name + "`"))
     }
 
-    fn assign(self: Vm, node: Node, name: string, value: Value) -> Result[(), Error] {
+    fn writable(self: Vm, node: Node, name: string) -> Result[Scope, Error] {
         let mut i = self.scopes.len();
         while i > 0 {
             i -= 1;
             let scope = self.scopes[i];
             if scope.table.contains(name) {
                 if self.depth > 0 && i == 0 {
-                    return Result::Err(
-                        error(node, "variables from outside the function are read-only"),
+                    return Err(
+                        error(
+                            node,
+                            if self.context_body {
+                                "variables from outside the context expression are read-only and cannot be modified"
+                            } else {
+                                "variables from outside the function are read-only and cannot be modified"
+                            },
+                        ),
                     )
                 }
-                scope.set(name, value);
-                return Result::Ok(())
+                return Ok(scope)
             }
         }
-        Result::Err(error(node, "unknown variable: " + name))
+        if name == "std" || self.globals.contains(name) || library::lookup(name).is_some() {
+            return Err(error(node, "cannot mutate a constant: " + name))
+        }
+        Err(error(node, "unknown variable `" + name + "`"))
     }
 
     pub fn eval(self: Vm, source: string, node: Node) -> Result[Value, Error] {

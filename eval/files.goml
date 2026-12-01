@@ -30,7 +30,7 @@ impl Vm {
                 let (root, absolute) = at(node, resolve(self.origin, name))?;
                 Ok(Value::Path(root, absolute))
             },
-            _ => Err(error(node, "expected path or string, found " + values::type_name(pos[0]))),
+            _ => Err(error(node, "expected path or string, found " + values::describe_type(pos[0]))),
         }
     }
 

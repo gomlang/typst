@@ -81,7 +81,7 @@ impl Vm {
             Value::Str(path) => self.read_bytes(node, self.origin, path)?,
             Value::Path(root, path) => self.read_bytes(node, root, path)?,
             v => return Err(
-                error(node, "expected path, string, or bytes, found " + values::type_name(v)),
+                error(node, "expected path, string, or bytes, found " + values::describe_type(v)),
             ),
         };
         at(node, plugin::load(bytes))

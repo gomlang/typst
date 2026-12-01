@@ -74,7 +74,7 @@ impl Vm {
             },
             Value::Module(_) | Value::Type(_) | Value::Builtin(_) => original,
             _ => return Result::Err(
-                error(expression, "expected path or module, found " + values::type_name(original)),
+                error(expression, "expected path or module, found " + values::describe_type(original)),
             ),
         };
         if node.kind == "ModuleInclude" {

@@ -59,7 +59,11 @@ impl Vm {
             },
             "Unary" => {
                 let parts = significant(node);
-                at(node, values::unary(spelling(source, parts[0]), self.expr(source, parts[1])?))
+                let op = spelling(source, parts[0]);
+                if op == "-" && parts[1].kind == "Int" {
+                    return at(node, negated_integer(spelling(source, parts[1])))
+                }
+                at(node, values::unary(op, self.expr(source, parts[1])?))
             },
             "Binary" => self.binary_expr(source, node),
             "Array" | "Dict" => {
@@ -131,7 +135,7 @@ impl Vm {
             },
             "Contextual" => {
                 let parts = significant(node);
-                let func = self.capture(source, "", Vec::new(), parts[1]);
+                let func = self.capture(source, "", Vec::new(), parts[1], true);
                 Ok(
                     Value::Content(
                         Vec::from_array(
@@ -191,7 +195,9 @@ impl Vm {
     fn condition(self: Vm, source: string, node: Node) -> Result[bool, Error] {
         match self.expr(source, node)? {
             Value::Bool(b) => Result::Ok(b),
-            other => Result::Err(error(node, "expected boolean, found " + values::type_name(other))),
+            other => Result::Err(
+                error(node, "expected boolean, found " + values::describe_type(other)),
+            ),
         }
     }
 

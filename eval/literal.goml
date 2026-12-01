@@ -4,7 +4,7 @@ use std::num;
 use module::values;
 use module::values::{Value};
 
-fn integer(text: string) -> Result[Value, string] {
+fn digits_of(text: string) -> (isize, string) {
     let (radix, offset) = if text.starts_with("0x") {
         (16, 2)
     } else if text.starts_with("0b") {
@@ -14,9 +14,54 @@ fn integer(text: string) -> Result[Value, string] {
     } else {
         (10, 0)
     };
-    num::parse_int_bits(text.byte_slice(offset, text.byte_len()), radix, 64).map(|v| Value::Int(v)).map_err(
-        |_| "invalid digit or integer value is too large",
+    return (radix, text.byte_slice(offset, text.byte_len()))
+}
+
+fn digit(b: u8) -> isize {
+    if b >= b'0' && b <= b'9' {
+        return (b - b'0').to_isize()
+    }
+    if b >= b'a' && b <= b'f' {
+        return (b - b'a').to_isize() + 10
+    }
+    if b >= b'A' && b <= b'F' {
+        return (b - b'A').to_isize() + 10
+    }
+    16
+}
+
+fn integer(text: string) -> Result[Value, string] {
+    let (base, digits) = digits_of(text);
+    let spelling = match base {
+        16 => "a hexadecimal",
+        8 => "an octal",
+        _ => "a binary",
+    };
+    for index in 0..digits.byte_len() {
+        if digit(digits.byte_get(index)) >= base {
+            return Err("integer contains digits that are not valid for " + spelling + " number")
+        }
+    }
+    num::parse_int_bits(digits, base, 64).map(|i| Value::Int(i)).map_err(
+        |_| "integer value is too large",
     )
+}
+
+fn negated_integer(text: string) -> Result[Value, string] {
+    let (base, digits) = digits_of(text);
+    match integer(text) {
+        Ok(Value::Int(n)) => Ok(Value::Int(-n)),
+        Ok(v) => Ok(v),
+        Err(msg) if msg == "integer value is too large" => {
+            if let Ok(n) = num::parse_uint_bits(digits, base, 64) {
+                if n == 9223372036854775808 {
+                    return Err("cannot write minimum integer manually")
+                }
+            }
+            Err("integer value is too small")
+        },
+        Err(msg) => Err(msg),
+    }
 }
 
 fn decimal(text: string) -> Result[f64, string] {
@@ -72,14 +117,14 @@ fn unquote(text: string) -> string {
             b'u' if i < end && text.byte_get(i) == b'{' => {
                 let digits = i + 1;
                 i = digits;
-                while i < end && text.byte_get(i) != b'}' {
+                while i < end && digit(text.byte_get(i)) < 16 {
                     i += 1;
                 }
                 let scalar = match num::parse_uint_bits(text.byte_slice(digits, i), 16, 32) {
                     Ok(v) => char_from_u32(v.to_u32()),
                     Err(_) => Option::None,
                 };
-                if i < end {
+                if i < end && text.byte_get(i) == b'}' {
                     i += 1;
                 }
                 if let Some(c) = scalar {

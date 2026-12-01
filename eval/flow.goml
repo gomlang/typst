@@ -5,6 +5,33 @@ use ecosystem::unicode_text;
 use module::values;
 use module::values::{Value, Entry};
 
+fn invariant(node: Node) -> bool {
+    if node.kind == "Ident" || node.kind == "MathIdent" {
+        return false
+    }
+    if node.kind == "FieldAccess" {
+        return invariant(significant(node)[0])
+    }
+    for child in node.children {
+        if !invariant(child) {
+            return false
+        }
+    }
+    true
+}
+
+fn loop_can_exit(node: Node) -> bool {
+    if node.kind == "Break" || node.kind == "Return" {
+        return true
+    }
+    for child in node.children {
+        if loop_can_exit(child) {
+            return true
+        }
+    }
+    false
+}
+
 impl Vm {
     fn bind(self: Vm, source: string, pattern: Node, value: Value) -> Result[(), Error] {
         self.destructure(source, pattern, value, false)
@@ -29,6 +56,11 @@ impl Vm {
                         let mut index = 0;
                         let mut spread = false;
                         for part in parts {
+                            if part.kind == "Named" {
+                                return Err(
+                                    error(part, "cannot destructure named pattern from an array"),
+                                )
+                            }
                             if part.kind == "Spread" {
                                 if spread {
                                     return Err(
@@ -73,15 +105,27 @@ impl Vm {
                                 spread = Some(item);
                                 continue;
                             }
-                            let (key, target) = if item.kind == "Named" {
+                            let (key_node, target) = if item.kind == "Named" {
                                 let pair = significant(item);
-                                (spelling(source, pair[0]), pair[2])
+                                (pair[0], pair[2])
+                            } else if item.kind == "Ident" {
+                                (item, item)
                             } else {
-                                (spelling(source, item), item)
+                                return Err(
+                                    error(
+                                        item,
+                                        "cannot destructure unnamed pattern from dictionary",
+                                    ),
+                                )
                             };
+                            let key = spelling(source, key_node);
                             used.set(key, true);
                             let v = values::lookup(entries, key).ok_or(
-                                error(item, "missing key: " + key),
+                                error(
+                                    key_node,
+                                    "dictionary does not contain key "
+                                        + values::repr(Value::Str(key)),
+                                ),
                             )?;
                             self.destructure(source, target, v, assignment)?;
                         }
@@ -99,7 +143,7 @@ impl Vm {
                         }
                     },
                     _ => return Result::Err(
-                        error(pattern, "cannot destructure " + values::type_name(value)),
+                        error(pattern, "cannot destructure " + values::describe_type(value)),
                     ),
                 }
                 Result::Ok(())
@@ -117,6 +161,9 @@ impl Vm {
         if node.kind == "WhileLoop" {
             let mut steps = 0;
             while self.condition(source, parts[1])? {
+                if steps == 0 && invariant(parts[1]) && !loop_can_exit(body) {
+                    return Err(error(parts[1], "condition is always true"))
+                }
                 if steps >= 10000 {
                     return Result::Err(error(node, "loop seems to be infinite"))
                 }
@@ -128,6 +175,17 @@ impl Vm {
             }
         } else {
             let iterable = self.expr(source, parts[3])?;
+            if parts[1].kind == "Destructuring" {
+                match iterable {
+                    Value::Bytes(_) | Value::Str(_) => return Err(
+                        error(
+                            parts[1],
+                            "cannot destructure values of " + values::describe_type(iterable),
+                        ),
+                    ),
+                    _ => (),
+                }
+            }
             let items = match iterable {
                 Value::Array(xs) => xs,
                 Value::Bytes(bytes) => {
@@ -154,7 +212,7 @@ impl Vm {
                     chars
                 },
                 _ => return Result::Err(
-                    error(parts[3], "cannot loop over " + values::type_name(iterable)),
+                    error(parts[3], "cannot loop over " + values::describe_type(iterable)),
                 ),
             };
             for item in items {

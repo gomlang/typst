@@ -62,3 +62,24 @@ fn standard_module_survives_shadowing_and_dynamic_eval() {
     expect("let int = true; (std.int(\"33\"), eval(\"x + 1\",scope:(x: 3)))", "(33, 4)");
     expect("import std: array.pop as pop; pop((1,2,3))", "3");
 }
+
+#[test]
+fn integer_and_flow_errors() {
+    let cases = [
+        ("9223372036854775808", "integer value is too large"),
+        ("-0x8000000000000000", "cannot write minimum integer manually"),
+        ("-9223372036854775809", "integer value is too small"),
+        ("0b120", "integer contains digits that are not valid for a binary number"),
+        ("while true {}", "condition is always true"),
+        ("for (a,b) in \"a\" {}", "cannot destructure values of string"),
+        (
+            "let x = 1; let f() = { x += 2 }; f()",
+            "variables from outside the function are read-only and cannot be modified",
+        ),
+        ("int = 2", "cannot mutate a constant: int"),
+    ];
+    for (source, expected) in cases {
+        let err = testing::expect_err(eval_code(source), source);
+        testing::assert_eq(err.message, expected);
+    }
+}
