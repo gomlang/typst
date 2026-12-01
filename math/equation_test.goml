@@ -17,7 +17,7 @@ fn fractions_use_font_axis_and_math_styles() {
     let f = equation("(x + y)/2", 10.0, true);
     testing::assert_eq(f.items.len(), 5);
     testing::assert_eq(f.items[0].kind, "rule");
-    testing::assert_eq(f.items[0].y, -2.7);
+    testing::assert_eq(f.items[0].y, -2.74);
     testing::assert_eq(f.items[1].text, "𝑥");
     testing::assert(f.items[1].y < 0.0);
     testing::assert(f.items[4].y > 0.0);

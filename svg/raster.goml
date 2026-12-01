@@ -208,6 +208,11 @@ fn render_scene(page:layout::Page,pixels_per_pt:f64,viewport:paintgradient::Area
         }
         while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
             let rule = page.rules[rule_index];
+            if rule.height*pixels_per_pt < 1.0 {
+                canvas.horizontal_hairline(rule.x*pixels_per_pt,rule.y*pixels_per_pt,rule.width*pixels_per_pt,rule.height*pixels_per_pt);
+                rule_index += 1;
+                continue;
+            }
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, rule.x * pixels_per_pt, rule.y * pixels_per_pt, rule.width * pixels_per_pt, rule.height * pixels_per_pt, false, false);
             canvas.paint(edges, Brush{solid:paint("black"),ramp:None,tile:None,scale:1.0});

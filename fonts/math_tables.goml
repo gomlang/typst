@@ -70,14 +70,22 @@ impl MathFont {
         let mut ascent=0.0;
         let mut descent=0.0;
         if face.is_cff() {
-            let outline=face.outline(glyph);
-            if !outline.points.is_empty() {
-                ascent=outline.points[0].y;
-                descent = -ascent;
-                for point in outline.points {
-                    if point.y>ascent {ascent=point.y;}
-                    if -point.y>descent {descent = -point.y;}
+            let mut low = 32767.0;
+            let mut high = -32768.0;
+            for curve in face.glyph_curves(glyph) {
+                let (a,b,c,d) = match curve {
+                    Straight(a,b) => (a,b,b,b),
+                    Quadratic(a,b,c) => (a,b,c,c),
+                    Cubic(a,b,c,d) => (a,b,c,d),
+                };
+                for point in [a,b,c,d] {
+                    if point.y < low {low=point.y;}
+                    if point.y > high {high=point.y;}
                 }
+            }
+            if low <= high {
+                ascent=high;
+                descent = -low;
             }
         } else {
             let offset=face.location(glyph);

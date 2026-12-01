@@ -1,0 +1,186 @@
+package svg;
+
+use module::fonts;
+use std::math;
+use std::cmp;
+use std::num::{ToFloat, TryToInt};
+
+// Device-space subdivision and signed pixel-area accumulation follow
+// pixglyph 0.6.1, font-rs and kurbo (Apache-2.0, see NOTICE).
+fn smaller(a:f64,b:f64)->f64 { if a<b {a} else {b} }
+fn larger(a:f64,b:f64)->f64 { if a>b {a} else {b} }
+
+fn interpolate(a: Vertex, b: Vertex, t: f64) -> Vertex {
+    Vertex { x: a.x + t * (b.x-a.x), y: a.y + t * (b.y-a.y) }
+}
+
+fn glyph_quad(edges: Vec[Edge], a: Vertex, c: Vertex, b: Vertex) -> () {
+    let dx = a.x - 2.0 * c.x + b.x;
+    let dy = a.y - 2.0 * c.y + b.y;
+    let deviation = dx*dx + dy*dy;
+    let count = if deviation < 0.333 { 1 } else {
+        1 + clamp_coordinate(math::floor(math::sqrt(math::sqrt(3.0 * deviation))), 30)
+    };
+    let mut last = a;
+    for i in 1..count {
+        let t = i.to_f64() / count.to_f64();
+        let next = interpolate(interpolate(a,c,t), interpolate(c,b,t), t);
+        edges.push(Edge { a: last, b: next });
+        last = next;
+    }
+    edges.push(Edge { a: last, b });
+}
+
+fn glyph_cubic(edges: Vec[Edge], a: Vertex, b: Vertex, c: Vertex, d: Vertex) -> () {
+    let dx = 3.0*(c.x-b.x) + a.x-d.x;
+    let dy = 3.0*(c.y-b.y) + a.y-d.y;
+    let error = (dx*dx+dy*dy)/(432.0*0.333*0.333);
+    let count = cmp::max(clamp_coordinate(math::ceil(math::pow(error,1.0/6.0)),20),1);
+    let step = 1.0/count.to_f64();
+    let mut last = a;
+    let mut derivative = Vertex { x: 3.0*(b.x-a.x), y: 3.0*(b.y-a.y) };
+    for i in 1..count+1 {
+        let t = i.to_f64()*step;
+        let ab=interpolate(a,b,t);
+        let bc=interpolate(b,c,t);
+        let cd=interpolate(c,d,t);
+        let abc=interpolate(ab,bc,t);
+        let bcd=interpolate(bc,cd,t);
+        let next=interpolate(abc,bcd,t);
+        let tangent=Vertex { x:3.0*(bcd.x-abc.x), y:3.0*(bcd.y-abc.y) };
+        let control=Vertex {
+            x:(last.x+next.x)*0.5 + step*(derivative.x-tangent.x)*0.25,
+            y:(last.y+next.y)*0.5 + step*(derivative.y-tangent.y)*0.25,
+        };
+        glyph_quad(edges,last,control,next);
+        last=next;
+        derivative=tangent;
+    }
+}
+
+// Integral of the covered width to the left of a sample within a pixel.
+// Its divided difference is the mean coverage along a sloping edge.
+fn integrated_width(t: f64) -> f64 {
+    if t <= 0.0 { 0.0 } else if t < 1.0 { t*t*0.5 } else { t-0.5 }
+}
+
+fn add_scanline(row: Vec[f64], left: isize, right: isize, from: f64, to: f64, height: f64) -> () {
+    let lo=smaller(from,to);
+    let hi=larger(from,to);
+    let first=cmp::max(clamp_coordinate(math::floor(lo),right),left);
+    let end=clamp_coordinate(math::ceil(hi),right);
+    let mut previous=0.0;
+    for col in first..end {
+        let x=col.to_f64();
+        let average=if hi-lo < 0.000001 {
+            smaller(larger(1.0+x-(lo+hi)*0.5,0.0),1.0)
+        } else {
+            (integrated_width(1.0+x-lo)-integrated_width(1.0+x-hi))/(hi-lo)
+        };
+        row[col-left] += height*(average-previous);
+        previous=average;
+    }
+    if end < right { row[cmp::max(end,left)-left] += height*(1.0-previous); }
+}
+
+// Pixel alpha and color arithmetic use eight-bit premultiplied source-over.
+fn glyph_channel(src: u8, alpha: isize, coverage: isize, dst: u8, inverse: isize) -> u8 {
+    let premul = (src.to_isize()*alpha+127)/255;
+    (((premul*coverage)>>8) + ((dst.to_isize()*inverse)>>8)).to_u8()
+}
+
+impl Canvas {
+    fn paint_glyph(self: Canvas, face: fonts::Face, id: isize, scale: f64, x: f64, y: f64, fill: Brush) -> () {
+        let edges = Vec::new();
+        let transform = |p:fonts::Point| device(p,scale,x+self.origin_x,y+self.origin_y);
+        for curve in face.glyph_curves(id) {
+            match curve {
+                Straight(a,b) => edges.push(Edge { a: transform(a), b: transform(b) }),
+                Quadratic(a,b,c) => glyph_quad(edges,transform(a),transform(b),transform(c)),
+                Cubic(a,b,c,d) => glyph_cubic(edges,transform(a),transform(b),transform(c),transform(d)),
+            }
+        }
+        if edges.is_empty() { return }
+        let mut min_x=edges[0].a.x;
+        let mut max_x=min_x;
+        let mut min_y=edges[0].a.y;
+        let mut max_y=min_y;
+        for edge in edges {
+            min_x=smaller(min_x,smaller(edge.a.x,edge.b.x));
+            max_x=larger(max_x,larger(edge.a.x,edge.b.x));
+            min_y=smaller(min_y,smaller(edge.a.y,edge.b.y));
+            max_y=larger(max_y,larger(edge.a.y,edge.b.y));
+        }
+        let left=clamp_coordinate(math::floor(min_x),self.width);
+        let right=clamp_coordinate(math::ceil(max_x),self.width);
+        let top=clamp_coordinate(math::floor(min_y),self.height);
+        let bottom=clamp_coordinate(math::ceil(max_y),self.height);
+        if left>=right || top>=bottom { return }
+        let row: Vec[f64]=Vec::with_capacity(right-left);
+        for _ in left..right {row.push(0.0);}
+        for line in top..bottom {
+            let y0=line.to_f64();
+            for edge in edges {
+                let (a,b,sign)=if edge.a.y<edge.b.y {(edge.a,edge.b,1.0)} else {(edge.b,edge.a,-1.0)};
+                let start=larger(y0,a.y);
+                let end=smaller(y0+1.0,b.y);
+                if end<=start || b.y-a.y<=0.00000012 {continue;}
+                let slope=(b.x-a.x)/(b.y-a.y);
+                add_scanline(row,left,right,a.x+(start-a.y)*slope,a.x+(end-a.y)*slope,(end-start)*sign);
+            }
+            let mut area=0.0;
+            for col in left..right {
+                area+=row[col-left];
+                row[col-left]=0.0;
+                let coverage=clamp_coordinate(255.0*(if area<0.0 {-area} else {area}),255);
+                if coverage==0 {continue;}
+                let color=fill.sample(col.to_f64()+0.5-self.origin_x,y0+0.5-self.origin_y);
+                let alpha=color.alpha.to_isize();
+                let pixel=line*self.width+col;
+                if coverage==255 && alpha==255 {
+                    self.pixels.set(3*pixel,color.red);
+                    self.pixels.set(3*pixel+1,color.green);
+                    self.pixels.set(3*pixel+2,color.blue);
+                    if !self.alpha.is_empty() {self.alpha.set(pixel,255);}
+                } else {
+                    let applied=(alpha*coverage)>>8;
+                    let inverse=256-applied;
+                    self.pixels.set(3*pixel,glyph_channel(color.red,alpha,coverage,self.pixels.get(3*pixel),inverse));
+                    self.pixels.set(3*pixel+1,glyph_channel(color.green,alpha,coverage,self.pixels.get(3*pixel+1),inverse));
+                    self.pixels.set(3*pixel+2,glyph_channel(color.blue,alpha,coverage,self.pixels.get(3*pixel+2),inverse));
+                    if !self.alpha.is_empty() {
+                        self.alpha.set(pixel,(applied+((self.alpha.get(pixel).to_isize()*inverse)>>8)).to_u8());
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A subpixel horizontal stroke uses a one-pixel hairline attenuated by
+// its width. Device pixels sample this hairline about their centers.
+impl Canvas {
+    fn horizontal_hairline(self: Canvas, x: f64, y: f64, width: f64, thickness: f64) -> () {
+        let left=((x+self.origin_x)*64.0).try_to_isize().unwrap_or(0);
+        let right=((x+self.origin_x+width)*64.0).try_to_isize().unwrap_or(0);
+        let center=((y+self.origin_y+thickness*0.5)*64.0).try_to_isize().unwrap_or(0)+32;
+        let lower=center>>6;
+        let weight=(center & 63)*4;
+        let alpha=(255*clamp_coordinate(thickness*256.0,256))>>8;
+        let start=cmp::max(0,left>>6);
+        let stop=cmp::min(self.width,(right+63)>>6);
+        for (row,amount) in [(lower,weight),(lower-1,255-weight)] {
+            if row<0 || row>=self.height {continue;}
+            for col in start..stop {
+                let span=cmp::min(right,(col+1)*64)-cmp::max(left,col*64);
+                let mask=(span*amount)>>6;
+                let opacity=(mask*alpha).to_f64()/65025.0;
+                let pixel=row*self.width+col;
+                self.cover(pixel,opacity);
+                self.mix(3*pixel,0,opacity);
+                self.mix(3*pixel+1,0,opacity);
+                self.mix(3*pixel+2,0,opacity);
+            }
+        }
+    }
+}

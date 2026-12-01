@@ -1,0 +1,26 @@
+package svg;
+
+use module::fonts;
+use module::layout;
+use std::testing;
+
+#[test]
+fn math_glyph_subpixel_coverage_matches_newcm_book() {
+    let book = fonts::FontBook::system();
+    let run = layout::TextRun {
+        artifact: "", families: Vec::new(), source_start: 0, source_end: 1,
+        text: "𝑥", x: 10.0, y: 16.83, width: 5.72, size: 10.0,
+        bold: false, italic: false, mono: false, math: true, rtl: false,
+        math_glyph: book.math_face().glyph_id(0x1d465), fill: "black", link: "",
+    };
+    let page = layout::Page {
+        width: 20.0, height: 22.0, rules: Vec::new(),
+        runs: Vec::from_array([run]), ..test_page()
+    };
+    let canvas = testing::expect_ok(render_surface(page, 1.0, HashMap::new(), HashMap::new(), book), "math glyph");
+    let row = [0,67,90,50,91,9];
+    for col in 0..6 {
+        let coverage = 255 - canvas.pixels.get(3 * (12 * 20 + 10 + col)).to_isize();
+        testing::assert_eq(coverage, row[col]);
+    }
+}

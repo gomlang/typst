@@ -132,7 +132,7 @@ fn fd_index(d:bytes::Bytes,pos:isize,glyph:isize)->isize {
 }
 
 struct Pen {
-    outline:Outline, x:Ref[f64], y:Ref[f64], start:Ref[isize],
+    curves:Option[Vec[GlyphCurve]], outline:Outline, x:Ref[f64], y:Ref[f64], start:Ref[isize],
     stack:Vec[f64], storage:Vec[f64], stems:Ref[isize], width_seen:Ref[bool],
     budget:Ref[isize], local_subrs:CffIndex, global_subrs:CffIndex,
 }
@@ -167,20 +167,35 @@ fn quadratize(points:Vec[Point],a:Point,b:Point,c:Point,d:Point,depth:isize)->()
 impl Pen {
     fn close(self:Pen)->() {
         if self.outline.points.len()>self.start.get() {
+            if let Some(curves) = self.curves {
+                let last = self.outline.points[self.outline.points.len()-1];
+                curves.push(GlyphCurve::Straight(last, self.outline.points[self.start.get()]));
+            }
             self.outline.ends.push(self.outline.points.len()-1);
             self.start.set(self.outline.points.len());
         }
     }
     fn line(self:Pen,dx:f64,dy:f64)->() {
         self.x.set(self.x.get()+dx); self.y.set(self.y.get()+dy);
-        self.outline.points.push(add_point(self.x.get(),self.y.get(),true));
+        let next = add_point(self.x.get(),self.y.get(),true);
+        if let Some(curves) = self.curves {
+            if self.outline.points.len() > self.start.get() {
+                curves.push(GlyphCurve::Straight(self.outline.points[self.outline.points.len()-1], next));
+            }
+        }
+        self.outline.points.push(next);
     }
     fn curve(self:Pen,dx1:f64,dy1:f64,dx2:f64,dy2:f64,dx3:f64,dy3:f64)->() {
         let a=add_point(self.x.get(),self.y.get(),true);
         let b=add_point(a.x+dx1,a.y+dy1,false);
         let c=add_point(b.x+dx2,b.y+dy2,false);
         let d=add_point(c.x+dx3,c.y+dy3,true);
-        quadratize(self.outline.points,a,b,c,d,0);
+        if let Some(curves) = self.curves {
+            curves.push(GlyphCurve::Cubic(a,b,c,d));
+            self.outline.points.push(d);
+        } else {
+            quadratize(self.outline.points,a,b,c,d,0);
+        }
         self.x.set(d.x);self.y.set(d.y);
     }
     fn move_to(self:Pen,dx:f64,dy:f64)->() {
@@ -348,7 +363,7 @@ fn cff_arithmetic(pen:Pen,op:isize)->Option[()] {
     Some(())
 }
 
-fn cff_outline(d:bytes::Bytes,cff:Cff,glyph:isize)->Option[Outline] {
+fn cff_outline(d:bytes::Bytes,cff:Cff,glyph:isize,curves:Option[Vec[GlyphCurve]])->Option[Outline] {
     let stream=entry(d,cff.glyphs,glyph)?;
     let mut locals=cff.local_subrs;
     if cff.fd_select!=0 {
@@ -357,7 +372,7 @@ fn cff_outline(d:bytes::Bytes,cff:Cff,glyph:isize)->Option[Outline] {
     }
     let storage:Vec[f64]=Vec::new();
     for _ in 0..32 {storage.push(0.0);}
-    let pen=Pen{outline:empty_outline(),x:Ref::new(0.0),y:Ref::new(0.0),start:Ref::new(0),
+    let pen=Pen{curves,outline:empty_outline(),x:Ref::new(0.0),y:Ref::new(0.0),start:Ref::new(0),
         stack:Vec::new(),storage,stems:Ref::new(0),width_seen:Ref::new(false),budget:Ref::new(100000),
         local_subrs:locals,global_subrs:cff.global_subrs};
     let _=draw_charstring(pen,d,stream,0)?;

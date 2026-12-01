@@ -63,7 +63,7 @@ fn bundled_face(dir: string, index: isize) -> Option[Face] {
         5 => "DejaVuSansMono-Bold.ttf",
         6 => "DejaVuSansMono-Oblique.ttf",
         7 => "DejaVuSansMono-BoldOblique.ttf",
-        9 => "NewCMMath-Regular.otf",
+        9 => "NewCMMath-Book.otf",
         _ => return None,
     };
     match fs::read_bytes_structured(path::join(dir, name)) {
@@ -93,14 +93,19 @@ impl FontBook {
         let family = if index == 9 { "New Computer Modern Math,Latin Modern Math,math" } else if index == 8 { "DejaVu Sans" } else if index >= 4 {
             "DejaVu Sans Mono,Courier New,monospace"
         } else { "Libertinus Serif,Liberation Serif,Times New Roman,serif" };
-        let style = match (if index == 9 { 0 } else { index % 4 }) {
+        let style = match (if index == 9 { 4 } else { index % 4 }) {
             1 => "Bold",
             2 => "Italic,Oblique",
             3 => "Bold Italic,Bold Oblique",
+            4 => "Book,Regular",
             _ => "Regular,Book",
         };
         let default_name = if index==9 {"New Computer Modern Math"} else if index==8 {"DejaVu Sans"} else if index>=4 {"DejaVu Sans Mono"} else {"Libertinus Serif"};
-        let custom = custom_face(self.custom,default_name,index%2==1 && index!=9,index%4>=2 && index<8);
+        let custom = if index == 9 {
+            custom_weight(self.custom, default_name, 450, false)
+        } else {
+            custom_face(self.custom, default_name, index%2==1, index%4>=2 && index<8)
+        };
         let bundled = if custom.is_some() {custom} else if self.options.embedded {bundled_face(self.assets,index)} else {None};
         let face = match bundled {
             Some(bundled) => bundled,

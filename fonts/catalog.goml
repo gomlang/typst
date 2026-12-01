@@ -156,18 +156,21 @@ pub fn listing(options:Options, variants:bool) -> string {
     out.finish()
 }
 
-fn score(record:Record,bold:bool,italic:bool)->isize {
-    let desired=if bold {700} else {400};
+fn score(record:Record,desired:isize,italic:bool)->isize {
     let diff=record.weight-desired;
     (if (record.style=="Normal")==italic {10000} else {0}) + (if diff<0 {-diff} else {diff})
 }
 
 fn custom_face(records:Vec[Record],family:string,bold:bool,italic:bool)->Option[Face] {
+    custom_weight(records, family, if bold {700} else {400}, italic)
+}
+
+fn custom_weight(records:Vec[Record],family:string,weight:isize,italic:bool)->Option[Face] {
     let mut best:Option[Record]=None;
     let mut distance=1000000;
     for rec in records {
         if !text::equal_fold(family,rec.family) {continue}
-        let d=score(rec,bold,italic);
+        let d=score(rec,weight,italic);
         if d<distance {best=Some(rec);distance=d;}
     }
     let rec=best?;

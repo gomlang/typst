@@ -144,7 +144,7 @@ fn six_scripts(base:Formula,t:Formula,b:Formula,tl:Formula,bl:Formula,tr:Formula
     let has_bottom=bottom.items.len()>0;
     let mut up = maximum((if s.cramped {s.font.factor(12,0.289)} else {s.font.factor(11,0.363)})*size,top.descent+s.font.factor(13,0.108)*size);
     let mut down = maximum(s.font.factor(8,0.247)*size,bottom.ascent-s.font.factor(9,0.344)*size);
-    if base.items.len()>1 {
+    if base.items.len()>1 || (base.items.len()==1 && s.font.extended(base.items[0].glyph)) {
         up = maximum(up,base.ascent-s.font.factor(14,0.25)*size);
         down = maximum(down,base.descent+s.font.factor(10,0.2)*size);
     }

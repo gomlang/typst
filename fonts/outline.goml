@@ -157,7 +157,7 @@ impl Face {
     }
 
     pub fn outline(self: Face, glyph: isize) -> Outline {
-        if let Some(cff)=self.cff {return cff_outline(self.data,cff,glyph).unwrap_or(empty_outline())}
+        if let Some(cff)=self.cff {return cff_outline(self.data,cff,glyph,None).unwrap_or(empty_outline())}
         self.load_outline(glyph, 0, Ref::new(1024)).unwrap_or(empty_outline())
     }
 }
@@ -209,5 +209,33 @@ impl Outline {
             start = end + 1;
         }
         result
+    }
+}
+
+// Preserve each native Bézier segment for size-dependent rasterization.
+pub enum GlyphCurve {
+    Straight(Point, Point),
+    Quadratic(Point, Point, Point),
+    Cubic(Point, Point, Point, Point),
+}
+
+impl Face {
+    pub fn glyph_curves(self: Face, glyph: isize) -> Vec[GlyphCurve] {
+        let curves = Vec::new();
+        if let Some(cff) = self.cff {
+            if cff_outline(self.data, cff, glyph, Some(curves)).is_none() { return Vec::new() }
+            return curves
+        }
+        let mut start = Point { x: 0.0, y: 0.0, on_curve: true };
+        let mut last = start;
+        for segment in self.outline(glyph).segments() {
+            match segment {
+                Move(p) => { start = p; last = p; },
+                Line(p) => { curves.push(GlyphCurve::Straight(last,p)); last=p; },
+                Quad(c,p) => { curves.push(GlyphCurve::Quadratic(last,c,p)); last=p; },
+                Close => { curves.push(GlyphCurve::Straight(last,start)); last=start; },
+            }
+        }
+        curves
     }
 }
