@@ -49,7 +49,7 @@ fn math_lookup(vm: eval::Vm, n: Node, name: string) -> Result[Value, eval::Error
     for i in 1..parts.len() {
         let key = parts[i];
         pos += 1;
-        v = values::field(v, key).map_err(|why| eval::diagnostic(pos, pos + key.byte_len(), why))?;
+        v = eval::math_field_value(vm, v, key, pos, pos + key.byte_len())?;
         pos += key.byte_len();
     }
     Ok(v)
@@ -455,25 +455,54 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
             )
         }
         match receiver {
-            Value::Dict(_) | Value::Array(_) | Value::Args(_) | Value::Content(_) => {
-                if values::field(receiver, field).is_ok() {
-                    let label = match receiver {
-                        Value::Dict(_) => "dictionary keys",
-                        Value::Args(_) => "argument fields",
-                        _ => "content fields",
+            Value::Module(_) | Value::Symbol(_) | Value::Builtin(_) | Value::Func(_) | Value::PluginFunc(_) | Value::Type(_) => (),
+            _ => {
+                let member = values::field(receiver, field);
+                if member.is_ok() {
+                    if let Value::Dict(_) = receiver {
+                        return Err(
+                            math_error(target, "cannot directly call dictionary keys as functions"),
+                        )
+                    }
+                    if let Value::Args(_) = receiver {
+                        return Err(
+                            math_error(
+                                target,
+                                "cannot directly call named argument fields as functions",
+                            ),
+                        )
+                    }
+                }
+                let (kind, type_name) = if let Value::Content(items) = receiver {
+                    let name = if items.len() == 1 {
+                        items[0].name
+                    } else {
+                        "sequence"
                     };
+                    (
+                        "element",
+                        if name.starts_with("math.") {
+                            name.byte_slice(5, name.byte_len())
+                        } else {
+                            name
+                        },
+                    )
+                } else {
+                    ("type", values::describe_type(receiver))
+                };
+                if member.is_ok() {
                     return Err(
-                        math_error(target, "cannot directly call " + label + " as functions"),
+                        math_error(
+                            target,
+                            "`" + field + "` is not a valid method for " + kind + " `" + type_name
+                                + "`",
+                        ),
                     )
                 }
                 return Err(
-                    math_error(
-                        target,
-                        "type " + values::type_name(receiver) + " has no method `" + field + "`",
-                    ),
+                    math_error(target, kind + " " + type_name + " has no method `" + field + "`"),
                 )
             },
-            _ => (),
         }
     }
     let v = math_lookup(vm, target, name)?;

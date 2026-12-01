@@ -19,11 +19,43 @@ pub fn standard_binding(vm: Vm, node: Node) -> Result[Value, Error] {
     vm.lookup(node, "std")
 }
 
+pub fn math_field_value(vm: Vm, receiver: Value, key: string, start: isize, end: isize) -> Result[
+    Value,
+    Error,
+] {
+    if let Some(v) = builtin_field(receiver, key) {
+        return Ok(v)
+    }
+    if let Value::Builtin(f) = receiver {
+        if let Some(v) = vm.styles.get(f + "." + key) {
+            if !vm.has_context {
+                return Err(diagnostic(start, end, "can only be used when context is known"))
+            }
+            return Ok(v)
+        }
+        return Err(
+            diagnostic(start, end, "function `" + f + "` does not contain field `" + key + "`"),
+        )
+    }
+    values::field(receiver, key).map_err(|why| diagnostic(start, end, why))
+}
+
 pub fn math_method_name(receiver: Value, name: string) -> bool {
     if static_method(values::type_name(receiver), name) {
         return true
     }
     match receiver {
+        Value::Color(_) => " components to-hex space mix lighten darken saturate desaturate opacify transparentize negate rotate ".contains(
+            " " + name + " ",
+        ),
+        Value::Gradient(_) => " sample kind space stops relative angle center radius focal-center focal-radius sharp repeat ".contains(
+            " " + name + " ",
+        ),
+        Value::Version(_) => name == "at",
+        Value::Datetime(_) => " display year month day hour minute second weekday ordinal ".contains(
+            " " + name + " ",
+        ),
+        Value::Duration(_) => " seconds minutes hours days weeks ".contains(" " + name + " "),
         Value::Content(_) => " func has at fields location ".contains(" " + name + " "),
         Value::Func(_) | Value::Builtin(_) | Value::Type(_) => name == "with" || name == "where",
         Value::State(_, _) => name == "get" || name == "at" || name == "final" || name == "update",
