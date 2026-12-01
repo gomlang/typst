@@ -42,3 +42,30 @@ fn builtin_scopes_and_theme_selectors_preserve_typst_color() {
         "failed to parse syntax (Error while compiling regex '\\': Parsing error at position 0: Backslash without following character)",
     );
 }
+
+#[test]
+fn anonymous_contexts_and_prototype_run_in_nested_scopes() {
+    let grammar = "name: demo\nfile_extensions: [demo]\nscope: source.demo\ncontexts:\n  prototype:\n    - match: '#'\n      scope: comment\n  main:\n    - match: '<'\n      push:\n        - meta_content_scope: string\n        - match: '>'\n          pop: 1";
+    let runs = pieces("<a#b>z", "demo", Vec::from_array([grammar]), "", true, 2);
+    let mut s = "";
+    let mut prototype = false;
+    let mut quoted = false;
+    let mut normal = false;
+    for r in runs {
+        s += r.text;
+        match r.text {
+            "#" => {
+                prototype = r.fill == "#74747c";
+            },
+            "a" => {
+                quoted = r.fill == "#198810";
+            },
+            ">" => {
+                normal = r.fill == "";
+            },
+            _ => (),
+        }
+    }
+    testing::assert_eq(s, "<a#b>z");
+    testing::assert(prototype && quoted && normal);
+}

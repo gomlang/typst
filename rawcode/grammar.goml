@@ -12,12 +12,14 @@ struct Rule {
     captures: HashMap[isize, string],
     push: Vec[string],
     set: bool,
-    pop: bool,
+    pop: isize,
 }
 
 struct Context {
     rules: Vec[Rule],
     meta: string,
+    content_scope: string,
+    prototype: bool,
 }
 
 struct Grammar {
@@ -62,15 +64,23 @@ fn compile_grammar(source: string) -> Result[Grammar, string] {
         Some(yaml::Value::Mapping(v)) => v,
         _ => Vec::new(),
     };
-    for (key, items) in groups {
+    let mut index = 0;
+    while index < groups.len() {
+        let (key, items) = groups[index];
+        index += 1;
         let rules = Vec::new();
         let mut meta = "";
+        let mut content_scope = "";
+        let mut prototype = true;
         for item in items.as_sequence().unwrap_or(Vec::new()) {
             if let Some(ctx) = item.field("meta_scope") {
                 meta = ctx.as_string().unwrap_or("");
             }
+            if item.field("meta_include_prototype") == Option::Some(yaml::Value::Bool(false)) {
+                prototype = false;
+            }
             if let Some(ctx) = item.field("meta_content_scope") {
-                meta = ctx.as_string().unwrap_or("");
+                content_scope = ctx.as_string().unwrap_or("");
             }
             let include = attribute(item, "include");
             let captures = HashMap::new();
@@ -92,12 +102,21 @@ fn compile_grammar(source: string) -> Result[Grammar, string] {
             let mut re: Option[regexp::Regex] = None;
             if let Some(pattern) = item.field("match").and_then(|s| s.as_string()) {
                 let mut p = pattern;
-                for (k, v) in vars {
-                    p = text::replace(
-                        p,
-                        "{{" + k.as_string().unwrap_or("") + "}}",
-                        v.as_string().unwrap_or(""),
-                    );
+                for _ in 0..vars.len() {
+                    let previous = p;
+                    for (k, v) in vars {
+                        p = text::replace(
+                            p,
+                            "{{" + k.as_string().unwrap_or("") + "}}",
+                            v.as_string().unwrap_or(""),
+                        );
+                    }
+                    if p == previous || !p.contains("{{") {
+                        break;
+                    }
+                    if p.byte_len() > 65536 {
+                        return Err("failed to parse syntax (variable expansion too large)")
+                    }
                 }
                 re = Some(
                     regexp::Regex::compile(p).map_err(
@@ -116,21 +135,33 @@ fn compile_grammar(source: string) -> Result[Grammar, string] {
             } else if include == "" {
                 continue
             }
+            let next = item.field("push").unwrap_or(item.field("set").unwrap_or(yaml::Value::Null));
+            let mut push = strings(next);
+            if let yaml::Value::Sequence(items) = next && !items.is_empty() {
+                if let yaml::Value::Mapping(_) = items[0] {
+                    let key = "__anonymous_" + groups.len().to_string();
+                    groups.push((yaml::Value::String(key), next));
+                    push = Vec::from_array([key]);
+                }
+            }
+            let pop = match item.field("pop") {
+                Some(yaml::Value::Bool(true)) => 1,
+                Some(yaml::Value::Integer(s)) => num::parse_int_bits(s, 10, 32).unwrap_or(0).to_isize(),
+                _ => 0,
+            };
             rules.push(
                 Rule {
                     re,
                     include,
                     scope: attribute(item, "scope"),
                     captures,
-                    push: strings(
-                        item.field("push").unwrap_or(item.field("set").unwrap_or(yaml::Value::Null)),
-                    ),
+                    push,
                     set: item.field("set").is_some(),
-                    pop: item.field("pop") == Option::Some(yaml::Value::Bool(true)),
+                    pop,
                 },
             );
         }
-        contexts[key.as_string().unwrap_or("")] = Context { rules, meta };
+        contexts[key.as_string().unwrap_or("")] = Context { rules, meta, content_scope, prototype };
     }
     Ok(
         Grammar {
@@ -153,6 +184,9 @@ fn expand(g: Grammar, ctx: string, visiting: Vec[string], rules: Vec[Rule]) {
     let Some(context) = g.contexts[ctx] else {
         return
     };
+    if visiting.is_empty() && context.prototype && ctx != "prototype" {
+        expand(g, "prototype", Vec::from_array([ctx]), rules);
+    }
     visiting.push(ctx);
     for r in context.rules {
         if r.include == "" {
@@ -197,9 +231,15 @@ fn lex(g: Grammar, theme: Theme, src: string) -> Vec[Run] {
         let mut advances = 0;
         while p < line.byte_len() {
             let scopes = Vec::from_array([g.scope]);
-            for ctx in frames {
-                if let Some(c) = g.contexts[ctx] {
+            let mut inner = "";
+            for j in 0..frames.len() {
+                if let Some(c) = g.contexts[frames[j]] {
                     add_scopes(scopes, c.meta);
+                    if j + 1 < frames.len() {
+                        add_scopes(scopes, c.content_scope);
+                    } else {
+                        inner = c.content_scope;
+                    }
                 }
             }
             let rules = Vec::new();
@@ -219,11 +259,21 @@ fn lex(g: Grammar, theme: Theme, src: string) -> Vec[Run] {
                     }
                 }
             }
+            let content = scopes.copy();
+            add_scopes(content, inner);
             let Some((r, m)) = best else {
-                emit(out, theme, scopes, line.byte_slice(p, line.byte_len()));
+                emit(out, theme, content, line.byte_slice(p, line.byte_len()));
                 break
             };
-            emit(out, theme, scopes, line.byte_slice(p, at));
+            emit(out, theme, content, line.byte_slice(p, at));
+            if r.pop == 0 && !r.set {
+                add_scopes(scopes, inner);
+            }
+            for next in r.push {
+                if let Some(c) = g.contexts[next] {
+                    add_scopes(scopes, c.meta);
+                }
+            }
             add_scopes(scopes, r.scope);
             let mut cursor = at;
             for n in 1..m.captures.len() {
@@ -238,7 +288,15 @@ fn lex(g: Grammar, theme: Theme, src: string) -> Vec[Run] {
                 }
             }
             emit(out, theme, scopes, line.byte_slice(cursor, m.span.end));
-            if (r.pop || r.set) && frames.len() > 1 {
+            let count = if r.set {
+                1
+            } else {
+                r.pop
+            };
+            for _ in 0..count {
+                if frames.len() <= 1 {
+                    break;
+                }
                 let _ = frames.pop();
             }
             for ctx in r.push {
