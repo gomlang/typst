@@ -5,8 +5,15 @@ use module::fonts;
 use module::values;
 use std::text;
 
-fn container_insets(n: document::Content, s: Style) -> Insets {
-    let spec = property(n, "inset", "0pt");
+struct SideLengths {
+    left: string,
+    top: string,
+    right: string,
+    bottom: string,
+}
+
+fn side_lengths(n: document::Content, key: string, default: string) -> SideLengths {
+    let spec = property(n, key, default);
     let sides: HashMap[string, string] = HashMap::new();
     if spec.starts_with("(") {
         for pair in text::split(text::trim_chars(spec, "()"), ",") {
@@ -17,7 +24,7 @@ fn container_insets(n: document::Content, s: Style) -> Insets {
     } else {
         sides.set("rest", spec);
     }
-    if n.kind == "pad" {
+    if n.kind == "pad" && key == "inset" {
         for key in["rest", "x", "y", "left", "right", "top", "bottom"] {
             let val = property(n, key, "");
             if val != "" {
@@ -28,12 +35,36 @@ fn container_insets(n: document::Content, s: Style) -> Insets {
     let rest = sides.get("rest").unwrap_or("");
     let x = sides.get("x").unwrap_or(rest);
     let y = sides.get("y").unwrap_or(rest);
-    Insets {
-        left: dimension(sides.get("left").unwrap_or(x), s.size, s.available, 0.0),
-        right: dimension(sides.get("right").unwrap_or(x), s.size, s.available, 0.0),
-        top: dimension(sides.get("top").unwrap_or(y), s.size, s.height, 0.0),
-        bottom: dimension(sides.get("bottom").unwrap_or(y), s.size, s.height, 0.0),
+    SideLengths {
+        left: sides.get("left").unwrap_or(x),
+        right: sides.get("right").unwrap_or(x),
+        top: sides.get("top").unwrap_or(y),
+        bottom: sides.get("bottom").unwrap_or(y),
     }
+}
+
+impl SideLengths {
+    fn resolve(self: SideLengths, em: f64, width: f64, height: f64) -> Insets {
+        Insets {
+            left: dimension(self.left, em, width, 0.0),
+            right: dimension(self.right, em, width, 0.0),
+            top: dimension(self.top, em, height, 0.0),
+            bottom: dimension(self.bottom, em, height, 0.0),
+        }
+    }
+}
+
+// Grow the content by padding resolved against the final outer dimension.
+// An ellipse adds a geometric inset on each side of its inscribed rectangle.
+fn grow_axis(inner: f64, start: string, end: string, em: f64, geometric: f64) -> f64 {
+    let absolute = dimension(start, em, 0.0, 0.0) + dimension(end, em, 0.0, 0.0);
+    let mut relative = 2.0 * geometric;
+    for side in [start, end] {
+        if side.contains("%") {
+            relative += (dimension(side, 0.0, 100.0, 0.0) - dimension(side, 0.0, 0.0, 0.0)) / 100.0;
+        }
+    }
+    if relative == 1.0 { 0.0 } else { (inner + absolute) / (1.0 - relative) }
 }
 
 fn figure_parts(node: document::Content, s: Style) -> Vec[document::Content] {
@@ -102,42 +133,43 @@ fn figure_parts(node: document::Content, s: Style) -> Vec[document::Content] {
     parts
 }
 
+fn block_height(node: document::Content, s: Style) -> Option[f64] {
+    let spec = property(node, "height", "auto");
+    if spec == "auto" || spec.ends_with("fr") {
+        None
+    } else {
+        Some(dimension(spec, s.size, s.region_height, 0.0))
+    }
+}
+
 fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: Paragraph) -> Page {
-    let insets = container_insets(node, s);
+    sized_container_frame(book, node, s, p, block_height(node, s))
+}
+
+fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: Paragraph, height: Option[f64]) -> Page {
+    let padding = side_lengths(node, "inset", "0pt");
     let width = dimension(property(node, "width", "auto"), s.size, s.available, -1.0);
-    let height = dimension(property(node, "height", "auto"), s.size, s.height, -1.0);
     let offered = if width >= 0.0 {
         width
     } else {
         s.available
     };
+    let offered_height = height.unwrap_or(s.region_height);
+    let insets = padding.resolve(s.size, offered, offered_height);
     let g = Geometry {
-        left: insets.left,
-        right: insets.right,
-        top: insets.top,
-        bottom: insets.bottom,
         fit_width: offered > 1e90,
         fit_height: true,
         ..canvas(
-            offered,
-            if height < 0.0 {
-                1e100
+            max_length(0.0, offered - insets.left - insets.right),
+            if let Some(h) = height {
+                max_length(0.0, h - insets.top - insets.bottom)
             } else {
-                height
+                1e100
             },
         ),
     };
     let local = Flow {
-        region_height: max_length(
-            0.0,
-            (if height < 0.0 {
-                s.region_height
-            } else {
-                height
-            })
-                - insets.top
-                - insets.bottom,
-        ),
+        region_height: max_length(0.0, offered_height - insets.top - insets.bottom),
         ..flow_in(g, book),
     };
     let figure = node.kind == "figure";
@@ -151,49 +183,112 @@ fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: 
     } else {
         document::paragraphs(node.children)
     };
-    let child_style=Style {expand_layout_height:height>=0.0 && substantive_count(blocks)==1,..s};
+    let child_style=Style {expand_layout_height:height.is_some() && substantive_count(blocks)==1,..s};
     for part in blocks {
         block(local, part, child_style, par, 0.0);
     }
     finish_notes(local);
-    let raw = local.page.get();
+    let child = local.page.get();
     let w = if width >= 0.0 {
         width
     } else {
-        local.extent_x.get() + insets.left + insets.right
+        grow_axis(local.extent_x.get(), padding.left, padding.right, s.size, 0.0)
     };
-    let h = if height >= 0.0 {
-        height
+    let h = if let Some(h) = height {
+        h
     } else {
-        local.extent_y.get() + insets.bottom
+        grow_axis(local.extent_y.get(), padding.top, padding.bottom, s.size, 0.0)
     };
+    let offset = padding.resolve(s.size, w, h);
+    let child_page = offset_page(child, w, h, offset.left, offset.top);
+    let outset = side_lengths(node, "outset", "0pt").resolve(s.size, w, h);
     let fill = paint(property(node, "fill", "none"), "none");
     let (color, thick) = stroke(property(node, "stroke", "none"), "none", s.size);
+    let raw = if property(node, "clip", "false") == "true" {
+        clip_container(child_page, outset, if color == "none" { 0.0 } else { thick })
+    } else {
+        child_page
+    };
     if fill != "none" || color != "none" {
-        raw.shapes.insert(
-            0,
-            Shape {
-                path: Vec::new(),
-                even_odd: false,
-                pen: None,
-                before: 0,
-                kind: "rect",
-                x: 0.0,
-                y: 0.0,
-                width: w,
-                height: h,
-                fill,
-                stroke: color,
-                thickness: thick,
-            },
-        );
+        let shape = Shape {
+            path: Vec::new(),
+            even_odd: false,
+            pen: shape_pen(node,s.size,thick),
+            before: 0,
+            kind: "rect",
+            x: -outset.left,
+            y: -outset.top,
+            width: w + outset.left + outset.right,
+            height: h + outset.top + outset.bottom,
+            fill,
+            stroke: color,
+            thickness: thick,
+        };
+        let layers = rect_layers(node, s.size, shape);
+        for i in 0..layers.len() {
+            raw.shapes.insert(i, layers[i]);
+        }
     }
-    let page=Page{width:w,height:h,..raw};
-    if property(node,"clip","false")=="true" {clip_frame(page)} else {page}
+    raw
+}
+
+fn offset_page(child: Page, w: f64, h: f64, x: f64, y: f64) -> Page {
+    if x == 0.0 && y == 0.0 {
+        return Page { width: w, height: h, ..child };
+    }
+    let shifted = blank_page(canvas(w, h));
+    insert_frame(shifted, child, x, y);
+    for b in child.blocks {
+        shifted.blocks.push(offset_block(b, x, y, 0));
+    }
+    shifted
+}
+
+fn clip_container(page: Page, outset: Insets, thickness: f64) -> Page {
+    let x = thickness * 0.5 - outset.left;
+    let y = thickness * 0.5 - outset.top;
+    let w = max_length(0.0, page.width + outset.left + outset.right - thickness);
+    let h = max_length(0.0, page.height + outset.top + outset.bottom - thickness);
+    let inner = offset_page(page, w, h, -x, -y);
+    offset_page(clip_frame(inner), page.width, page.height, x, y)
+}
+
+fn frame_spacing(flow: Flow, node: document::Content, s: Style, p: Paragraph) -> (f64, f64) {
+    let spacing = if node.kind == "block" {
+        property(node, "spacing", "auto")
+    } else {
+        attr(node, "block.spacing", "auto")
+    };
+    let above = dimension(property(node, "above", attr(node, "block.above", spacing)), s.size, flow.region_height, p.spacing);
+    let below = dimension(property(node, "below", attr(node, "block.below", spacing)), s.size, flow.region_height, p.spacing);
+    (above, below)
 }
 
 fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
-    place_frame(flow, node, s, p, indent, container_frame(flow.book, node, s, p));
+    let height = block_height(node, s);
+    if node.kind == "block" && property(node, "breakable", "true") != "false"
+        && node.children.is_empty() && !flow.geometry.fit_height && flow.region_height > 0.0 {
+        if let Some(h) = height {
+            let mut remaining = h;
+            let (above, _) = frame_spacing(flow, node, s, p);
+            while remaining > 0.0 {
+                let gap = if flow.used.get() { max_length(above, flow.gap.get()) } else { 0.0 };
+                let available = max_length(0.0, flow.room() - gap);
+                if available >= remaining { break; }
+                if available > 0.0 {
+                    let piece = sized_container_frame(flow.book, node, s, p, Some(available));
+                    place_frame(flow, node, s, p, indent, piece);
+                    remaining -= available;
+                } else if !flow.used.get() {
+                    break;
+                }
+                flow.next_region();
+            }
+            place_frame(flow, node, s, p, indent, sized_container_frame(flow.book, node, s, p, Some(remaining)));
+            return;
+        }
+    }
+    place_frame(flow, node, s, p, indent, sized_container_frame(flow.book, node, s, p, height));
 }
 
 fn place_frame(
@@ -220,8 +315,7 @@ fn place_frame(
         0.0
     };
     let floating = node.kind == "place" && property(node, "float", "false") != "true";
-    let above = dimension(property(node, "above", "auto"), s.size, flow.room(), p.spacing);
-    let below = dimension(property(node, "below", "auto"), s.size, flow.room(), p.spacing);
+    let (above, below) = frame_spacing(flow, node, s, p);
     let gap = if flow.used.get() && !floating {
         max_length(above, flow.gap.get())
     } else {

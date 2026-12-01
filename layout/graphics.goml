@@ -240,16 +240,10 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
             -1.0
         },
     );
-    let inset = dimension(
-        property(node, "inset", ""),
-        s.size,
-        s.available,
-        if box {
-            0.0
-        } else {
-            5.0
-        },
-    );
+    let padding = side_lengths(node, "inset", if box { "0pt" } else { "5pt" });
+    let offered_width = if w >= 0.0 { w } else { s.available };
+    let offered_height = if h >= 0.0 { h } else { s.height };
+    let inset = padding.resolve(s.size, offered_width, offered_height);
     let ratio = if round {
         0.5 - 0.25 * math::SQRT_2
     } else {
@@ -257,16 +251,10 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
     };
     let mut inner = max_length(
         0.0,
-        (if w >= 0.0 {
-            w
-        } else {
-            s.available
-        })
-            * (1.0 - 2.0 * ratio)
-            - 2.0 * inset,
+        offered_width * (1.0 - 2.0 * ratio) - inset.left - inset.right,
     );
     let parts: Vec[Inline] = Vec::new();
-    let inside_height=if h>=0.0 { max_length(0.0,h*(1.0-2.0*ratio)-2.0*inset) } else { s.height };
+    let inside_height = max_length(0.0, offered_height * (1.0 - 2.0 * ratio) - inset.top - inset.bottom);
     let child_style=Style {available:inner,height:inside_height,region_height:if h>=0.0 {inside_height} else {s.region_height},..s};
     let mut block_body = false;
     for child in node.children {
@@ -293,17 +281,13 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
         }
     }
     let content = !node.children.is_empty();
-    let dw = if content {
-        (natural_width + 2.0 * inset) / (1.0 - 2.0 * ratio)
-    } else if box {
-        0.0
+    let dw = if content || box {
+        grow_axis(natural_width, padding.left, padding.right, s.size, ratio)
     } else {
         min_length(s.available, 45.0)
     };
-    let dh = if content {
-        (natural_height + 2.0 * inset) / (1.0 - 2.0 * ratio)
-    } else if box {
-        0.0
+    let dh = if content || box {
+        grow_axis(natural_height, padding.top, padding.bottom, s.size, ratio)
     } else {
         min_length(s.height, 30.0)
     };
@@ -330,8 +314,22 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
         }
     }
     let local = flow_in(canvas(w, h), book);
-    let page = local.page.get();
-    let outset = dimension(property(node, "outset", ""), s.size, min_length(w, h), 0.0);
+    let resolved = padding.resolve(s.size, w, h);
+    let left = resolved.left + ratio * w;
+    inner = max_length(0.0, w * (1.0 - 2.0 * ratio) - resolved.left - resolved.right);
+    local.cursor.set(resolved.top + ratio * h);
+    for i in 0..lines.len() {
+        if i > 0 {
+            local.cursor.set(local.cursor.get() + leading);
+        }
+        local.render(lines[i], left, inner, "left", false);
+    }
+    let outset = side_lengths(node, "outset", "0pt").resolve(s.size, w, h);
+    let page = if property(node, "clip", "false") == "true" {
+        clip_container(local.page.get(), outset, if color == "none" { 0.0 } else { thickness })
+    } else {
+        local.page.get()
+    };
     if fill != "none" || color != "none" {
         let shape = Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
                 before: 0,
@@ -340,31 +338,23 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
                 } else {
                     "rect"
                 },
-                x: -outset,
-                y: -outset,
-                width: w + 2.0 * outset,
-                height: h + 2.0 * outset,
+                x: -outset.left,
+                y: -outset.top,
+                width: w + outset.left + outset.right,
+                height: h + outset.top + outset.bottom,
                 fill,
                 stroke: color,
                 thickness,
             };
         if round {
-            page.shapes.push(shape);
+            page.shapes.insert(0, shape);
         } else {
-            for layer in rect_layers(node, s.size, shape) { page.shapes.push(layer); }
+            let layers = rect_layers(node, s.size, shape);
+            for i in 0..layers.len() { page.shapes.insert(i, layers[i]); }
         }
-    }
-    let left = inset + ratio * w;
-    inner = max_length(0.0, w - 2.0 * left);
-    local.cursor.set(inset + ratio * h);
-    for i in 0..lines.len() {
-        if i > 0 {
-            local.cursor.set(local.cursor.get() + leading);
-        }
-        local.render(lines[i], left, inner, "left", false);
     }
     let baseline = if box { box_baseline(node,h,local.first_baseline.get().unwrap_or(h),s.size) } else { h };
-    return (if property(node,"clip","false")=="true" {clip_frame(page)} else {page},baseline);
+    (page, baseline)
 }
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {

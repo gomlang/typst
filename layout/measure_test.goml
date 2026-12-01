@@ -63,3 +63,21 @@ fn aligned_content_and_horizontal_space_report_their_natural_size() {
     let source = "#context {let plain=measure[Hello];assert.eq(measure(align(center)[Hello],width:100pt),plain);assert.eq(measure(align(center)[Hello]),plain);assert.eq(measure(h(1fr)).width,0pt);assert.eq(measure(h(1fr),width:100pt).width,100pt);assert.eq(measure(h(1em)).height,0pt)}";
     testing::assert_eq(compile_geometry(source).is_ok(), true);
 }
+
+#[test]
+fn container_padding_is_relative_to_the_final_frame() {
+    let source = "#context { let a = measure(width: auto, box(inset: (left: 25%, right: 25%), outset: 3pt, block(width: 15pt))); assert.eq(a.width, 30pt); let b = measure(block(inset: (top: 25%, bottom: 25%), block(height: 10pt))); assert.eq(b.height, 20pt) }";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}
+
+#[test]
+fn explicit_block_height_uses_the_remaining_region_and_continues() {
+    let source = "#set page(width:20pt, height:20pt, margin:0pt)\n#set block(spacing:0pt)\n#block(width:5pt, height:5pt, fill:red)\n#block(width:5pt, height:25pt, fill:blue)";
+    let doc = testing::expect_ok(compile_geometry(source), "breakable fixed height");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 2);
+    let last = pages[0].shapes[pages[0].shapes.len()-1];
+    testing::assert_eq(last.y, 5.0);
+    testing::assert_eq(last.height, 15.0);
+    testing::assert_eq(pages[1].shapes[pages[1].shapes.len()-1].height, 10.0);
+}
