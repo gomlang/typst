@@ -51,6 +51,17 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         values::insert_entry(fields,"element",element);
         return Ok(Value::Content(Vec::from_array([Element{name, fields, text:"",children:Vec::new()}])))
     }
+    if name == "terms.item" {
+        let fields: Vec[Entry] = Vec::new();
+        for key in ["term", "description"] {
+            if values::lookup(named, key).is_some() { return Err("the argument `" + key + "` is positional") }
+            if fields.len() >= args.len() { return Err("missing argument: " + key) }
+            fields.push(Entry { key, value: Value::Content(children_of(args[fields.len()])?) });
+        }
+        arity(args, 2, 2)?;
+        named_keys(named, "")?;
+        return Ok(Value::Content(Vec::from_array([Element { name, fields, children: Vec::new(), text: "" }])))
+    }
     if name == "footnote" {
         arity(args, 1, 1)?;
         if let Value::Label(_) = args[0] {
@@ -61,6 +72,18 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         }
     }
     let fields = named.copy();
+    if name == "figure" {
+        if let Some(caption) = values::lookup(fields, "caption") {
+            if !values::equal(caption, Value::None) {
+                let body = children_of(caption)?;
+                if body.len() != 1 || body[0].name != "figure.caption" {
+                    let entry = Entry { key: "body", value: Value::Content(body) };
+                    let wrapped = Element { name: "figure.caption", fields: Vec::from_array([entry]), children: body, text: "" };
+                    values::insert_entry(fields, "caption", Value::Content(Vec::from_array([wrapped])));
+                }
+            }
+        }
+    }
     if has("rect square ellipse circle line polygon curve", name) {
         if let Some(stroke)=values::lookup(fields,"stroke") {
             values::insert_entry(fields,"stroke",shape_stroke(stroke)?);
@@ -141,6 +164,9 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
             } else {
                 children.push(Element { name: prefix + "cell", text: "", fields: Vec::new(), children: content });
             }
+        } else if name == "terms" {
+            if content.len() != 1 || content[0].name != "terms.item" { return Err("expected term item") }
+            children.push(content[0]);
         } else if name == "list" || name == "enum" {
             children.push(Element { name: "item", text: "", fields: Vec::new(), children: content });
         } else {
@@ -149,7 +175,9 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
             }
         }
     }
-    if !children.is_empty() || (name == "box" && args.len() > start) {
+    if name == "terms" {
+        values::insert_entry(fields, "children", Value::Array(args.copy()));
+    } else if !children.is_empty() || ((name == "box" || name == "table.cell" || name == "grid.cell") && args.len() > start) {
         values::insert_entry(fields, "body", Value::Content(children));
     }
     let node = Element { name: name, fields: fields, children: children, text: literal };

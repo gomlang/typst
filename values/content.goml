@@ -31,7 +31,7 @@ fn content_fields(nodes: Vec[Element]) -> Vec[Entry] {
         if (e.name == "text" || e.name == "symbol") && lookup(fields, "text").is_none() {
             fields.push(Entry { key: "text", value: Value::Str(e.text) });
         } else if e.children.len() > 0 && lookup(fields, "body").is_none()
-            && lookup(fields, "children").is_none() {
+            && lookup(fields, "children").is_none() && e.name != "terms.item" {
             fields.push(Entry { key: "body", value: Value::Content(e.children) });
         }
         if fields.len() <= 1 { return fields }
