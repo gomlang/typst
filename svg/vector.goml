@@ -94,7 +94,7 @@ impl VectorOutput {
             }
             if i == page.runs.len() { break }
             let run = page.runs[i];
-            if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
+            if run.link != "" && run.link_position.is_none() { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(solid_key(page,run.fill)) + "\" aria-label=\"" + xml(run.text) + "\">");
             let ramp=selected_ramp(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true);
             let mut x = run.x;
@@ -121,7 +121,7 @@ impl VectorOutput {
                 x += shaped.advance;
             }
             out.write_string("</g>");
-            if run.link != "" { out.write_string("</a>"); }
+            if run.link != "" && run.link_position.is_none() { out.write_string("</a>"); }
         }
         Ok(())
     }

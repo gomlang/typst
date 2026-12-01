@@ -313,6 +313,7 @@ impl Flow {
                                     math_glyph: glyph.glyph,
                                     rtl: false,
                                     link: item.style.link,
+                                    link_position: item.style.link_position,
                                     link_alt: item.style.link_alt,
                                     fill: item.style.fill,
                                 },
@@ -344,6 +345,7 @@ impl Flow {
                                 math_glyph: 0,
                                 rtl: item.style.level % 2 == 1,
                                 link: item.style.link,
+                                    link_position: item.style.link_position,
                                     link_alt: item.style.link_alt,
                                 fill: item.style.fill,
                             },
@@ -374,6 +376,7 @@ impl Flow {
                             math_glyph: 0,
                             rtl: item.style.level % 2 == 1,
                             link: item.style.link,
+                                    link_position: item.style.link_position,
                                     link_alt: item.style.link_alt,
                             fill: item.style.fill,
                         },
@@ -628,6 +631,7 @@ fn paragraph(
                     math_glyph: 0,
                     rtl: style.rtl,
                     link: if role=="LI" && attr(node,"citation-backlink","")!="" {"#"+attr(node,"citation-backlink","")} else {""},
+                    link_position: None,
                     link_alt: annotation,
                     fill: style.fill,
                 },
@@ -843,6 +847,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     flow,
                     document::Content { kind: "par", children, ..child },
                     Style {
+                        link_position: None,
                         link: if target == "" {
                             ""
                         } else {

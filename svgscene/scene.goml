@@ -122,6 +122,7 @@ impl Scene {
             } else {
                 page.runs.push(
                     layout::TextRun {
+                        link_position: None,
                         link_alt: "",
                         semantic: "",
                         language_tag: "",

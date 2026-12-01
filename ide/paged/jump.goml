@@ -135,6 +135,9 @@ pub fn jump_from_click_in_frame(
         if run.link != "" && run.x <= point.x && point.x <= run.x + run.width
             && point.y >= run.y - run.link_above
             && point.y <= run.y + run.link_below {
+            if let Some(p) = run.link_position {
+                return Some(Jump::Position(Position { page: p.page, x: p.x, y: p.y }));
+            }
             if let Some(target) = link(pages, run.link) {
                 return Some(target);
             }

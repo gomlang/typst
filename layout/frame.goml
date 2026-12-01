@@ -5,6 +5,7 @@ use module::values;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub link_position: Option[values::PagedPosition],
     pub link_alt: string,
     pub link_above: f64,
     pub link_below: f64,

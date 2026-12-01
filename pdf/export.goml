@@ -323,6 +323,11 @@ fn export_with_settings(
         ids.push(writer.reserve());
     }
     let targets = destinations(pages, ids);
+    let target_pages = HashMap::new();
+    for i in 0..pages.len() {
+        let physical = pages[i].number.map(|n| n.physical).unwrap_or(i + 1);
+        target_pages.set(physical, (ids[i], pages[i].height));
+    }
     for i in 0..pages.len() {
         let page = pages[i];
         let id = ids[i];
@@ -366,6 +371,7 @@ fn export_with_settings(
             mcids: Vec::new(),
             graphics: graphics(writer, resources, page)?,
             targets,
+            target_pages,
         };
         let structure = content.render(bookmarks);
         let stream = writer.stream("", bytes::Bytes::from_string(commands.finish()));

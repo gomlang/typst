@@ -109,6 +109,7 @@ struct PageContent {
     bookmarks: Vec[Bookmark],
     coordinates: Coordinates,
     targets: HashMap[string, string],
+    target_pages: HashMap[isize, (isize, f64)],
     writer: Writer,
     resources: Resources,
     tags: Tags,
@@ -201,6 +202,7 @@ impl PageContent {
             let dest = first.link;
             let mut j = i + 1;
             while j < end && self.page.runs[j].link == dest
+                && self.page.runs[j].link_position == first.link_position
                 && self.page.runs[j].link_alt == first.link_alt
                 && self.page.runs[j].semantic == first.semantic
                 && self.page.runs[j].language_tag == first.language_tag
@@ -209,9 +211,15 @@ impl PageContent {
                 && self.graphics.get(j).is_none() {
                 j += 1;
             }
-            let destination = self.targets.get(dest);
+            let destination = match first.link_position {
+                Some(p) => self.target_pages.get(p.page).map(|page| {
+                    let y = if p.y > 10.0 { p.y - 10.0 } else { 0.0 };
+                    f"[{page.0} 0 R /XYZ {real(p.x)} {real(page.1 - y)} null]"
+                }),
+                None => self.targets.get(dest),
+            };
             let linked = self.id != 0 && dest != ""
-                && (!dest.starts_with("#") || destination.is_some());
+                && (destination.is_some() || (!dest.starts_with("#") && first.link_position.is_none()));
             let artifact = self.tags.enabled && first.artifact != "";
             let tagged = self.tags.enabled && parent != 0 && !artifact;
             if artifact {

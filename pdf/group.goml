@@ -162,6 +162,7 @@ fn frame_stream(writer: Writer, inner: Resources, frame: layout::Page) -> Result
         mcids: Vec::new(),
         graphics: graphics(writer, inner, frame)?,
         targets: HashMap::new(),
+        target_pages: HashMap::new(),
     };
     let _ = content.render(Vec::new());
     check_resources(writer, inner)?;

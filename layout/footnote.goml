@@ -64,7 +64,7 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
     if definition {
         items.push(control(InlineKind::Anchor(backlink), s, 0.0));
     }
-    let sup = Style { size: 0.6 * s.size, shift: s.shift - 0.4 * s.size, link: "#" + target, ..s };
+    let sup = Style { size: 0.6 * s.size, shift: s.shift - 0.4 * s.size, link: "#" + target, link_position: None, ..s };
     words(book, number, sup, items, false);
     if !definition {
         return;

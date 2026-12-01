@@ -23,7 +23,14 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         for field in named {if field.key=="width" || field.key=="height" {return Err("unexpected argument: "+field.key)}}
     }
     for field in named {validate_setting(name,field.key,field.value)?;}
-    if name=="link" && !args.is_empty() {if let Value::Str("")=args[0] {return Err("URL must not be empty")}}
+    if name == "link" && !args.is_empty() {
+        match args[0] {
+            Value::Dict(fields) => { let _ = values::paged_position(fields)?; },
+            Value::Str(s) if s == "" => return Err("URL must not be empty"),
+            Value::Str(s) if s.byte_len() > 8000 => return Err("URL is too long"),
+            _ => (),
+        }
+    }
     if name=="title" && args.len()==1 {
         if let Value::Auto=args[0] {return element("title",Vec::new(),named)}
     }

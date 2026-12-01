@@ -1,0 +1,32 @@
+package values;
+
+#[derive(PartialEq)]
+pub struct PagedPosition {
+    pub page: isize,
+    pub x: f64,
+    pub y: f64,
+}
+
+fn position_coordinate(fields: Vec[Entry], key: string) -> Result[f64, string] {
+    let value = lookup(fields, key).ok_or(f"dictionary does not contain key \"{key}\"")?;
+    match value {
+        Value::Length(points, _) => Ok(points),
+        _ => Err("expected length, found " + describe_type(value)),
+    }
+}
+
+pub fn paged_position(fields: Vec[Entry]) -> Result[PagedPosition, string] {
+    let page = lookup(fields, "page").ok_or("dictionary does not contain key \"page\"")?;
+    let Value::Int(n) = page else {
+        return Err("expected integer, found " + describe_type(page))
+    };
+    if n <= 0 { return Err("number must be positive") }
+    let x = position_coordinate(fields, "x")?;
+    let y = position_coordinate(fields, "y")?;
+    for field in fields {
+        if field.key != "page" && field.key != "x" && field.key != "y" {
+            return Err(f"unexpected key \"{field.key}\", valid keys are \"page\", \"x\", and \"y\"")
+        }
+    }
+    Ok(PagedPosition { page: n.to_isize(), x, y })
+}

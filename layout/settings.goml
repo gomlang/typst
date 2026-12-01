@@ -225,6 +225,7 @@ struct Style {
     bold: bool,
     italic: bool,
     mono: bool,
+    link_position: Option[values::PagedPosition],
     link_alt: string,
     link: string,
 }
@@ -267,6 +268,7 @@ fn regular() -> Style {
         bold: false,
         italic: false,
         mono: false,
+        link_position: None,
         link_alt: "",
         link: "",
     }
