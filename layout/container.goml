@@ -189,15 +189,27 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     }
     finish_notes(local);
     let child = local.page.get();
+    // Pad wraps a flow in the shrunken region. Its contents may overflow,
+    // but the flow frame itself is bounded by the offered dimensions.
+    let natural_width = if node.kind == "pad" {
+        min_length(local.extent_x.get(), offered - insets.left - insets.right)
+    } else {
+        local.extent_x.get()
+    };
+    let natural_height = if node.kind == "pad" {
+        min_length(local.extent_y.get(), offered_height - insets.top - insets.bottom)
+    } else {
+        local.extent_y.get()
+    };
     let w = if width >= 0.0 {
         width
     } else {
-        grow_axis(local.extent_x.get(), padding.left, padding.right, s.size, 0.0)
+        grow_axis(natural_width, padding.left, padding.right, s.size, 0.0)
     };
     let h = if let Some(h) = height {
         h
     } else {
-        grow_axis(local.extent_y.get(), padding.top, padding.bottom, s.size, 0.0)
+        grow_axis(natural_height, padding.top, padding.bottom, s.size, 0.0)
     };
     decorate_container(child, node, s, w, h, padding, 0.0)
 }
