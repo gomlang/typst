@@ -36,6 +36,8 @@ struct Flow {
     pages: Vec[Page],
     page: Ref[Page],
     column: Ref[isize],
+    separator: Ref[Option[ColumnSeparator]],
+    previous_column_height: Ref[f64],
     cursor: Ref[f64],
     first_baseline: Ref[Option[f64]],
     extent_x: Ref[f64],
@@ -57,6 +59,7 @@ impl Flow {
 
     fn add_page(self: Flow) {
         finish_notes(self);
+        finish_column(self);
         let page = self.page.get();
         let g = self.geometry;
         let width = if g.fit_width || self.size_fragments {
@@ -111,6 +114,7 @@ impl Flow {
             self.add_page();
         } else {
             finish_notes(self);
+            finish_column(self);
             self.column.set(self.column.get() + 1);
             self.reset_region();
         }
@@ -236,13 +240,18 @@ impl Flow {
                             } else {
                                 0.0
                             });
+                        let offset = if !justify || count == 1.0 {
+                            if align.contains("center") { remaining * 0.5 }
+                            else if align.contains("right") || align.contains("end") { remaining }
+                            else { 0.0 }
+                        } else { 0.0 };
                         let mut i: isize = 0;
                         while i < 1000 && i.to_f64() < count {
                             insert_frame(
                                 page,
                                 piece,
-                                x + i.to_f64() * step,
-                                baseline - piece.height,
+                                x + offset + i.to_f64() * step,
+                                baseline - item.ascent,
                             );
                             i += 1;
                         }
@@ -1007,6 +1016,8 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         pages: Vec::new(),
         page: Ref::new(blank_page(g)),
         column: Ref::new(0),
+        separator: Ref::new(None),
+        previous_column_height: Ref::new(0.0),
         cursor: Ref::new(g.top),
         used: Ref::new(false),
         placed: Ref::new(false),
@@ -1114,6 +1125,11 @@ fn paginate_document(
             flow.extent_x.set(0.0);
             flow.extent_y.set(next.top);
             flow.reset_region();
+        }
+        if next.columns > 1 && flow.column.get() == 0 && !flow.has_content() {
+            flow.separator.set(column_separator(source, styled(source, s), p, false));
+        } else if next.columns == 1 {
+            flow.separator.set(None);
         }
         config = source;
         config_key = key;

@@ -2,7 +2,62 @@ package layout;
 
 use module::document;
 use module::fonts;
+use module::values;
 use std::num;
+
+struct ColumnSeparator {
+    content: document::Content,
+    style: Style,
+    paragraph: Paragraph,
+}
+
+fn column_separator(n: document::Content, s: Style, p: Paragraph, explicit: bool) -> Option[ColumnSeparator] {
+    let mut value = page_field(n, "columns.separator");
+    if explicit {
+        if let Some(v) = values::lookup(n.fields, "separator") { value = Some(v); }
+    }
+    let Some(values::Value::Content(elements)) = value else { return None };
+    let children = document::from_elements(elements, n.start, n.end);
+    for child in children { style_separator_lines(child); }
+    Some(ColumnSeparator {
+        content: document::content("block", "", children, n.start, n.end),
+        style: s,
+        paragraph: Paragraph { align: "start", ..p },
+    })
+}
+
+fn style_separator_lines(n: document::Content) {
+    if n.kind == "line" {
+        if property(n, "length", "") == "" { n.attrs.set("length", "100%"); }
+        if property(n, "angle", "") == "" { n.attrs.set("angle", "90deg"); }
+    }
+    for child in n.children { style_separator_lines(child); }
+}
+
+fn finish_column(flow: Flow) {
+    let Some(separator) = flow.separator.get() else { return };
+    let height = flow.cursor.get() - flow.geometry.top;
+    let previous = flow.previous_column_height.get();
+    flow.previous_column_height.set(height);
+    if flow.column.get() == 0 || previous <= 0.0 || height <= 0.0 { return; }
+
+    let gutter = flow.geometry.gutter;
+    let h = max_length(previous, height);
+    let style = Style { available: gutter, height: h, region_height: h, ..separator.style };
+    let frame = container_frame(flow.book, separator.content, style, separator.paragraph);
+    let middle = if flow.geometry.rtl_columns {
+        flow.left() + flow.span() + gutter * 0.5
+    } else {
+        flow.left() - gutter * 0.5
+    };
+    let body = flow.page.get();
+    let page = blank_page(flow.geometry);
+    insert_frame(page, frame, middle - frame.width * 0.5, flow.geometry.top + (h - frame.height) * 0.5);
+    let first = page.runs.len();
+    insert_frame(page, body, 0.0, 0.0);
+    for b in body.blocks { page.blocks.push(offset_block(b, 0.0, 0.0, first)); }
+    flow.page.set(page);
+}
 
 fn layout_columns(
     book: fonts::FontBook,
@@ -13,6 +68,7 @@ fn layout_columns(
     h: f64,
     count: isize,
     gutter: f64,
+    separator: Option[ColumnSeparator],
 ) -> Flow {
     let g = Geometry {
         columns: count,
@@ -23,10 +79,12 @@ fn layout_columns(
         ..canvas(w, h),
     };
     let flow = flow_in(g, book);
+    flow.separator.set(separator);
     for b in blocks {
         block(flow, b, s, p, 0.0);
     }
     finish_notes(flow);
+    finish_column(flow);
     flow
 }
 
@@ -40,13 +98,13 @@ fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Parag
     let blocks = document::paragraphs(n.children);
     let mut h = s.height;
     if count > 1 && property(n, "balanced", "false") == "true" {
-        let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter);
+        let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter, None);
         let mut high = min_length(h, natural.extent_y.get());
-        if layout_columns(book, blocks, s, p, w, high, count, gutter).pages.is_empty() {
+        if layout_columns(book, blocks, s, p, w, high, count, gutter, None).pages.is_empty() {
             let mut low = 0.0;
             for _ in 0..20 {
                 let mid = (low + high) * 0.5;
-                let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter);
+                let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter, None);
                 if trial.pages.is_empty() && trial.extent_y.get() <= mid {
                     high = mid;
                 } else {
@@ -56,7 +114,7 @@ fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Parag
             h = high;
         }
     }
-    let f = layout_columns(book, blocks, s, p, w, h, count, gutter);
+    let f = layout_columns(book, blocks, s, p, w, h, count, gutter, column_separator(n, s, p, true));
     f.pages.push(
         Page {
             width: if w >= 1e99 {

@@ -103,3 +103,20 @@ fn placed_content_keeps_weak_breaks_and_does_not_start_paragraph_spacing() {
     testing::assert_eq(pages[0].runs[1].x, 0.0);
     testing::assert_eq(pages[0].runs[0].y, pages[0].runs[1].y);
 }
+
+#[test]
+fn column_separator_spans_the_taller_adjacent_column() {
+    let source = "#set page(width:100pt, height:40pt,margin:0pt, columns:3)\n#set columns(gutter:5pt, separator:line(stroke:red))\n#block(width:5pt,height:5pt,fill:blue)\n#colbreak()\n#block(width:5pt,height:10pt,fill:blue)";
+    let doc = testing::expect_ok(compile_geometry(source), "column separators");
+    let page = paginate(doc)[0];
+    let mut count = 0;
+    for shape in page.shapes {
+        if shape.kind == "line" {
+            count += 1;
+            testing::assert_eq(shape.x, 32.5);
+            testing::assert_eq(shape.y, 0.0);
+            testing::assert_eq(shape.height, 10.0);
+        }
+    }
+    testing::assert_eq(count, 1);
+}
