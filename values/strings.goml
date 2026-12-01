@@ -1,0 +1,211 @@
+package values;
+
+use ecosystem::unicode_text;
+use std::text;
+
+fn boundary(s: string, i: isize) -> bool {
+    i == s.byte_len()
+        || (i >= 0 && i < s.byte_len() && (s.byte_get(i) < 128 || s.byte_get(i) >= 192))
+}
+
+fn found_match(start: isize, pattern: string) -> Value {
+    Value::Dict(
+        Vec::from_array(
+            [
+                Entry { key: "start", value: Value::Int(start.to_i64()) },
+                Entry { key: "end", value: Value::Int((start + pattern.byte_len()).to_i64()) },
+                Entry { key: "text", value: Value::Str(pattern) },
+                Entry { key: "captures", value: Value::Array(Vec::new()) },
+            ],
+        ),
+    )
+}
+
+fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
+    let n = s.byte_len();
+    match name {
+        "len" => {
+            c.check(0, 0, "")?;
+            return Result::Ok(Value::Int(n.to_i64()))
+        },
+        "first" | "last" | "at" => {
+            let mut i = 0;
+            if name == "at" {
+                c.check(1, 1, " default ")?;
+                i = offset(integer(c.args[0])?, n);
+                if i < 0 || i >= n {
+                    return c.fallback("string index out of bounds")
+                }
+                if !boundary(s, i) {
+                    return Result::Err("byte index is not a character boundary")
+                }
+            } else {
+                c.check(0, 0, " default ")?;
+                if n == 0 {
+                    return c.fallback("string is empty")
+                }
+            }
+            let gs = unicode_text::graphemes(s.byte_slice(i, n));
+            return Result::Ok(
+                Value::Str(
+                    if name == "last" {
+                        gs[gs.len() - 1].text
+                    } else {
+                        gs[0].text
+                    },
+                ),
+            )
+        },
+        "slice" => {
+            let (i, j) = slice_bounds(c, n)?;
+            if !boundary(s, i) || !boundary(s, j) {
+                return Result::Err("byte index is not a character boundary")
+            }
+            return Result::Ok(Value::Str(s.byte_slice(i, j)))
+        },
+        "to-unicode" => {
+            c.check(0, 0, "")?;
+            if let Option::Some((ch, len)) = s.decode_at(0) {
+                if len == n {
+                    return Result::Ok(Value::Int(ch.to_u32().to_i64()))
+                }
+            }
+            return Result::Err("expected a single character")
+        },
+        "clusters" | "codepoints" => {
+            c.check(0, 0, "")?;
+            let out = Vec::new();
+            if name == "clusters" {
+                for g in unicode_text::graphemes(s) {
+                    out.push(Value::Str(g.text));
+                }
+            } else {
+                for (_, ch) in text::char_indices(s) {
+                    out.push(Value::Str(ch.to_string()));
+                }
+            }
+            return Result::Ok(Value::Array(out))
+        },
+        "rev" => {
+            c.check(0, 0, "")?;
+            let gs = unicode_text::graphemes(s);
+            let chunks = Vec::new();
+            for i in 0..gs.len() {
+                chunks.push(gs[gs.len() - 1 - i].text);
+            }
+            return Result::Ok(Value::Str(chunks.join("")))
+        },
+        "trim" => {
+            c.check(0, 1, " repeat ")?;
+            if c.args.len() == 0 {
+                return Result::Ok(Value::Str(text::trim_space(s)))
+            }
+            let pat = string_value(c.args[0])?;
+            let repeat = c.named_bool("repeat", true)?;
+            let mut value = s;
+            if pat != "" {
+                while value.starts_with(pat) {
+                    value = value.byte_slice(pat.byte_len(), value.byte_len());
+                    if !repeat {
+                        break;
+                    }
+                }
+                while value.ends_with(pat) {
+                    value = value.byte_slice(0, value.byte_len() - pat.byte_len());
+                    if !repeat {
+                        break;
+                    }
+                }
+            }
+            return Result::Ok(Value::Str(value))
+        },
+        "split" => {
+            c.check(0, 1, "")?;
+            let parts = Vec::new();
+            if c.args.len() == 0 {
+                for part in text::fields_iter(s) {
+                    parts.push(Value::Str(part));
+                }
+            } else {
+                let pat = string_value(c.args[0])?;
+                if pat == "" {
+                    parts.push(Value::Str(""));
+                    for (_, ch) in text::char_indices(s) {
+                        parts.push(Value::Str(ch.to_string()));
+                    }
+                    parts.push(Value::Str(""));
+                } else {
+                    for part in text::split_iter(s, pat) {
+                        parts.push(Value::Str(part));
+                    }
+                }
+            }
+            return Result::Ok(Value::Array(parts))
+        },
+        "replace" => {
+            c.check(2, 2, " count ")?;
+            let pattern = string_value(c.args[0])?;
+            let replacement = string_value(c.args[1])?;
+            let count = integer(lookup(c.named, "count").unwrap_or(Value::Int(9223372036854775807)))?;
+            if count < 0 {
+                return Result::Err("count must not be negative")
+            }
+            return match text::replace_n_checked(
+                s,
+                pattern,
+                replacement,
+                count.to_isize(),
+                9223372036854775807,
+            ) {
+                Result::Ok(out) => Result::Ok(Value::Str(out)),
+                Result::Err(_) => Result::Err("string too large"),
+            }
+        },
+        "contains" | "starts-with" | "ends-with" | "find" | "position" | "match" | "matches" => {
+            c.check(1, 1, "")?;
+            let pat = string_value(c.args[0])?;
+            if name == "starts-with" {
+                return Result::Ok(Value::Bool(s.starts_with(pat)))
+            }
+            if name == "ends-with" {
+                return Result::Ok(Value::Bool(s.ends_with(pat)))
+            }
+            if name == "contains" {
+                return Result::Ok(Value::Bool(s.contains(pat)))
+            }
+            if name == "matches" {
+                let out = Vec::new();
+                let mut i = 0;
+                while i <= n {
+                    if let Option::Some(at) = text::find(s.byte_slice(i, n), pat) {
+                        i += at;
+                        out.push(found_match(i, pat));
+                        if pat == "" {
+                            if i == n {
+                                break;
+                            }
+                            let (_, w) = s.decode_at(i).unwrap_or((' ', 1));
+                            i += w;
+                        } else {
+                            i += pat.byte_len();
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                return Result::Ok(Value::Array(out))
+            }
+            if let Option::Some(at) = text::find(s, pat) {
+                return Result::Ok(
+                    match name {
+                        "find" => Value::Str(pat),
+                        "position" => Value::Int(at.to_i64()),
+                        _ => found_match(at, pat),
+                    },
+                )
+            }
+            return Result::Ok(Value::None)
+        },
+        _ => Result::Err(f"str does not have method {name}"),
+    }
+}

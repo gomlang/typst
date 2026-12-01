@@ -1,0 +1,62 @@
+package values;
+
+use std::testing;
+
+#[test]
+fn quantities_retain_context_dependent_components() -> () {
+    let p = testing::expect_ok(numeric(1.0, "in"), "inches");
+    let e = testing::expect_ok(numeric(2.0, "em"), "em");
+    let l = testing::expect_ok(binary("+", p, e), "add length");
+    let r = testing::expect_ok(binary("-", Value::Ratio(0.5), l), "relative length");
+    testing::assert_eq(equal(r, Value::Relative(0.5, -72.0, -2.0)), true);
+    testing::assert_eq(repr(r), "50% + -72pt + -2em");
+    testing::assert_err(binary("/", r, l));
+    testing::assert_err(compare(p, e));
+    testing::assert_err(binary("/", Value::Int(1), Value::Int(0)));
+    testing::assert_err(binary("+", Value::Int(9223372036854775807), Value::Int(1)));
+}
+
+#[test]
+fn dictionary_combination_is_ordered_and_nonmutating() -> () {
+    let a = Value::Dict(
+        Vec::from_array(
+            [Entry { key: "a", value: Value::Int(1) }, Entry { key: "b", value: Value::None }],
+        ),
+    );
+    let b = Value::Dict(
+        Vec::from_array(
+            [Entry { key: "a", value: Value::Float(2.0) }, Entry { key: "c", value: Value::Auto }],
+        ),
+    );
+    let sum = testing::expect_ok(join(a, b), "join");
+    testing::assert_eq(repr(sum), "(a: 2.0, b: none, c: auto)");
+    testing::assert_eq(repr(a), "(a: 1, b: none)");
+    testing::assert_eq(equal(testing::expect_ok(field(sum, "a"), "lookup"), Value::Int(2)), true);
+}
+
+#[test]
+fn methods_use_byte_positions_and_grapheme_clusters() -> () {
+    let s = Value::Str("á🐱");
+    testing::assert_eq(
+        repr(testing::expect_ok(method(s, "len", Vec::new(), Vec::new()), "len")),
+        "7",
+    );
+    testing::assert_eq(
+        equal(
+            testing::expect_ok(method(s, "rev", Vec::new(), Vec::new()), "rev"),
+            Value::Str("🐱á"),
+        ),
+        true,
+    );
+    let args = Vec::from_array([Value::Int(-4)]);
+    testing::assert_eq(
+        equal(testing::expect_ok(method(s, "at", args, Vec::new()), "at"), Value::Str("🐱")),
+        true,
+    );
+    testing::assert_err(method(s, "at", Vec::from_array([Value::Int(-1)]), Vec::new()));
+    let split = testing::expect_ok(
+        method(Value::Str("ab"), "split", Vec::from_array([Value::Str("")]), Vec::new()),
+        "split",
+    );
+    testing::assert_eq(repr(split), "(\"\", \"a\", \"b\", \"\")");
+}

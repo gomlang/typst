@@ -1,0 +1,122 @@
+package values;
+
+fn entries_equal(x: Vec[Entry], y: Vec[Entry]) -> bool {
+    if x.len() != y.len() {
+        return false
+    }
+    for e in x {
+        match lookup(y, e.key) {
+            Option::Some(v) => if !equal(e.value, v) {
+                return false
+            },
+            Option::None => return false,
+        }
+    }
+    true
+}
+
+fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
+    if x.len() != y.len() {
+        return false
+    }
+    for i in 0..x.len() {
+        let a = x[i];
+        let b = y[i];
+        if a.name != b.name || a.text != b.text || !entries_equal(a.fields, b.fields)
+            || !elements_equal(a.children, b.children) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn equal(a: Value, b: Value) -> bool {
+    match (a, b) {
+        (Value::None, Value::None) => true,
+        (Value::Auto, Value::Auto) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Label(x), Value::Label(y)) => x == y,
+        (Value::Func(x), Value::Func(y)) => x == y,
+        (Value::Type(x), Value::Type(y)) => x == y,
+        (Value::Builtin(x), Value::Builtin(y)) => x == y,
+        (Value::Content(x), Value::Content(y)) => elements_equal(x, y),
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                return false
+            }
+            for i in 0..x.len() {
+                if !equal(x[i], y[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        (Value::Dict(x), Value::Dict(y)) => entries_equal(x, y),
+        _ => match (quantity(a), quantity(b)) {
+            (Option::Some(x), Option::Some(y)) => {
+                let compatible = x.kind == y.kind || (scalar(x.kind) && scalar(y.kind))
+                    || (relative(x.kind) && relative(y.kind)
+                        && (x.kind == "relative" || y.kind == "relative"));
+                compatible && x.base == y.base && x.em == y.em && x.ratio == y.ratio
+            },
+            _ => false,
+        },
+    }
+}
+
+fn order(less: bool, same: bool) -> isize {
+    if same {
+        0
+    } else if less {
+        -1
+    } else {
+        1
+    }
+}
+
+fn compare_numbers(a: f64, b: f64) -> Result[isize, string] {
+    if a != a || b != b {
+        Result::Err("cannot compare NaN")
+    } else {
+        Result::Ok(order(a < b, a == b))
+    }
+}
+
+pub fn compare(a: Value, b: Value) -> Result[isize, string] {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => return Result::Ok(order(x < y, x == y)),
+        (Value::Bool(x), Value::Bool(y)) => return Result::Ok(order(!x && y, x == y)),
+        (Value::Str(x), Value::Str(y)) => return Result::Ok(order(x < y, x == y)),
+        (Value::Array(x), Value::Array(y)) => {
+            for i in 0..x.len() {
+                if i >= y.len() {
+                    return Result::Ok(1)
+                }
+                let cmp = compare(x[i], y[i])?;
+                if cmp != 0 {
+                    return Result::Ok(cmp)
+                }
+            }
+            return Result::Ok(order(x.len() < y.len(), x.len() == y.len()))
+        },
+        _ => (),
+    }
+    if let (Option::Some(x), Option::Some(y)) = (quantity(a), quantity(b)) {
+        if x.kind == y.kind || (scalar(x.kind) && scalar(y.kind))
+            || (relative(x.kind) && relative(y.kind)
+                && (x.kind == "relative" || y.kind == "relative")) {
+            if x.ratio == 0.0 && y.ratio == 0.0 && x.em == 0.0 && y.em == 0.0 {
+                return compare_numbers(x.base, y.base)
+            }
+            if x.ratio == 0.0 && y.ratio == 0.0 && x.base == 0.0 && y.base == 0.0 {
+                return compare_numbers(x.em, y.em)
+            }
+            if x.base == 0.0 && y.base == 0.0 && x.em == 0.0 && y.em == 0.0 {
+                return compare_numbers(x.ratio, y.ratio)
+            }
+        }
+    }
+    Result::Err(f"cannot compare {type_name(a)} and {type_name(b)}")
+}

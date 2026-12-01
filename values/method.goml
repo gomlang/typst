@@ -1,0 +1,393 @@
+package values;
+
+use std::num;
+use std::math;
+
+struct Call {
+    args: Vec[Value],
+    named: Vec[Entry],
+}
+
+impl Call {
+    fn check(self: Call, min: isize, max: isize, names: string) -> Result[(), string] {
+        if self.args.len() < min {
+            return Result::Err("missing argument")
+        }
+        if self.args.len() > max {
+            return Result::Err("unexpected argument")
+        }
+        for e in self.named {
+            if !names.contains(" " + e.key + " ") {
+                return Result::Err(f"unexpected argument: {e.key}")
+            }
+        }
+        Result::Ok(())
+    }
+
+    fn fallback(self: Call, msg: string) -> Result[Value, string] {
+        match lookup(self.named, "default") {
+            Option::Some(v) => Result::Ok(v),
+            Option::None => Result::Err(msg),
+        }
+    }
+
+    fn named_bool(self: Call, name: string, default: bool) -> Result[bool, string] {
+        match lookup(self.named, name) {
+            Option::Some(Value::Bool(b)) => Result::Ok(b),
+            Option::Some(_) => Result::Err(f"expected bool for {name}"),
+            Option::None => Result::Ok(default),
+        }
+    }
+}
+
+fn integer(v: Value) -> Result[i64, string] {
+    match v {
+        Value::Int(i) => Result::Ok(i),
+        _ => Result::Err(f"expected integer, found {type_name(v)}"),
+    }
+}
+
+fn string_value(v: Value) -> Result[string, string] {
+    match v {
+        Value::Str(s) => Result::Ok(s),
+        _ => Result::Err(f"expected string, found {type_name(v)}"),
+    }
+}
+
+fn offset(i: i64, len: isize) -> isize {
+    if i < 0 {
+        len + i.to_isize()
+    } else {
+        i.to_isize()
+    }
+}
+
+fn slice_bounds(call: Call, len: isize) -> Result[(isize, isize), string] {
+    call.check(1, 2, " count ")?;
+    let start = offset(integer(call.args[0])?, len);
+    let mut end = len;
+    if let Option::Some(c) = lookup(call.named, "count") {
+        if call.args.len() == 2 {
+            return Result::Err("`end` and `count` are mutually exclusive")
+        }
+        match num::checked_add_int64(start.to_i64(), integer(c)?) {
+            Option::Some(i) => {
+                end = offset(i, len);
+            },
+            Option::None => return Result::Err("index out of bounds"),
+        }
+    } else if call.args.len() == 2 {
+        end = offset(integer(call.args[1])?, len);
+    }
+    if start < 0 || start > len || end < 0 || end > len {
+        return Result::Err("index out of bounds")
+    }
+    if end < start {
+        end = start;
+    }
+    Result::Ok((start, end))
+}
+
+fn subset(xs: Vec[Value], start: isize, end: isize) -> Vec[Value] {
+    let out = Vec::new();
+    for i in start..end {
+        out.push(xs[i]);
+    }
+    out
+}
+
+fn flatten(xs: Vec[Value], out: Vec[Value]) -> () {
+    for item in xs {
+        match item {
+            Value::Array(inner) => flatten(inner, out),
+            _ => out.push(item),
+        }
+    }
+}
+
+fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] {
+    let n = xs.len();
+    let out = Vec::new();
+    match name {
+        "len" => {
+            c.check(0, 0, "")?;
+            return Result::Ok(Value::Int(n.to_i64()))
+        },
+        "at" => {
+            c.check(1, 1, " default ")?;
+            let i = offset(integer(c.args[0])?, n);
+            if i < 0 || i >= n {
+                return c.fallback("array index out of bounds")
+            }
+            return Result::Ok(xs[i])
+        },
+        "first" | "last" => {
+            c.check(0, 0, " default ")?;
+            if n == 0 {
+                return c.fallback("array is empty")
+            }
+            return Result::Ok(
+                if name == "first" {
+                    xs[0]
+                } else {
+                    xs[n - 1]
+                },
+            )
+        },
+        "contains" => {
+            c.check(1, 1, "")?;
+            return Result::Ok(Value::Bool(contains(Value::Array(xs), c.args[0])?))
+        },
+        "slice" => {
+            let (s, e) = slice_bounds(c, n)?;
+            return Result::Ok(Value::Array(subset(xs, s, e)))
+        },
+        "rev" => {
+            c.check(0, 0, "")?;
+            for i in 0..n {
+                out.push(xs[n - 1 - i]);
+            }
+        },
+        "flatten" => {
+            c.check(0, 0, "")?;
+            flatten(xs, out);
+        },
+        "dedup" => {
+            c.check(0, 0, "")?;
+            for x in xs {
+                if !contains(Value::Array(out), x)? {
+                    out.push(x);
+                }
+            }
+        },
+        "sorted" => {
+            c.check(0, 0, "")?;
+            for x in xs {
+                let mut i = out.len();
+                out.push(x);
+                while i > 0 && compare(out[i - 1], x)? > 0 {
+                    out[i] = out[i - 1];
+                    i -= 1;
+                }
+                out[i] = x;
+            }
+        },
+        "intersperse" => {
+            c.check(1, 1, "")?;
+            for i in 0..n {
+                if i > 0 {
+                    out.push(c.args[0]);
+                }
+                out.push(xs[i]);
+            }
+        },
+        "split" => {
+            c.check(1, 1, "")?;
+            let mut block = Vec::new();
+            for x in xs {
+                if equal(x, c.args[0]) {
+                    out.push(Value::Array(block));
+                    block = Vec::new();
+                } else {
+                    block.push(x);
+                }
+            }
+            out.push(Value::Array(block));
+        },
+        "enumerate" => {
+            c.check(0, 0, " start ")?;
+            let start = integer(lookup(c.named, "start").unwrap_or(Value::Int(0)))?;
+            for i in 0..n {
+                out.push(
+                    Value::Array(
+                        Vec::from_array(
+                            [checked(num::checked_add_int64(start, i.to_i64()))?, xs[i]],
+                        ),
+                    ),
+                );
+            }
+        },
+        "chunks" | "windows" => {
+            c.check(
+                1,
+                1,
+                if name == "chunks" {
+                    " exact "
+                } else {
+                    ""
+                },
+            )?;
+            let size = integer(c.args[0])?.to_isize();
+            if size < 1 {
+                return Result::Err("size must be positive")
+            }
+            let exact = name == "windows" || c.named_bool("exact", false)?;
+            let mut i = 0;
+            while i < n {
+                if exact && n - i < size {
+                    break;
+                }
+                let end = if n - i < size {
+                    n
+                } else {
+                    i + size
+                };
+                out.push(Value::Array(subset(xs, i, end)));
+                i = if name == "windows" {
+                    i + 1
+                } else {
+                    end
+                };
+            }
+        },
+        "zip" => {
+            c.check(0, 9223372036854775807, " exact ")?;
+            let exact = c.named_bool("exact", false)?;
+            let arrays = Vec::from_array([xs]);
+            let mut rows = n;
+            for arg in c.args {
+                if let Value::Array(a) = arg {
+                    if exact && a.len() != n {
+                        return Result::Err("arrays have different lengths")
+                    }
+                    if a.len() < rows {
+                        rows = a.len();
+                    }
+                    arrays.push(a);
+                } else {
+                    return Result::Err("expected array")
+                }
+            }
+            for i in 0..rows {
+                let row = Vec::new();
+                for a in arrays {
+                    row.push(a[i]);
+                }
+                out.push(Value::Array(row));
+            }
+        },
+        "sum" | "product" => {
+            c.check(0, 0, " default ")?;
+            if n == 0 {
+                return c.fallback(f"cannot calculate {name} of empty array with no default")
+            }
+            let op = if name == "sum" {
+                "+"
+            } else {
+                "*"
+            };
+            let mut acc = xs[0];
+            for i in 1..n {
+                acc = binary(op, acc, xs[i])?;
+            }
+            return Result::Ok(acc)
+        },
+        "join" => {
+            c.check(0, 1, " last default ")?;
+            if n == 0 {
+                return Result::Ok(lookup(c.named, "default").unwrap_or(Value::None))
+            }
+            let sep = if c.args.len() == 1 {
+                c.args[0]
+            } else {
+                Value::None
+            };
+            let last = lookup(c.named, "last").unwrap_or(sep);
+            let mut acc = xs[0];
+            for i in 1..n {
+                acc = join(
+                    join(
+                        acc,
+                        if i + 1 == n {
+                            last
+                        } else {
+                            sep
+                        },
+                    )?,
+                    xs[i],
+                )?;
+            }
+            return Result::Ok(acc)
+        },
+        "to-dict" => {
+            c.check(0, 0, "")?;
+            let es = Vec::new();
+            for x in xs {
+                if let Value::Array(pair) = x {
+                    if pair.len() != 2 {
+                        return Result::Err("expected pairs of length 2")
+                    }
+                    insert_entry(es, string_value(pair[0])?, pair[1]);
+                } else {
+                    return Result::Err("expected (str, any) pairs")
+                }
+            }
+            return Result::Ok(Value::Dict(es))
+        },
+        _ => return Result::Err(f"array does not have method {name}"),
+    }
+    Result::Ok(Value::Array(out))
+}
+
+fn dict_method(es: Vec[Entry], name: string, c: Call) -> Result[Value, string] {
+    if name == "at" {
+        c.check(1, 1, " default ")?;
+        let key = string_value(c.args[0])?;
+        return match lookup(es, key) {
+            Option::Some(v) => Result::Ok(v),
+            Option::None => c.fallback(f"key \"{key}\" not found in dictionary"),
+        }
+    }
+    c.check(0, 0, "")?;
+    if name == "len" {
+        return Result::Ok(Value::Int(es.len().to_i64()))
+    }
+    if name != "keys" && name != "values" && name != "pairs" {
+        return Result::Err(f"dictionary does not have method {name}")
+    }
+    let out = Vec::new();
+    for e in es {
+        out.push(
+            match name {
+                "keys" => Value::Str(e.key),
+                "values" => e.value,
+                _ => Value::Array(Vec::from_array([Value::Str(e.key), e.value])),
+            },
+        );
+    }
+    Result::Ok(Value::Array(out))
+}
+
+pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let c = Call { args, named };
+    match v {
+        Value::Array(xs) => return array_method(xs, name, c),
+        Value::Dict(es) => return dict_method(es, name, c),
+        Value::Str(s) => return string_method(s, name, c),
+        Value::Angle(a) => {
+            c.check(0, 0, "")?;
+            if name == "rad" {
+                return Result::Ok(Value::Float(a))
+            }
+            if name == "deg" {
+                return Result::Ok(Value::Float(a * 180.0 / math::PI))
+            }
+        },
+        Value::Length(p, e) => {
+            c.check(0, 0, "")?;
+            if e != 0.0 {
+                return Result::Err("cannot convert font-relative length")
+            }
+            let factor = match name {
+                "pt" => 1.0,
+                "inches" => 1.0 / 72.0,
+                "mm" => 25.4 / 72.0,
+                "cm" => 2.54 / 72.0,
+                _ => return Result::Err(f"length does not have method {name}"),
+            };
+            return Result::Ok(Value::Float(p * factor))
+        },
+        _ => (),
+    }
+    Result::Err(f"{type_name(v)} does not have method {name}")
+}

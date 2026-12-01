@@ -1,0 +1,299 @@
+package values;
+
+use std::num;
+use std::num::{ToFloat};
+use std::text;
+
+// Relative lengths combine an absolute length, a font-relative length and a ratio.
+// Keeping the three components separate allows arithmetic without a layout context.
+
+struct Quantity {
+    kind: string,
+    base: f64,
+    em: f64,
+    ratio: f64,
+}
+
+fn quantity(v: Value) -> Option[Quantity] {
+    let (base, em, ratio) = match v {
+        Value::Int(i) => (i.to_f64(), 0.0, 0.0),
+        Value::Float(x) => (x, 0.0, 0.0),
+        Value::Length(x, e) => (x, e, 0.0),
+        Value::Angle(x) => (x, 0.0, 0.0),
+        Value::Fraction(x) => (x, 0.0, 0.0),
+        Value::Relative(r, p, e) => (p, e, r),
+        Value::Ratio(r) => (0.0, 0.0, r),
+        _ => return Option::None,
+    };
+    Option::Some(Quantity { kind: type_name(v), base, em, ratio })
+}
+
+fn pack(kind: string, base: f64, em: f64, ratio: f64) -> Value {
+    match kind {
+        "length" => Value::Length(base, em),
+        "angle" => Value::Angle(base),
+        "fraction" => Value::Fraction(base),
+        "ratio" => Value::Ratio(ratio),
+        "relative" => Value::Relative(ratio, base, em),
+        _ => Value::Float(base),
+    }
+}
+
+fn scalar(kind: string) -> bool {
+    kind == "int" || kind == "float"
+}
+
+fn relative(kind: string) -> bool {
+    kind == "relative" || kind == "length" || kind == "ratio"
+}
+
+fn scale(q: Quantity, factor: f64) -> Value {
+    pack(q.kind, q.base * factor, q.em * factor, q.ratio * factor)
+}
+
+fn checked(i: Option[i64]) -> Result[Value, string] {
+    match i {
+        Option::Some(x) => Result::Ok(Value::Int(x)),
+        Option::None => Result::Err("number too large"),
+    }
+}
+
+pub fn unary(op: string, v: Value) -> Result[Value, string] {
+    if op == "not" {
+        if let Value::Bool(x) = v {
+            return Result::Ok(Value::Bool(!x))
+        }
+    }
+    if let Option::Some(q) = quantity(v) {
+        if op == "+" {
+            return Result::Ok(v)
+        }
+        if op == "-" {
+            if let Value::Int(i) = v {
+                return checked(num::checked_subtract_int64(0, i))
+            }
+            return Result::Ok(scale(q, -1.0))
+        }
+    }
+    Result::Err(f"cannot apply '{op}' to {type_name(v)}")
+}
+
+fn append[T](a: Vec[T], b: Vec[T]) -> Vec[T] {
+    let out = Vec::new();
+    for item in a {
+        out.push(item);
+    }
+    for item in b {
+        out.push(item);
+    }
+    out
+}
+
+pub fn insert_entry(entries: Vec[Entry], key: string, value: Value) -> () {
+    for i in 0..entries.len() {
+        if entries[i].key == key {
+            entries[i] = Entry { key, value };
+            return ()
+        }
+    }
+    entries.push(Entry { key, value });
+}
+
+pub fn join(a: Value, b: Value) -> Result[Value, string] {
+    Result::Ok(
+        match (a, b) {
+            (Value::None, v) => v,
+            (v, Value::None) => v,
+            (Value::Str(x), Value::Str(y)) => Value::Str(x + y),
+            (Value::Array(x), Value::Array(y)) => Value::Array(append(x, y)),
+            (Value::Content(x), Value::Content(y)) => Value::Content(append(x, y)),
+            (Value::Str(x), Value::Content(y)) => Value::Content(
+                append(Vec::from_array([text_element(x)]), y),
+            ),
+            (Value::Content(x), Value::Str(y)) => Value::Content(
+                append(x, Vec::from_array([text_element(y)])),
+            ),
+            (Value::Dict(x), Value::Dict(y)) => {
+                let out = append(x, Vec::new());
+                for entry in y {
+                    insert_entry(out, entry.key, entry.value);
+                }
+                Value::Dict(out)
+            },
+            _ => return Result::Err(f"cannot join {type_name(a)} with {type_name(b)}"),
+        },
+    )
+}
+
+fn repeat_value(v: Value, n: i64) -> Result[Value, string] {
+    if n < 0 {
+        return Result::Err("number must be at least zero")
+    }
+    Result::Ok(
+        match v {
+            Value::Str(s) => {
+                match text::repeat_checked(s, n.to_isize(), 9223372036854775807) {
+                    Result::Ok(out) => Value::Str(out),
+                    Result::Err(_) => return Result::Err("string too large"),
+                }
+            },
+            Value::Array(x) => Value::Array(repeat_items(x, n)?),
+            Value::Content(x) => Value::Content(repeat_items(x, n)?),
+            _ => return Result::Err(f"cannot repeat {type_name(v)}"),
+        },
+    )
+}
+
+fn repeat_items[T](xs: Vec[T], n: i64) -> Result[Vec[T], string] {
+    let out = Vec::new();
+    if xs.len() == 0 {
+        return Result::Ok(out)
+    }
+    if let Option::None = num::checked_multiply_int64(xs.len().to_i64(), n) {
+        return Result::Err("sequence too large")
+    }
+    for _ in 0..n.to_isize() {
+        for x in xs {
+            out.push(x);
+        }
+    }
+    Result::Ok(out)
+}
+
+fn combine(op: string, a: Quantity, b: Quantity) -> Result[Value, string] {
+    let both_real = scalar(a.kind) && scalar(b.kind);
+    let both_relative = relative(a.kind) && relative(b.kind);
+    let same = a.kind == b.kind;
+    if op == "+" || op == "-" {
+        if same || both_real || both_relative {
+            let kind = if same {
+                a.kind
+            } else if both_real {
+                "float"
+            } else {
+                "relative"
+            };
+            let sign = if op == "+" {
+                1.0
+            } else {
+                -1.0
+            };
+            return Result::Ok(
+                pack(kind, a.base + sign * b.base, a.em + sign * b.em, a.ratio + sign * b.ratio),
+            )
+        }
+    }
+    if op == "*" {
+        if scalar(b.kind) {
+            return Result::Ok(scale(a, b.base))
+        }
+        if scalar(a.kind) {
+            return Result::Ok(scale(b, a.base))
+        }
+        if b.kind == "ratio" {
+            return Result::Ok(scale(a, b.ratio))
+        }
+        if a.kind == "ratio" {
+            return Result::Ok(scale(b, a.ratio))
+        }
+    }
+    if op == "/" {
+        if b.base == 0.0 && b.em == 0.0 && b.ratio == 0.0 {
+            return Result::Err("cannot divide by zero")
+        }
+        if scalar(b.kind) {
+            return Result::Ok(pack(a.kind, a.base / b.base, a.em / b.base, a.ratio / b.base))
+        }
+        if same || (both_relative && (a.kind == "relative" || b.kind == "relative")) {
+            if a.ratio == 0.0 && b.ratio == 0.0 && a.em == 0.0 && b.em == 0.0 {
+                return Result::Ok(Value::Float(a.base / b.base))
+            }
+            if a.ratio == 0.0 && b.ratio == 0.0 && a.base == 0.0 && b.base == 0.0 {
+                return Result::Ok(Value::Float(a.em / b.em))
+            }
+            if a.base == 0.0 && b.base == 0.0 && a.em == 0.0 && b.em == 0.0 {
+                return Result::Ok(Value::Float(a.ratio / b.ratio))
+            }
+        }
+    }
+    Result::Err(f"cannot apply '{op}' to {a.kind} and {b.kind}")
+}
+
+pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
+    if op == "==" || op == "!=" {
+        return Result::Ok(Value::Bool(equal(a, b) == (op == "==")))
+    }
+    if op == "in" || op == "not in" {
+        return Result::Ok(Value::Bool(contains(b, a)? == (op == "in")))
+    }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" {
+        let order = compare(a, b)?;
+        return Result::Ok(
+            Value::Bool(
+                match op {
+                    "<" => order < 0,
+                    ">" => order > 0,
+                    "<=" => order <= 0,
+                    _ => order >= 0,
+                },
+            ),
+        )
+    }
+    if let (Value::Bool(x), Value::Bool(y)) = (a, b) {
+        if op == "and" {
+            return Result::Ok(Value::Bool(x && y))
+        }
+        if op == "or" {
+            return Result::Ok(Value::Bool(x || y))
+        }
+    }
+    if let (Value::Int(x), Value::Int(y)) = (a, b) {
+        match op {
+            "+" => return checked(num::checked_add_int64(x, y)),
+            "-" => return checked(num::checked_subtract_int64(x, y)),
+            "*" => return checked(num::checked_multiply_int64(x, y)),
+            _ => (),
+        }
+    }
+    if let (Option::Some(x), Option::Some(y)) = (quantity(a), quantity(b)) {
+        return combine(op, x, y)
+    }
+    if op == "+" {
+        return join(a, b)
+    }
+    if op == "*" {
+        if let Value::Int(i) = a {
+            return repeat_value(b, i)
+        }
+        if let Value::Int(i) = b {
+            return repeat_value(a, i)
+        }
+    }
+    Result::Err(f"cannot apply '{op}' to {type_name(a)} and {type_name(b)}")
+}
+
+pub fn contains(haystack: Value, needle: Value) -> Result[bool, string] {
+    Result::Ok(
+        match haystack {
+            Value::Array(xs) => {
+                for x in xs {
+                    if equal(x, needle) {
+                        return Result::Ok(true)
+                    }
+                }
+                false
+            },
+            Value::Dict(es) => match needle {
+                Value::Str(s) => lookup(es, s).is_some(),
+                _ => return Result::Err("expected string key"),
+            },
+            Value::Str(s) => match needle {
+                Value::Str(p) => s.contains(p),
+                _ => return Result::Err("expected string pattern"),
+            },
+            _ => return Result::Err(
+                f"cannot apply 'in' to {type_name(needle)} and {type_name(haystack)}",
+            ),
+        },
+    )
+}
