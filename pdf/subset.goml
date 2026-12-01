@@ -198,7 +198,7 @@ fn sfnt(tables: HashMap[string, bytes::Bytes]) -> bytes::Bytes {
 fn subset(face: fonts::Face, characters: Vec[Character]) -> Option[FontSubset] {
     let head = table_data(face, "head");
     let hhea = table_data(face, "hhea");
-    let maxp = table_data(face, "maxp");
+    let mut maxp = table_data(face, "maxp");
     if head.len() < 54 || hhea.len() < 36 || maxp.len() < 6 {
         return None
     }
@@ -208,6 +208,12 @@ fn subset(face: fonts::Face, characters: Vec[Character]) -> Option[FontSubset] {
         4
     };
     let count = be(maxp, 4, 2);
+    if face.is_cff() {
+        maxp=bytes::Bytes::new();
+        for _ in 0..32 {maxp.push(0);}
+        put(maxp,0,0x10000,4);
+        put(maxp,14,1,2);
+    }
     let metric_count = be(hhea, 34, 2);
     let loca = face.table("loca");
     let glyf = face.table("glyf");
@@ -238,10 +244,19 @@ fn subset(face: fonts::Face, characters: Vec[Character]) -> Option[FontSubset] {
     let mut index = 0;
     while index < glyphs.len() {
         let glyph = glyphs[index];
-        let outline = match copy_glyph(face, glyphs, ids, glyph, loca, entry_size, glyf, count) {
+        let outline = if face.is_cff() {
+            let data=face.quadratic_glyph(glyph);
+            let contours=be(data,0,2);
+            if contours>0 {
+                let points=be(data,10+2*(contours-1),2)+1;
+                if points>be(maxp,6,2) {put(maxp,6,points,2);}
+                if contours>be(maxp,8,2) {put(maxp,8,contours,2);}
+            }
+            data
+        } else {match copy_glyph(face, glyphs, ids, glyph, loca, entry_size, glyf, count) {
             Some(data) => data,
             None => return None,
-        };
+        }};
         push_be(locations, outlines.len(), 4);
         outlines.extend_from_slice(outline.as_slice());
         padded(outlines, 2);
