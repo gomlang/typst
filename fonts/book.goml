@@ -1,12 +1,15 @@
 package fonts;
 
 use std::fs;
+use std::env;
+use std::path;
 use std::num::{ToFloat};
 use std::process;
 use std::utf8::{BytesUtf8};
 
 pub struct FontBook {
     cache: Vec[Option[Face]],
+    assets: string,
 }
 
 fn system_face(family: string, style: string) -> Option[Face] {
@@ -27,11 +30,46 @@ fn system_face(family: string, style: string) -> Option[Face] {
     None
 }
 
+fn locate_assets() -> string {
+    match env::var_structured("TYPST_ASSET_DIR") {
+        Ok(dir) => return dir,
+        Err(_) => {},
+    }
+    // Installed distributions put fonts/assets beside the executable. A
+    // development build can be several directories below the project root.
+    let exe = env::current_exe_structured().unwrap_or("");
+    let mut parent = path::parent(exe);
+    while let Some(dir) = parent {
+        let assets = path::join(dir, "fonts/assets");
+        if fs::is_file(path::join(assets, "LibertinusSerif-Regular.ttf")) { return assets }
+        parent = path::parent(dir);
+    }
+    "fonts/assets"
+}
+
+fn bundled_face(dir: string, index: isize) -> Option[Face] {
+    let name = match index {
+        0 => "LibertinusSerif-Regular.ttf",
+        1 => "LibertinusSerif-Bold.ttf",
+        2 => "LibertinusSerif-Italic.ttf",
+        3 => "LibertinusSerif-BoldItalic.ttf",
+        4 => "DejaVuSansMono.ttf",
+        5 => "DejaVuSansMono-Bold.ttf",
+        6 => "DejaVuSansMono-Oblique.ttf",
+        7 => "DejaVuSansMono-BoldOblique.ttf",
+        _ => return None,
+    };
+    match fs::read_bytes_structured(path::join(dir, name)) {
+        Ok(data) => Face::from_bytes(data),
+        Err(_) => None,
+    }
+}
+
 impl FontBook {
     pub fn system() -> FontBook {
         let cache: Vec[Option[Face]] = Vec::new();
         for _ in 0..9 { cache.push(None); }
-        FontBook { cache }
+        FontBook { cache, assets: locate_assets() }
     }
 
     fn at(self: FontBook, index: isize) -> Face {
@@ -48,7 +86,10 @@ impl FontBook {
             3 => "Bold Italic,Bold Oblique",
             _ => "Regular,Book",
         };
-        let face = system_face(family, style).unwrap_or(empty_face());
+        let face = match bundled_face(self.assets, index) {
+            Some(bundled) => bundled,
+            None => system_face(family, style).unwrap_or(empty_face()),
+        };
         self.cache[index] = Some(face);
         face
     }
