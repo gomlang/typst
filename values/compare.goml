@@ -33,6 +33,7 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
+        (Value::Symbol(_, s), Value::Symbol(_, t)) => s == t,
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
         (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
         (Value::Regex(a, _), Value::Regex(b, _)) => a == b,

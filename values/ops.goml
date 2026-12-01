@@ -117,7 +117,16 @@ pub fn join(a: Value, b: Value) -> Result[Value, string] {
         match (a, b) {
             (Value::None, v) => v,
             (v, Value::None) => v,
-            (Value::Str(x), Value::Str(y)) => Value::Str(x + y),
+            (Value::Str(x), Value::Str(y)) | (Value::Str(x), Value::Symbol(_, y)) | (
+                Value::Symbol(_, x),
+                Value::Str(y),
+            ) | (Value::Symbol(_, x), Value::Symbol(_, y)) => Value::Str(x + y),
+            (Value::Symbol(_, s), Value::Content(ns)) => Value::Content(
+                append(Vec::from_array([symbol_element(s)]), ns),
+            ),
+            (Value::Content(ns), Value::Symbol(_, s)) => Value::Content(
+                append(ns, Vec::from_array([symbol_element(s)])),
+            ),
             (Value::Args(a, x), Value::Args(b, y)) => {
                 let entries = Vec::new();
                 for e in x {

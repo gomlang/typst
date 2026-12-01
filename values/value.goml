@@ -2,6 +2,7 @@ package values;
 
 use ecosystem::regexp;
 use ecosystem::decimal::{Decimal};
+use module::symbols;
 use std::math;
 use std::num;
 use std::text;
@@ -14,6 +15,7 @@ pub enum Value {
     Float(f64),
     Decimal(Decimal),
     Str(string),
+    Symbol(string, string),
     Label(string),
     Array(Vec[Value]),
     Dict(Vec[Entry]),
@@ -57,6 +59,7 @@ pub fn type_name(v: Value) -> string {
         Value::Float(_) => "float",
         Value::Decimal(_) => "decimal",
         Value::Str(_) => "str",
+        Value::Symbol(_, _) => "symbol",
         Value::Label(_) => "label",
         Value::Array(_) => "array",
         Value::Dict(_) => "dictionary",
@@ -114,6 +117,10 @@ pub fn field(v: Value, key: string) -> Result[Value, string] {
             "patch" => Option::Some(Value::Int(version_at(parts, 2))),
             _ => Option::None,
         },
+        Value::Symbol(name, _) => {
+            let path = name + "." + key;
+            symbols::resolve(path).map(|s| Value::Symbol(path, s))
+        },
         Value::Dict(entries) => lookup(entries, key),
         Value::Module(_, entries) => lookup(entries, key),
         Value::Content(nodes) => {
@@ -138,6 +145,15 @@ pub fn field(v: Value, key: string) -> Result[Value, string] {
     match found {
         Option::Some(value) => Result::Ok(value),
         Option::None => Result::Err(f"{type_name(v)} does not contain field \"{key}\""),
+    }
+}
+
+pub fn symbol_element(s: string) -> Element {
+    Element {
+        name: "symbol",
+        text: s,
+        fields: Vec::from_array([Entry { key: "text", value: Value::Str(s) }]),
+        children: Vec::new(),
     }
 }
 
@@ -209,6 +225,7 @@ pub fn repr(v: Value) -> string {
                 s
             }
         },
+        Value::Symbol(_, s) => f"symbol({repr(Value::Str(s))})",
         Value::Str(s) => text::quote(s, 9223372036854775807).unwrap_or(s),
         Value::Label(s) => f"<{s}>",
         Value::Type(s) => f"type({s})",
