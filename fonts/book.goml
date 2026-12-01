@@ -4,6 +4,8 @@ use std::fs;
 use std::env;
 use std::path;
 use std::num::{ToFloat};
+use std::num;
+use std::text;
 use std::process;
 use std::utf8::{BytesUtf8};
 
@@ -11,24 +13,24 @@ pub struct FontBook {
     cache: Vec[Option[Face]],
     assets: string,
     features: HashMap[string, Features],
+    fallback: Vec[Face],
+    unavailable: HashMap[isize, bool],
 }
 
 fn system_face(family: string, style: string) -> Option[Face] {
     let pattern = family + ":style=" + style + ":fontformat=TrueType";
-    let command = process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern);
-    match command.output_structured() {
-        Ok(out) => if out.status().success() {
-            match out.stdout().to_string_utf8() {
-                Ok(path) => match fs::read_bytes_structured(path) {
-                    Ok(data) => return Face::from_bytes(data),
-                    Err(_) => {},
-                },
-                Err(_) => {},
-            }
-        },
-        Err(_) => {},
-    }
-    None
+    match_system(pattern)
+}
+
+fn match_system(pattern: string) -> Option[Face] {
+    let command = process::Command::new("fc-match").arg("-f").arg("%{index}\n%{file}").arg(pattern);
+    let Ok(out) = command.output_structured() else { return None };
+    if !out.status().success() { return None }
+    let Ok(record) = out.stdout().to_string_utf8() else { return None };
+    let Some((raw_index, file)) = text::split_once(record, "\n") else { return None };
+    let index = num::parse_int_structured(raw_index).unwrap_or(0);
+    let Ok(data) = fs::read_bytes_structured(file) else { return None };
+    Face::from_index(data,index)
 }
 
 fn locate_assets() -> string {
@@ -71,7 +73,7 @@ impl FontBook {
     pub fn system() -> FontBook {
         let cache: Vec[Option[Face]] = Vec::new();
         for _ in 0..10 { cache.push(None); }
-        FontBook { cache, assets: locate_assets(), features: HashMap::new() }
+        FontBook { cache, assets: locate_assets(), features: HashMap::new(), fallback: Vec::new(), unavailable: HashMap::new() }
     }
 
     fn at(self: FontBook, index: isize) -> Face {
@@ -108,6 +110,19 @@ impl FontBook {
         if face.glyph_id(codepoint) == 0 {
             let backup = self.at(8);
             if backup.glyph_id(codepoint) != 0 { return backup }
+            for candidate in self.fallback {
+                if candidate.glyph_id(codepoint) != 0 { return candidate }
+            }
+            if self.unavailable.get(codepoint).is_none() {
+                let hex = num::format_uint(codepoint.to_u64(),16).unwrap_or("");
+                if let Some(candidate) = match_system("serif:fontformat=TrueType:charset=" + hex) {
+                    if candidate.glyph_id(codepoint) != 0 {
+                        self.fallback.push(candidate);
+                        return candidate
+                    }
+                }
+                self.unavailable[codepoint] = true;
+            }
         }
         face
     }

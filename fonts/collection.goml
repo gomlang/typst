@@ -1,0 +1,42 @@
+package fonts;
+
+use std::bytes;
+
+fn write_word(data: bytes::Bytes, pos: isize, value: isize) -> () {
+    for i in 0..4 { data.set(pos+i, (value >> ((3-i)*8)).to_u8()); }
+}
+
+impl Face {
+    // Materialize a standalone sfnt when several faces share table data in
+    // an OpenType collection. PDF subsets can consume the same bytes as layout.
+    pub fn from_index(data: bytes::Bytes, index: isize) -> Option[Face] {
+        if unsigned32(data,0) != 0x74746366 {
+            if index == 0 {return Face::from_bytes(data)}
+            return None
+        }
+        if index < 0 || index >= unsigned32(data,8) || 16+4*index > data.len() {return None}
+        let directory = unsigned32(data,12+4*index);
+        let count = unsigned16(data,directory+4);
+        let header = 12+16*count;
+        if count == 0 || directory+header > data.len() {return None}
+        let out = bytes::Bytes::from_slice_copy(data.slice(directory,directory+header));
+        let mut table_sum = 0;
+        let mut head = 0;
+        for i in 0..count {
+            let rec = 12+i*16;
+            let start = unsigned32(out,rec+8);
+            let len = unsigned32(out,rec+12);
+            if start+len>data.len() {return None}
+            let offset = out.len();
+            write_word(out,rec+8,offset);
+            out.extend_from_slice(data.slice(start,start+len));
+            while out.len()%4!=0 {out.push(0);}
+            if unsigned32(out,rec)==0x68656164 && len>=12 {head=offset;}
+            table_sum = (table_sum + unsigned32(out,rec+4)) & 0xffffffff;
+        }
+        if head == 0 {return None}
+        for i in 0..header/4 {table_sum=(table_sum+unsigned32(out,i*4)) & 0xffffffff;}
+        write_word(out,head+8,(0xb1b0afba-table_sum) & 0xffffffff);
+        Face::from_bytes(out)
+    }
+}
