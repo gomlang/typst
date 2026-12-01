@@ -26,6 +26,12 @@ fn explicit_size(name: string, style: MathStyle, src: string, call: parser::Node
 }
 
 fn size_attributes(n: Node, outer: MathStyle, inner: MathStyle) -> Node {
+    if n.tag == "mspace" { return n }
+    if n.tag == "mrow" && n.operator_kind == "" {
+        let children = Vec::new();
+        for child in n.children { children.push(size_attributes(child, outer, inner)); }
+        return Node { children, flatten_math: true, ..n }
+    }
     let base = if outer.level == 0 {
         0
     } else {

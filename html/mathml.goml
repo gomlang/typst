@@ -151,7 +151,7 @@ fn collect_math(style: MathStyle, src: string, input: Vec[parser::Node]) -> Vec[
         }
         let raw = src.byte_slice(child.start, child.end);
         if (raw == "dif" || raw == "Dif") && nodes.len() > 0 && nodes[nodes.len()-1].tag != "#line" {
-            nodes.push(mspace("0.1667em"));
+            nodes.push(weak_space(style, 0.0, 1.0 / 6.0));
         }
         let added = if child.kind == "Math" {
             collect_math(style, src, child.children)
@@ -203,7 +203,7 @@ fn aligned_row(style: MathStyle, nodes: Vec[Node]) -> Node {
 }
 
 fn math_children(style: MathStyle, src: string, node: parser::Node) -> Vec[Node] {
-    finish_math(style, collect_math(style, src, node.children))
+    finish_math(style, collapse_math_spaces(collect_math(style, src, node.children)))
 }
 
 fn finish_math(style: MathStyle, nodes: Vec[Node]) -> Vec[Node] {
@@ -586,6 +586,7 @@ fn math_component(style: MathStyle, src: string, n: parser::Node) -> Node {
         "MathPrimes" => primes(raw.len()),
         "MathAttach" => attach(style, src, n),
         "MathCall" => math_call(style, src, n),
+        "FuncCall" if src.byte_slice(n.children[0].start, n.children[0].end) == "h" => horizontal_space(style, src, n.children[1]),
         "Str" => math_text(style, raw),
         "Escape" => symbol_node(style, math_escape(raw)),
         _ => match raw {

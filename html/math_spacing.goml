@@ -1,0 +1,50 @@
+package html;
+
+use module::parser;
+
+fn weak_space(style: MathStyle, pt: f64, em: f64) -> Node {
+    let (_, base, _) = parse_stretch(style.settings.get("text.size").unwrap_or("11pt"));
+    let factor = if style.level == 3 {0.5} else if style.level == 2 {0.7} else {1.0};
+    Node { weak_width: Some(pt + em * base * factor), ..mspace(css_relative(0.0, pt, em)) }
+}
+
+fn horizontal_space(style: MathStyle, src: string, args: parser::Node) -> Node {
+    let mut weak = style.settings.get("h.weak").unwrap_or("false") == "true";
+    let mut value = "";
+    for arg in args.children {
+        if skip_math(arg.kind) || arg.kind == "Comma" { continue }
+        if arg.kind == "Named" {
+            let key = arg.children[0];
+            if src.byte_slice(key.start, key.end) == "weak" {
+                let v = arg.children[arg.children.len()-1];
+                weak = src.byte_slice(v.start, v.end) == "true";
+            }
+        } else {
+            value = src.byte_slice(arg.start, arg.end);
+        }
+    }
+    let (ratio, pt, em) = parse_stretch(value);
+    if ratio != 0.0 || value.ends_with("fr") {
+        return Node { flatten_math: true, ..element("mrow") }
+    }
+    if weak { weak_space(style,pt,em) } else { mspace(css_relative(0.0,pt,em)) }
+}
+
+fn collapse_math_spaces(stream: Vec[Node]) -> Vec[Node] {
+    let nodes = Vec::new();
+    for node in stream {
+        if let Some(width) = node.weak_width {
+            if nodes.is_empty() { continue }
+            let previous: Node = nodes[nodes.len()-1];
+            if let Some(other) = previous.weak_width {
+                if width > other { nodes[nodes.len()-1] = node; }
+                continue
+            }
+        }
+        nodes.push(node);
+    }
+    if !nodes.is_empty() && nodes[nodes.len()-1].weak_width.is_some() {
+        let _ = nodes.pop();
+    }
+    nodes
+}

@@ -132,6 +132,7 @@ fn delimiter_call(style: MathStyle, src: string, group: parser::Node) -> Node {
 // Each segment of a multiline fence participates in the enclosing row. Its
 // opening and closing delimiters remain attached to the first and last cells.
 fn split_fence(style: MathStyle, stream: Vec[Node], open: Node, close: Node) -> Node {
+    let stream = collapse_math_spaces(stream);
     let output = Vec::new();
     let mut line = Vec::new();
     let mut cell = Vec::new();

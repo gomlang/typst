@@ -270,3 +270,12 @@ fn html_math_multiline_fence_extends_into_outer_rows() {
     testing::assert_eq(lower[0].children[0].children[1].children[0].value, ")");
     testing::assert_eq(lower[0].children[2].children[0].value, "𝑦");
 }
+
+#[test]
+fn html_math_explicit_spacing() {
+    let source = "#h(4pt, weak: true) a #h(0.5em, weak: true) #h(10pt, weak: true) b #h(1em + 10pt) c";
+    let nodes = equation_for(source, true).children;
+    testing::assert_eq(nodes.len(), 5);
+    testing::assert_eq(nodes[1].attrs[0].1, "10pt");
+    testing::assert_eq(nodes[3].attrs[0].1, "calc(1em + 10pt)");
+}
