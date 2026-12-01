@@ -1,6 +1,7 @@
 package media;
 
 use ecosystem::xml;
+use module::xmldiag;
 use module::pdfread;
 use std::bytes;
 use std::num;
@@ -111,7 +112,7 @@ fn svg_length(value: string, fallback: f64) -> f64 {
 }
 
 fn svg_info(data: bytes::Bytes) -> Result[Info, string] {
-    let tokens = xml::read_all(data.as_slice(), xml::Limits::standard()).map_err(|e|e.to_string())?;
+    let tokens = xml::read_all(data.as_slice(), xml::Limits::standard()).map_err(|e|xmldiag::message("SVG",data.to_vec(),e))?;
     for token in tokens {
         if let xml::Token::Start(elem) = token {
             if elem.name.local != "svg" { return Err("unknown image format") }
@@ -151,6 +152,8 @@ fn identify_flat(data: bytes::Bytes) -> Result[Info, string] {
     if signature(data, 0, "GIF87a") || signature(data, 0, "GIF89a") {
         return info("image/gif", integer(data, 6, 2, true), integer(data, 8, 2, true), 72.0)
     }
+    let limit=if data.len()<2048 {data.len()} else {2048};
+    if !looks_xml(data) || bytes::find(data.slice(0,limit),bytes::Bytes::from_string("http://www.w3.org/2000/svg").as_slice()).is_none() {return Err("unknown image format")}
     svg_info(data)
 }
 

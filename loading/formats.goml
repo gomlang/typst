@@ -2,12 +2,13 @@ package loading;
 
 use ecosystem::csv;
 use ecosystem::xml;
+use module::xmldiag;
 use module::values;
 use module::values::{Value,Entry};
 use std::bytes;
 use std::io;
 
-fn parse_csv(data:Vec[byte],named:Vec[Entry]) -> Result[Value,string] {
+fn parse_csv(data:Vec[byte],named:Vec[Entry],span:Ref[Option[(isize,isize)]]) -> Result[Value,string] {
     let delim=match values::lookup(named,"delimiter").unwrap_or(Value::Str(",")) {
         Value::Str(s) if s.byte_len()==1=>s.byte_get(0), _=>return Err("delimiter must be an ASCII character"),
     };
@@ -21,7 +22,7 @@ fn parse_csv(data:Vec[byte],named:Vec[Entry]) -> Result[Value,string] {
     let mut width:isize=-1;
     loop {
         let Some(row)=reader.next().map_err(|e|e.to_string())? else {break};
-        if width>=0 && width!=row.len() {return Err(f"failed to parse CSV (found {row.len()} instead of {width} fields in line {row.position().line})")}
+        if width>=0 && width!=row.len() {span.set(Some((row.position().byte,row.position().byte))); return Err(f"failed to parse CSV (found {row.len()} instead of {width} fields in line {row.position().line})")}
         width=row.len();
         if dict {
             if let Some(keys)=headers {
@@ -46,8 +47,8 @@ fn xml_node(name:string,uri:string,attrs:Vec[Entry],children:Vec[Value]) -> Valu
     ]))
 }
 
-fn parse_xml(data:Vec[byte]) -> Result[Value,string] {
-    let tokens=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()).map_err(|e|xml_error(data,e))?;
+fn parse_xml(data:Vec[byte],span:Ref[Option[(isize,isize)]]) -> Result[Value,string] {
+    let tokens=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()).map_err(|e| {span.set(Some((e.offset,e.offset)));xmldiag::message("XML",data,e)})?;
     let result:Vec[Value]=Vec::new();
     let stack:Vec[Vec[Value]]=Vec::from_array([result]);
     for token in tokens {

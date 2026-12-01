@@ -79,6 +79,9 @@ def main():
             name, version = pkg.name.rsplit("-", 1)
             shutil.copytree(pkg, root / "packages/test" / name / version)
         env = {**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages")}
+        env["TYPST_IGNORE_SYSTEM_FONTS"] = "true"
+        if args.assets and (args.assets / "fonts").is_dir():
+            env["TYPST_FONT_PATHS"] = str((args.assets / "fonts").resolve())
         env.setdefault("TYPST_ASSET_DIR", str(Path(__file__).resolve().parents[1] / "fonts/assets"))
         cases = []
         for path in sorted((root / "tests/suite").rglob("*.typ")):

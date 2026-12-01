@@ -20,9 +20,17 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
         data = media::raw_png(data,width.to_isize(),height.to_isize(),encoding)?;
         packed = true;
     }
+    if !packed {data=media::inflate_svg(data)?;}
     let page=integer(values::lookup(named,"page").unwrap_or(Value::Int(1)))?;
     if page<=0 {return Err("page number must be positive")}
-    let validated = media::identify_page(data,page.to_isize())?;
+    let format=values::lookup(named,"format");
+    if let Some(Value::Str("png"))=format {
+        if data.len()<8 || data.get(0)!=137 || data.get(1)!=80 || data.get(2)!=78 || data.get(3)!=71 {return Err("failed to decode image (Format error decoding Png: Invalid PNG signature.)")}
+    }
+    let validated = media::identify_page(data,page.to_isize()).map_err(|e|{
+        if e=="unknown image format" {if let Some(Value::Str("svg"))=format {return "failed to parse SVG (missing root node at 1:1)"}}
+        e
+    })?;
     for e in named {
         match e.key {
             "fit" => {

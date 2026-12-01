@@ -1,45 +1,6 @@
 package loading;
 
-use ecosystem::xml;
 use ecosystem::yaml;
-use std::utf8;
-
-fn xml_error(data: Vec[byte], e: xml::Error) -> string {
-    let base = "failed to parse XML (";
-    let pos = e.offset;
-    if e.message == "mismatched XML end tag" && pos >= 0 && pos + 2 < data.len() && data[pos] == 60
-        && data[pos + 1] == 47 {
-        if let Ok(reader) = xml::Reader::new(xml::Limits::standard()) {
-            if let Ok(tokens) = reader.feed(data.slice(0, pos)) {
-                let open: Vec[string] = Vec::new();
-                for tok in tokens {
-                    match tok {
-                        xml::Token::Start(el) => open.push(
-                            if el.name.prefix == "" {
-                                el.name.local
-                            } else {
-                                el.name.prefix + ":" + el.name.local
-                            },
-                        ),
-                        xml::Token::End(_) => {
-                            let _ = open.pop();
-                        },
-                        _ => (),
-                    }
-                }
-                let mut end = pos + 2;
-                while end < data.len() && data[end] != 62 && data[end] > 32 {
-                    end += 1;
-                }
-                let got = utf8::decode_slice(data.slice(pos + 2, end)).unwrap_or("");
-                if let Some(expected) = open.pop() {
-                    return base + f"found closing tag '{got}' instead of '{expected}')"
-                }
-            }
-        }
-    }
-    base + e.message + ")"
-}
 
 fn yaml_error(source: string, e: yaml::Error) -> string {
     let base = "failed to parse YAML (";

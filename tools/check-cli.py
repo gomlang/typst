@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run end-to-end CLI checks in a temporary project using the given binary."""
 import argparse
+import base64
+import gzip
 import json
 import os
 from pathlib import Path
@@ -50,6 +52,21 @@ def check(binary, root):
     assert (root / "settings.html").read_text().count("\n") > 2
     run("compile", "--ppi", "96", "formats.typ", "settings.png")
     assert int.from_bytes((root / "settings.png").read_bytes()[16:20], "big") == 96
+
+    image_dir = root / "images"
+    image_dir.mkdir()
+    (image_dir / "leaf.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
+                                        '<rect width="8" height="8" fill="red"/></svg>')
+    parent = ('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
+              '<image href="leaf.svg" width="8" height="8"/></svg>')
+    (image_dir / "parent.svgz").write_bytes(gzip.compress(parent.encode()))
+    (root / "image.typ").write_text('#image("images/parent.svgz")')
+    run("compile", "image.typ", "image.html", "--deps", "image-deps.json", "--timings", "trace-{n}.json")
+    inputs = json.loads((root / "image-deps.json").read_text())["inputs"]
+    assert set(inputs) == {"image.typ", "images/parent.svgz", "images/leaf.svg"}, inputs
+    encoded = re.search(r'data:image/svg\+xml;base64,([^"]+)', (root / "image.html").read_text())[1]
+    assert b"data:image/svg+xml;base64," in base64.b64decode(encoded)
+    assert any(e["name"] == "compile" and e["dur"] >= 0 for e in json.loads((root / "trace-0.json").read_text()))
 
     packages = root / "pkgs" / "local" / "story"
     for ver in ["0.2.0", "0.10.0"]:

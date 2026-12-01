@@ -1,0 +1,134 @@
+package media;
+
+use ecosystem::xml;
+use ecosystem::compress;
+use ecosystem::compress::gzip;
+use module::xmldiag;
+use std::bytes;
+use std::encoding::base64;
+use std::path;
+use std::text;
+
+pub fn inflate_svg(data: bytes::Bytes) -> Result[bytes::Bytes, string] {
+    if data.len() < 2 || data.get(0) != 31 || data.get(1) != 139 {
+        return Ok(data)
+    }
+    let limits = compress::Limits {
+        max_input_bytes: data.len(),
+        max_output_bytes: 268435456,
+        max_blocks: 9223372036854775807,
+        max_work: 9223372036854775807,
+    };
+    gzip::decode(data, limits).map_err(|e| "failed to parse SVG (" + e.to_string() + ")")
+}
+
+pub fn looks_xml(raw: bytes::Bytes) -> bool {
+    let mut i = 0;
+    if raw.len() >= 3 && raw.get(0) == 239 && raw.get(1) == 187 && raw.get(2) == 191 {
+        i = 3;
+    }
+    while i < raw.len() {
+        let b = raw.get(i);
+        if b != 32 && b != 9 && b != 13 && b != 10 {
+            return b == 60
+        }
+        i += 1;
+    }
+    false
+}
+
+type ReadImage = (string, string) -> Result[Vec[byte], string];
+
+pub fn embed_svg_images(raw: bytes::Bytes, origin: string, read: ReadImage) -> Result[
+    bytes::Bytes,
+    string,
+] {
+    embed_svg(raw, origin, read, Vec::new())
+}
+
+fn embed_svg(raw: bytes::Bytes, origin: string, read: ReadImage, active: Vec[string]) -> Result[
+    bytes::Bytes,
+    string,
+] {
+    if bytes::find(raw.as_slice(), bytes::Bytes::from_string("href").as_slice()).is_none() {
+        return Ok(raw)
+    }
+    let limits = xml::Limits::standard();
+    let tokens = xml::read_all(raw.as_slice(), limits).map_err(
+        |e| xmldiag::message("SVG", raw.to_vec(), e),
+    )?;
+    let mut changed = false;
+    for i in 0..tokens.len() {
+        let xml::Token::Start(elem) = tokens[i] else {
+            continue
+        };
+        if elem.name.local != "image" && elem.name.local != "feImage" {
+            continue
+        }
+        for j in 0..elem.attributes.len() {
+            let attr = elem.attributes[j];
+            if attr.name.local != "href" || attr.value.starts_with("data:")
+                || attr.value.starts_with("#") {
+                continue
+            }
+            let data = resolve_svg_image(attr.value, origin, read, active).map_err(
+                |e| "failed to load linked image " + attr.value + " in SVG (" + e + ")",
+            )?;
+            elem.attributes[j] = xml::Attribute { value: data, ..attr };
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(raw)
+    }
+    Ok(bytes::Bytes::from_string(xml::write_all(tokens, limits).map_err(|e| e.to_string())?))
+}
+
+fn resolve_svg_image(href: string, origin: string, read: ReadImage, active: Vec[string]) -> Result[
+    string,
+    string,
+] {
+    let name = text::cut_prefix(href, "file://").unwrap_or(href);
+    if name.starts_with("/") {
+        return Err("absolute paths are not allowed")
+    }
+    if name.contains("://") {
+        return Err("URLs are not allowed")
+    }
+    let next = path::join(path::parent(origin).unwrap_or(""), name);
+    if active.len() >= 64 {
+        return Err("SVG nesting limit exceeded")
+    }
+    for ancestor in active {
+        if ancestor == next {
+            return Err("cyclic SVG image reference")
+        }
+    }
+    let data = read(origin, name).map_err(
+        |e| {
+            if let Some(tail) = text::cut_prefix(e, "file not found (searched at ") {
+                return "file not found, searched at " + text::cut_suffix(tail, ")").unwrap_or(tail)
+            }
+            e
+        },
+    )?;
+    let raw = inflate_svg(bytes::Bytes::from_vec(data))?;
+    let meta = identify(raw).map_err(
+        |e| if e.starts_with("failed to parse SVG") {
+            "failed to parse SVG"
+        } else {
+            e
+        },
+    )?;
+    if meta.mime == "application/pdf" {
+        return Err("PDF documents are not supported")
+    }
+    let image = if meta.mime == "image/svg+xml" {
+        let parents = active.copy();
+        parents.push(next);
+        embed_svg(raw, next, read, parents)?
+    } else {
+        raw
+    };
+    Ok("data:" + meta.mime + ";base64," + base64::encode(image))
+}
