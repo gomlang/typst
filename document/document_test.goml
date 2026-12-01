@@ -97,3 +97,17 @@ fn document_metadata_after_content_and_regex() {
     testing::assert_eq(attribute(doc, "document.author.0", ""), "A, B");
     testing::assert_eq(flat(doc.children[0]), "ok");
 }
+
+#[test]
+fn placed_updates_use_order_and_each_states_initial_value() {
+    let source = "#let x = state(\"key\", 2)\n#let unused = x.update(100)\n#let inc = x.update(v => v + 1)\n#context x.get() #inc #context x.get() #inc #context state(\"key\", 5).get()";
+    let body = testing::expect_ok(compile(source), "state update placement").body;
+    testing::assert_eq(flat(body).replace(" ", ""), "237");
+}
+
+#[test]
+fn counter_reads_at_location_and_final_state() {
+    let src = "#let c=counter(\"x\")\n#context c.final().first() / #c.step() #c.display() #c.update(7) <mark> #c.step() #context c.at(<mark>).first() #c.display(\"I\")";
+    let body = testing::expect_ok(compile(src), "counter timeline").body;
+    testing::assert_eq(flat(body).replace(" ", ""), "8/17VIII");
+}

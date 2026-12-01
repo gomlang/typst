@@ -1,39 +1,76 @@
 package document;
 
 use module::eval;
-use module::parser;
 use module::values;
 
 // Each pass starts with the evaluated content. Context expressions may query
 // elements located later in the document, so their queries use the prior pass.
 
-fn expand(vm: eval::Vm, nodes: Vec[Content], inherited: Vec[values::Entry], depth: isize) -> Result[
-    Vec[Content],
-    eval::Error,
-] {
+fn expand(
+    vm: eval::Vm,
+    nodes: Vec[Content],
+    inherited: Vec[values::Entry],
+    depth: isize,
+    prefix: string,
+    timeline: Timeline,
+    readings: Vec[Reading],
+) -> Result[Vec[Content], eval::Error] {
     let result = Vec::new();
-    for n in nodes {
+    for i in 0..nodes.len() {
+        let path = child_path(prefix, i);
+        let n = traced(nodes[i], path);
         let fields = inherited.copy();
         for field in n.fields {
             if field.key.contains(".") {
                 values::insert_entry(fields, field.key, field.value);
             }
         }
-        if n.kind == "context" {
+        if n.kind == "context" || n.kind == "counter.display" {
             if depth >= 64 {
                 return Err(at(n, "maximum context depth exceeded"));
             }
-            let func = values::lookup(n.fields, "func").ok_or(at(n, "missing context expression"))?;
-            let ctx = vm.contextual().styled(fields);
-            let span = parser::Node {
-                kind: "Contextual",
-                start: n.start,
-                end: n.end,
-                message: "",
-                children: Vec::new(),
+            let ctx = vm.contextual().styled(fields).introspecting(
+                |method, receiver, args, named| {
+                    let actual = introspect(timeline, path, method, receiver, args, named)?;
+                    readings.push(Reading { method, receiver, args, named, path, actual });
+                    Ok(actual)
+                },
+            );
+            let span = span_for(n);
+            let v = if n.kind == "context" {
+                let func = values::lookup(n.fields, "func").ok_or(
+                    at(n, "missing context expression"),
+                )?;
+                ctx.invoke(span, func, Vec::new(), Vec::new())?
+            } else {
+                let key = values::lookup(n.fields, "key").ok_or(at(n, "missing counter"))?;
+                let args = Vec::new();
+                let named = Vec::new();
+                for f in n.fields {
+                    if f.key == "numbering" {
+                        args.push(f.value);
+                    }
+                    if f.key == "both" || f.key == "at" {
+                        named.push(f);
+                    }
+                }
+                let actual = introspect(timeline, path, "display", key, args, named).map_err(
+                    |s| at(n, s),
+                )?;
+                readings.push(
+                    Reading { method: "display", receiver: key, args, named, path, actual },
+                );
+                actual
             };
-            let v = ctx.invoke(span, func, Vec::new(), Vec::new())?;
-            let built = expand(ctx, displayed(v, n.start, n.end), fields, depth + 1)?;
+            let built = expand(
+                ctx,
+                displayed(v, n.start, n.end),
+                fields,
+                depth + 1,
+                path,
+                timeline,
+                readings,
+            )?;
             for c in built {
                 for (k, value) in n.attrs.entries() {
                     if k.contains(".") && !c.attrs.contains(k) {
@@ -47,7 +84,13 @@ fn expand(vm: eval::Vm, nodes: Vec[Content], inherited: Vec[values::Entry], dept
             for (k, v) in n.attrs.entries() {
                 attrs.set(k, v);
             }
-            result.push(Content { attrs, children: expand(vm, n.children, fields, depth)?, ..n });
+            result.push(
+                Content {
+                    attrs,
+                    children: expand(vm, n.children, fields, depth, path, timeline, readings)?,
+                    ..n,
+                },
+            );
         }
     }
     Ok(result)
@@ -59,7 +102,10 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
 ] {
     // Include the first approximation's ordinary locatable elements even
     // before context expressions have been evaluated.
-    let mut previous = Document { body: Content { children: nodes, ..shell } };
+    let mut previous = Document { body: Content { children: seed_points(nodes, ""), ..shell } };
+    let points = Vec::new();
+    capture_points(nodes, "", points);
+    let mut timeline = Timeline { points, vm };
     for pass in 0..5 {
         let before = previous;
         let observed: Vec[(values::Value, values::Value)] = Vec::new();
@@ -70,7 +116,10 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
                 Ok(actual)
             },
         );
-        let expanded = expand(contextual, nodes, Vec::new(), 0)?;
+        let readings = Vec::new();
+        let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings)?;
+        let current = Timeline { points: Vec::new(), vm: contextual };
+        capture_points(expanded, "", current.points);
         let blocks = paragraphs(expanded);
         let index = RefIndex {
             labels: HashMap::new(),
@@ -88,6 +137,22 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
                 break;
             }
         }
+        if stable {
+            for reading in readings {
+                let value = introspect(
+                    current,
+                    reading.path,
+                    reading.method,
+                    reading.receiver,
+                    reading.args,
+                    reading.named,
+                ).map_err(|msg| at(shell, msg))?;
+                if !values::equal(value, reading.actual) {
+                    stable = false;
+                    break;
+                }
+            }
+        }
         if stable || pass == 4 {
             for i in 0..blocks.len() {
                 blocks.set(
@@ -98,6 +163,7 @@ fn contextual_document(vm: eval::Vm, nodes: Vec[Content], shell: Content) -> Res
             return Ok(doc)
         }
         previous = doc;
+        timeline = current;
     }
     Ok(previous)
 }

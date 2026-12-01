@@ -1,0 +1,374 @@
+package document;
+
+use module::eval;
+use module::parser;
+use module::values;
+use module::values::{Value, Entry};
+use module::numbering;
+use std::text;
+use std::num;
+
+struct Point {
+    path: string,
+    node: Content,
+}
+
+struct Timeline {
+    points: Vec[Point],
+    vm: eval::Vm,
+}
+
+struct Reading {
+    method: string,
+    receiver: Value,
+    args: Vec[Value],
+    named: Vec[Entry],
+    path: string,
+    actual: Value,
+}
+
+fn child_path(parent: string, index: isize) -> string {
+    let digits = index.to_string();
+    parent + "/" + text::repeat("0", 19 - digits.len()) + digits
+}
+
+fn traced(n: Content, path: string) -> Content {
+    let fields = n.fields.copy();
+    values::insert_entry(fields, "__location", Value::Location(path));
+    Content { fields, ..n }
+}
+
+fn seed_points(nodes: Vec[Content], prefix: string) -> Vec[Content] {
+    let result = Vec::new();
+    for i in 0..nodes.len() {
+        let path = child_path(prefix, i);
+        let n = traced(nodes[i], path);
+        result.push(Content { children: seed_points(n.children, path), ..n });
+    }
+    result
+}
+
+fn capture_points(nodes: Vec[Content], prefix: string, out: Vec[Point]) {
+    for i in 0..nodes.len() {
+        let n = nodes[i];
+        let loc = values::lookup(n.fields, "__location");
+        let path = match loc {
+            Some(Value::Location(s)) => s,
+            _ => child_path(prefix, i),
+        };
+        out.push(Point { path, node: n });
+        capture_points(n.children, path, out);
+    }
+}
+
+fn state_key(v: Value) -> string {
+    match v {
+        Value::State(key, _) => key,
+        _ => "",
+    }
+}
+
+fn key_matches(n: Content, key: Value) -> bool {
+    match key {
+        Value::Label(s) => attribute(n, "label", "") == s,
+        Value::Builtin(name) => n.kind == name || name == "math.equation" && n.kind == "equation",
+        Value::Selector(_, _) => matches(to_elements(Vec::from_array([n]))[0], key).unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn selected_path(t: Timeline, selector: Value) -> Result[string, string] {
+    if let Value::Location(path) = selector {
+        return Ok(path);
+    }
+    let mut result = "";
+    for point in t.points {
+        if key_matches(point.node, selector) {
+            if result != "" {
+                return Err("selector matches multiple elements");
+            }
+            result = point.path;
+        }
+    }
+    if result == "" {
+        return Err("selector does not match any element");
+    }
+    Ok(result)
+}
+
+fn span_for(n: Content) -> parser::Node {
+    parser::Node { kind: "Element", start: n.start, end: n.end, message: "", children: Vec::new() }
+}
+
+fn update_value(vm: eval::Vm, n: Content, old: Value, counter: bool) -> Result[Value, string] {
+    let v = values::lookup(n.fields, "value").unwrap_or(Value::None);
+    let result = match v {
+        Value::Func(_) | Value::Builtin(_) => {
+            let args = match old {
+                Value::Array(parts) if counter => parts,
+                _ => Vec::from_array([old]),
+            };
+            vm.invoke(span_for(n), v, args, Vec::new()).map_err(|e| e.message)?
+        },
+        _ => v,
+    };
+    if !counter {
+        return Ok(result);
+    }
+    let nums = match result {
+        Value::Array(xs) => xs,
+        Value::Int(_) => Vec::from_array([result]),
+        _ => return Err("expected integer or array"),
+    };
+    for x in nums {
+        if let Value::Int(i) = x {
+            if i < 0 {
+                return Err("number must be at least zero");
+            }
+        } else {
+            return Err("expected integer");
+        }
+    }
+    Ok(Value::Array(nums))
+}
+
+fn step_value(old: Value, level: isize) -> Result[Value, string] {
+    if level < 1 {
+        return Err("number must be positive");
+    }
+    let Value::Array(xs) = old else {
+        return Err("expected counter state")
+    };
+    let next = xs.copy();
+    while next.len() > level {
+        let _ = next.pop();
+    }
+    while next.len() < level {
+        next.push(Value::Int(0));
+    }
+    let Value::Int(number) = next[level - 1] else {
+        return Err("expected integer")
+    };
+    next.set(
+        level - 1,
+        Value::Int(
+            if number == 9223372036854775807 {
+                number
+            } else {
+                number + 1
+            },
+        ),
+    );
+    Ok(Value::Array(next))
+}
+
+fn read_state(t: Timeline, receiver: Value, path: string) -> Result[Value, string] {
+    let Value::State(key, init) = receiver else {
+        return Err("expected state")
+    };
+    let mut state = if init.len() > 0 {
+        init[0]
+    } else {
+        Value::None
+    };
+    for point in t.points {
+        if path != "" && point.path > path {
+            continue;
+        }
+        let n = point.node;
+        if n.kind == "state.update"
+            && state_key(values::lookup(n.fields, "key").unwrap_or(Value::None)) == key {
+            state = update_value(t.vm, n, state, false)?;
+        }
+    }
+    Ok(state)
+}
+
+fn read_counter(t: Timeline, key: Value, path: string) -> Result[Value, string] {
+    let page = match key {
+        Value::Builtin("page") => true,
+        _ => false,
+    };
+    let mut result = Value::Array(
+        Vec::from_array(
+            [
+                Value::Int(
+                    if page {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            ],
+        ),
+    );
+    for point in t.points {
+        if path != "" && point.path > path {
+            continue;
+        }
+        let n = point.node;
+        if n.kind == "counter.update" || n.kind == "counter.step" {
+            let Some(Value::Counter(which)) = values::lookup(n.fields, "key") else {
+                continue;
+            };
+            if which.len() == 0 || !values::equal(which[0], key) {
+                continue;
+            }
+            if n.kind == "counter.update" {
+                result = update_value(t.vm, n, result, true)?;
+            } else {
+                let level = match values::lookup(n.fields, "value") {
+                    Some(Value::Int(number)) => number.to_isize(),
+                    _ => 1,
+                };
+                result = step_value(result, level)?;
+            }
+        } else if page && n.kind == "pagebreak" {
+            result = step_value(result, 1)?;
+        } else if key_matches(n, key) {
+            if (n.kind == "heading" || n.kind == "equation")
+                && node_property(n, "numbering", "none") == "none" {
+                continue;
+            }
+            let level = if n.kind == "heading" {
+                num::parse_int_structured(attribute(n, "depth", "1")).unwrap_or(1)
+            } else {
+                1
+            };
+            result = step_value(result, level)?;
+        }
+    }
+    Ok(result)
+}
+
+fn display_counter(
+    t: Timeline,
+    key: Value,
+    path: string,
+    counter: Value,
+    args: Vec[Value],
+    named: Vec[Entry],
+) -> Result[Value, string] {
+    let Value::Array(xs) = counter else {
+        return Err("expected counter");
+    };
+    let both = values::lookup(named, "both").unwrap_or(Value::Bool(false));
+    let mut numbers = xs;
+    if let Value::Bool(true) = both {
+        let Value::Array(last) = read_counter(t, key, "")? else {
+            return Err("expected counter");
+        };
+        numbers = Vec::from_array(
+            [
+                if xs.len() > 0 {
+                    xs[0]
+                } else {
+                    Value::Int(1)
+                },
+                if last.len() > 0 {
+                    last[0]
+                } else {
+                    Value::Int(1)
+                },
+            ],
+        );
+    }
+    let mut pattern = if args.len() > 0 {
+        args[0]
+    } else {
+        Value::Auto
+    };
+    if let Value::Auto = pattern {
+        pattern = Value::Str("1.1");
+        if let Value::Builtin(name) = key {
+            for point in t.points {
+                if point.path == path {
+                    let p = attribute(point.node, name + ".numbering", "none");
+                    if p != "none" {
+                        pattern = Value::Str(p);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    if let Value::Str(s) = pattern {
+        let dims = Vec::new();
+        for n in numbers {
+            if let Value::Int(i) = n {
+                dims.push(i.to_isize());
+            }
+        }
+        return Ok(Value::Str(numbering::format(s, dims, false)?))
+    }
+    let span = parser::Node {
+        kind: "CounterDisplay",
+        start: 0,
+        end: 0,
+        message: "",
+        children: Vec::new(),
+    };
+    t.vm.invoke(span, pattern, numbers, Vec::new()).map_err(|e| e.message)
+}
+
+fn introspect(
+    t: Timeline,
+    here: string,
+    name: string,
+    receiver: Value,
+    args: Vec[Value],
+    named: Vec[Entry],
+) -> Result[Value, string] {
+    if name == "here" {
+        return Ok(Value::Location(here));
+    }
+    if name == "locate" {
+        if args.is_empty() {
+            return Err("missing selector");
+        }
+        return Ok(Value::Location(selected_path(t, args[0])?));
+    }
+    if name == "location" {
+        if let Value::Content(xs) = receiver {
+            if xs.len() == 1 {
+                return values::lookup(xs[0].fields, "__location").ok_or(
+                    "content does not have a location",
+                );
+            }
+        }
+        return Err("content does not have a location");
+    }
+    let path = if name == "final" {
+        ""
+    } else if name == "at" {
+        if args.is_empty() {
+            return Err("missing selector");
+        }
+        selected_path(t, args[0])?
+    } else if let Some(selector) = values::lookup(named, "at") {
+        match selector {
+            Value::Auto => here,
+            _ => selected_path(t, selector)?,
+        }
+    } else {
+        here
+    };
+    match receiver {
+        Value::State(_, _) => read_state(t, receiver, path),
+        Value::Counter(keys) if keys.len() == 1 => {
+            let result = read_counter(t, keys[0], path)?;
+            if name == "display" {
+                display_counter(t, keys[0], path, result, args, named)
+            } else {
+                Ok(result)
+            }
+        },
+        Value::Location(location) if name == "page" => {
+            let Value::Array(state) = read_counter(t, Value::Builtin("page"), location)? else {
+                return Err("expected page")
+            };
+            Ok(state[0])
+        },
+        _ => Err("unsupported introspection " + name),
+    }
+}
