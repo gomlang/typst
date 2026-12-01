@@ -62,7 +62,7 @@ fn layout_callback(node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Va
         return Err(error(node, "unexpected argument"));
     }
     match args[0] {
-        Value::Func(_) | Value::Builtin(_) | Value::Type(_) => (),
+        Value::Func(_) | Value::PluginFunc(_) | Value::Builtin(_) | Value::Type(_) => (),
         v => return Err(error(node, "expected function, found " + values::type_name(v))),
     }
     Ok(

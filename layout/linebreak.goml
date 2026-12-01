@@ -254,6 +254,7 @@ fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, 
                 _ => continue,
             }
         }
+        if first == items.len() {break;}
         let cuts = cuts_for(items, first, i);
         let selected = if optimize {
             optimized_cuts(cuts, e, available, size, justify)

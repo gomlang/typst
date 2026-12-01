@@ -210,7 +210,7 @@ fn place_frame(
         p.align
     };
     let width = s.available;
-    let x = if flow.geometry.fit_width {
+    let x = if flow.shrink_width {
         0.0
     } else if align.contains("center") {
         (width - frame.width) * 0.5

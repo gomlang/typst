@@ -35,8 +35,9 @@ pub fn measure_content(
     let h = measure_limit(height, inherited.size);
     let style = Style { available: w, height: h, regions: Some(regions), ..inherited };
     let flow = Flow {
+        shrink_width: true,
         region_height: h,
-        ..flow_in(Geometry { fit_height: true, ..canvas(w, h) }, book),
+        ..flow_in(Geometry { fit_width: w >= 1e99, fit_height: true, ..canvas(w, h) }, book),
     };
     let p = paragraph_style(
         shell,

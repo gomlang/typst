@@ -61,7 +61,7 @@ fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
 }
 
 fn control(kind: InlineKind, style: Style, width: f64) -> Inline {
-    Inline { kind,style,width,ascent:style.size*0.67,descent:0.0 }
+    Inline { kind,style,width,ascent:0.0,descent:0.0 }
 }
 
 fn range_style(style: Style, length: isize, first: isize, end: isize) -> Style {
@@ -81,7 +81,7 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
         }
         start = offset+c.to_string().byte_len();
         let space_style = range_style(style,length,offset,start);
-        if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(control(InlineKind::Break,space_style,0.0)); }
+        if (preserve && c == '\n') || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(Inline {kind:InlineKind::Break,..measured(book,"",space_style)}); }
         else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
         else if !preserve { output.push(Inline{kind:InlineKind::Space,..measured(book," ",space_style)}); }
     }
@@ -136,7 +136,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
             return
         },
-        "linebreak" | "parbreak" => { output.push(control(InlineKind::Break,style,0.0)); return },
+        "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break,..measured(book,"",style)}); return },
         "space" => { words(book," ",style,output,false); return },
         "cite" => {
             words(book,attr(node,"link-prefix",""),style,output,false);
@@ -263,8 +263,9 @@ struct Line {
 fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, chosen:Option[Inline]) -> Line {
     let visible: Vec[Inline] = Vec::new();
     let mut width = 0.0;
-    let mut ascent = if start == stop { 0.67*size } else { 0.0 };
-    let mut descent = 0.0;
+    let empty = start == stop && start < items.len();
+    let mut ascent = if empty { items[start].ascent } else if start == stop { 0.67*size } else { 0.0 };
+    let mut descent = if empty { items[start].descent } else { 0.0 };
     for index in start..stop {
         let item = items[index];
         match item.kind { InlineKind::Opportunity | InlineKind::Break | InlineKind::Hyphen(_) => continue, _ => {} }

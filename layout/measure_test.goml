@@ -51,3 +51,15 @@ fn measuring_stack_preserves_realized_context_children() {
     let doc = testing::expect_ok(compile_geometry(source), "contextual stack");
     testing::assert_eq(paginate(doc)[0].runs[0].text, "Hello");
 }
+
+#[test]
+fn trailing_linebreak_finishes_the_current_line() {
+    let source = "#set text(size:10pt)\n#context {assert.eq(measure[A].height, measure[A\\ ].height); assert.eq(measure[\\ ].height,measure[A].height)}";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}
+
+#[test]
+fn aligned_content_and_horizontal_space_report_their_natural_size() {
+    let source = "#context {let plain=measure[Hello];assert.eq(measure(align(center)[Hello],width:100pt),plain);assert.eq(measure(align(center)[Hello]),plain);assert.eq(measure(h(1fr)).width,0pt);assert.eq(measure(h(1fr),width:100pt).width,100pt);assert.eq(measure(h(1em)).height,0pt)}";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}
