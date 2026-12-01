@@ -181,6 +181,10 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
 }
 
 fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (Page,f64) {
+    sized_shape_baseline(book, node, s, None)
+}
+
+fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style, resolved_width: Option[f64]) -> (Page,f64) {
     if node.kind=="curve" || node.kind=="polygon" { let frame = inline_path(node,s); return (frame,frame.height) }
     if node.kind == "line" {
         let line = inline_line(node,s);
@@ -230,6 +234,7 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
             -1.0
         },
     );
+    if let Some(width) = resolved_width { w = width; }
     let mut h = dimension(
         hs,
         s.size,

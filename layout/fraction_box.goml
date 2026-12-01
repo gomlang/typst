@@ -1,0 +1,38 @@
+package layout;
+
+use module::fonts;
+
+fn fit_fractional_boxes(book: fonts::FontBook, line: Line, available: f64) -> Line {
+    let mut has_box = false;
+    let mut shares = 0.0;
+    for item in line.items {
+        match item.kind {
+            InlineKind::FractionBox(_, share) => {
+                shares += share;
+                has_box = true;
+            },
+            InlineKind::Fraction(share) => { shares += share; },
+            InlineKind::Repeat(_, _, _) => { shares += 1.0; },
+            _ => {},
+        }
+    }
+    if !has_box { return line }
+    let remaining = if available < 1e99 && shares != 0.0 {
+        max_length(0.0, available - line.width) / shares
+    } else { 0.0 };
+    let mut result = line;
+    for i in 0..result.items.len() {
+        let item = result.items[i];
+        if let InlineKind::FractionBox(node, share) = item.kind {
+            let w = max_length(0.0, remaining * share);
+            let (frame, baseline) = sized_shape_baseline(book, node, item.style, Some(w));
+            let below = frame.height - baseline;
+            result.items[i] = Inline { kind: InlineKind::Frame(frame), width: w,
+                ascent: baseline, descent: below, ..item };
+            result.width += w;
+            result.ascent = max_length(result.ascent, baseline);
+            result.descent = max_length(result.descent, below);
+        }
+    }
+    result
+}

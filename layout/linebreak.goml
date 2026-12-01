@@ -270,10 +270,9 @@ fn compose_with_costs(book: fonts::FontBook, items: Vec[Inline], available: f64,
         let mut previous = 0;
         for k in selected {
             let c = cuts[k];
-            result.push(
-                make_line(book, items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
-                    justify_end && k == cuts.len() - 1, c.tail),
-            );
+            let line = make_line(book, items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
+                justify_end && k == cuts.len() - 1, c.tail);
+            result.push(fit_fractional_boxes(book, line, available));
             previous = k;
         }
         first = i + 1;
