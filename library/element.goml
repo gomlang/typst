@@ -13,6 +13,15 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name == "footnote" {
+        arity(args, 1, 1)?;
+        if let Value::Label(_) = args[0] {
+            let fields = named.copy();
+            values::insert_entry(fields, "body", args[0]);
+            let node = Element { name, text: "", fields, children: Vec::new() };
+            return Ok(Value::Content(Vec::from_array([node])))
+        }
+    }
     let fields = named.copy();
     let children: Vec[Element] = Vec::new();
     let mut literal = "";

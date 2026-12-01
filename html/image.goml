@@ -1,0 +1,39 @@
+package html;
+
+use module::document;
+use module::media;
+use module::values;
+use std::bytes;
+use std::encoding::base64;
+use std::math;
+use std::num;
+use std::num::{TryToInt};
+
+fn web_image(c: document::Content) -> Result[Node, string] {
+    let source = values::lookup(c.fields, "data").ok_or("image data is missing")?;
+    let values::Value::Bytes(data) = source else {
+        return Err("image data must be bytes")
+    };
+    let bytes = bytes::Bytes::from_vec(data);
+    let page = num::parse_int_structured(property(c, "page", "1")).unwrap_or(1);
+    let info = media::identify_page(bytes, page)?;
+    let (data, mime) = media::web_data(bytes, info.mime, page)?;
+    let image = element("img");
+    image.attrs.push(("src", "data:" + mime + ";base64," + base64::encode(data)));
+    copy_attr(image, c, "alt", "alt");
+    image.attrs.push(("width", math::round(info.width).try_to_isize().unwrap_or(0).to_string()));
+    image.attrs.push(("height", math::round(info.height).try_to_isize().unwrap_or(0).to_string()));
+    let styles = Vec::from_array(["display: block"]);
+    let scaling = property(c, "scaling", property(c, "image.scaling", "auto"));
+    if scaling == "pixelated" || scaling == "smooth" {
+        styles.push("image-rendering: " + scaling);
+    }
+    for key in["width", "height"] {
+        let size = property(c, key, property(c, "image." + key, "auto"));
+        if size != "auto" && !size.ends_with("fr") {
+            styles.push(key + ": " + size);
+        }
+    }
+    image.attrs.push(("style", styles.join("; ")));
+    Ok(image)
+}

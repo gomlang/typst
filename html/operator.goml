@@ -1,0 +1,112 @@
+package html;
+
+use module::math;
+
+fn operator_category(glyph:string, form:string) -> string {
+    let cp=glyph.decode_at(0).unwrap_or((' ',1)).0.to_u32().to_isize();
+    if glyph.byte_len()!=glyph.decode_at(0).unwrap_or((' ',1)).1 {return "."}
+    if form=="infix" && (glyph=="|" || glyph=="∼") {return "X"}
+    if form=="prefix" && (cp==0x2145 || cp==0x2146 || cp==0x2202 || cp>=0x221a && cp<=0x221c) {return "L"}
+    if form=="infix" && (glyph=="," || glyph==":" || glyph==";") {return "M"}
+    if form=="postfix" && (cp==0x1eef0 || cp==0x1eef1) {return "I"}
+    let mut k=if cp<0x320 {cp} else if cp>=0x2000 && cp<=0x2bff {cp-0x1c00} else {return "."};
+    if form=="prefix" {k+=0x1000;} else if form=="postfix" {k+=0x2000;}
+    category(k)
+}
+
+fn core_operator(n:Node) -> Option[Node] {
+    if n.tag=="mo" {return Some(n)}
+    if n.children.len()>0 && (n.tag=="msup" || n.tag=="msub" || n.tag=="msubsup" || n.tag=="mover" || n.tag=="munder" || n.tag=="munderover") {return core_operator(n.children[0])}
+    None
+}
+
+fn math_class(n:Node) -> string {
+    if let Some(op)=core_operator(n) {
+        let glyph=op.children[0].value;
+        if glyph=="d" || glyph=="D" {return "u"}
+        if glyph.char_count()>1 {return "l"}
+        return math::class(glyph.decode_at(0).unwrap_or((' ',1)).0)
+    }
+    if n.tag=="mrow" && n.children.len()>0 && n.children[0].tag=="mo" && math_class(n.children[0])=="o" {return "f"}
+    if n.tag=="mi" {return "a"}
+    if n.tag=="mspace" {return "s"}
+    "n"
+}
+
+fn inter_space(left:string,right:string,script:bool) -> (isize,isize) {
+    if right=="p" {return (0,0)}
+    if left=="p" && !script {return (3,0)}
+    if left=="o" || right=="c" || left=="r" && right=="r" {return (0,0)}
+    if !script {
+        if left=="r" {return (5,0)}
+        if right=="r" {return (0,5)}
+        if left=="b" {return (4,0)}
+        if right=="b" {return (0,4)}
+    }
+    if left=="l" {return if right=="o" || right=="f" {(0,0)} else {(3,0)}}
+    if right=="l" {return (0,3)}
+    return (0,0)
+}
+
+fn em_spacing(n:isize) -> string {
+    match n {3=>"0.16666666666666666em",4=>"0.2222222222222222em",5=>"0.2777777777777778em",_=>"0em"}
+}
+
+fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:bool, stretch:bool) {
+    let glyph=op.children[0].value;
+    let mut form=match kind {
+        "b" | "r"=>"infix","d" | "c"=>"postfix","v" | "u" | "l" | "o"=>"prefix",
+        _=>if "′″‴⁗!".contains(glyph) {"postfix"} else {initial},
+    };
+    if kind=="f" {form=initial;}
+    let explicit=form!=initial;
+    let mut cat=operator_category(glyph,form);
+    if cat=="." && !explicit {
+        for f in ["infix","postfix","prefix"] {
+            cat=operator_category(glyph,f);
+            if cat!="." {break}
+        }
+    }
+    let mut dl=match cat {
+        "A" | "." | "X"=>5,"B"=>4,"C" | "H" | "J" | "L"=>3,_=>0,
+    };
+    let dr=if cat=="M" {3} else if cat=="L" {0} else {dl};
+    if cat=="M" {dl=0;}
+    op.attrs.clear();
+    if explicit && !inert {op.attrs.push(("form",form));}
+    if !inert {
+        if l!=dl || glyph=="/" && form=="infix" {op.attrs.push(("lspace",em_spacing(l)));}
+        if r!=dr || glyph=="/" && form=="infix" {op.attrs.push(("rspace",em_spacing(r)));}
+    }
+    let stretch_default=cat=="A" || cat=="F" || cat=="G" || cat=="I";
+    if stretch!=stretch_default {op.attrs.push(("stretchy",stretch.to_string()));}
+    let large_default=cat=="H" || cat=="J";
+    // Named operators like sin are represented by <mo> but aren't large glyphs.
+    let large_glyph=kind=="l" && glyph.char_count()==1;
+    if large_glyph!=large_default {op.attrs.push(("largeop",large_glyph.to_string()));}
+}
+
+// Compute Typst's inter-item spacing before applying MathML dictionary defaults.
+// Embellished operators carry spacing on their innermost operator token.
+fn operator_spacing(nodes:Vec[Node],level:isize,delimited:bool) {
+    let classes:Vec[string]=Vec::new();
+    let ls:Vec[isize]=Vec::new();
+    let rs:Vec[isize]=Vec::new();
+    for i in 0..nodes.len() {
+        let mut kind=math_class(nodes[i]);
+        if i>0 && kind=="v" && " nacf ".contains(classes[i-1]) {kind="b";}
+        classes.push(kind);
+        ls.push(0);rs.push(0);
+        if i>0 {
+            let (prev,next)=inter_space(classes[i-1],kind,level>=2);
+            rs.set(i-1,prev);ls.set(i,next);
+        }
+    }
+    for i in 0..nodes.len() {
+        if let Some(op)=core_operator(nodes[i]) {
+            let form=if nodes.len()==1 {"infix"} else if i==0 {"prefix"} else if i+1==nodes.len() {"postfix"} else {"infix"};
+            let fenced=delimited && (i==0 || i+1==nodes.len());
+            tune_operator(op,classes[i],form,ls[i],rs[i],false,fenced);
+        }
+    }
+}

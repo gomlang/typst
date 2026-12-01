@@ -49,6 +49,8 @@ fn html_mathml_fragments() {
             "x^2 + y / alpha = z",
             "<msup><mi>𝑥</mi><mn>2</mn></msup><mo>+</mo><mfrac><mi>𝑦</mi><mi>𝛼</mi></mfrac><mo>=</mo><mi>𝑧</mi>",
         ),
+        ("sin x", "<mo lspace=\"0em\" rspace=\"0.16666666666666666em\">sin</mo><mi>𝑥</mi>"),
+        ("bold(x)", "<mi>𝒙</mi>"),
         ("sqrt(4)", "<msqrt><mn>4</mn></msqrt>"),
         ("x_i^2", "<msubsup><mi>𝑥</mi><mi>𝑖</mi><mn>2</mn></msubsup>"),
         (
@@ -57,7 +59,7 @@ fn html_mathml_fragments() {
         ),
     ] {
         testing::assert_eq(
-            encode(equation(source), false).unwrap_or("error"),
+            encode(equation_for(source, false), false).unwrap_or("error"),
             "<!DOCTYPE html><math>" + expected + "</math>",
         );
     }
@@ -65,9 +67,39 @@ fn html_mathml_fragments() {
 
 #[test]
 fn html_inline_code_whitespace() {
-    let body=element("body");
-    let code=wrapped_node("code",characters(" a  b\nc\t"));
+    let body = element("body");
+    let code = wrapped_node("code", characters(" a  b\nc\t"));
     body.children.push(code);
     preserve_whitespace(body);
-    testing::assert_eq(encode(body,false).unwrap_or("error"),"<!DOCTYPE html><body><code><span style=\"white-space: pre-wrap\">&#x20;</span>a<span style=\"white-space: pre-wrap\">&#x20;&#x20;</span>b<br>c<span style=\"white-space: pre-wrap\">&#x9;</span></code></body>");
+    testing::assert_eq(
+        encode(body, false).unwrap_or("error"),
+        "<!DOCTYPE html><body><code><span style=\"white-space: pre-wrap\">&#x20;</span>a<span style=\"white-space: pre-wrap\">&#x20;&#x20;</span>b<br>c<span style=\"white-space: pre-wrap\">&#x9;</span></code></body>",
+    );
+}
+
+#[test]
+fn html_normalized_source_ranges() {
+    let first = document::content("text", "Abc ", Vec::new(), 4, 8);
+    let second = document::content("text", "def", Vec::new(), 8, 11);
+    let par = document::content("par", "", Vec::from_array([first, second]), 4, 11);
+    let body = document::content("document", "", Vec::from_array([par]), 0, 11);
+    let root = testing::expect_ok(document_tree(document::Document { body }), "DOM");
+    let node = root.children[1].children[0];
+    testing::assert_eq(node.source_start, 4);
+    testing::assert_eq(node.children[0].source_end, 7);
+    testing::assert_eq(node.children[2].source_start, 8);
+}
+
+#[test]
+fn html_footnote_marker_and_endnote() {
+    let text = document::content("text", "Source", Vec::new(), 0, 6);
+    let note = document::content("footnote", "", Vec::from_array([text]), 0, 6);
+    let par = document::content("par", "", Vec::from_array([note]), 0, 6);
+    let body = document::content("document", "", Vec::from_array([par]), 0, 6);
+    let root = testing::expect_ok(document_tree(document::Document { body }), "DOM");
+    let html = testing::expect_ok(encode(root.children[1], false), "HTML");
+    testing::assert_eq(
+        html,
+        "<!DOCTYPE html><body><p><sup id=\"loc-1\" role=\"doc-noteref\"><a href=\"#loc-2\">1</a></sup></p><section role=\"doc-endnotes\"><ol style=\"list-style-type: none\"><li id=\"loc-2\"><sup role=\"doc-backlink\"><a href=\"#loc-1\">1</a></sup>Source</li></ol></section></body>",
+    );
 }

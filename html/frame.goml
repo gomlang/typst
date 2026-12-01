@@ -1,0 +1,52 @@
+package html;
+
+use module::layout;
+use module::svg;
+use module::document;
+use std::num;
+
+fn frame_content(c: document::Content) -> document::Content {
+    let attrs: HashMap[string, string] = HashMap::new();
+    for (key, value) in c.attrs.entries() {
+        if !key.starts_with("page.") {
+            attrs.set(key, value);
+        }
+    }
+    let children = Vec::new();
+    for child in c.children {
+        children.push(frame_content(child));
+    }
+    document::Content { attrs, children, ..c }
+}
+
+fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
+    let root = frame_content(c);
+    root.attrs.set("page.width", "auto");
+    root.attrs.set("page.height", "auto");
+    root.attrs.set("page.margin", "0pt");
+    let body = document::Content {
+        kind: "document",
+        children: document::paragraphs(root.children),
+        ..root,
+    };
+    let pages = layout::paginate_checked(document::Document { body })?;
+    if pages.len() != 1 {
+        return Err("content does not fit inside a single HTML frame")
+    }
+    let label = property(c, "label", "");
+    let id = if ctx.targets.contains(label) {
+        label
+    } else {
+        ""
+    };
+    let size = property(c, "text.size", "11pt");
+    let em = if size.ends_with("pt") {
+        num::parse_float64_structured(size.byte_slice(0, size.len() - 2)).unwrap_or(11.0)
+    } else {
+        11.0
+    };
+    let ns = "typst-frame-" + ctx.serial.get().to_string() + "-";
+    ctx.serial.set(ctx.serial.get() + 1);
+    let svg = svg::render_frame_checked(pages[0], em, id, "display: block;", ns)?;
+    Ok(Node { frame: Some(svg), ..element("svg") })
+}

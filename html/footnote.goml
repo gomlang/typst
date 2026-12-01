@@ -1,0 +1,140 @@
+package html;
+
+use module::document;
+use module::numbering;
+
+struct Endnote {
+    body: document::Content,
+    marker_id: string,
+    entry_id: string,
+    number: string,
+}
+
+struct Notes {
+    entries: Vec[Endnote],
+    labels: HashMap[string, isize],
+    next: Ref[isize],
+}
+
+fn scan_notes(
+    c: document::Content,
+    definitions: Vec[document::Content],
+    reserved: HashMap[string, bool],
+) {
+    let label = property(c, "label", "");
+    if label != "" {
+        reserved.set(label, true);
+    }
+    if c.kind == "footnote" && property(c, "body", "") == "" {
+        definitions.push(c);
+    }
+    for child in c.children {
+        scan_notes(child, definitions, reserved);
+    }
+}
+
+fn location_id(counter: Ref[isize], reserved: HashMap[string, bool]) -> string {
+    loop {
+        counter.set(counter.get() + 1);
+        let id = "loc-" + counter.get().to_string();
+        if !reserved.contains(id) {
+            return id
+        }
+    }
+}
+
+fn collect_notes(body: document::Content) -> Result[Notes, string] {
+    let defs = Vec::new();
+    let reserved = HashMap::new();
+    scan_notes(body, defs, reserved);
+    let ids = Vec::new();
+    let counter = Ref::new(0);
+    for note in defs {
+        let name = property(note, "label", "");
+        ids.push(
+            if name == "" {
+                location_id(counter, reserved)
+            } else {
+                name
+            },
+        );
+    }
+    let notes = Notes { entries: Vec::new(), labels: HashMap::new(), next: Ref::new(0) };
+    for i in 0..defs.len() {
+        let note = defs[i];
+        let label = property(note, "label", "");
+        let pattern = property(note, "numbering", property(note, "footnote.numbering", "1"));
+        let number = numbering::format(pattern, Vec::from_array([i + 1]), false)?;
+        notes.entries.push(
+            Endnote {
+                body: note,
+                marker_id: ids[i],
+                entry_id: location_id(counter, reserved),
+                number,
+            },
+        );
+        if label != "" {
+            notes.labels.set(label, i);
+        }
+    }
+    Ok(notes)
+}
+
+fn note_link(note: Endnote, marker: bool, backlink_target: bool) -> Node {
+    let link = wrapped_node("a", characters(note.number));
+    link.attrs.push(
+        (
+            "href",
+            "#"
+                + if marker {
+                    note.entry_id
+                } else {
+                    note.marker_id
+                },
+        ),
+    );
+    let sup = wrapped_node("sup", link);
+    if backlink_target {
+        sup.attrs.push(("id", note.marker_id));
+    }
+    sup.attrs.push(
+        (
+            "role",
+            if marker {
+                "doc-noteref"
+            } else {
+                "doc-backlink"
+            },
+        ),
+    );
+    sup
+}
+
+fn note_marker(c: document::Content, ctx: Context) -> Result[Node, string] {
+    let target = property(c, "body", "");
+    if target != "" {
+        let i = ctx.notes.labels.get(target).ok_or("unknown footnote: " + target)?;
+        return Ok(note_link(ctx.notes.entries[i], true, false))
+    }
+    let i = ctx.notes.next.get();
+    if i >= ctx.notes.entries.len() {
+        return Err("footnote entry is missing")
+    }
+    ctx.notes.next.set(i + 1);
+    Ok(note_link(ctx.notes.entries[i], true, true))
+}
+
+fn endnotes(ctx: Context) -> Result[Node, string] {
+    let list = element("ol");
+    list.attrs.push(("style", "list-style-type: none"));
+    for note in ctx.notes.entries {
+        let li = element("li");
+        li.attrs.push(("id", note.entry_id));
+        li.children.push(note_link(note, false, false));
+        convert_children(note.body, li.children, ctx)?;
+        list.children.push(li);
+    }
+    let section = wrapped_node("section", list);
+    section.attrs.push(("role", "doc-endnotes"));
+    Ok(section)
+}

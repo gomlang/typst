@@ -3,6 +3,16 @@ package html;
 use ecosystem::typst::document;
 use std::num;
 
+struct Context {
+    targets: HashMap[string, bool],
+    serial: Ref[isize],
+    notes: Notes,
+}
+
+fn located(n: Node, c: document::Content) -> Node {
+    Node { source_start: c.start, source_end: c.end, ..n }
+}
+
 fn property(c: document::Content, key: string, fallback: string) -> string {
     document::attribute(c, key, fallback)
 }
@@ -41,35 +51,47 @@ fn raw(c: document::Content) -> Node {
     }
 }
 
-fn collect_targets(c: document::Content, targets: HashMap[string, bool]) {
+fn collect_targets(c: document::Content, ctx: Context) {
     if c.kind == "ref" {
-        targets.set(property(c, "target", c.text), true);
+        ctx.targets.set(property(c, "target", c.text), true);
     }
     if c.kind == "link" {
         let dest = property(c, "dest", "");
         if dest.starts_with("#") {
-            targets.set(dest.byte_slice(1, dest.len()), true);
+            ctx.targets.set(dest.byte_slice(1, dest.len()), true);
         }
     }
     for child in c.children {
-        collect_targets(child, targets);
+        collect_targets(child, ctx);
     }
 }
 
-fn convert_children(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) -> Result[
-    (),
-    string,
-] {
-    for child in c.children {
-        append(child, out, targets)?;
+fn breaks_adjacent_space(c: document::Content) -> bool {
+    if c.kind == "html.elem" {
+        let tag = property(c, "tag", "");
+        return tag == "br" || pretty_inside(tag)
+    }
+    c.kind == "linebreak" || c.kind == "par" || c.kind == "block"
+}
+
+fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    for i in 0..c.children.len() {
+        let child = c.children[i];
+        if child.kind == "space" {
+            if i > 0 && breaks_adjacent_space(c.children[i - 1])
+                || i + 1 < c.children.len() && breaks_adjacent_space(c.children[i + 1]) {
+                continue
+            }
+            if c.kind == "html.elem" && (i == 0 || i + 1 == c.children.len()) {
+                continue
+            }
+        }
+        append(child, out, ctx)?;
     }
     Ok(())
 }
 
-fn append_list(c: document::Content, list: Node, targets: HashMap[string, bool]) -> Result[
-    (),
-    string,
-] {
+fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), string] {
     let tight = property(c, "tight", "true") == "true";
     for item in c.children {
         if c.kind == "terms" {
@@ -82,12 +104,12 @@ fn append_list(c: document::Content, list: Node, targets: HashMap[string, bool])
                 let entry = element(tag);
                 if tag == "dd" && !tight {
                     let par = element("p");
-                    convert_children(part, par.children, targets)?;
+                    convert_children(part, par.children, ctx)?;
                     entry.children.push(par);
                 } else {
-                    convert_children(part, entry.children, targets)?;
+                    convert_children(part, entry.children, ctx)?;
                 }
-                list.children.push(entry);
+                list.children.push(located(entry,part));
             }
         } else {
             let li = element("li");
@@ -95,22 +117,22 @@ fn append_list(c: document::Content, list: Node, targets: HashMap[string, bool])
                 copy_attr(li, item, "number", "value");
             }
             if tight {
-                convert_children(item, li.children, targets)?;
+                convert_children(item, li.children, ctx)?;
             } else {
                 for block in document::paragraphs(item.children) {
-                    append(block, li.children, targets)?;
+                    append(block, li.children, ctx)?;
                 }
             }
-            list.children.push(li);
+            list.children.push(located(li,item));
         }
     }
     Ok(())
 }
 
-fn append(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) -> Result[
-    (),
-    string,
-] {
+fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    if c.kind == "text" && c.children.len() > 0 {
+        return convert_children(c, out, ctx)
+    }
     let mut n = match c.kind {
         "text" | "smartquote" => characters(c.text),
         "space" => characters(" "),
@@ -124,8 +146,17 @@ fn append(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) 
         "enum" => element("ol"),
         "terms" => element("dl"),
         "link" | "ref" => element("a"),
+        "footnote" => {
+            if out.len() > 0 && out[out.len() - 1].tag == "" && out[out.len() - 1].value == " " {
+                let _ = out.pop();
+            }
+            out.push(located(note_marker(c, ctx)?, c));
+            return Ok(())
+        },
         "raw" => raw(c),
-        "equation" => equation(c.text),
+        "image" => web_image(c)?,
+        "html.frame" => embedded_frame(c, ctx)?,
+        "equation" => equation_for(c.text,property(c,"block","false")=="true"),
         "highlight" => element("mark"),
         "super" => element("sup"),
         "sub" => element("sub"),
@@ -149,25 +180,25 @@ fn append(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) 
         "divider" => element("hr"),
         "html.elem" => element(property(c, "tag", "")),
         _ => {
-            convert_children(c, out, targets)?;
+            convert_children(c, out, ctx)?;
             return Ok(())
         },
     };
     let label = property(c, "label", "");
-    if label != "" && targets.get(label).is_some() {
+    if label != "" && ctx.targets.get(label).is_some() {
         if n.tag == "" {
             n = wrapped_node("span", n);
         }
         n.attrs.push(("id", label));
     }
     match c.kind {
-        "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
+        "image" | "html.frame" | "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
         "equation" => {
             if property(c, "block", "false") == "true" {
                 n.attrs.push(("display", "block"));
             }
         },
-        "table" => table_rows(n, c, targets)?,
+        "table" => table_rows(n, c, ctx)?,
         "list" | "enum" | "terms" => {
             if c.kind == "enum" {
                 copy_attr(n, c, "start", "start");
@@ -175,7 +206,7 @@ fn append(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) 
                     n.attrs.push(("reversed", "reversed"));
                 }
             }
-            append_list(c, n, targets)?;
+            append_list(c, n, ctx)?;
         },
         _ => {
             match c.kind {
@@ -197,10 +228,10 @@ fn append(c: document::Content, out: Vec[Node], targets: HashMap[string, bool]) 
             if c.children.len() == 0 && c.text != "" {
                 n.children.push(characters(c.text));
             }
-            convert_children(c, n.children, targets)?;
+            convert_children(c, n.children, ctx)?;
         },
     }
-    out.push(n);
+    out.push(located(n,c));
     Ok(())
 }
 
@@ -211,22 +242,34 @@ fn meta(name: string, value: string) -> Node {
     n
 }
 
-pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
-    let targets = HashMap::new();
-    collect_targets(doc.body, targets);
+pub fn document_tree(doc: document::Document) -> Result[Node, string] {
+    let ctx = Context {
+        targets: HashMap::new(),
+        serial: Ref::new(0),
+        notes: collect_notes(doc.body)?,
+    };
+    collect_targets(doc.body, ctx);
     let mut body = element("body");
-    convert_children(doc.body, body.children, targets)?;
+    convert_children(doc.body, body.children, ctx)?;
     for child in body.children {
         if child.tag == "html" || child.tag == "body" {
+            if ctx.notes.entries.len() > 0 {
+                return Err(
+                    "footnotes are not currently supported in combination with a custom `<html>` or `<body>` element",
+                )
+            }
             if body.children.len() != 1 {
                 return Err("`" + child.tag + "` element must be the only element in the document")
             }
             if child.tag == "html" {
                 preserve_whitespace(child);
-                return encode(child, pretty)
+                return Ok(child)
             }
             body = child;
         }
+    }
+    if ctx.notes.entries.len() > 0 {
+        body.children.push(endnotes(ctx)?);
     }
     let root = element("html");
     root.attrs.push(("lang", property(doc.body, "text.lang", "en")));
@@ -257,5 +300,9 @@ pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
     preserve_whitespace(body);
     root.children.push(head);
     root.children.push(body);
-    encode(root, pretty)
+    Ok(root)
+}
+
+pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
+    encode(document_tree(doc)?,pretty)
 }

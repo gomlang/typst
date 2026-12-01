@@ -3,6 +3,9 @@ package html;
 use std::text;
 
 pub struct Node {
+    frame: Option[string],
+    pub source_start: isize,
+    pub source_end: isize,
     pub tag: string,
     pub value: string,
     pub attrs: Vec[(string, string)],
@@ -10,11 +13,11 @@ pub struct Node {
 }
 
 pub fn element(tag: string) -> Node {
-    Node { tag, value: "", attrs: Vec::new(), children: Vec::new() }
+    Node { source_start: -1, source_end: -1, frame: None, tag, value: "", attrs: Vec::new(), children: Vec::new() }
 }
 
 pub fn characters(value: string) -> Node {
-    Node { tag: "", value, attrs: Vec::new(), children: Vec::new() }
+    Node { source_start: -1, source_end: -1, frame: None, tag: "", value, attrs: Vec::new(), children: Vec::new() }
 }
 
 fn valid_char(c: char) -> bool {
@@ -174,6 +177,10 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
     (),
     string,
 ] {
+    if let Some(svg) = node.frame {
+        out.write_string(svg);
+        return Ok(())
+    }
     if node.tag == "" {
         return write_text(out, node.value, false)
     }
@@ -209,7 +216,7 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
             out.write_string("\n");
         }
     }
-    if write_protected(out,node) {
+    if write_protected(out, node) {
         out.write_string("</span>");
         return Ok(())
     }

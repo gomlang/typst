@@ -6,10 +6,7 @@ use module::layout;
 // Layout resolves explicit and automatic placement together. Serialize each
 // occupied cell once, at the upper left of its span.
 
-fn table_rows(table: Node, c: document::Content, targets: HashMap[string, bool]) -> Result[
-    (),
-    string,
-] {
+fn table_rows(table: Node, c: document::Content, ctx: Context) -> Result[(), string] {
     let cells = layout::resolve_grid_checked(c)?;
     let rows: Vec[Node] = Vec::new();
     let headers: HashMap[isize, bool] = HashMap::new();
@@ -43,8 +40,8 @@ fn table_rows(table: Node, c: document::Content, targets: HashMap[string, bool])
                 headers.set(r, true);
             }
         }
-        convert_children(cell.node, td.children, targets)?;
-        rows[cell.row].children.push(td);
+        convert_children(cell.node, td.children, ctx)?;
+        rows[cell.row].children.push(located(td, cell.node));
     }
     let mut foot = 0;
     if c.children.len() > 0 {

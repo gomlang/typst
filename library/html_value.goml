@@ -1,0 +1,154 @@
+package library;
+
+use module::values;
+use module::values::{Value};
+use std::math;
+use std::text;
+
+fn css_number(v: f64, precision: f64) -> string {
+    attr_num(Value::Float(math::round(v * precision) / precision))
+}
+
+fn percent(v: f64) -> string {
+    css_number(v * 100.0, 100.0) + "%"
+}
+
+fn color_css(v: Value) -> Result[string, string] {
+    let Value::Color(c) = v else {
+        return Err("expected color")
+    };
+    let mut alpha = c.w;
+    let mut x = c.x;
+    let mut y = c.y;
+    let mut z = c.z;
+    let name = match c.space {
+        "color.linear-rgb" => "color",
+        "color.hsl" | "color.hsv" => "hsl",
+        "oklab" => "oklab",
+        "oklch" => "oklch",
+        _ => "rgb",
+    };
+    let mut args = "";
+    if name == "rgb" {
+        if c.space == "cmyk" {
+            x = (1.0 - c.x) * (1.0 - c.w);
+            y = (1.0 - c.y) * (1.0 - c.w);
+            z = (1.0 - c.z) * (1.0 - c.w);
+            alpha = 1.0;
+        } else if c.space == "luma" {
+            y = x;
+            z = x;
+        }
+        let mut exact = true;
+        for channel in[x, y, z, alpha] {
+            if magnitude(channel - math::round(channel * 255.0) / 255.0) >= 0.5 / 4096.0 {
+                exact = false;
+            }
+        }
+        if exact {
+            return values::color_hex(v).map(|s| s.to_ascii_lowercase())
+        }
+        args = percent(x) + " " + percent(y) + " " + percent(z);
+    } else if name == "color" {
+        args = "srgb-linear " + percent(x) + " " + percent(y) + " " + percent(z);
+    } else if name == "hsl" {
+        if c.space == "color.hsv" {
+            let light = z * (1.0 - y / 2.0);
+            y = if light == 0.0 || light == 1.0 {
+                0.0
+            } else {
+                (z - light)
+                    / (if light < 0.5 {
+                        light
+                    } else {
+                        1.0 - light
+                    })
+            };
+            z = light;
+        }
+        args = css_number(x, 10000.0) + "deg " + percent(y) + " " + percent(z);
+    } else {
+        args = percent(x) + " " + css_number(y, 10000.0) + " " + css_number(z, 10000.0);
+        if name == "oklch" {
+            args += "deg";
+        }
+    }
+    if magnitude(alpha - 1.0) >= 0.5 / 4096.0 {
+        args += " / " + percent(alpha);
+    }
+    Ok(name + "(" + args + ")")
+}
+
+fn date_part(v: Value, key: string, width: isize) -> Result[string, string] {
+    let part = values::method(v, key, Vec::new(), Vec::new())?;
+    let Value::Int(i) = part else {
+        return Ok("")
+    };
+    let digits = i.to_string();
+    if i < 0 {
+        return Ok(
+            "-"
+                + text::repeat(
+                    "0",
+                    if digits.len() < width {
+                        width - digits.len()
+                    } else {
+                        0
+                    },
+                )
+                + digits.byte_slice(1, digits.len()),
+        )
+    }
+    Ok(
+        text::repeat(
+            "0",
+            if digits.len() < width {
+                width - digits.len()
+            } else {
+                0
+            },
+        )
+            + digits,
+    )
+}
+
+fn html_datetime(v: Value) -> Result[string, string] {
+    if values::type_name(v) != "datetime" {
+        return Err("expected datetime")
+    }
+    let mut result = date_part(v, "year", 4)?;
+    if result != "" {
+        result += "-" + date_part(v, "month", 2)? + "-" + date_part(v, "day", 2)?;
+    }
+    let hour = date_part(v, "hour", 2)?;
+    if hour != "" {
+        if result != "" {
+            result += "T";
+        }
+        result += hour + ":" + date_part(v, "minute", 2)?;
+        let sec = date_part(v, "second", 2)?;
+        if sec != "00" {
+            result += ":" + sec;
+        }
+    }
+    Ok(result)
+}
+
+fn html_duration(v: Value) -> Result[string, string] {
+    let Value::Duration(span) = v else {
+        return Err("expected duration")
+    };
+    let mut s = span.seconds;
+    if s < 0 && span.nanos > 0 {
+        s += 1;
+    }
+    let parts = Vec::new();
+    for (unit, scale) in[("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1)] {
+        let n = s / scale;
+        s %= scale;
+        if n > 0 || unit == "s" && parts.len() == 0 {
+            parts.push(n.to_string() + unit);
+        }
+    }
+    Ok(parts.join(" "))
+}

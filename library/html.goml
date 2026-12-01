@@ -8,7 +8,7 @@ fn html_module() -> Value {
     for name in(HTML_TAGS + " elem frame").split(" ") {
         entries.push(Entry { key: name, value: Value::Builtin("html." + name) });
     }
-    Value::Module("html", entries)
+    values::builtin_module("html", entries)
 }
 
 fn html_tag(tag: string) -> Result[(), string] {
@@ -236,6 +236,18 @@ fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
                 return Err("number must be positive")
             }
             attr_num(value)
+        },
+        "Datetime" => html_datetime(value)?,
+        "Duration" => html_duration(value)?,
+        "Color" => color_css(value)?,
+        "HorizontalDir" => {
+            let Value::Direction(dir) = value else {
+                return Err("expected direction or auto, found " + values::type_name(value))
+            };
+            if dir != "ltr" && dir != "rtl" {
+                return Err("direction must be horizontal")
+            }
+            dir
         },
         "IconSize" => {
             let items = match value {
