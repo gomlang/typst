@@ -1,0 +1,185 @@
+package eval;
+
+use module::parser::{Node};
+use ecosystem::unicode_text;
+use module::values;
+use module::values::{Value, Entry};
+
+impl Vm {
+    fn bind(self: Vm, source: string, pattern: Node, value: Value) -> Result[(), Error] {
+        self.destructure(source, pattern, value, false)
+    }
+
+    fn destructure(self: Vm, source: string, pattern: Node, value: Value, assignment: bool) -> Result[
+        (),
+        Error,
+    ] {
+        match pattern.kind {
+            "Ident" if assignment => self.store(source, pattern, value),
+            "Ident" => {
+                self.define(spelling(source, pattern), value);
+                Result::Ok(())
+            },
+            "Underscore" => Result::Ok(()),
+            "Parenthesized" => self.destructure(source, significant(pattern)[0], value, assignment),
+            "Destructuring" | "Array" | "Dict" => {
+                let parts = significant(pattern);
+                match value {
+                    Value::Array(items) => {
+                        let mut index = 0;
+                        let mut spread = false;
+                        for part in parts {
+                            if part.kind == "Spread" {
+                                if spread {
+                                    return Err(
+                                        error(part, "only one destructuring sink is allowed"),
+                                    )
+                                }
+                                spread = true;
+                                let count = items.len() + 1 - parts.len();
+                                if count < 0 || index + count > items.len() {
+                                    return Err(error(pattern, "not enough elements to destructure"))
+                                }
+                                let sink = significant(part);
+                                if sink.len() > 1 {
+                                    self.destructure(
+                                        source,
+                                        sink[1],
+                                        Value::Array(items.slice(index, index + count).to_vec()),
+                                        assignment,
+                                    )?;
+                                }
+                                index += count;
+                            } else {
+                                if index >= items.len() {
+                                    return Err(error(pattern, "not enough elements to destructure"))
+                                }
+                                self.destructure(source, part, items[index], assignment)?;
+                                index += 1;
+                            }
+                        }
+                        if index < items.len() {
+                            return Err(error(pattern, "too many elements to destructure"))
+                        }
+                    },
+                    Value::Dict(entries) => {
+                        let used: HashMap[string, bool] = HashMap::new();
+                        let mut spread: Option[Node] = None;
+                        for item in parts {
+                            if item.kind == "Colon" {
+                                continue;
+                            }
+                            if item.kind == "Spread" {
+                                spread = Some(item);
+                                continue;
+                            }
+                            let (key, target) = if item.kind == "Named" {
+                                let pair = significant(item);
+                                (spelling(source, pair[0]), pair[2])
+                            } else {
+                                (spelling(source, item), item)
+                            };
+                            used.set(key, true);
+                            let v = values::lookup(entries, key).ok_or(
+                                error(item, "missing key: " + key),
+                            )?;
+                            self.destructure(source, target, v, assignment)?;
+                        }
+                        if let Some(part) = spread {
+                            let sink = significant(part);
+                            if sink.len() > 1 {
+                                let extra = Vec::new();
+                                for entry in entries {
+                                    if !used.contains(entry.key) {
+                                        extra.push(entry);
+                                    }
+                                }
+                                self.destructure(source, sink[1], Value::Dict(extra), assignment)?;
+                            }
+                        }
+                    },
+                    _ => return Result::Err(
+                        error(pattern, "cannot destructure " + values::type_name(value)),
+                    ),
+                }
+                Result::Ok(())
+            },
+            _ if assignment => self.store(source, pattern, value),
+            _ => Result::Err(error(pattern, "expected binding pattern")),
+        }
+    }
+
+    fn loop_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let parts = significant(node);
+        let body = parts[parts.len() - 1];
+        let local = self.local(true);
+        let mut result = Value::None;
+        if node.kind == "WhileLoop" {
+            let mut steps = 0;
+            while self.condition(source, parts[1])? {
+                if steps >= 10000 {
+                    return Result::Err(error(node, "loop seems to be infinite"))
+                }
+                steps += 1;
+                result = at(body, values::join(result, local.expr(source, body)?))?;
+                if self.end_iteration() {
+                    break;
+                }
+            }
+        } else {
+            let iterable = self.expr(source, parts[3])?;
+            let items = match iterable {
+                Value::Array(xs) => xs,
+                Value::Bytes(bytes) => {
+                    let xs = Vec::new();
+                    for b in bytes {
+                        xs.push(Value::Int(b.to_i64()));
+                    }
+                    xs
+                },
+                Value::Dict(entries) => {
+                    let pairs = Vec::new();
+                    for entry in entries {
+                        pairs.push(
+                            Value::Array(Vec::from_array([Value::Str(entry.key), entry.value])),
+                        );
+                    }
+                    pairs
+                },
+                Value::Str(s) => {
+                    let chars = Vec::new();
+                    for g in unicode_text::graphemes(s) {
+                        chars.push(Value::Str(g.text));
+                    }
+                    chars
+                },
+                _ => return Result::Err(
+                    error(parts[3], "cannot loop over " + values::type_name(iterable)),
+                ),
+            };
+            for item in items {
+                local.bind(source, parts[1], item)?;
+                result = at(body, values::join(result, local.expr(source, body)?))?;
+                if self.end_iteration() {
+                    break;
+                }
+            }
+        }
+        Result::Ok(result)
+    }
+
+    fn end_iteration(self: Vm) -> bool {
+        match self.flow.get() {
+            Flow::Normal => false,
+            Flow::Return(_) => true,
+            Flow::Break => {
+                self.flow.set(Flow::Normal);
+                true
+            },
+            Flow::Continue => {
+                self.flow.set(Flow::Normal);
+                false
+            },
+        }
+    }
+}

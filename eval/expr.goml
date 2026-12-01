@@ -1,0 +1,182 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+use module::library;
+
+impl Vm {
+    fn expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let text = spelling(source, node);
+        match node.kind {
+            "None" => Result::Ok(Value::None),
+            "Auto" => Result::Ok(Value::Auto),
+            "Bool" => Result::Ok(Value::Bool(text == "true")),
+            "Int" => at(node, integer(text)),
+            "Float" => Result::Ok(Value::Float(at(node, decimal(text))?)),
+            "Numeric" => at(node, number_unit(text)),
+            "Str" => Result::Ok(Value::Str(unquote(text))),
+            "Label" => Result::Ok(Value::Label(text.byte_slice(1, text.byte_len() - 1))),
+            "Ident" => self.lookup(node, text),
+            "Parenthesized" => self.expr(source, significant(node)[0]),
+            "CodeBlock" => self.local(false).expr(source, significant(node)[0]),
+            "ContentBlock" => self.local(false).expr(source, significant(node)[0]),
+            "Markup" | "Raw" | "Equation" => match self.markup {
+                Some(handler) => handler(self, source, node),
+                None => Result::Err(error(node, "markup evaluation requires a document context")),
+            },
+            "Code" => {
+                let mut result = Value::None;
+                for child in significant(node) {
+                    let v = self.expr(source, child)?;
+                    result = at(child, values::join(result, v))?;
+                    match self.flow.get() {
+                        Flow::Normal => (),
+                        _ => break,
+                    }
+                }
+                Result::Ok(result)
+            },
+            "Unary" => {
+                let parts = significant(node);
+                at(node, values::unary(spelling(source, parts[0]), self.expr(source, parts[1])?))
+            },
+            "Binary" => self.binary_expr(source, node),
+            "Array" | "Dict" => {
+                let args = self.arguments(source, node)?;
+                if node.kind == "Array" {
+                    if args.named.len() > 0 {
+                        return Result::Err(error(node, "cannot spread dictionary into array"))
+                    }
+                    Result::Ok(Value::Array(args.pos))
+                } else {
+                    if args.pos.len() > 0 {
+                        return Result::Err(error(node, "cannot spread array into dictionary"))
+                    }
+                    Result::Ok(Value::Dict(args.named))
+                }
+            },
+            "ModuleImport" | "ModuleInclude" => self.module_expr(source, node),
+            "Closure" => self.closure(source, node),
+            "FuncCall" => self.call_expr(source, node),
+            "FieldAccess" => {
+                let parts = significant(node);
+                let receiver = self.expr(source, parts[0])?;
+                let key = spelling(source, parts[2]);
+                if let Some(v) = builtin_field(receiver, key) {
+                    return Result::Ok(v)
+                }
+                at(parts[2], values::field(receiver, key))
+            },
+            "DestructAssignment" => {
+                let parts = significant(node);
+                let rhs = self.expr(source, parts[parts.len() - 1])?;
+                self.destructure(source, parts[0], rhs, true)?;
+                Ok(Value::None)
+            },
+            "LetBinding" => {
+                let parts = significant(node);
+                let binding = parts[1];
+                if binding.kind == "Closure" {
+                    let name = spelling(source, significant(binding)[0]);
+                    self.define(name, self.closure(source, binding)?);
+                } else {
+                    let value = if parts.len() > 2 {
+                        self.expr(source, parts[parts.len() - 1])?
+                    } else {
+                        Value::None
+                    };
+                    self.bind(source, binding, value)?;
+                }
+                Result::Ok(Value::None)
+            },
+            "Conditional" => {
+                let parts = significant(node);
+                if self.condition(source, parts[1])? {
+                    self.expr(source, parts[2])
+                } else if parts.len() > 3 {
+                    self.expr(source, parts[4])
+                } else {
+                    Result::Ok(Value::None)
+                }
+            },
+            "WhileLoop" | "ForLoop" => self.loop_expr(source, node),
+            "LoopBreak" | "LoopContinue" => {
+                if self.loops == 0 {
+                    return Result::Err(error(node, f"cannot {text} outside of a loop"))
+                }
+                self.flow.set(
+                    if node.kind == "LoopBreak" {
+                        Flow::Break
+                    } else {
+                        Flow::Continue
+                    },
+                );
+                Result::Ok(Value::None)
+            },
+            "FuncReturn" => {
+                if self.depth == 0 {
+                    return Result::Err(error(node, "cannot return outside of a function"))
+                }
+                let parts = significant(node);
+                let v = if parts.len() > 1 {
+                    Option::Some(self.expr(source, parts[1])?)
+                } else {
+                    Option::None
+                };
+                self.flow.set(Flow::Return(v));
+                Result::Ok(Value::None)
+            },
+            _ => Result::Err(error(node, "unsupported expression: " + node.kind)),
+        }
+    }
+
+    fn condition(self: Vm, source: string, node: Node) -> Result[bool, Error] {
+        match self.expr(source, node)? {
+            Value::Bool(b) => Result::Ok(b),
+            other => Result::Err(error(node, "expected boolean, found " + values::type_name(other))),
+        }
+    }
+
+    fn binary_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let parts = significant(node);
+        let left = parts[0];
+        let right = parts[parts.len() - 1];
+        let op = if parts.len() == 4 {
+            "not in"
+        } else {
+            spelling(source, parts[1])
+        };
+        match op {
+            "=" | "+=" | "-=" | "*=" | "/=" => {
+                let rhs = self.expr(source, right)?;
+                if left.kind == "Array" || left.kind == "Dict" || left.kind == "Destructuring" {
+                    self.destructure(source, left, rhs, true)?;
+                } else {
+                    self.update_location(source, self.location(source, left)?, op, rhs)?;
+                }
+                Result::Ok(Value::None)
+            },
+            _ => {
+                let lhs = self.expr(source, left)?;
+                if let Value::Bool(b) = lhs {
+                    if (op == "and" && !b) || (op == "or" && b) {
+                        return Result::Ok(lhs)
+                    }
+                }
+                at(node, values::binary(op, lhs, self.expr(source, right)?))
+            },
+        }
+    }
+
+    fn store(self: Vm, source: string, target: Node, value: Value) -> Result[(), Error] {
+        self.update_location(source, self.location(source, target)?, "=", value)
+    }
+}
+
+fn builtin_field(receiver: Value, key: string) -> Option[Value] {
+    match receiver {
+        Value::Type(name) | Value::Builtin(name) => library::lookup(name + "." + key),
+        _ => Option::None,
+    }
+}

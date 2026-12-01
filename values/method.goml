@@ -1,6 +1,7 @@
 package values;
 
 use std::num;
+use std::num::{ToFloat};
 use std::math;
 
 struct Call {
@@ -361,6 +362,27 @@ fn dict_method(es: Vec[Entry], name: string, c: Call) -> Result[Value, string] {
 pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let c = Call { args, named };
     match v {
+        Value::Args(xs,es)=> {
+            if name=="pos" || name=="named" {
+                c.check(0,0,"")?;
+                return Ok(if name=="pos" {Value::Array(xs)} else {Value::Dict(es)})
+            }
+            if name=="at" {
+                c.check(1,1," default ")?;
+                if let Value::Str(_)=args[0] {return dict_method(es,name,c)}
+                return array_method(xs,name,c)
+            }
+        },
+        Value::Duration(s)=>{
+            c.check(0,0,"")?;
+            let factor=unit_seconds(name);
+            if factor!=0 {return Ok(Value::Float(seconds_f64(s)/factor.to_f64()))}
+        },
+        Value::Datetime(d)=>{
+            if name=="display" {return display_calendar(d,c)}
+            c.check(0,0,"")?;
+            return component(d,name)
+        },
         Value::Bytes(bs) => return bytes_method(bs, name, c),
         Value::Version(ps) => {
             if name == "at" {

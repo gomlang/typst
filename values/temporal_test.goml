@@ -1,0 +1,29 @@
+package values;
+use std::testing;
+
+fn date(y:i64,m:i64,d:i64)->Value {
+    testing::expect_ok(construct_datetime(Vec::from_array([Entry{key:"year",value:Value::Int(y)},Entry{key:"month",value:Value::Int(m)},Entry{key:"day",value:Value::Int(d)}])),"date")
+}
+fn duration(k:string,v:i64)->Value {
+    testing::expect_ok(construct_duration(Vec::from_array([Entry{key:k,value:Value::Int(v)}])),"duration")
+}
+#[test]
+fn calendar_arithmetic_preserves_precision_and_kind() -> () {
+    let a=date(2000,3,1);
+    let d=duration("days",1);
+    testing::assert_eq(equal(testing::expect_ok(binary("-",a,d),"yesterday"),date(2000,2,29)),true);
+    let hour=duration("hours",1);
+    let dt=testing::expect_ok(binary("+",a,hour),"datetime");
+    testing::assert_eq(repr(testing::expect_ok(method(dt,"hour",Vec::new(),Vec::new()),"hour")),"1");
+    testing::assert_eq(repr(testing::expect_ok(method(a,"hour",Vec::new(),Vec::new()),"missing hour")),"none");
+    testing::assert_err(binary("-",dt,a));
+    testing::assert_eq(equal(testing::expect_ok(binary("-",date(0,3,1),date(0,2,28)),"leap date"),duration("days",2)),true);
+}
+#[test]
+fn calendar_format_and_week_fields() -> () {
+    let a=date(2023,4,29);
+    let pat=Value::Str("[year] [month repr:long] [day] [week_number] [weekday]");
+    let result=testing::expect_ok(method(a,"display",Vec::from_array([pat]),Vec::new()),"display");
+    testing::assert_eq(equal(result,Value::Str("2023 April 29 17 Saturday")),true);
+    testing::assert_err(method(a,"display",Vec::from_array([Value::Str("[hour]")]),Vec::new()));
+}

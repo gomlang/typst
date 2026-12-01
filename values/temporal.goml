@@ -1,0 +1,531 @@
+package values;
+
+use ecosystem::datetime;
+use std::num;
+use std::num::{ToFloat};
+use std::math;
+use std::text;
+
+// Seconds count from the Unix epoch for dates, or from midnight for times.
+// The fractional nanosecond field is always in [0, 1_000_000_000).
+pub struct Span { pub seconds:i64, pub nanos:i64 }
+pub enum CalendarKind { Date, Time, Both }
+pub struct Calendar {pub kind:CalendarKind, pub stamp:Span}
+
+fn floor_mod(x: i64, m: i64) -> i64 {
+    let r = x % m;
+    if r < 0 {
+        r + m
+    } else {
+        r
+    }
+}
+
+fn floor_div(x: i64, m: i64) -> i64 {
+    let q = x / m;
+    if x % m < 0 {
+        q - 1
+    } else {
+        q
+    }
+}
+
+fn normalized(s: i64, n: i64) -> Result[Span, string] {
+    Ok(
+        Span {
+            seconds: num::checked_add_int64(s, floor_div(n, 1000000000)).ok_or("duration too large")?,
+            nanos: floor_mod(n, 1000000000),
+        },
+    )
+}
+
+fn add_spans(a: Span, b: Span) -> Result[Span, string] {
+    normalized(
+        num::checked_add_int64(a.seconds, b.seconds).ok_or("duration too large")?,
+        a.nanos + b.nanos,
+    )
+}
+
+fn negate_span(s: Span) -> Result[Span, string] {
+    if s.nanos > 0 {
+        let seconds = if s.seconds == 9223372036854775807 {
+            -9223372036854775807 - 1
+        } else {
+            -(s.seconds + 1)
+        };
+        return Ok(Span { seconds, nanos: 1000000000 - s.nanos })
+    }
+    Ok(
+        Span {
+            seconds: num::checked_subtract_int64(0, s.seconds).ok_or("duration too large")?,
+            nanos: 0,
+        },
+    )
+}
+
+fn span_cmp(a: Span, b: Span) -> isize {
+    if a.seconds != b.seconds {
+        return order(a.seconds < b.seconds, false)
+    }
+    order(a.nanos < b.nanos, a.nanos == b.nanos)
+}
+
+fn seconds_f64(s: Span) -> f64 {
+    s.seconds.to_f64() + s.nanos.to_f64() / 1000000000.0
+}
+
+fn from_float(x: f64) -> Result[Span, string] {
+    let whole = math::floor(x);
+    normalized(
+        num::float_to_i64(whole, num::Rounding::TowardZero).map_err(|_| "duration too large")?,
+        num::float_to_i64(math::round((x - whole) * 1000000000.0), num::Rounding::TowardZero).map_err(
+            |_| "duration too large",
+        )?,
+    )
+}
+
+fn unit_seconds(unit: string) -> i64 {
+    match unit {
+        "weeks" => 604800,
+        "days" => 86400,
+        "hours" => 3600,
+        "minutes" => 60,
+        "seconds" => 1,
+        _ => 0,
+    }
+}
+
+pub fn construct_duration(named: Vec[Entry]) -> Result[Value, string] {
+    let mut seconds: i64 = 0;
+    for e in named {
+        let factor = unit_seconds(e.key);
+        if factor == 0 {
+            return Err(f"unexpected argument: {e.key}")
+        }
+        let add = num::checked_multiply_int64(integer(e.value)?, factor).ok_or("duration too large")?;
+        seconds = num::checked_add_int64(seconds, add).ok_or("duration too large")?;
+    }
+    Ok(Value::Duration(Span { seconds, nanos: 0 }))
+}
+
+fn duration_repr(s: Span) -> string {
+    let mut whole = if s.seconds < 0 && s.nanos != 0 {
+        s.seconds + 1
+    } else {
+        s.seconds
+    };
+    let parts = Vec::new();
+    for unit in["weeks", "days", "hours", "minutes", "seconds"] {
+        let factor = unit_seconds(unit);
+        let n = whole / factor;
+        whole %= factor;
+        if n != 0 {
+            parts.push(f"{unit}: {n}");
+        }
+    }
+    let body = parts.join(", ");
+    f"duration({body})"
+}
+
+fn duration_scale(op: string, s: Span, by: Value) -> Result[Value, string] {
+    let factor = match by {
+        Value::Int(i) => i.to_f64(),
+        Value::Float(x) => x,
+        _ => return Err("expected integer or float"),
+    };
+    if op == "/" && factor == 0.0 {
+        return Err("cannot divide by zero")
+    }
+    if let Value::Int(i) = by {
+        if op == "*" {
+            let a = num::checked_multiply_int64(s.seconds, i).ok_or("duration too large")?;
+            if s.nanos == 0 {
+                return Ok(Value::Duration(Span { seconds: a, nanos: 0 }))
+            }
+            let b = num::checked_multiply_int64(s.nanos, i).ok_or("duration too large")?;
+            return Ok(Value::Duration(normalized(a, b)?))
+        }
+    }
+    Ok(
+        Value::Duration(
+            from_float(
+                if op == "*" {
+                    seconds_f64(s) * factor
+                } else {
+                    seconds_f64(s) / factor
+                },
+            )?,
+        ),
+    )
+}
+
+fn calendar_kind(k: CalendarKind) -> string {
+    match k {
+        CalendarKind::Date => "date",
+        CalendarKind::Time => "time",
+        CalendarKind::Both => "datetime",
+    }
+}
+
+fn has_date(k: CalendarKind) -> bool {
+    calendar_kind(k) != "time"
+}
+
+fn has_time(k: CalendarKind) -> bool {
+    calendar_kind(k) != "date"
+}
+
+// Gregorian dates recur every 400 years. Shift to the 2000..2399 cycle for
+// the calendar library, including astronomical years zero and earlier.
+fn date_days(y: i64, m: i64, d: i64) -> Result[i64, string] {
+    if y < -9999 || y > 9999 {
+        return Err("date is invalid")
+    }
+    let mapped = 2000 + floor_mod(y - 2000, 400);
+    let cycle = (y - mapped) / 400;
+    let date = datetime::Date::new(mapped.to_isize(), m.to_isize(), d.to_isize()).map_err(
+        |_| "date is invalid",
+    )?;
+    Ok(date.epoch_days() + cycle * 146097)
+}
+
+fn mapped_date(c: Calendar) -> (datetime::Date, i64) {
+    let days = floor_div(c.stamp.seconds, 86400);
+    let offset = days - 10957;
+    let cycle = floor_div(offset, 146097);
+    let mapped = datetime::Date::from_epoch_days(10957 + floor_mod(offset, 146097)).unwrap_or(
+        datetime::UtcInstant::from_unix_nanoseconds(0).to_utc().date(),
+    );
+    (mapped, 400 * cycle)
+}
+
+fn component(c: Calendar, key: string) -> Result[Value, string] {
+    let sec = floor_mod(c.stamp.seconds, 86400);
+    if key == "hour" || key == "minute" || key == "second" {
+        if !has_time(c.kind) {
+            return Ok(Value::None)
+        }
+        return Ok(
+            Value::Int(
+                match key {
+                    "hour" => sec / 3600,
+                    "minute" => sec / 60 % 60,
+                    _ => sec % 60,
+                },
+            ),
+        )
+    }
+    if key != "year" && key != "month" && key != "day" && key != "weekday" && key != "ordinal"
+        && key != "week_number" {
+        return Err(f"unknown component {key}")
+    }
+    if !has_date(c.kind) {
+        return Ok(Value::None)
+    }
+    let (d, delta) = mapped_date(c);
+    Ok(
+        Value::Int(
+            match key {
+                "year" => d.year().to_i64() + delta,
+                "month" => d.month().to_i64(),
+                "day" => d.day().to_i64(),
+                "weekday" => d.weekday().to_i64(),
+                "week_number" => d.iso_week().1.to_i64(),
+                _ => d.ordinal().to_i64(),
+            },
+        ),
+    )
+}
+
+pub fn construct_datetime(named: Vec[Entry]) -> Result[Value, string] {
+    let fields = Vec::new();
+    for e in named {
+        if !(" year month day hour minute second ".contains(" " + e.key + " ")) {
+            return Err(f"unexpected argument: {e.key}")
+        }
+    }
+    for key in["year", "month", "day", "hour", "minute", "second"] {
+        fields.push(lookup(named, key));
+    }
+    let mut time = false;
+    let mut date = false;
+    let mut seconds: i64 = 0;
+    match (fields[3], fields[4], fields[5]) {
+        (Some(a), Some(b), Some(c)) => {
+            time = true;
+            let h = integer(a)?;
+            let m = integer(b)?;
+            let s = integer(c)?;
+            if h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59 {
+                return Err("time is invalid")
+            }
+            seconds = h * 3600 + m * 60 + s;
+        },
+        (Option::None, Option::None, Option::None) => (),
+        _ => return Err("time is incomplete"),
+    }
+    match (fields[0], fields[1], fields[2]) {
+        (Some(a), Some(b), Some(c)) => {
+            date = true;
+            seconds += 86400 * date_days(integer(a)?, integer(b)?, integer(c)?)?;
+        },
+        (Option::None, Option::None, Option::None) => (),
+        _ => return Err("date is incomplete"),
+    }
+    if !date && !time {
+        return Err("at least one of date or time must be fully specified")
+    }
+    let kind = if date && time {
+        CalendarKind::Both
+    } else if date {
+        CalendarKind::Date
+    } else {
+        CalendarKind::Time
+    };
+    Ok(Value::Datetime(Calendar { kind, stamp: Span { seconds, nanos: 0 } }))
+}
+
+fn date_repr(c: Calendar) -> string {
+    let parts = Vec::new();
+    for key in["year", "month", "day", "hour", "minute", "second"] {
+        if let Ok(Value::Int(i)) = component(c, key) {
+            parts.push(f"{key}: {i}");
+        }
+    }
+    let body = parts.join(", ");
+    f"datetime({body})"
+}
+
+fn shift(c: Calendar, s: Span) -> Result[Value, string] {
+    let mut stamp = add_spans(c.stamp, s)?;
+    let mut kind = c.kind;
+    if !has_date(kind) {
+        stamp = Span { seconds: floor_mod(stamp.seconds, 86400), nanos: stamp.nanos };
+    } else {
+        if stamp.seconds < date_days(-9999, 1, 1)? * 86400
+            || stamp.seconds >= date_days(9999, 12, 31)? * 86400 + 86400 {
+            return Err("date is out of range")
+        }
+        if !has_time(kind) && (stamp.seconds % 86400 != 0 || stamp.nanos != 0) {
+            kind = CalendarKind::Both;
+        }
+    }
+    Ok(Value::Datetime(Calendar { kind, stamp }))
+}
+
+fn temporal_binary(op: string, a: Value, b: Value) -> Result[Value, string] {
+    match (a, b) {
+        (Value::Duration(x), Value::Duration(y)) => {
+            if op == "+" {
+                return Ok(Value::Duration(add_spans(x, y)?))
+            }
+            if op == "-" {
+                return Ok(Value::Duration(add_spans(x, negate_span(y)?)?))
+            }
+            if op == "/" {
+                if y.seconds == 0 && y.nanos == 0 {
+                    return Err("cannot divide by zero")
+                }
+                return Ok(Value::Float(seconds_f64(x) / seconds_f64(y)))
+            }
+        },
+        (Value::Datetime(c), Value::Duration(s)) => {
+            if op == "+" {
+                return shift(c, s)
+            }
+            if op == "-" {
+                return shift(c, negate_span(s)?)
+            }
+        },
+        (Value::Duration(s), Value::Datetime(c)) => if op == "+" {
+            return shift(c, s)
+        },
+        (Value::Datetime(c), Value::Datetime(d)) => {
+            if op == "-" && calendar_kind(c.kind) == calendar_kind(d.kind) {
+                return Ok(Value::Duration(add_spans(c.stamp, negate_span(d.stamp)?)?))
+            }
+        },
+        (Value::Duration(s), v) => if op == "*" || op == "/" {
+            return duration_scale(op, s, v)
+        },
+        (v, Value::Duration(s)) => if op == "*" {
+            return duration_scale(op, s, v)
+        },
+        _ => (),
+    }
+    Err(f"cannot apply '{op}' to {type_name(a)} and {type_name(b)}")
+}
+
+fn format_part(c: Calendar, specification: string) -> Result[string, string] {
+    let fields = text::fields(specification, 100).map_err(|_| "invalid format")?;
+    if fields.len() == 0 {
+        return Err("expected component name")
+    }
+    let key = fields[0];
+    let mut representation = "";
+    let mut pad = "0";
+    let mut uppercase = true;
+    let mut one_indexed = true;
+    for i in 1..fields.len() {
+        let (k, v) = text::cut(fields[i], ":").ok_or("invalid modifier")?;
+        match k {
+            "repr" => {
+                representation = v;
+            },
+            "padding" => {
+                pad = match v {
+                    "none" => "",
+                    "space" => " ",
+                    "zero" => "0",
+                    _ => return Err(f"invalid padding {v}"),
+                };
+            },
+            "case" => {
+                if v != "upper" && v != "lower" {
+                    return Err("invalid case")
+                }
+                uppercase = v == "upper";
+            },
+            "one_indexed" => {
+                one_indexed = v == "true";
+            },
+            _ => return Err(f"invalid modifier '{k}'"),
+        }
+    }
+    let name = if key == "period" {
+        "hour"
+    } else {
+        key
+    };
+    let value = component(c, name)?;
+    let mut n = match value {
+        Value::Int(i) => i,
+        _ => return Err("failed to format datetime (insufficient information)"),
+    };
+    let mut width = 2;
+    if key == "period" {
+        return Ok(
+            if n < 12 {
+                if uppercase {
+                    "AM"
+                } else {
+                    "am"
+                }
+            } else {
+                if uppercase {
+                    "PM"
+                } else {
+                    "pm"
+                }
+            },
+        )
+    }
+    if key == "year" {
+        width = 4;
+        if representation == "last_two" {
+            n = floor_mod(n, 100);
+            width = 2;
+        }
+    }
+    if key == "ordinal" {
+        width = 3;
+    }
+    if key == "month" && (representation == "long" || representation == "short") {
+        let names = text::split(
+            "January February March April May June July August September October November December",
+            " ",
+        );
+        let month = names[n.to_isize() - 1];
+        return Ok(
+            if representation == "short" {
+                month.byte_slice(0, 3)
+            } else {
+                month
+            },
+        )
+    }
+    if key == "weekday" {
+        if representation == "monday" || representation == "sunday" {
+            n = if representation == "sunday" {
+                n % 7
+            } else {
+                n - 1
+            };
+            if one_indexed {
+                n += 1;
+            }
+            width = 1;
+        } else {
+            let names = text::split("Monday Tuesday Wednesday Thursday Friday Saturday Sunday", " ");
+            let day = names[n.to_isize() - 1];
+            return Ok(
+                if representation == "short" {
+                    day.byte_slice(0, 3)
+                } else {
+                    day
+                },
+            )
+        }
+    }
+    if key == "hour" && representation == "12" {
+        n = (n + 11) % 12 + 1;
+    }
+    let negative = n < 0;
+    if negative {
+        n = -n;
+    }
+    let mut result = f"{n}";
+    while pad != "" && result.byte_len() < width {
+        result = pad + result;
+    }
+    Ok(
+        if negative {
+            "-" + result
+        } else {
+            result
+        },
+    )
+}
+
+fn display_calendar(c: Calendar, call: Call) -> Result[Value, string] {
+    call.check(0, 1, "")?;
+    let mut pattern = match c.kind {
+        CalendarKind::Date => "[year]-[month]-[day]",
+        CalendarKind::Time => "[hour]:[minute]:[second]",
+        CalendarKind::Both => "[year]-[month]-[day] [hour]:[minute]:[second]",
+    };
+    if call.args.len() > 0 {
+        match call.args[0] {
+            Value::Auto => (),
+            Value::Str(s) => {
+                pattern = s;
+            },
+            _ => return Err("expected string or auto"),
+        }
+    }
+    let pieces = Vec::new();
+    let mut i = 0;
+    while i < pattern.byte_len() {
+        let remaining = pattern.byte_slice(i, pattern.byte_len());
+        let start = match text::find(remaining, "[") {
+            Some(at) => i + at,
+            None => {
+                pieces.push(remaining);
+                break;
+            },
+        };
+        pieces.push(pattern.byte_slice(i, start));
+        if start + 1 < pattern.byte_len() && pattern.byte_get(start + 1) == 91 {
+            pieces.push("[");
+            i = start + 2;
+            continue;
+        }
+        let tail = pattern.byte_slice(start + 1, pattern.byte_len());
+        let end = text::find(tail, "]").ok_or(
+            f"missing closing bracket for bracket at index {start}",
+        )?;
+        pieces.push(format_part(c, tail.byte_slice(0, end))?);
+        i = start + 2 + end;
+    }
+    Ok(Value::Str(pieces.join("")))
+}

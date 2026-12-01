@@ -4,3 +4,4 @@ path = "ecosystem::typst"
 [dependencies]
 "ecosystem::unicode_text" = { path = "../unicode_text" }
 "ecosystem::compress" = { path = "../compress" }
+"ecosystem::datetime" = { path = "../datetime" }

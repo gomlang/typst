@@ -1,0 +1,196 @@
+package eval;
+
+use module::parser::{Node, parse_code};
+use module::values::{Value, Entry};
+use module::library;
+
+#[derive(Debug)]
+pub struct Error {
+    pub start: isize,
+    pub end: isize,
+    pub message: string,
+}
+
+fn error(node: Node, message: string) -> Error {
+    Error { start: node.start, end: node.end, message }
+}
+
+fn at[T](node: Node, result: Result[T, string]) -> Result[T, Error] {
+    result.map_err(|msg| error(node, msg))
+}
+
+fn spelling(source: string, node: Node) -> string {
+    source.byte_slice(node.start, node.end)
+}
+
+fn significant(node: Node) -> Vec[Node] {
+    let out: Vec[Node] = Vec::new();
+    for child in node.children {
+        match child.kind {
+            "Space" | "Parbreak" | "LineComment" | "BlockComment" | "Semicolon" | "Comma" | "LeftBrace" | "RightBrace" | "LeftParen" | "RightParen" | "LeftBracket" | "RightBracket" | "Hash" | "End" => (),
+            _ => out.push(child),
+        }
+    }
+    out
+}
+
+fn validate(node: Node) -> Result[(), Error] {
+    if node.kind == "Error" || node.message != "" {
+        return Result::Err(error(node, node.message))
+    }
+    for child in node.children {
+        validate(child)?;
+    }
+    Result::Ok(())
+}
+
+struct Partial {
+    func: Value,
+    pos: Vec[Value],
+    named: Vec[Entry],
+}
+
+struct Parameter {
+    pattern: Node,
+    default_value: Option[Value],
+}
+
+struct Closure {
+    origin: string,
+    name: string,
+    source: string,
+    params: Vec[Parameter],
+    body: Node,
+    captures: HashMap[string, Value],
+}
+
+enum Flow {
+    Normal,
+    Break,
+    Continue,
+    Return(Option[Value]),
+}
+
+pub type MarkupHandler = (Vm, string, Node) -> Result[Value, Error];
+
+pub type Reader = (string, string) -> Result[Vec[byte], string];
+
+pub type Loader = (string, string) -> Result[(string, string), string];
+
+struct Loaded {
+    module: Value,
+    content: Value,
+}
+
+pub struct Vm {
+    origin: string,
+    loader: Option[Loader],
+    reader: Option[Reader],
+    imports: HashMap[string, Loaded],
+    route: Vec[string],
+    scopes: Vec[HashMap[string, Value]],
+    closures: Vec[Closure],
+    partials: Vec[Partial],
+    flow: Ref[Flow],
+    loops: isize,
+    depth: isize,
+    markup: Option[MarkupHandler],
+}
+
+impl Vm {
+    pub fn new() -> Vm {
+        Vm {
+            origin: "",
+            loader: Option::None,
+            reader: Option::None,
+            imports: HashMap::new(),
+            route: Vec::new(),
+            scopes: Vec::from_array([HashMap::new()]),
+            closures: Vec::new(),
+            partials: Vec::new(),
+            flow: Ref::new(Flow::Normal),
+            loops: 0,
+            depth: 0,
+            markup: Option::None,
+        }
+    }
+
+    pub fn with_markup(handler: MarkupHandler) -> Vm {
+        let vm = Vm::new();
+        Vm { markup: Option::Some(handler), ..vm }
+    }
+
+    pub fn reading(self: Vm, reader: Reader) -> Vm {
+        Vm { reader: Some(reader), ..self }
+    }
+
+    pub fn loading(self: Vm, origin: string, loader: Loader) -> Vm {
+        Vm {
+            origin,
+            loader: Option::Some(loader),
+            imports: HashMap::new(),
+            route: Vec::from_array([origin]),
+            ..self,
+        }
+    }
+
+    fn local(self: Vm, loop_body: bool) -> Vm {
+        let scopes = Vec::new();
+        for scope in self.scopes {
+            scopes.push(scope);
+        }
+        scopes.push(HashMap::new());
+        Vm {
+            scopes,
+            loops: self.loops
+                + (if loop_body {
+                    1
+                } else {
+                    0
+                }),
+            ..self,
+        }
+    }
+
+    pub fn define(self: Vm, name: string, value: Value) {
+        self.scopes[self.scopes.len() - 1].set(name, value);
+    }
+
+    fn lookup(self: Vm, node: Node, name: string) -> Result[Value, Error] {
+        let mut i = self.scopes.len();
+        while i > 0 {
+            i -= 1;
+            if let Some(v) = self.scopes[i].get(name) {
+                return Result::Ok(v)
+            }
+        }
+        library::lookup(name).ok_or(error(node, "unknown variable: " + name))
+    }
+
+    fn assign(self: Vm, node: Node, name: string, value: Value) -> Result[(), Error] {
+        let mut i = self.scopes.len();
+        while i > 0 {
+            i -= 1;
+            let scope = self.scopes[i];
+            if scope.contains(name) {
+                if self.depth > 0 && i == 0 {
+                    return Result::Err(
+                        error(node, "variables from outside the function are read-only"),
+                    )
+                }
+                scope.set(name, value);
+                return Result::Ok(())
+            }
+        }
+        Result::Err(error(node, "unknown variable: " + name))
+    }
+
+    pub fn eval(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        validate(node)?;
+        self.expr(source, node)
+    }
+}
+
+pub fn eval_code(source: string) -> Result[Value, Error] {
+    Vm::new().eval(source, parse_code(source))
+}

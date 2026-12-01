@@ -1,0 +1,101 @@
+package eval;
+
+use std::num;
+use module::values;
+use module::values::{Value};
+
+fn integer(text: string) -> Result[Value, string] {
+    let (radix, offset) = if text.starts_with("0x") {
+        (16, 2)
+    } else if text.starts_with("0b") {
+        (2, 2)
+    } else if text.starts_with("0o") {
+        (8, 2)
+    } else {
+        (10, 0)
+    };
+    num::parse_int_bits(text.byte_slice(offset, text.byte_len()), radix, 64).map(|v| Value::Int(v)).map_err(
+        |_| "invalid digit or integer value is too large",
+    )
+}
+
+fn decimal(text: string) -> Result[f64, string] {
+    num::parse_float64_structured(text).map_err(|_| "invalid floating-point number")
+}
+
+fn number_unit(text: string) -> Result[Value, string] {
+    let mut i = text.byte_len();
+    while i > 0 {
+        let b = text.byte_get(i - 1);
+        if b != b'%' && (b < b'a' || b > b'z') {
+            break;
+        }
+        i -= 1;
+    }
+    values::numeric(decimal(text.byte_slice(0, i))?, text.byte_slice(i, text.byte_len()))
+}
+
+fn unquote(text: string) -> string {
+    let end = text.byte_len() - 1;
+    let mut i = 1;
+    let mut start = i;
+    let mut out = "";
+    while i < end {
+        if text.byte_get(i) != b'\\' {
+            i += 1;
+            continue;
+        }
+        out += text.byte_slice(start, i);
+        start = i;
+        i += 1;
+        if i >= end {
+            break;
+        }
+        let b = text.byte_get(i);
+        i += 1;
+        match b {
+            b'n' => {
+                out += "\n";
+            },
+            b'r' => {
+                out += "\r";
+            },
+            b't' => {
+                out += "\t";
+            },
+            b'"' => {
+                out += "\"";
+            },
+            b'\\' => {
+                out += "\\";
+            },
+            b'u' if i < end && text.byte_get(i) == b'{' => {
+                let digits = i + 1;
+                i = digits;
+                while i < end && text.byte_get(i) != b'}' {
+                    i += 1;
+                }
+                let scalar = match num::parse_uint_bits(text.byte_slice(digits, i), 16, 32) {
+                    Ok(v) => char_from_u32(v.to_u32()),
+                    Err(_) => Option::None,
+                };
+                if i < end {
+                    i += 1;
+                }
+                if let Some(c) = scalar {
+                    out += c.to_string();
+                } else {
+                    out += text.byte_slice(start, i);
+                }
+            },
+            _ => {
+                while i < end && !text.is_char_boundary(i) {
+                    i += 1;
+                }
+                out += text.byte_slice(start, i);
+            },
+        }
+        start = i;
+    }
+    out + text.byte_slice(start, end)
+}

@@ -18,12 +18,15 @@ pub enum Value {
     Func(isize),
     Builtin(string),
     Module(string, Vec[Entry]),
+    Args(Vec[Value], Vec[Entry]),
     Type(string),
     Length(f64, f64),
     Ratio(f64),
     Relative(f64, f64, f64),
     Angle(f64),
     Fraction(f64),
+    Datetime(Calendar),
+    Duration(Span),
     Version(Vec[u32]),
     Bytes(Vec[byte]),
 }
@@ -56,11 +59,14 @@ pub fn type_name(v: Value) -> string {
         Value::Builtin(_) => "function",
         Value::Type(_) => "type",
         Value::Module(_, _) => "module",
+        Value::Args(_,_)=>"arguments",
         Value::Length(_, _) => "length",
         Value::Ratio(_) => "ratio",
         Value::Relative(_, _, _) => "relative",
         Value::Angle(_) => "angle",
         Value::Fraction(_) => "fraction",
+        Value::Duration(_)=>"duration",
+        Value::Datetime(_)=>"datetime",
         Value::Bytes(_) => "bytes",
         Value::Version(_) => "version",
     }
@@ -199,6 +205,12 @@ pub fn repr(v: Value) -> string {
         Value::Type(s) => f"type({s})",
         Value::Builtin(s) => s,
         Value::Module(name, _) => f"<module {name}>",
+        Value::Args(xs,es)=>{
+            let parts=Vec::new();
+            for x in xs {parts.push(repr(x));}
+            let body=append(parts,entries_repr(es)).join(", ");
+            f"arguments({body})"
+        },
         Value::Func(_) => "(..) => ..",
         Value::Length(p, e) => length_repr(p, e),
         Value::Relative(r, p, e) => f"{number(100.0*r)}% + {length_repr(p,e)}",
@@ -209,6 +221,8 @@ pub fn repr(v: Value) -> string {
             let text = format_version(parts, ", ");
             f"version({text})"
         },
+        Value::Duration(s)=>duration_repr(s),
+        Value::Datetime(c)=>date_repr(c),
         Value::Fraction(fr) => f"{number(fr)}fr",
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {

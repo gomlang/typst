@@ -1,0 +1,294 @@
+package eval;
+
+use std::utf8;
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+use module::library;
+
+struct Arguments {
+    pos: Vec[Value],
+    named: Vec[Entry],
+}
+
+fn insert_named(entries: Vec[Entry], key: string, value: Value) {
+    for i in 0..entries.len() {
+        if entries[i].key == key {
+            entries[i] = Entry { key, value };
+            return;
+        }
+    }
+    entries.push(Entry { key, value });
+}
+
+impl Vm {
+    pub fn eval_args(self: Vm, source: string, node: Node) -> Result[
+        (Vec[Value], Vec[Entry]),
+        Error,
+    ] {
+        let args = self.arguments(source, node)?;
+        Result::Ok((args.pos, args.named))
+    }
+
+    fn arguments(self: Vm, source: string, node: Node) -> Result[Arguments, Error] {
+        let args = Arguments { pos: Vec::new(), named: Vec::new() };
+        for child in significant(node) {
+            match child.kind {
+                "Colon" => (),
+                "Named" | "Keyed" => {
+                    let pair = significant(child);
+                    let key = if child.kind == "Named" {
+                        spelling(source, pair[0])
+                    } else {
+                        let Value::Str(s) = self.expr(source, pair[0])? else {
+                            return Result::Err(error(pair[0], "expected string key"))
+                        };
+                        s
+                    };
+                    insert_named(args.named, key, self.expr(source, pair[2])?);
+                },
+                "Spread" => {
+                    let parts = significant(child);
+                    match self.expr(source, parts[parts.len() - 1])? {
+                        Value::None => (),
+                        Value::Array(items) => for item in items {
+                            args.pos.push(item);
+                        },
+                        Value::Args(pos, named) => {
+                            if node.kind == "Dict" || node.kind == "Array" {
+                                return Err(error(child, "cannot spread arguments into collection"))
+                            }
+                            for item in pos {
+                                args.pos.push(item);
+                            }
+                            for entry in named {
+                                insert_named(args.named, entry.key, entry.value);
+                            }
+                        },
+                        Value::Dict(entries) => for entry in entries {
+                            insert_named(args.named, entry.key, entry.value);
+                        },
+                        v => return Result::Err(
+                            error(child, "cannot spread " + values::type_name(v)),
+                        ),
+                    }
+                },
+                _ => args.pos.push(self.expr(source, child)?),
+            }
+        }
+        Result::Ok(args)
+    }
+
+    fn closure(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let parts = significant(node);
+        let named = parts[0].kind == "Ident" && parts.len() > 2 && parts[1].kind == "Params";
+        let name = if named {
+            spelling(source, parts[0])
+        } else {
+            ""
+        };
+        let params_node = if named {
+            parts[1]
+        } else {
+            parts[0]
+        };
+        let params: Vec[Parameter] = Vec::new();
+        for p in significant(params_node) {
+            if p.kind == "Named" {
+                let pair = significant(p);
+                params.push(
+                    Parameter {
+                        pattern: pair[0],
+                        default_value: Option::Some(self.expr(source, pair[2])?),
+                    },
+                );
+            } else {
+                params.push(Parameter { pattern: p, default_value: Option::None });
+            }
+        }
+        let captures = HashMap::new();
+        for scope in self.scopes {
+            for (key, v) in scope.entries() {
+                captures.set(key, v);
+            }
+        }
+        let index = self.closures.len();
+        self.closures.push(
+            Closure {
+                origin: self.origin,
+                name,
+                source,
+                params,
+                body: parts[parts.len() - 1],
+                captures,
+            },
+        );
+        Result::Ok(Value::Func(index))
+    }
+
+    fn call_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let parts = significant(node);
+        if parts[0].kind == "FieldAccess" {
+            let field = significant(parts[0]);
+            let receiver = self.expr(source, field[0])?;
+            let name = spelling(source, field[2]);
+            let args = self.arguments(source, parts[1])?;
+            if let Some(v) = builtin_field(receiver, name) {
+                return self.invoke(node, v, args.pos, args.named)
+            }
+            if let Ok(v) = values::field(receiver, name) {
+                match v {
+                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke(
+                        node,
+                        v,
+                        args.pos,
+                        args.named,
+                    ),
+                    _ => (),
+                }
+            }
+            return self.method_call(source, node, field[0], receiver, name, args)
+        }
+        let func = self.expr(source, parts[0])?;
+        let args = self.arguments(source, parts[1])?;
+        self.invoke(node, func, args.pos, args.named)
+    }
+
+    pub fn invoke(self: Vm, node: Node, callee: Value, pos: Vec[Value], named: Vec[Entry]) -> Result[
+        Value,
+        Error,
+    ] {
+        match callee {
+            Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(pos, named)),
+            Value::Type(name) | Value::Builtin(name) => {
+                match name {
+                    "read" | "json" | "csv" | "toml" | "yaml" | "xml" if pos.len() > 0 => {
+                        if let Value::Str(path) = pos[0] {
+                            let bytes = if let Some(reader) = self.reader {
+                                at(node, reader(self.origin, path))?
+                            } else {
+                                let Some(loader) = self.loader else {
+                                    return Err(error(node, "file access is unavailable"))
+                                };
+                                utf8::encode(at(node, loader(self.origin, path))?.1)
+                            };
+                            let args = pos.slice(0, pos.len()).to_vec();
+                            args[0] = Value::Bytes(bytes);
+                            return at(node, library::call(name, args, named))
+                        }
+                    },
+                    _ => (),
+                }
+                at(node, library::call(name, pos, named))
+            },
+            Value::Func(id) if id < 0 => {
+                let index = -1 - id;
+                if index >= self.partials.len() {
+                    return Err(error(node, "invalid partial function handle"))
+                }
+                let partial = self.partials[index];
+                let positions = Vec::new();
+                for arg in partial.pos {
+                    positions.push(arg);
+                }
+                for arg in pos {
+                    positions.push(arg);
+                }
+                let names = Vec::new();
+                for arg in partial.named {
+                    names.push(arg);
+                }
+                for arg in named {
+                    insert_named(names, arg.key, arg.value);
+                }
+                self.invoke(node, partial.func, positions, names)
+            },
+            Value::Func(id) => {
+                if id < 0 || id >= self.closures.len() {
+                    return Result::Err(error(node, "invalid closure handle"))
+                }
+                if self.depth >= 128 {
+                    return Result::Err(error(node, "maximum function call depth exceeded"))
+                }
+                let closure = self.closures[id];
+                let scopes = Vec::from_array([closure.captures, HashMap::new()]);
+                let child = Vm {
+                    origin: closure.origin,
+                    scopes,
+                    flow: Ref::new(Flow::Normal),
+                    depth: self.depth + 1,
+                    loops: 0,
+                    ..self,
+                };
+                if closure.name != "" {
+                    child.define(closure.name, callee);
+                }
+                let mut i = 0;
+                let used: HashMap[string, bool] = HashMap::new();
+                let mut required = 0;
+                let mut sink: Option[Node] = None;
+                let mut sink_vals: Vec[Value] = Vec::new();
+                for param in closure.params {
+                    if param.default_value.is_none() && param.pattern.kind != "Spread" {
+                        required += 1;
+                    }
+                }
+                for param in closure.params {
+                    if let Some(default) = param.default_value {
+                        let key = spelling(closure.source, param.pattern);
+                        used.set(key, true);
+                        child.define(key, values::lookup(named, key).unwrap_or(default));
+                    } else if param.pattern.kind == "Spread" {
+                        if sink.is_some() {
+                            return Err(error(param.pattern, "only one argument sink is allowed"))
+                        }
+                        sink = Some(param.pattern);
+                        let end = i
+                            + (if pos.len() > required {
+                                pos.len() - required
+                            } else {
+                                0
+                            });
+                        sink_vals = pos.slice(i, end).to_vec();
+                        i = end;
+                    } else {
+                        if i >= pos.len() {
+                            return Result::Err(
+                                error(
+                                    node,
+                                    "missing argument: " + spelling(closure.source, param.pattern),
+                                ),
+                            )
+                        }
+                        child.bind(closure.source, param.pattern, pos[i])?;
+                        i += 1;
+                    }
+                }
+                if i < pos.len() {
+                    return Result::Err(error(node, "unexpected positional argument"))
+                }
+                let rest = Vec::new();
+                for entry in named {
+                    if !used.contains(entry.key) {
+                        if sink.is_none() {
+                            return Result::Err(error(node, "unexpected argument: " + entry.key))
+                        }
+                        rest.push(entry);
+                    }
+                }
+                if let Some(spread) = sink {
+                    let parts = significant(spread);
+                    if parts.len() > 1 {
+                        child.bind(closure.source, parts[1], Value::Args(sink_vals, rest))?;
+                    }
+                }
+                let value = child.expr(closure.source, closure.body)?;
+                match child.flow.get() {
+                    Flow::Return(Some(v)) => Result::Ok(v),
+                    _ => Result::Ok(value),
+                }
+            },
+            _ => Result::Err(error(node, "expected function, found " + values::type_name(callee))),
+        }
+    }
+}

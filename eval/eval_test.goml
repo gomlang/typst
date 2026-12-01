@@ -1,0 +1,34 @@
+package eval;
+
+use std::testing;
+use module::values;
+
+fn expect(source: string, expected: string) {
+    let value = testing::expect_ok(eval_code(source), source);
+    testing::assert_eq(values::repr(value), expected);
+}
+
+#[test]
+fn arithmetic_scope_and_short_circuit() {
+    expect("let x = 3; {let x = 5; x *= 2}; x + 2 * 4", "11");
+    expect("true or missing", "true");
+    expect("false and missing", "false");
+    expect("let a = (x: 2); let b = a; a.x += 1; (a.x, b.x)", "(3, 2)");
+    expect("if 0x10 == 16 { \"c\\u{61}t\" } else { \"?\" }", "\"cat\"");
+}
+
+#[test]
+fn function_capture_and_recursion() {
+    expect("let a = 3; let f(x, y: 2) = a + x*y; a = 4; f(7, y: 3)", "24");
+    expect("let fac(n) = if n == 0 { 1 } else { n * fac(n - 1) }; fac(6)", "720");
+    expect("(1,2,3).map(x => x * x).fold(0,(a,b) => a+b)", "14");
+    expect("let first(xs) = { for x in xs { return x }; none }; first((3, 4))", "3");
+}
+
+#[test]
+fn loops_and_errors() {
+    expect("let n = 0; while n < 5 { n += 1 }; n", "5");
+    expect("let a = (); for x in (1,2,3) { if x == 2 { continue }; a.push(x) }; a", "(1, 3)");
+    let err = testing::expect_err(eval_code("let x = 1; unknown"), "unbound name");
+    testing::assert_eq(err.start, 11);
+}

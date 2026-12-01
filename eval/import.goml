@@ -1,0 +1,131 @@
+package eval;
+
+use module::parser::{Node, parse};
+use module::values;
+use module::values::{Value, Entry};
+use std::path;
+
+impl Vm {
+    fn load(self: Vm, node: Node, path_name: string) -> Result[Loaded, Error] {
+        let Some(loader) = self.loader else {
+            return Result::Err(error(node, "file access is unavailable"))
+        };
+        let (canonical, text) = at(node, loader(self.origin, path_name))?;
+        for active in self.route {
+            if active == canonical {
+                return Result::Err(error(node, "cyclic import"))
+            }
+        }
+        if let Some(loaded) = self.imports.get(canonical) {
+            return Result::Ok(loaded)
+        }
+        let route = Vec::new();
+        for active in self.route {
+            route.push(active);
+        }
+        route.push(canonical);
+        let child = Vm {
+            origin: canonical,
+            route,
+            scopes: Vec::from_array([HashMap::new()]),
+            flow: Ref::new(Flow::Normal),
+            loops: 0,
+            depth: 0,
+            ..self,
+        };
+        let content = child.eval(text, parse(text))?;
+        let fields = Vec::new();
+        for (key, value) in child.scopes[0].entries() {
+            fields.push(Entry { key, value });
+        }
+        let name = path::file_stem(canonical).unwrap_or("");
+        let loaded = Loaded { module: Value::Module(name, fields), content };
+        self.imports.set(canonical, loaded);
+        Result::Ok(loaded)
+    }
+
+    fn module_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let parts = significant(node);
+        let expression = parts[1];
+        let original = self.expr(source, expression)?;
+        let module = match original {
+            Value::Str(path_name) => {
+                let loaded = self.load(expression, path_name)?;
+                if node.kind == "ModuleInclude" {
+                    return Result::Ok(loaded.content)
+                }
+                loaded.module
+            },
+            Value::Module(_, _) | Value::Type(_) | Value::Builtin(_) => original,
+            _ => return Result::Err(
+                error(expression, "expected path or module, found " + values::type_name(original)),
+            ),
+        };
+        if node.kind == "ModuleInclude" {
+            for (_, loaded) in self.imports.entries() {
+                if values::equal(loaded.module, module) {
+                    return Result::Ok(loaded.content)
+                }
+            }
+            return Result::Err(error(expression, "expected module with content"))
+        }
+        if parts.len() == 2 {
+            let name = match (expression.kind, module) {
+                ("Ident", _) => spelling(source, expression),
+                ("Str", Value::Module(s, _)) => s,
+                ("FieldAccess", _) => spelling(source, significant(expression)[2]),
+                _ => return Result::Err(
+                    error(expression, "dynamic import requires an explicit name"),
+                ),
+            };
+            self.define(name, module);
+        }
+        for i in 2..parts.len() {
+            let item = parts[i];
+            match item.kind {
+                "As" => self.define(spelling(source, parts[i + 1]), module),
+                "Star" => {
+                    let Value::Module(_, fields) = module else {
+                        return Result::Err(error(item, "cannot enumerate this scope"))
+                    };
+                    for field in fields {
+                        self.define(field.key, field.value);
+                    }
+                },
+                "ImportItems" => {
+                    for field in significant(item) {
+                        let mut path = field;
+                        let mut alias = "";
+                        if field.kind == "RenamedImportItem" {
+                            let rename = significant(field);
+                            path = rename[0];
+                            alias = spelling(source, rename[2]);
+                        }
+                        let mut binding = module;
+                        let mut name = "";
+                        for component in significant(path) {
+                            if component.kind != "Ident" {
+                                continue;
+                            }
+                            name = spelling(source, component);
+                            binding = match builtin_field(binding, name) {
+                                Some(v) => v,
+                                None => at(component, values::field(binding, name))?,
+                            };
+                        }
+                        self.define(
+                            if alias == "" {
+                                name
+                            } else {
+                                alias
+                            },
+                            binding,
+                        );
+                    }
+                },
+                _ => (),
+            }
+        }
+        Result::Ok(Value::None)
+    }
+}

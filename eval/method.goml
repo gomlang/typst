@@ -1,0 +1,123 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+
+impl Vm {
+    fn method_call(
+        self: Vm,
+        source: string,
+        node: Node,
+        target: Node,
+        receiver: Value,
+        name: string,
+        args: Arguments,
+    ) -> Result[Value, Error] {
+        if name == "with" {
+            match receiver {
+                Value::Type(_) | Value::Func(_) | Value::Builtin(_) => {
+                    let index = self.partials.len();
+                    self.partials.push(Partial { func: receiver, pos: args.pos, named: args.named });
+                    return Ok(Value::Func(-1 - index))
+                },
+                _ => (),
+            }
+        }
+        if let Value::Array(items) = receiver {
+            match name {
+                "map" | "filter" | "find" | "position" | "all" | "any" | "fold" | "reduce" => return self.array_callback(
+                    node,
+                    name,
+                    items,
+                    args,
+                ),
+                "push" | "pop" => {
+                    let arity = if name == "push" {
+                        1
+                    } else {
+                        0
+                    };
+                    if args.pos.len() != arity || args.named.len() != 0 {
+                        return Result::Err(error(node, "wrong arguments to array." + name))
+                    }
+                    let copy = Vec::new();
+                    for v in items {
+                        copy.push(v);
+                    }
+                    let v = if name == "push" {
+                        copy.push(args.pos[0]);
+                        Value::None
+                    } else {
+                        copy.pop().ok_or(error(node, "array is empty"))?
+                    };
+                    self.store(source, target, Value::Array(copy))?;
+                    return Result::Ok(v)
+                },
+                _ => (),
+            }
+        }
+        at(node, values::method(receiver, name, args.pos, args.named))
+    }
+
+    fn array_callback(self: Vm, node: Node, name: string, items: Vec[Value], args: Arguments) -> Result[
+        Value,
+        Error,
+    ] {
+        let arity = if name == "fold" {
+            2
+        } else {
+            1
+        };
+        if args.pos.len() != arity || args.named.len() != 0 {
+            return Result::Err(error(node, "wrong arguments to array." + name))
+        }
+        let callback = args.pos[arity - 1];
+        let out = Vec::new();
+        let mut acc = if name == "fold" {
+            args.pos[0]
+        } else {
+            Value::None
+        };
+        for i in 0..items.len() {
+            let item = items[i];
+            if i == 0 && name == "reduce" {
+                acc = item;
+                continue;
+            }
+            let pos = if name == "fold" || name == "reduce" {
+                Vec::from_array([acc, item])
+            } else {
+                Vec::from_array([item])
+            };
+            let v = self.invoke(node, callback, pos, Vec::new())?;
+            if name == "map" {
+                out.push(v);
+                continue;
+            }
+            if name == "fold" || name == "reduce" {
+                acc = v;
+                continue;
+            }
+            let Value::Bool(b) = v else {
+                return Result::Err(error(node, "expected boolean from predicate"))
+            };
+            match name {
+                "filter" if b => out.push(item),
+                "any" if b => return Result::Ok(Value::Bool(true)),
+                "all" if !b => return Result::Ok(Value::Bool(false)),
+                "position" if b => return Result::Ok(Value::Int(i.to_i64())),
+                "find" if b => return Result::Ok(item),
+                _ => (),
+            }
+        }
+        Result::Ok(
+            match name {
+                "map" | "filter" => Value::Array(out),
+                "all" | "any" => Value::Bool(name == "all"),
+                "fold" | "reduce" => acc,
+                _ => Value::None,
+            },
+        )
+    }
+}

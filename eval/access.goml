@@ -1,0 +1,134 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+
+// A path keeps evaluated accessor arguments so compound assignment does not
+// evaluate a dynamic array index twice.
+
+struct Step {
+    name: string,
+    args: Vec[Value],
+    node: Node,
+}
+
+struct Location {
+    root: Node,
+    steps: Vec[Step],
+}
+
+impl Vm {
+    fn location(self: Vm, source: string, node: Node) -> Result[Location, Error] {
+        match node.kind {
+            "Ident" => Ok(Location { root: node, steps: Vec::new() }),
+            "Parenthesized" => self.location(source, significant(node)[0]),
+            "FieldAccess" => {
+                let parts = significant(node);
+                let location = self.location(source, parts[0])?;
+                location.steps.push(
+                    Step {
+                        name: "field",
+                        args: Vec::from_array([Value::Str(spelling(source, parts[2]))]),
+                        node,
+                    },
+                );
+                Ok(location)
+            },
+            "FuncCall" => {
+                let call = significant(node);
+                if call[0].kind == "FieldAccess" {
+                    let field = significant(call[0]);
+                    let name = spelling(source, field[2]);
+                    if name == "first" || name == "last" || name == "at" {
+                        let args = self.arguments(source, call[1])?;
+                        let arity = if name == "at" {
+                            1
+                        } else {
+                            0
+                        };
+                        if args.pos.len() != arity || args.named.len() != 0 {
+                            return Err(error(node, "unexpected accessor arguments"))
+                        }
+                        let location = self.location(source, field[0])?;
+                        location.steps.push(Step { name, args: args.pos, node });
+                        return Ok(location)
+                    }
+                }
+                let _ = self.expr(source, node)?;
+                Err(error(node, "cannot mutate a temporary value"))
+            },
+            _ => {
+                let _ = self.expr(source, node)?;
+                Err(error(node, "cannot mutate a temporary value"))
+            },
+        }
+    }
+
+    fn update_location(self: Vm, source: string, loc: Location, op: string, value: Value) -> Result[
+        (),
+        Error,
+    ] {
+        let name = spelling(source, loc.root);
+        let root = self.lookup(loc.root, name)?;
+        let result = replace_path(loc.root, root, loc.steps, 0, op, value)?;
+        self.assign(loc.root, name, result)
+    }
+}
+
+fn position(node: Node, index: Value, len: isize, end_ok: bool) -> Result[isize, Error] {
+    let Value::Int(n) = index else {
+        return Err(error(node, "expected integer index"))
+    };
+    let mut i = n.to_isize();
+    if i < 0 {
+        i += len;
+    }
+    if i < 0 || i > len || (!end_ok && i == len) {
+        return Err(error(node, "array index out of bounds"))
+    }
+    Ok(i)
+}
+
+fn replace_path(node: Node, old: Value, path: Vec[Step], i: isize, op: string, value: Value) -> Result[
+    Value,
+    Error,
+] {
+    if i == path.len() {
+        return if op == "=" {
+            Ok(value)
+        } else {
+            at(node, values::binary(op.byte_slice(0, 1), old, value))
+        }
+    }
+    let step = path[i];
+    match old {
+        Value::Array(items) if step.name != "field" => {
+            let index = match step.name {
+                "first" => Value::Int(0),
+                "last" => Value::Int(-1),
+                _ => step.args[0],
+            };
+            let n = position(step.node, index, items.len(), false)?;
+            let copy = items.slice(0, items.len()).to_vec();
+            copy[n] = replace_path(step.node, items[n], path, i + 1, op, value)?;
+            Ok(Value::Array(copy))
+        },
+        Value::Dict(entries) if step.name == "field" || step.name == "at" => {
+            let Value::Str(key) = step.args[0] else {
+                return Err(error(step.node, "expected dictionary key"))
+            };
+            let create = i + 1 == path.len() && op == "=" && step.name == "field";
+            let prev = match values::lookup(entries, key) {
+                Some(v) => v,
+                None if create => Value::None,
+                None => return Err(error(step.node, "missing key: " + key)),
+            };
+            let v = replace_path(step.node, prev, path, i + 1, op, value)?;
+            let copy = entries.slice(0, entries.len()).to_vec();
+            insert_named(copy, key, v);
+            Ok(Value::Dict(copy))
+        },
+        _ => Err(error(step.node, "cannot mutate field of " + values::type_name(old))),
+    }
+}
