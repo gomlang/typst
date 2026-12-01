@@ -1,0 +1,110 @@
+package html;
+
+fn pre_wrap(value:string) -> Node {
+    let span=wrapped_node("span",characters(value));
+    span.attrs.push(("style","white-space: pre-wrap"));
+    span
+}
+
+// Only generated whitespace spans need character references. Numeric
+// references also preserve the characters if the HTML itself is reformatted.
+fn write_protected(out:std::text::StringBuilder, node:Node) -> bool {
+    if node.tag!="span" || node.children.len()!=1 || attr(node,"style").unwrap_or("")!="white-space: pre-wrap" {return false}
+    let child=node.children[0];
+    if child.tag!="" {return false}
+    for c in child.value.chars() {if c!=' ' && c!='\t' {return false}}
+    for c in child.value.chars() {out.write_string(if c==' ' {"&#x20;"} else {"&#x9;"});}
+    true
+}
+
+fn emit_run(nodes:Vec[Node],value:string) {
+    if value==" " {nodes.push(characters(value));}
+    else if value!="" {nodes.push(pre_wrap(value));}
+}
+
+struct SpaceState {
+    supportive:Ref[bool],
+    pending:Ref[Option[(Vec[Node],isize)]],
+}
+
+fn protect_pending(state:SpaceState) {
+    if let Some((siblings,index))=state.pending.get() {siblings.set(index,pre_wrap(" "));}
+    state.pending.set(None);
+}
+
+fn line_boundary(state:SpaceState) {
+    protect_pending(state);
+    state.supportive.set(false);
+}
+
+fn support(state:SpaceState) {
+    state.pending.set(None);
+    state.supportive.set(true);
+}
+
+fn normalize_text(nodes:Vec[Node],value:string) {
+    let mut i=0;
+    let mut start=0;
+    while i<value.len() {
+        let b=value.byte_get(i);
+        if b!=32 && b!=9 && b!=10 && b!=13 {i+=1;continue}
+        if i>start {nodes.push(characters(value.byte_slice(start,i)));}
+        start=i;
+        if b==32 || b==9 {
+            while i<value.len() && (value.byte_get(i)==32 || value.byte_get(i)==9) {i+=1;}
+            emit_run(nodes,value.byte_slice(start,i));
+        } else {
+            if b==13 && value.starts_with_at(i+1,"\n") {i+=1;}
+            i+=1;
+            nodes.push(element("br"));
+        }
+        start=i;
+    }
+    if i>start {nodes.push(characters(value.byte_slice(start,i)));}
+}
+
+fn normalize_spaces(node:Node,state:SpaceState) {
+    if node.tag=="pre" || node.tag=="script" || node.tag=="style" || node.tag=="textarea" || node.tag=="title" || node.tag=="math" {
+        support(state);
+        return
+    }
+    let rebuilt=Vec::new();
+    let run=std::text::StringBuilder::new();
+    for child in node.children {
+        if child.tag=="" { run.write_string(child.value); }
+        else {
+            normalize_text(rebuilt,run.finish());
+            run.clear();
+            rebuilt.push(child);
+        }
+    }
+    normalize_text(rebuilt,run.finish());
+    node.children.clear();
+    for child in rebuilt {node.children.push(child);}
+    for i in 0..node.children.len() {
+        let child=node.children[i];
+        if child.tag=="" {
+            if child.value==" " {
+                if state.supportive.get() {
+                    protect_pending(state);
+                    state.pending.set(Some((node.children,i)));
+                } else {
+                    node.children.set(i,pre_wrap(" "));
+                    state.supportive.set(true);
+                }
+            } else if child.value!="" {support(state);}
+        } else if child.tag=="br" {line_boundary(state);}
+        else if child.tag=="img" || child.tag=="input" || child.tag=="math" || child.tag=="span" && attr(child,"style").unwrap_or("")=="white-space: pre-wrap" {support(state);}
+        else if pretty_inside(child.tag) || child.tag=="pre" {
+            line_boundary(state);
+            normalize_spaces(child,state);
+            line_boundary(state);
+        } else {normalize_spaces(child,state);}
+    }
+}
+
+fn preserve_whitespace(root:Node) {
+    let state=SpaceState{supportive:Ref::new(false),pending:Ref::new(None)};
+    normalize_spaces(root,state);
+    line_boundary(state);
+}

@@ -1,0 +1,91 @@
+package html;
+
+use module::document;
+use module::layout;
+
+// Layout resolves explicit and automatic placement together. Serialize each
+// occupied cell once, at the upper left of its span.
+
+fn table_rows(table: Node, c: document::Content, targets: HashMap[string, bool]) -> Result[
+    (),
+    string,
+] {
+    let cells = layout::resolve_grid_checked(c)?;
+    let rows: Vec[Node] = Vec::new();
+    let headers: HashMap[isize, bool] = HashMap::new();
+    let body_order = cells.copy();
+    cells.sort_by(
+        |a, b| if a.row == b.row {
+            a.col - b.col
+        } else {
+            a.row - b.row
+        },
+    );
+    for cell in cells {
+        while rows.len() < cell.row + cell.rows {
+            rows.push(element("tr"));
+        }
+        let td = element(
+            if cell.header {
+                "th"
+            } else {
+                "td"
+            },
+        );
+        if cell.cols > 1 {
+            td.attrs.push(("colspan", cell.cols.to_string()));
+        }
+        if cell.rows > 1 {
+            td.attrs.push(("rowspan", cell.rows.to_string()));
+        }
+        if cell.header {
+            for r in cell.row..cell.row + cell.rows {
+                headers.set(r, true);
+            }
+        }
+        convert_children(cell.node, td.children, targets)?;
+        rows[cell.row].children.push(td);
+    }
+    let mut foot = 0;
+    if c.children.len() > 0 {
+        let last = c.children[c.children.len() - 1];
+        if last.kind == "table.footer" && last.children.len() > 0 {
+            let skip = cells.len() - last.children.len();
+            let original = body_order;
+            if skip >= 0 && skip < original.len() {
+                foot = rows.len() - original[skip].row;
+            }
+        }
+    }
+    let thead = element("thead");
+    let mut i = 0;
+    while i < rows.len() - foot && headers.contains(i) {
+        thead.children.push(rows[i]);
+        i += 1;
+    }
+    let grouped = thead.children.len() > 0 || foot > 0;
+    if thead.children.len() > 0 {
+        table.children.push(thead);
+    }
+    let tbody = if grouped {
+        element("tbody")
+    } else {
+        table
+    };
+    while i < rows.len() - foot {
+        tbody.children.push(rows[i]);
+        i += 1;
+    }
+    if grouped {
+        table.children.push(tbody);
+    }
+    if foot > 0 {
+        let tfoot = element("tfoot");
+        while i < rows.len() {
+            tfoot.children.push(rows[i]);
+            i += 1;
+        }
+        table.children.push(tfoot);
+    }
+    Ok(())
+}

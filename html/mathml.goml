@@ -1,0 +1,298 @@
+package html;
+
+use ecosystem::typst::math;
+use ecosystem::typst::parser;
+use std::unicode;
+
+fn token(tag: string, value: string) -> Node {
+    wrapped_node(tag, characters(value))
+}
+
+fn grouped(nodes: Vec[Node]) -> Node {
+    if nodes.len() == 1 {
+        return nodes[0]
+    }
+    Node { tag: "mrow", value: "", attrs: Vec::new(), children: nodes }
+}
+
+fn symbol_node(value: string) -> Node {
+    let name = math::symbol(value);
+    let ch = name.decode_at(0).unwrap_or((' ', 1)).0;
+    if unicode::is_letter(ch) || name == "∞" || name == "∂" || name == "∇" {
+        let rendered = math::italic(name);
+        let node = token("mi", rendered);
+        if rendered == name && ch.to_u32() >= 0x391 && ch.to_u32() <= 0x3a9 {
+            node.attrs.push(("mathvariant", "normal"));
+        }
+        node
+    } else {
+        token("mo", name)
+    }
+}
+
+fn mspace(width: string) -> Node {
+    let node = element("mspace");
+    node.attrs.push(("width", width));
+    node
+}
+
+fn fence(left: string, inner: Vec[Node], right: string) -> Node {
+    let row = element("mrow");
+    row.children.push(token("mo", left));
+    for node in inner {
+        row.children.push(node);
+    }
+    if right != "" {
+        row.children.push(token("mo", right));
+    }
+    row
+}
+
+fn primes(count: isize) -> Node {
+    let mut result = "";
+    let mut left = count;
+    while left > 0 {
+        let length = if left > 4 {
+            4
+        } else {
+            left
+        };
+        result += match length {
+            1 => "′",
+            2 => "″",
+            3 => "‴",
+            _ => "⁗",
+        };
+        left -= length;
+    }
+    token("mo", result)
+}
+
+fn skip_math(kind: string) -> bool {
+    match kind {
+        "Space" | "SpaceNoNewline" | "SpaceWithNewline" | "LineComment" | "BlockComment" | "Hash" | "LeftParen" | "RightParen" | "Underscore" | "Hat" | "Slash" | "Root" => true,
+        _ => false,
+    }
+}
+
+fn math_children(src: string, node: parser::Node) -> Vec[Node] {
+    let nodes = Vec::new();
+    for child in node.children {
+        if skip_math(child.kind) {
+            continue
+        }
+        if child.kind == "Math" {
+            for nested in math_children(src, child) {
+                nodes.push(nested);
+            }
+        } else {
+            nodes.push(math_node(src, child));
+        }
+    }
+    nodes
+}
+
+fn attach(src: string, node: parser::Node) -> Node {
+    let base = math_node(src, node.children[0]);
+    let mut sub: Option[Node] = None;
+    let mut sup: Option[Node] = None;
+    let mut next = "";
+    for i in 1..node.children.len() {
+        let n = node.children[i];
+        if n.kind == "Hat" || n.kind == "Underscore" {
+            next = n.kind;
+            continue
+        }
+        if skip_math(n.kind) {
+            continue
+        }
+        if n.kind == "MathPrimes" {
+            sup = Some(primes(n.end - n.start));
+        } else if next == "Underscore" {
+            sub = Some(math_node(src, n));
+        } else {
+            sup = Some(math_node(src, n));
+        }
+    }
+    let tag = if sub.is_none() {
+        "msup"
+    } else if sup.is_none() {
+        "msub"
+    } else {
+        "msubsup"
+    };
+    let result = wrapped_node(tag, base);
+    if let Some(n) = sub {
+        result.children.push(n);
+    }
+    if let Some(n) = sup {
+        result.children.push(n);
+    }
+    result
+}
+
+fn math_call(src: string, node: parser::Node) -> Node {
+    let name = src.byte_slice(node.children[0].start, node.children[0].end);
+    let args = Vec::new();
+    let table = element("mtable");
+    let mut row = element("mtr");
+    for arg in node.children[1].children {
+        if skip_math(arg.kind) || arg.kind == "Comma" {
+            continue;
+        }
+        if arg.kind == "Semicolon" {
+            table.children.push(row);
+            row = element("mtr");
+            continue
+        }
+        let body = math_node(src, arg);
+        args.push(body);
+        row.children.push(wrapped_node("mtd", body));
+        if name == "vec" || name == "cases" {
+            table.children.push(row);
+            row = element("mtr");
+        }
+    }
+    if row.children.len() > 0 {
+        table.children.push(row);
+    }
+    if args.len() == 0 {
+        return grouped(Vec::new());
+    }
+    let first = args[0];
+    match name {
+        "sqrt" => wrapped_node("msqrt", first),
+        "frac" | "root" | "binom" if args.len() == 2 => {
+            let is_root = name == "root";
+            let result = wrapped_node(
+                if is_root {
+                    "mroot"
+                } else {
+                    "mfrac"
+                },
+                if is_root {
+                    args[1]
+                } else {
+                    first
+                },
+            );
+            result.children.push(
+                if is_root {
+                    first
+                } else {
+                    args[1]
+                },
+            );
+            if name == "binom" {
+                result.attrs.push(("linethickness", "0"));
+                fence("(", Vec::from_array([result]), ")")
+            } else {
+                result
+            }
+        },
+        "norm" => fence("‖", args, "‖"),
+        "abs" => fence("|", args, "|"),
+        "floor" => fence("⌊", args, "⌋"),
+        "ceil" => fence("⌈", args, "⌉"),
+        "round" => fence("⌊", args, "⌉"),
+        "mat" | "vec" => fence("(", Vec::from_array([table]), ")"),
+        "cases" => {
+            table.attrs.push(("class", "cases"));
+            fence("{", Vec::from_array([table]), "")
+        },
+        "hat" | "tilde" | "dot" | "dot.double" | "arrow" | "bar" | "breve" => {
+            let result = wrapped_node("mover", first);
+            result.attrs.push(("accent", "true"));
+            let mark = match name {
+                "hat" => "̂",
+                "tilde" => "̃",
+                "dot" => "̇",
+                "dot.double" => "̈",
+                "arrow" => "⃗",
+                "bar" => "̄",
+                _ => "̆",
+            };
+            result.children.push(token("mo", mark));
+            result
+        },
+        _ => {
+            let op = token("mo", name);
+            op.attrs.push(("lspace", "0em"));
+            op.attrs.push(("rspace", "0em"));
+            let children = Vec::new();
+            for arg in args {
+                if children.len() > 0 {
+                    children.push(token("mo", ","));
+                }
+                children.push(arg);
+            }
+            grouped(Vec::from_array([op, fence("(", children, ")")]))
+        },
+    }
+}
+
+fn math_node(src: string, n: parser::Node) -> Node {
+    let raw = src.byte_slice(n.start, n.end);
+    match n.kind {
+        "Math" | "MathDelimited" => grouped(math_children(src, n)),
+        "MathNumber" | "Int" | "Float" => token("mn", raw),
+        "MathFrac" => {
+            let result = element("mfrac");
+            for c in n.children {
+                if !skip_math(c.kind) {
+                    result.children.push(math_node(src, c));
+                }
+            }
+            result
+        },
+        "MathRoot" => {
+            let inner = math_node(src, n.children[n.children.len() - 1]);
+            let root = src.byte_slice(n.children[0].start, n.children[0].end);
+            if root == "√" {
+                wrapped_node("msqrt", inner)
+            } else {
+                let result = wrapped_node("mroot", inner);
+                result.children.push(
+                    token(
+                        "mn",
+                        if root == "∛" {
+                            "3"
+                        } else {
+                            "4"
+                        },
+                    ),
+                );
+                result
+            }
+        },
+        "MathPrimes" => primes(raw.len()),
+        "MathAttach" => attach(src, n),
+        "MathCall" => math_call(src, n),
+        "Str" => token("mtext", raw.byte_slice(1, raw.len() - 1)),
+        "Escape" => symbol_node(raw.byte_slice(1, raw.len())),
+        _ => match raw {
+            "quad" => mspace("1em"),
+            "wide" => mspace("2em"),
+            "med" => mspace("0.2222em"),
+            "thin" => mspace("0.1667em"),
+            _ => symbol_node(raw),
+        },
+    }
+}
+
+fn equation(source: string) -> Node {
+    let tree = parser::parse_math(source);
+    Node { tag: "math", value: "", attrs: Vec::new(), children: math_children(source, tree) }
+}
+
+fn has_math(node: Node) -> bool {
+    if node.tag == "math" {
+        return true
+    }
+    for child in node.children {
+        if has_math(child) {
+            return true
+        }
+    }
+    false
+}

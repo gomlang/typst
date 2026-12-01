@@ -7,11 +7,14 @@ use ecosystem::typst::document;
 fn html_contextual_escape_and_pretty() {
     let root = element("body");
     let p = element("p");
-    p.attrs.push(("title","<&\"'"));
+    p.attrs.push(("title", "<&\"'"));
     p.children.push(characters("a < b & c > d"));
-    p.children.push(wrapped_node("strong",characters("!")));
+    p.children.push(wrapped_node("strong", characters("!")));
     root.children.push(p);
-    testing::assert_eq(encode(root,true).unwrap_or("error"), "<!DOCTYPE html>\n<body>\n  <p title=\"<&amp;&quot;'\">a &lt; b &amp; c > d<strong>!</strong></p>\n</body>\n");
+    testing::assert_eq(
+        encode(root, true).unwrap_or("error"),
+        "<!DOCTYPE html>\n<body>\n  <p title=\"<&amp;&quot;'\">a &lt; b &amp; c > d<strong>!</strong></p>\n</body>\n",
+    );
 }
 
 #[test]
@@ -19,16 +22,52 @@ fn html_raw_and_void() {
     let script = element("script");
     script.children.push(characters("let x = '</SC"));
     script.children.push(characters("riPt >';"));
-    testing::assert(encode(script,false).is_err());
-    let pre = wrapped_node("pre",characters("\na & b"));
-    testing::assert_eq(encode(pre,false).unwrap_or("error"),"<!DOCTYPE html><pre>\n\na &amp; b</pre>");
-    testing::assert(encode(wrapped_node("br",characters("x")),false).is_err());
+    testing::assert(encode(script, false).is_err());
+    let pre = wrapped_node("pre", characters("\na & b"));
+    testing::assert_eq(
+        encode(pre, false).unwrap_or("error"),
+        "<!DOCTYPE html><pre>\n\na &amp; b</pre>",
+    );
+    testing::assert(encode(wrapped_node("br", characters("x")), false).is_err());
 }
 
 #[test]
 fn html_document_heading_and_inline() {
-    let leaf = document::content("text","Hello!",Vec::new(),0,6);
-    let heading = document::content("heading","",Vec::from_array([leaf]),0,6);
-    let body = document::content("document","",Vec::from_array([heading]),0,6);
-    testing::assert_eq(export(document::Document{body},false).unwrap_or("error"),"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h2>Hello!</h2></body></html>");
+    let leaf = document::content("text", "Hello!", Vec::new(), 0, 6);
+    let heading = document::content("heading", "", Vec::from_array([leaf]), 0, 6);
+    let body = document::content("document", "", Vec::from_array([heading]), 0, 6);
+    testing::assert_eq(
+        export(document::Document { body }, false).unwrap_or("error"),
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h2>Hello!</h2></body></html>",
+    );
+}
+
+#[test]
+fn html_mathml_fragments() {
+    for (source, expected) in[
+        (
+            "x^2 + y / alpha = z",
+            "<msup><mi>𝑥</mi><mn>2</mn></msup><mo>+</mo><mfrac><mi>𝑦</mi><mi>𝛼</mi></mfrac><mo>=</mo><mi>𝑧</mi>",
+        ),
+        ("sqrt(4)", "<msqrt><mn>4</mn></msqrt>"),
+        ("x_i^2", "<msubsup><mi>𝑥</mi><mi>𝑖</mi><mn>2</mn></msubsup>"),
+        (
+            "mat(1,2;3,4)",
+            "<mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable><mo>)</mo></mrow>",
+        ),
+    ] {
+        testing::assert_eq(
+            encode(equation(source), false).unwrap_or("error"),
+            "<!DOCTYPE html><math>" + expected + "</math>",
+        );
+    }
+}
+
+#[test]
+fn html_inline_code_whitespace() {
+    let body=element("body");
+    let code=wrapped_node("code",characters(" a  b\nc\t"));
+    body.children.push(code);
+    preserve_whitespace(body);
+    testing::assert_eq(encode(body,false).unwrap_or("error"),"<!DOCTYPE html><body><code><span style=\"white-space: pre-wrap\">&#x20;</span>a<span style=\"white-space: pre-wrap\">&#x20;&#x20;</span>b<br>c<span style=\"white-space: pre-wrap\">&#x9;</span></code></body>");
 }
