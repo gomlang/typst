@@ -1,0 +1,268 @@
+package pdf;
+
+use module::layout;
+use std::text;
+
+struct Tags {
+    enabled: bool,
+    document: isize,
+    root: isize,
+    children: text::StringBuilder,
+    parents: Vec[string],
+}
+
+impl Tags {
+    fn new(writer: Writer, enabled: bool) -> Tags {
+        let root = if enabled {
+            writer.reserve()
+        } else {
+            0
+        };
+        let document = if enabled {
+            writer.reserve()
+        } else {
+            0
+        };
+        Tags { enabled, root, document, children: text::StringBuilder::new(), parents: Vec::new() }
+    }
+
+    fn parent_key(self: Tags, value: string) -> isize {
+        let key = self.parents.len();
+        self.parents.push(value);
+        key
+    }
+
+    fn finish(self: Tags, writer: Writer) -> string {
+        if !self.enabled {
+            return ""
+        }
+        let nums = text::StringBuilder::new();
+        for k in 0..self.parents.len() {
+            nums.write_string(f" {k} {self.parents[k]}");
+        }
+        let lookup = writer.object(f"<< /Nums [{nums.finish()}] >>");
+        writer.define(
+            self.document,
+            f"<< /Type /StructElem /S /Document /P {self.root} 0 R /K [{self.children.finish()}] >>",
+        );
+        writer.define(
+            self.root,
+            f"<< /Type /StructTreeRoot /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
+        );
+        f"/MarkInfo << /Marked true >> /StructTreeRoot {self.root} 0 R"
+    }
+}
+
+struct PageContent {
+    writer: Writer,
+    resources: Resources,
+    tags: Tags,
+    page: layout::Page,
+    id: isize,
+    commands: text::StringBuilder,
+    annotations: text::StringBuilder,
+    mcids: Vec[isize],
+}
+
+impl PageContent {
+    fn runs(self: PageContent, start: isize, end: isize, parent: isize, role: string) -> string {
+        let kids = text::StringBuilder::new();
+        let mut i = start;
+        while i < end {
+            let first = self.page.runs[i];
+            let dest = first.link;
+            let mut j = i + 1;
+            while j < end && self.page.runs[j].link == dest {
+                j += 1;
+            }
+            let linked = dest != "";
+            let tagged = self.tags.enabled;
+            let child = if tagged && linked {
+                self.writer.reserve()
+            } else {
+                parent
+            };
+            let mcid = self.mcids.len();
+            if tagged {
+                self.mcids.push(child);
+                let tag = if linked {
+                    "Link"
+                } else {
+                    role
+                };
+                self.commands.write_line(f"/{tag} << /MCID {mcid} >> BDC");
+            }
+            let refs = text::StringBuilder::new();
+            let mut k = i;
+            while k < j {
+                let first_line = self.page.runs[k];
+                let mut right = first_line.x + first_line.width;
+                let mut next = k;
+                while next < j {
+                    let run = self.page.runs[next];
+                    if linked && next > k
+                        && (run.y != first_line.y || run.size != first_line.size
+                            || run.x < first_line.x) {
+                        break
+                    }
+                    write_run(self.commands, self.resources, run, self.page.height);
+                    if run.x + run.width > right {
+                        right = run.x + run.width;
+                    }
+                    next += 1;
+                }
+                if linked {
+                    let struct_key = if tagged {
+                        self.tags.parent_key(f"{child} 0 R")
+                    } else {
+                        -1
+                    };
+                    let area = layout::TextRun { width: right - first_line.x, ..first_line };
+                    let annot = annotation(self.writer, area, self.page.height, self.id, struct_key);
+                    self.annotations.write_string(f" {annot} 0 R");
+                    refs.write_string(f" << /Type /OBJR /Pg {self.id} 0 R /Obj {annot} 0 R >>");
+                }
+                k = next;
+            }
+            if tagged {
+                self.commands.write_line("EMC");
+                if linked {
+                    self.writer.define(
+                        child,
+                        f"<< /Type /StructElem /S /Link /P {parent} 0 R /Pg {self.id} 0 R /K [{mcid}{refs.finish()}] >>",
+                    );
+                    kids.write_string(f" {child} 0 R");
+                } else {
+                    kids.write_string(f" {mcid}");
+                }
+            }
+            i = j;
+        }
+        kids.finish()
+    }
+
+    fn block(
+        self: PageContent,
+        start: isize,
+        end: isize,
+        role: string,
+        parent: isize,
+        siblings: text::StringBuilder,
+    ) -> () {
+        if start == end {
+            return
+        }
+        if !self.tags.enabled {
+            let _ = self.runs(start, end, 0, "");
+            return
+        }
+        let id = self.writer.reserve();
+        let body = if role == "LI" {
+            self.writer.reserve()
+        } else {
+            id
+        };
+        let actual = if role == "LI" {
+            "LBody"
+        } else {
+            role
+        };
+        let children = self.runs(start, end, body, actual);
+        if role == "LI" {
+            self.writer.define(
+                body,
+                f"<< /Type /StructElem /S /LBody /P {id} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+            );
+            self.writer.define(
+                id,
+                f"<< /Type /StructElem /S /LI /P {parent} 0 R /K [{body} 0 R] >>",
+            );
+        } else {
+            self.writer.define(
+                id,
+                f"<< /Type /StructElem /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+            );
+        }
+        siblings.write_string(f" {id} 0 R")
+    }
+
+    fn render(self: PageContent, outlines: Vec[Bookmark]) -> string {
+        if self.tags.enabled && self.page.rules.len() > 0 {
+            self.commands.write_line("/Artifact BMC");
+        }
+        for rule in self.page.rules {
+            self.commands.write_line(
+                f"{real(rule.x)} {real(self.page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f",
+            );
+        }
+        if self.tags.enabled && self.page.rules.len() > 0 {
+            self.commands.write_line("EMC");
+        }
+        let mut cursor = 0;
+        let mut list = 0;
+        let items = text::StringBuilder::new();
+        for span in self.page.blocks {
+            if span.start < cursor || span.end > self.page.runs.len() || span.end <= span.start {
+                continue
+            }
+            if list != 0 && (span.role != "LI" || span.start > cursor) {
+                self.writer.define(
+                    list,
+                    f"<< /Type /StructElem /S /L /P {self.tags.document} 0 R /K [{items.finish()}] >>",
+                );
+                items.clear();
+                list = 0;
+            }
+            self.block(cursor, span.start, "P", self.tags.document, self.tags.children);
+            let role = if span.role == "H" {
+                if span.title != "" {
+                    let run = self.page.runs[span.start];
+                    outlines.push(
+                        Bookmark {
+                            level: span.level,
+                            title: span.title,
+                            page: self.id,
+                            x: run.x,
+                            y: self.page.height - run.y + run.size,
+                        },
+                    );
+                }
+                if span.level >= 1 && span.level <= 6 {
+                    f"H{span.level}"
+                } else {
+                    "H"
+                }
+            } else if span.role == "LI" || span.role == "Formula" {
+                span.role
+            } else {
+                "P"
+            };
+            if role == "LI" && self.tags.enabled {
+                if list == 0 {
+                    list = self.writer.reserve();
+                    self.tags.children.write_string(f" {list} 0 R");
+                }
+                self.block(span.start, span.end, role, list, items);
+            } else {
+                self.block(span.start, span.end, role, self.tags.document, self.tags.children);
+            }
+            cursor = span.end;
+        }
+        if list != 0 {
+            self.writer.define(
+                list,
+                f"<< /Type /StructElem /S /L /P {self.tags.document} 0 R /K [{items.finish()}] >>",
+            );
+        }
+        self.block(cursor, self.page.runs.len(), "P", self.tags.document, self.tags.children);
+        if !self.tags.enabled {
+            return ""
+        }
+        let refs = text::StringBuilder::new();
+        for id in self.mcids {
+            refs.write_string(f" {id} 0 R");
+        }
+        let key = self.tags.parent_key(f"[{refs.finish()}]");
+        f"/StructParents {key} /Tabs /S"
+    }
+}

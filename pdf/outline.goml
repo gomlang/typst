@@ -1,0 +1,84 @@
+package pdf;
+
+struct Bookmark {
+    level: isize,
+    title: string,
+    page: isize,
+    x: f64,
+    y: f64,
+}
+
+struct OutlineNode {
+    id: isize,
+    parent: isize,
+    children: Vec[isize],
+    sibling: isize,
+    descendants: isize,
+}
+
+fn outline(writer: Writer, entries: Vec[Bookmark]) -> string {
+    if entries.is_empty() {
+        return ""
+    }
+    let root = writer.reserve();
+    let nodes: Vec[OutlineNode] = Vec::new();
+    nodes.push(
+        OutlineNode { id: root, parent: 0, children: Vec::new(), sibling: 0, descendants: 0 },
+    );
+    for i in 0..entries.len() {
+        let level = entries[i].level;
+        let mut parent = i;
+        while parent > 0 && entries[parent - 1].level >= level {
+            parent = nodes[parent].parent;
+        }
+        let children = nodes[parent].children;
+        let sibling = children.len();
+        children.push(i + 1);
+        nodes.push(
+            OutlineNode {
+                id: writer.reserve(),
+                parent,
+                children: Vec::new(),
+                sibling,
+                descendants: 0,
+            },
+        );
+    }
+    let mut i = nodes.len();
+    while i > 0 {
+        i -= 1;
+        let node = nodes[i];
+        let mut count = 0;
+        for child in node.children {
+            count += nodes[child].descendants + 1;
+        }
+        nodes[i] = OutlineNode { descendants: count, ..node };
+        let n = node.children.len();
+        let children = if n > 0 {
+            f"/First {nodes[node.children[0]].id} 0 R /Last {nodes[node.children[n-1]].id} 0 R /Count {count}"
+        } else {
+            ""
+        };
+        if i == 0 {
+            writer.define(root, f"<< /Type /Outlines {children} >>");
+        } else {
+            let entry = entries[i - 1];
+            let parent = nodes[node.parent];
+            let prev = if node.sibling > 0 {
+                f"/Prev {nodes[parent.children[node.sibling - 1]].id} 0 R"
+            } else {
+                ""
+            };
+            let next = if node.sibling + 1 < parent.children.len() {
+                f"/Next {nodes[parent.children[node.sibling + 1]].id} 0 R"
+            } else {
+                ""
+            };
+            writer.define(
+                node.id,
+                f"<< /Title {pdf_text(entry.title)} /Parent {parent.id} 0 R /Dest [{entry.page} 0 R /XYZ {real(entry.x)} {real(entry.y)} null] {prev} {next} {children} >>",
+            );
+        }
+    }
+    f"/Outlines {root} 0 R"
+}

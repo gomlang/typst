@@ -1,0 +1,117 @@
+package pdf;
+
+use std::bytes;
+use std::text;
+
+fn pdf_text(value: string) -> string {
+    let output = text::StringBuilder::new();
+    output.write_string("<FEFF");
+    for c in value.chars() {
+        output.write_string(unicode_hex(c.to_u32().to_isize()));
+    }
+    output.write_string(">");
+    output.finish()
+}
+
+fn xml(value: string) -> string {
+    let output = text::StringBuilder::new();
+    for c in value.chars() {
+        match c {
+            '&' => output.write_string("&amp;"),
+            '<' => output.write_string("&lt;"),
+            '>' => output.write_string("&gt;"),
+            _ => {
+                let scalar = c.to_u32();
+                if scalar == 9 || scalar == 10 || scalar == 13
+                    || (scalar >= 32 && scalar != 65534 && scalar != 65535) {
+                    output.write_char(c);
+                }
+            },
+        }
+    }
+    output.finish()
+}
+
+fn alternative(name: string, value: string) -> string {
+    if value == "" {
+        return ""
+    }
+    f"<dc:{name}><rdf:Alt><rdf:li xml:lang=\"x-default\">{xml(value)}</rdf:li></rdf:Alt></dc:{name}>"
+}
+
+fn list_property(name: string, container: string, values: Vec[string]) -> string {
+    if values.is_empty() {
+        return ""
+    }
+    let result = text::StringBuilder::new();
+    result.write_string(f"<dc:{name}><rdf:{container}>");
+    for value in values {
+        result.write_string(f"<rdf:li>{xml(value)}</rdf:li>");
+    }
+    result.write_string(f"</rdf:{container}></dc:{name}>");
+    result.finish()
+}
+
+fn metadata_values(attrs: HashMap[string, string], key: string) -> Vec[string] {
+    let result: Vec[string] = Vec::new();
+    let mut i = 0;
+    while let Some(value) = attrs.get(f"{key}.{i}") {
+        result.push(value);
+        i += 1;
+    }
+    if result.is_empty() {
+        if let Some(value) = attrs.get(key) {
+            if value != "" {
+                result.push(value);
+            }
+        }
+    }
+    result
+}
+
+fn language(attrs: HashMap[string, string]) -> string {
+    let lang = attrs.get("text.lang").unwrap_or("en");
+    let region = attrs.get("text.region").unwrap_or("");
+    if region == "" || region == "none" {
+        lang
+    } else {
+        lang + "-" + text::to_ascii_uppercase(region)
+    }
+}
+
+fn metadata(writer: Writer, attrs: HashMap[string, string]) -> (isize, isize) {
+    let title = attrs.get("document.title").unwrap_or("");
+    let description = attrs.get("document.description").unwrap_or("");
+    let authors = metadata_values(attrs, "document.author");
+    let keywords = metadata_values(attrs, "document.keywords");
+    let creator = "Typst";
+    let producer = "Typst GoML";
+    let fields = text::StringBuilder::new();
+    for (key, value) in[
+        ("Title", title),
+        ("Subject", description),
+        ("Author", text::join(authors, ", ")),
+        ("Keywords", text::join(keywords, ", ")),
+    ] {
+        if value != "" {
+            fields.write_string(f" /{key} {pdf_text(value)}");
+        }
+    }
+    let info = writer.object(
+        f"<< /Creator {pdf_text(creator)} /Producer {pdf_text(producer)}{fields.finish()} >>",
+    );
+    let xmp = text::StringBuilder::new();
+    xmp.write_string(
+        "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">",
+    );
+    xmp.write_string(alternative("title", title));
+    xmp.write_string(alternative("description", description));
+    xmp.write_string(list_property("creator", "Seq", authors));
+    xmp.write_string(list_property("subject", "Bag", keywords));
+    xmp.write_string(list_property("language", "Bag", Vec::from_array([language(attrs)])));
+    xmp.write_string(
+        f"<dc:format>application/pdf</dc:format><xmp:CreatorTool>{creator}</xmp:CreatorTool><pdf:Producer>{producer}</pdf:Producer>",
+    );
+    xmp.write_string("</rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"r\"?>");
+    (info, writer.stream("/Type /Metadata /Subtype /XML", bytes::Bytes::from_string(xmp.finish())))
+}

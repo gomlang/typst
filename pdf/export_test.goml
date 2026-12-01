@@ -31,9 +31,54 @@ fn coordinates_and_unicode_scalars() -> () {
     let rules: Vec[layout::Rule] = Vec::new();
     rules.push(layout::Rule { x: 5.0, y: 20.0, width: 17.0, height: 1.5 });
     let pages: Vec[layout::Page] = Vec::new();
-    pages.push(layout::Page { width: 200.0, height: 300.0, rules, runs: Vec::new() });
+    pages.push(
+        layout::Page { width: 200.0, height: 300.0, blocks: Vec::new(), rules, runs: Vec::new() },
+    );
     let pdf = export(pages).as_slice();
     testing::assert(bytes::contains(pdf, b"5 278.5 17 1.5 re f".as_slice()));
     testing::assert(bytes::contains(pdf, b"/MediaBox [0 0 200 300]".as_slice()));
     testing::assert(unicode_hex(0x1f600) == "D83DDE00");
+}
+
+#[test]
+fn structure_and_bookmarks_follow_blocks() -> () {
+    let run = layout::TextRun {
+        text: "Title",
+        x: 20.0,
+        y: 30.0,
+        width: 24.0,
+        size: 10.0,
+        bold: true,
+        italic: false,
+        mono: false,
+        link: "",
+    };
+    let heading = layout::BlockSpan { start: 0, end: 1, role: "H", level: 2, title: "Élan" };
+    let pages = Vec::from_array(
+        [
+            layout::Page {
+                width: 150.0,
+                height: 100.0,
+                rules: Vec::new(),
+                runs: Vec::from_array([run]),
+                blocks: Vec::from_array([heading]),
+            },
+        ],
+    );
+    let attrs: HashMap[string, string] = HashMap::new();
+    attrs.set("document.title", "Notes 嗨");
+    let tagged = export_configured(pages, attrs, true).as_slice();
+    for field in[
+        "/S /H2",
+        "/ParentTree ",
+        "/MarkInfo",
+        "/Type /Outlines",
+        "/Title <FEFF00C9006C0061006E>",
+        "/Title <FEFF004E006F007400650073002055E8>",
+    ] {
+        testing::assert(bytes::contains(tagged, field.to_bytes().as_slice()));
+    }
+    let untagged = export_configured(pages, attrs, false).as_slice();
+    testing::assert(!bytes::contains(untagged, b"/StructTreeRoot".as_slice()));
+    testing::assert(bytes::contains(untagged, b"/Type /Outlines".as_slice()));
 }
