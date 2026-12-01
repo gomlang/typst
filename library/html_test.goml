@@ -1,0 +1,32 @@
+package library;
+
+use module::values::{Value, Entry};
+use std::testing;
+
+#[test]
+fn html_attributes() {
+    let names = Vec::from_array([Value::Str("foo"), Value::Str("bar")]);
+    let input = Vec::from_array(
+        [
+            Entry { key: "class", value: Value::Array(names) },
+            Entry { key: "autofocus", value: Value::Bool(true) },
+            Entry { key: "hidden", value: Value::Bool(false) },
+        ],
+    );
+    let attrs = testing::expect_ok(typed_attributes("div", input), "typed div");
+    testing::assert_eq(attrs.len(), 2);
+    if let Value::Str(s) = attrs[0].value {
+        testing::assert_eq(s, "foo bar");
+    } else {
+        testing::assert(false);
+    }
+    testing::assert(
+        typed_attributes("div", Vec::from_array([Entry { key: "nope", value: Value::Int(1) }])).is_err(),
+    );
+    testing::assert(
+        html_call("elem", Vec::from_array([Value::Str("my-ELEM")]), Vec::new()).is_err(),
+    );
+    testing::assert(
+        html_call("img", Vec::from_array([Value::Str("invalid body")]), Vec::new()).is_err(),
+    );
+}

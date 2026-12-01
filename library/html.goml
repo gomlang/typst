@@ -1,0 +1,379 @@
+package library;
+
+use module::values;
+use module::values::{Element, Entry, Value};
+
+fn html_module() -> Value {
+    let entries = Vec::new();
+    for name in(HTML_TAGS + " elem frame").split(" ") {
+        entries.push(Entry { key: name, value: Value::Builtin("html." + name) });
+    }
+    Value::Module("html", entries)
+}
+
+fn html_tag(tag: string) -> Result[(), string] {
+    if tag == "" {
+        return Err("tag name must not be empty")
+    }
+    let mut upper = false;
+    for c in tag.chars() {
+        if c >= 'A' && c <= 'Z' {
+            upper = true;
+        } else if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+            return Err("the character \"" + c.to_string() + "\" is not valid in a tag name")
+        }
+    }
+    if tag.contains("-") {
+        if tag.byte_get(0) < b'a' || tag.byte_get(0) > b'z' {
+            return Err("custom element name must start with a lowercase letter")
+        }
+        if upper {
+            return Err("custom element name must not contain uppercase letters")
+        }
+        if has(
+            "annotation-xml color-profile font-face font-face-src font-face-uri font-face-format font-face-name missing-glyph",
+            tag,
+        ) {
+            return Err("name is reserved and not valid for a custom element")
+        }
+    }
+    Ok(())
+}
+
+fn html_key(key: string) -> Result[(), string] {
+    if key == "" {
+        return Err("attribute name must not be empty")
+    }
+    for c in key.chars() {
+        let n = c.to_u32();
+        if n <= 32 || n >= 127 && n <= 159 || n >= 0xfdd0 && n <= 0xfdef || (n & 0xfffe) == 0xfffe
+            || "\"'>/=".contains(c.to_string()) {
+            return Err("the character \"" + c.to_string() + "\" is not valid in an attribute name")
+        }
+    }
+    Ok(())
+}
+
+fn attr_num(v: Value) -> string {
+    match v {
+        Value::Float(x) => {
+            let s = values::repr(v);
+            if s.ends_with(".0") {
+                s.byte_slice(0, s.len() - 2)
+            } else {
+                s
+            }
+        },
+        _ => values::repr(v),
+    }
+}
+
+fn html_image_value(kind: string, entries: Vec[Entry]) -> Result[string, string] {
+    if kind == "SourceSize" {
+        let cond = values::lookup(entries, "condition").ok_or("missing key: condition")?;
+        let size = values::lookup(entries, "size").ok_or("missing key: size")?;
+        if let Value::Str(q) = cond {
+            if let Value::Length(_, _) = size {
+                return Ok("(" + q + ") " + values::repr(size))
+            }
+            return Err("expected length, found " + values::type_name(size))
+        }
+        return Err("expected string, found " + values::type_name(cond))
+    }
+    named_keys(entries, "src width density")?;
+    let src = values::lookup(entries, "src").ok_or("missing key: src")?;
+    let url = match src {
+        Value::Str(s) => s,
+        _ => return Err("expected string"),
+    };
+    if url == "" {
+        return Err("`src` must not be empty")
+    }
+    if url.starts_with(",") || url.ends_with(",") {
+        return Err("`src` must not start or end with a comma")
+    }
+    let w = values::lookup(entries, "width");
+    let d = values::lookup(entries, "density");
+    if let Some(width) = w {
+        if d.is_some() {
+            return Err("cannot specify both `width` and `density`")
+        }
+        let size = integer(width)?;
+        if size <= 0 {
+            return Err("number must be positive")
+        }
+        return Ok(url + " " + size.to_string() + "w")
+    }
+    if let Some(density) = d {
+        if number(density)? <= 0.0 {
+            return Err("number must be positive")
+        }
+        return Ok(url + " " + attr_num(density) + "d")
+    }
+    Ok(url)
+}
+
+fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
+    if kind.starts_with("space") || kind.starts_with("comma") {
+        let separator = if kind.starts_with("space") {
+            " "
+        } else {
+            ","
+        };
+        let inner = kind.byte_slice(7, kind.len());
+        if let Value::Array(items) = value {
+            let parts: Vec[string] = Vec::new();
+            for item in items {
+                let part = attr_type(inner, item)?.unwrap_or("");
+                if part.contains(separator) {
+                    return Err(
+                        "array item may not contain a "
+                            + if separator == " " {
+                                "space"
+                            } else {
+                                "comma"
+                            },
+                    )
+                }
+                parts.push(part);
+            }
+            return Ok(
+                Some(
+                    parts.join(
+                        if separator == "," {
+                            ", "
+                        } else {
+                            " "
+                        },
+                    ),
+                ),
+            )
+        }
+        if kind.byte_get(5) == b'?' {
+            return attr_type(inner, value)
+        }
+        return Err("expected array, found " + values::type_name(value))
+    }
+    if kind.starts_with("enum:") {
+        if let Value::Str(s) = value {
+            for option in kind.byte_slice(5, kind.len()).split(",") {
+                if option == s {
+                    return Ok(Some(s))
+                }
+            }
+        }
+        return Err("expected one of " + kind.byte_slice(5, kind.len()))
+    }
+    let mismatch = "expected " + kind + ", found " + values::type_name(value);
+    let result = match kind {
+        "Char" | "Str" => {
+            let s = match value {
+                Value::Str(s) => s,
+                _ => return Err(mismatch),
+            };
+            if kind == "Char" && s.char_count() != 1 {
+                return Err("expected exactly one character")
+            }
+            s
+        },
+        "Presence" | "TrueFalse" | "YesNo" | "OnOff" => {
+            let b = match value {
+                Value::Bool(b) => b,
+                _ => return Err(mismatch),
+            };
+            if kind == "Presence" {
+                if !b {
+                    return Ok(None)
+                }
+                ""
+            } else if kind == "YesNo" {
+                if b {
+                    "yes"
+                } else {
+                    "no"
+                }
+            } else if kind == "OnOff" {
+                if b {
+                    "on"
+                } else {
+                    "off"
+                }
+            } else {
+                b.to_string()
+            }
+        },
+        "Auto" => {
+            if values::type_name(value) != "auto" {
+                return Err(mismatch)
+            }
+            "auto"
+        },
+        "None" | "NoneEmpty" | "NoneUndefined" => {
+            if values::type_name(value) != "none" {
+                return Err(mismatch)
+            }
+            if kind == "NoneEmpty" {
+                ""
+            } else if kind == "NoneUndefined" {
+                "undefined"
+            } else {
+                "none"
+            }
+        },
+        "Int" | "PositiveInt" | "NonNegativeInt" => {
+            let i = integer(value)?;
+            if kind == "PositiveInt" && i <= 0 {
+                return Err("number must be positive")
+            }
+            if kind == "NonNegativeInt" && i < 0 {
+                return Err("number must be at least zero")
+            }
+            i.to_string()
+        },
+        "Float" | "PositiveFloat" => {
+            let n = number(value)?;
+            if kind == "PositiveFloat" && n <= 0.0 {
+                return Err("number must be positive")
+            }
+            attr_num(value)
+        },
+        "IconSize" => {
+            let items = match value {
+                Value::Array(xs) => xs,
+                _ => return Err(mismatch),
+            };
+            if items.len() != 2 {
+                return Err("expected exactly two dimensions")
+            }
+            let x = integer(items[0])?;
+            let y = integer(items[1])?;
+            if x < 0 || y < 0 {
+                return Err("number must be at least zero")
+            }
+            x.to_string() + "x" + y.to_string()
+        },
+        "ImageCandidate" | "SourceSize" => {
+            let entries = match value {
+                Value::Dict(es) => es,
+                _ => return Err(mismatch),
+            };
+            html_image_value(kind, entries)?
+        },
+        _ => return Err(mismatch),
+    };
+    Ok(Some(result))
+}
+
+fn typed_attributes(tag: string, named: Vec[Entry]) -> Result[Vec[Entry], string] {
+    let attrs = Vec::new();
+    let types = html_schema();
+    for entry in named {
+        let specific = types.get(tag + "." + entry.key).unwrap_or("");
+        let schema = if specific == "" {
+            types.get(entry.key).unwrap_or("")
+        } else {
+            specific
+        };
+        if schema == "" {
+            return Err("unexpected argument: " + entry.key)
+        }
+        let mut diag = "";
+        for kind in schema.split("|") {
+            match attr_type(kind, entry.value) {
+                Ok(Some(s)) => {
+                    attrs.push(Entry { key: entry.key, value: Value::Str(s) });
+                    diag = "";
+                    break;
+                },
+                Ok(None) => {
+                    diag = "";
+                    break;
+                },
+                Err(s) => {
+                    if diag == "" {
+                        diag = s;
+                    }
+                },
+            }
+        }
+        if diag != "" {
+            return Err(diag)
+        }
+    }
+    Ok(attrs)
+}
+
+fn html_call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name == "frame" {
+        arity(args, 1, 1)?;
+        return element("html.frame", args, named)
+    }
+    let raw = name == "elem";
+    let offset = if raw {
+        1
+    } else {
+        0
+    };
+    let tag = if raw {
+        arity(args, 1, 2)?;
+        match args[0] {
+            Value::Str(s) => s,
+            _ => return Err("expected string"),
+        }
+    } else {
+        name
+    };
+    html_tag(tag)?;
+    let is_void = has("area base br col embed hr img input link meta source track wbr", tag);
+    if !raw {
+        arity(
+            args,
+            0,
+            if is_void {
+                0
+            } else {
+                1
+            },
+        )?;
+    }
+    let attrs = if raw {
+        named_keys(named, "attrs")?;
+        let v = values::lookup(named, "attrs").unwrap_or(Value::Dict(Vec::new()));
+        match v {
+            Value::Dict(entries) => {
+                for e in entries {
+                    html_key(e.key)?;
+                    if values::type_name(e.value) != "str" {
+                        return Err("expected string, found " + values::type_name(e.value))
+                    }
+                }
+                entries
+            },
+            _ => return Err("expected dictionary"),
+        }
+    } else {
+        typed_attributes(tag, named)?
+    };
+    let kids = if args.len() > offset {
+        if !raw && (tag == "script" || tag == "style") && values::type_name(args[offset]) != "str" {
+            return Err("expected string")
+        }
+        children_of(args[offset])?
+    } else {
+        Vec::new()
+    };
+    let fields = Vec::from_array(
+        [
+            Entry { key: "tag", value: Value::Str(tag) },
+            Entry { key: "attrs", value: Value::Dict(attrs) },
+        ],
+    );
+    if kids.len() > 0 {
+        fields.push(Entry { key: "body", value: Value::Content(kids) });
+    }
+    Ok(
+        Value::Content(
+            Vec::from_array([Element { name: "html.elem", text: "", fields, children: kids }]),
+        ),
+    )
+}

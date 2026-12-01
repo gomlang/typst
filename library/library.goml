@@ -24,6 +24,10 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if name == "html" { return Some(html_module()) }
+    if let Some(key) = text::cut_prefix(name, "html.") {
+        if has(HTML_TAGS,key) || key == "elem" || key == "frame" {return Some(Value::Builtin(name))}
+    }
     if has(TYPES, name) {
         return Some(Value::Type(name))
     }
@@ -209,6 +213,7 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if let Some(key) = text::cut_prefix(name, "html.") {return html_call(key,args,named)}
     if let Some(key) = text::cut_prefix(name, "calc.") {
         return calculate(key, args, named)
     }
