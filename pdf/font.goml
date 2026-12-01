@@ -1,0 +1,171 @@
+package pdf;
+
+use module::fonts;
+use std::bytes;
+use std::text;
+
+struct PdfFont {
+    face: fonts::Face,
+    name: string,
+    scalars: Vec[isize],
+    cids: HashMap[isize, isize],
+}
+
+impl PdfFont {
+    fn new(face: fonts::Face, name: string) -> PdfFont {
+        PdfFont { face, name, scalars: Vec::new(), cids: HashMap::new() }
+    }
+
+    fn encode(self: PdfFont, scalar: isize) -> string {
+        if self.face.data.is_empty() {
+            return hex_number(win_ansi(scalar), 2)
+        }
+        if let Some(cid) = self.cids.get(scalar) {
+            return hex_number(cid, 4)
+        }
+        self.scalars.push(scalar);
+        let cid = self.scalars.len();
+        self.cids.set(scalar, cid);
+        hex_number(cid, 4)
+    }
+
+    fn to_unicode(self: PdfFont, writer: Writer) -> isize {
+        let cmap = text::StringBuilder::new();
+        cmap.write_string(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+        );
+        let mut i = 0;
+        while i < self.scalars.len() {
+            let count = if self.scalars.len() - i < 100 {
+                self.scalars.len() - i
+            } else {
+                100
+            };
+            cmap.write_line(f"{count} beginbfchar");
+            for j in i..(i + count) {
+                cmap.write_line(f"<{hex_number(j + 1, 4)}> <{unicode_hex(self.scalars[j])}>");
+            }
+            cmap.write_line("endbfchar");
+            i += count;
+        }
+        cmap.write_string("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend");
+        writer.stream("", bytes::Bytes::from_string(cmap.finish()))
+    }
+
+    fn emit(self: PdfFont, writer: Writer) -> isize {
+        if self.face.data.is_empty() {
+            return writer.object(
+                f"<< /Type /Font /Subtype /Type1 /BaseFont /{self.name} /Encoding /WinAnsiEncoding >>",
+            )
+        }
+        let face = self.face;
+        let name = pdf_name(self.name);
+        let units = face.units;
+        let program = writer.stream(f"/Length1 {face.data.len()}", face.data);
+        let head = face.table("head");
+        let hhea = face.table("hhea");
+        let bbox = text::StringBuilder::new();
+        for i in 0..4 {
+            let v = signed_word(face.data, head + 36 + 2 * i);
+            bbox.write_string(f" {v * 1000 / units}");
+        }
+        let ascent = signed_word(face.data, hhea + 4) * 1000 / units;
+        let descent = signed_word(face.data, hhea + 6) * 1000 / units;
+        let post = face.table("post");
+        let angle = if post > 0 {
+            signed_word(face.data, post + 4)
+        } else {
+            0
+        };
+        let descriptor = writer.object(
+            f"<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [{bbox.finish()}] /Ascent {ascent} /CapHeight {ascent} /Descent {descent} /ItalicAngle {angle} /StemV 80 /FontFile2 {program} 0 R >>",
+        );
+        let glyphs = bytes::Bytes::new();
+        glyphs.push(0);
+        glyphs.push(0);
+        let widths = text::StringBuilder::new();
+        for scalar in self.scalars {
+            let glyph = face.glyph_id(scalar);
+            glyphs.push((glyph >> 8).to_u8());
+            glyphs.push((glyph & 255).to_u8());
+            widths.write_string(f" {(face.advance(glyph) * 1000 + units / 2) / units}");
+        }
+        let gid_map = writer.stream("", glyphs);
+        let descendant = writer.object(
+            f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} 0 R /CIDToGIDMap {gid_map} 0 R /W [1 [{widths.finish()}]] >>",
+        );
+        let unicode = self.to_unicode(writer);
+        writer.object(
+            f"<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{descendant} 0 R] /ToUnicode {unicode} 0 R >>",
+        )
+    }
+}
+
+fn signed_word(data: bytes::Bytes, offset: isize) -> isize {
+    if offset < 0 || offset + 2 > data.len() {
+        return 0
+    }
+    let value = data.get(offset).to_isize() * 256 + data.get(offset + 1).to_isize();
+    if value >= 32768 {
+        value - 65536
+    } else {
+        value
+    }
+}
+
+fn pdf_name(value: string) -> string {
+    let result = text::StringBuilder::new();
+    for b in value.to_bytes() {
+        if b <= 32 || b >= 127 || b == b'#' || b == b'(' || b == b')' || b == b'<' || b == b'>'
+            || b == b'['
+            || b == b']'
+            || b == b'{'
+            || b == b'}'
+            || b == b'/'
+            || b == b'%' {
+            result.write_string("#" + hex_number(b.to_isize(), 2))
+        } else {
+            result.write_char(char_from_u32(b.to_u32()).unwrap_or('_'))
+        }
+    }
+    result.finish()
+}
+
+fn win_ansi(scalar: isize) -> isize {
+    if scalar < 128 || (scalar >= 160 && scalar <= 255) {
+        return scalar
+    }
+    let special = "€\uFFFD‚ƒ„…†‡ˆ‰Š‹Œ\uFFFDŽ\uFFFD\uFFFD‘’“”•–—˜™š›œ\uFFFDžŸ";
+    let mut code = 128;
+    for c in special.chars() {
+        if c.to_u32().to_isize() == scalar {
+            return code
+        }
+        code += 1;
+    }
+    63
+}
+
+fn base_font_name(bold: bool, italic: bool, mono: bool) -> string {
+    if mono {
+        if bold && italic {
+            "Courier-BoldOblique"
+        } else if bold {
+            "Courier-Bold"
+        } else if italic {
+            "Courier-Oblique"
+        } else {
+            "Courier"
+        }
+    } else {
+        if bold && italic {
+            "Times-BoldItalic"
+        } else if bold {
+            "Times-Bold"
+        } else if italic {
+            "Times-Italic"
+        } else {
+            "Times-Roman"
+        }
+    }
+}

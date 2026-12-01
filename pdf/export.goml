@@ -1,0 +1,127 @@
+package pdf;
+
+use module::fonts;
+use module::layout;
+use std::bytes;
+use std::encoding::hex;
+use std::text;
+
+struct Resources {
+    book: fonts::FontBook,
+    faces: Vec[PdfFont],
+    indices: HashMap[string, isize],
+}
+
+impl Resources {
+    fn index(self: Resources, run: layout::TextRun, scalar: isize) -> isize {
+        let face = self.book.select(scalar, run.bold, run.italic, run.mono);
+        let name = if face.data.is_empty() {
+            base_font_name(run.bold, run.italic, run.mono)
+        } else {
+            face.name
+        };
+        if let Some(index) = self.indices.get(name) {
+            // A CID is two bytes. Start another encoding of the same face when needed.
+            let font = self.faces[index];
+            if font.scalars.len() < 65535 || font.cids.get(scalar).is_some() {
+                return index
+            }
+        }
+        let index = self.faces.len();
+        self.faces.push(PdfFont::new(face, name));
+        self.indices.set(name, index);
+        index
+    }
+
+    fn emit(self: Resources, writer: Writer) -> isize {
+        let entries = text::StringBuilder::new();
+        for index in 0..self.faces.len() {
+            let id = self.faces[index].emit(writer);
+            entries.write_string(f" /F{index} {id} 0 R");
+        }
+        writer.object(f"<< /Font <<{entries.finish()} >> >>")
+    }
+}
+
+fn write_run(
+    commands: text::StringBuilder,
+    fonts_used: Resources,
+    run: layout::TextRun,
+    height: f64,
+) -> () {
+    if run.text == "" {
+        return
+    }
+    let size = real(run.size);
+    commands.write_line(f"BT 1 0 0 1 {real(run.x)} {real(height - run.y)} Tm");
+    let mut last = -1;
+    for character in run.text.chars() {
+        let scalar = character.to_u32().to_isize();
+        let index = fonts_used.index(run, scalar);
+        if last != index {
+            if last >= 0 {
+                commands.write_line("> Tj")
+            }
+            commands.write_string(f"/F{index} {size} Tf <");
+            last = index;
+        }
+        commands.write_string(fonts_used.faces[index].encode(scalar));
+    }
+    commands.write_line("> Tj ET")
+}
+
+fn annotation(writer: Writer, run: layout::TextRun, height: f64) -> isize {
+    let left = real(run.x);
+    let bottom = real(height - run.y - 0.22 * run.size);
+    let right = real(run.x + run.width);
+    let top = real(height - run.y + 0.8 * run.size);
+    let uri = hex::encode_upper(bytes::Bytes::from_string(run.link));
+    writer.object(
+        f"<< /Type /Annot /Subtype /Link /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] /A << /S /URI /URI <{uri}> >> >>",
+    )
+}
+
+pub fn export_with_fonts(pages: Vec[layout::Page], book: fonts::FontBook) -> bytes::Bytes {
+    let writer = Writer::new();
+    let catalog = writer.reserve();
+    let tree = writer.reserve();
+    let kids = text::StringBuilder::new();
+    let resources = Resources { book, faces: Vec::new(), indices: HashMap::new() };
+    for page in pages {
+        let commands = text::StringBuilder::new();
+        let annotations = text::StringBuilder::new();
+        for rule in page.rules {
+            commands.write_line(
+                f"{real(rule.x)} {real(page.height - rule.y - rule.height)} {real(rule.width)} {real(rule.height)} re f",
+            );
+        }
+        for run in page.runs {
+            write_run(commands, resources, run, page.height);
+            if run.link != "" {
+                annotations.write_string(f" {annotation(writer, run, page.height)} 0 R");
+            }
+        }
+        let stream = writer.stream("", bytes::Bytes::from_string(commands.finish()));
+        let annots = if annotations.is_empty() {
+            ""
+        } else {
+            f"/Annots [{annotations.finish()}]"
+        };
+        let id = writer.object(
+            f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {real(page.width)} {real(page.height)}] /Contents {stream} 0 R {annots} >>",
+        );
+        kids.write_string(f" {id} 0 R");
+    }
+    let resources_id = resources.emit(writer);
+    writer.define(
+        tree,
+        f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] /Resources {resources_id} 0 R >>",
+    );
+    writer.define(catalog, f"<< /Type /Catalog /Pages {tree} 0 R >>");
+    let info = writer.object("<< /Creator (Typst) /Producer (Typst GoML) >>");
+    writer.finish(catalog, info)
+}
+
+pub fn export(pages: Vec[layout::Page]) -> bytes::Bytes {
+    export_with_fonts(pages, fonts::FontBook::system())
+}

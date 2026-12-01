@@ -1,0 +1,94 @@
+package pdf;
+
+use std::bytes;
+use std::num;
+use std::text;
+
+struct Writer {
+    objects: Vec[bytes::Bytes],
+}
+
+fn ascii(data: bytes::Bytes, value: string) -> () {
+    data.extend_from_slice(value.to_bytes().as_slice())
+}
+
+impl Writer {
+    fn new() -> Writer {
+        Writer { objects: Vec::new() }
+    }
+
+    fn reserve(self: Writer) -> isize {
+        self.objects.push(bytes::Bytes::new());
+        self.objects.len()
+    }
+
+    fn define(self: Writer, id: isize, value: string) -> () {
+        self.objects[id - 1] = bytes::Bytes::from_string(value);
+    }
+
+    fn object(self: Writer, value: string) -> isize {
+        let id = self.reserve();
+        self.define(id, value);
+        id
+    }
+
+    fn stream(self: Writer, fields: string, value: bytes::Bytes) -> isize {
+        let data = bytes::Bytes::with_capacity(value.len() + 80);
+        ascii(data, f"<< /Length {value.len()} {fields} >>\nstream\n");
+        data.extend_from_slice(value.as_slice());
+        ascii(data, "\nendstream");
+        self.objects.push(data);
+        self.objects.len()
+    }
+
+    fn finish(self: Writer, catalog: isize, info: isize) -> bytes::Bytes {
+        let output = bytes::Bytes::from_string("%PDF-1.7\n%");
+        let marker: [byte; 4] = [0xe2, 0xe3, 0xcf, 0xd3];
+        for b in marker {
+            output.push(b)
+        }
+        output.push(b'\n');
+        let offsets: Vec[isize] = Vec::new();
+        for i in 0..self.objects.len() {
+            offsets.push(output.len());
+            ascii(output, f"{i + 1} 0 obj\n");
+            output.extend_from_slice(self.objects[i].as_slice());
+            ascii(output, "\nendobj\n");
+        }
+        let start = output.len();
+        let size = offsets.len() + 1;
+        ascii(output, f"xref\n0 {size}\n0000000000 65535 f \n");
+        for offset in offsets {
+            let digits = offset.to_string();
+            ascii(output, text::repeat("0", 10 - digits.byte_len()) + digits + " 00000 n \n");
+        }
+        ascii(
+            output,
+            f"trailer\n<< /Size {size} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{start}\n%%EOF\n",
+        );
+        output
+    }
+}
+
+fn real(value: f64) -> string {
+    // PDF numbers have no exponent notation.
+    num::format_float64_shortest(value, num::FloatNotation::Fixed, 512).unwrap_or("0")
+}
+
+fn hex_number(value: isize, digits: isize) -> string {
+    let alphabet = "0123456789ABCDEF";
+    let output = text::StringBuilder::with_capacity(digits);
+    for i in 0..digits {
+        let nibble = (value >> ((digits - i - 1) * 4)) & 15;
+        output.write_string(alphabet.byte_slice(nibble, nibble + 1));
+    }
+    output.finish()
+}
+
+fn unicode_hex(scalar: isize) -> string {
+    if scalar < 65536 {
+        return hex_number(scalar, 4)
+    }
+    let rest = scalar - 65536;
+    hex_number(0xd800 + (rest >> 10), 4) + hex_number(0xdc00 + (rest & 1023), 4)
+}

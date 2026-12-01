@@ -1,0 +1,39 @@
+package pdf;
+
+use module::layout;
+use std::bytes;
+use std::testing;
+use std::text;
+
+#[test]
+fn cross_references_use_binary_byte_offsets() -> () {
+    let writer = Writer::new();
+    let catalog = writer.object("<< /Type /Catalog >>");
+    let data = bytes::Bytes::new();
+    data.push(0);
+    data.push(255);
+    let stream = writer.stream("", data);
+    let info = writer.object("<<>>");
+    let pdf = writer.finish(catalog, info).as_slice();
+    for id in[catalog, stream, info] {
+        let offset = bytes::find(pdf, f"{id} 0 obj\n".to_bytes().as_slice()).unwrap_or(-1);
+        testing::assert(offset > 0);
+        let digits = offset.to_string();
+        let entry = text::repeat("0", 10 - digits.byte_len()) + digits + " 00000 n \n";
+        testing::assert(bytes::contains(pdf, entry.to_bytes().as_slice()));
+    }
+    let xref = bytes::find(pdf, b"xref\n".as_slice()).unwrap_or(-1);
+    testing::assert(bytes::ends_with(pdf, f"startxref\n{xref}\n%%EOF\n".to_bytes().as_slice()));
+}
+
+#[test]
+fn coordinates_and_unicode_scalars() -> () {
+    let rules: Vec[layout::Rule] = Vec::new();
+    rules.push(layout::Rule { x: 5.0, y: 20.0, width: 17.0, height: 1.5 });
+    let pages: Vec[layout::Page] = Vec::new();
+    pages.push(layout::Page { width: 200.0, height: 300.0, rules, runs: Vec::new() });
+    let pdf = export(pages).as_slice();
+    testing::assert(bytes::contains(pdf, b"5 278.5 17 1.5 re f".as_slice()));
+    testing::assert(bytes::contains(pdf, b"/MediaBox [0 0 200 300]".as_slice()));
+    testing::assert(unicode_hex(0x1f600) == "D83DDE00");
+}
