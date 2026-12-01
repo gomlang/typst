@@ -34,11 +34,15 @@ pub struct Face {
 }
 
 fn lookup(data: bytes::Bytes, tag: string) -> isize {
+    table_at(data, 0, tag)
+}
+
+fn table_at(data: bytes::Bytes, directory: isize, tag: string) -> isize {
     if tag.byte_len() != 4 { return 0 }
-    let n = unsigned16(data, 4);
-    if 12 + 16 * n > data.len() { return 0 }
+    let n = unsigned16(data, directory + 4);
+    if directory + 12 + 16 * n > data.len() { return 0 }
     for i in 0..n {
-        let p = 12 + 16 * i;
+        let p = directory + 12 + 16 * i;
         if data.get(p) == tag.byte_get(0) && data.get(p + 1) == tag.byte_get(1)
             && data.get(p + 2) == tag.byte_get(2) && data.get(p + 3) == tag.byte_get(3) {
             let offset = unsigned32(data, p + 8);

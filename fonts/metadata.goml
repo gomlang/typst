@@ -1,0 +1,85 @@
+package fonts;
+
+use std::bytes;
+use std::bytes::endian;
+use std::utf16;
+use std::text;
+
+fn font_name(data:bytes::Bytes, names:isize, id:isize) -> Option[string] {
+    if names==0 {return None}
+    let count=unsigned16(data,names+2);
+    let strings=names+unsigned16(data,names+4);
+    if names+6+count*12>data.len() {return None}
+    for i in 0..count {
+        let p=names+6+i*12;
+        let platform=unsigned16(data,p);
+        if unsigned16(data,p+6)!=id {continue}
+        let begin=strings+unsigned16(data,p+10);
+        let end=begin+unsigned16(data,p+8);
+        if end>data.len() || end==begin {continue}
+        if platform==0 || platform==3 {
+            if let Ok(name)=utf16::decode_bytes(data.slice(begin,end),endian::Endian::Big) {return Some(name)}
+        } else if platform==1 && unsigned16(data,p+2)==0 {
+            let result=text::StringBuilder::new();
+            let high="ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+            for j in begin..end {
+                let b=data.get(j).to_isize();
+                if b<128 {result.write_char(char_from_u32(b.to_u32()).unwrap_or('�'));}
+                else {result.write_string(text::slice_chars(high,b-128,b-127).unwrap_or("�"));}
+            }
+            return Some(result.finish())
+        }
+    }
+    None
+}
+
+fn cut_one(value:string, suffixes:Vec[string])->Option[string] {
+    for suffix in suffixes {if let Some(rest)=text::cut_suffix(value,suffix) {return Some(rest)}}
+    None
+}
+
+fn typographic_family(name:string)->string {
+    let family=text::trim_start_chars(text::trim(name),".");
+    let mut trimmed = text::to_ascii_lowercase(family);
+    let styles=Vec::from_array(["normal","italic","oblique","slanted","thin","th","hairline","light","lt","regular","medium","med","md","bold","bd","demi","extb","black","blk","bk","heavy","narrow","condensed","cond","cn","cd","compressed","expanded","exp","vf","var","variable"]);
+    let prefixes=Vec::from_array(["extra","ext","ex","x","semi","sem","sm","demi","dem","ultra"]);
+    let separators=Vec::from_array([" ","-","_"]);
+    loop {
+        let previous=trimmed;
+        let mut t=trimmed;
+        while let Some(rest)=cut_one(t,styles) {t=rest;}
+        if t==trimmed {break}
+        if let Some(rest)=cut_one(t,separators) {trimmed=rest;t=rest;}
+        if let Some(rest)=cut_one(t,prefixes) {
+            if let Some(base)=cut_one(rest,separators) {trimmed=base;}
+        }
+        if previous==trimmed {break}
+    }
+    family.byte_slice(0,trimmed.byte_len())
+}
+
+fn scan_font_file(file:string,data:bytes::Bytes,embedded:bool,out:Vec[Record])->() {
+    let ttc=unsigned32(data,0)==0x74746366;
+    let n=if ttc {unsigned32(data,8)} else {1};
+    if ttc && 12+4*n>data.len() {return}
+    for index in 0..n {
+        let directory=if ttc {unsigned32(data,12+4*index)} else {0};
+        let names=table_at(data,directory,"name");
+        let Some(raw)=font_name(data,names,1) else {continue};
+        let family=typographic_family(raw);
+        let ps=font_name(data,names,6).unwrap_or("");
+        let full=text::to_ascii_lowercase(font_name(data,names,4).unwrap_or(""));
+        let os2=table_at(data,directory,"OS/2");
+        let head=table_at(data,directory,"head");
+        let legacy_italic=head!=0 && unsigned16(data,head+44)&2!=0;
+        let flags=if os2!=0 {unsigned16(data,os2+62)} else {0};
+        let italic=if os2!=0 {flags&1!=0} else {legacy_italic};
+        let style=if italic || text::find(full,"italic").is_some() {"Italic"}
+            else if flags&512!=0 || text::find(full,"oblique").is_some() || text::find(full,"slanted").is_some() {"Oblique"} else {"Normal"};
+        let weight=if os2!=0 {unsigned16(data,os2+4)} else {400};
+        let width=if os2!=0 {unsigned16(data,os2+6)} else {5};
+        let widths=[1000,500,625,750,875,1000,1125,1250,1500,2000];
+        let stretch=if width>0 && width<10 {widths[width]} else {1000};
+        out.push(corrected_record(ps,Record{family,style,weight,stretch,file,index,embedded}));
+    }
+}
