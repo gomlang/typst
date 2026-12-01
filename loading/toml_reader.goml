@@ -1,0 +1,223 @@
+package loading;
+
+use module::values;
+use module::values::{Entry,Value};
+use std::num;
+use std::text;
+use std::toml;
+
+struct TomlReader {
+    source:string,
+    cursor:Ref[isize],
+}
+
+impl TomlReader {
+    fn peek(self:TomlReader) -> byte {
+        let p=self.cursor.get();
+        if p>=self.source.byte_len() {0} else {self.source.byte_get(p)}
+    }
+
+    fn take(self:TomlReader,ch:byte) -> bool {
+        if self.peek()!=ch {return false}
+        self.cursor.set(self.cursor.get()+1);
+        true
+    }
+
+    fn expect(self:TomlReader,ch:byte) -> Result[(),string] {
+        if self.take(ch) {Ok(())} else {Err(f"unexpected TOML syntax at byte {self.cursor.get()}")}
+    }
+
+    fn skip(self:TomlReader,lines:bool) -> () {
+        loop {
+            let c=self.peek();
+            if c==32 || c==9 || (lines && (c==13 || c==10)) {self.cursor.set(self.cursor.get()+1);continue}
+            if c==35 && lines {
+                while self.peek()!=0 && self.peek()!=10 {self.cursor.set(self.cursor.get()+1);}
+                continue
+            }
+            break
+        }
+    }
+
+    fn quoted(self:TomlReader,multiline:bool) -> Result[string,string] {
+        let start=self.cursor.get();
+        let quote=self.peek();
+        self.cursor.set(start+1);
+        let triple=multiline && self.cursor.get()+2<=self.source.byte_len() && self.source.byte_get(start+1)==quote && self.source.byte_get(start+2)==quote;
+        if triple {self.cursor.set(start+3);}
+        if triple && self.take(13) {self.expect(10)?;} else if triple {let _=self.take(10);}
+        let out=text::StringBuilder::new();
+        let mut segment=self.cursor.get();
+        loop {
+            let pos=self.cursor.get();
+            let c=self.peek();
+            if c==0 || (!triple && (c==13 || c==10)) {return Err("unterminated TOML string")}
+            self.cursor.set(pos+1);
+            if c==quote {
+                if triple {
+                    if self.cursor.get()+2>self.source.byte_len() || self.source.byte_get(pos+1)!=quote || self.source.byte_get(pos+2)!=quote {continue}
+                    self.cursor.set(pos+3);
+                    for _ in 0..2 {if self.take(quote) {out.write_string(self.source.byte_slice(pos,pos+1));}}
+                }
+                out.write_string(self.source.byte_slice(segment,pos));
+                return Ok(out.finish())
+            }
+            if c==92 && quote==34 {
+                out.write_string(self.source.byte_slice(segment,pos));
+                let code=self.peek();
+                if triple && (code==32 || code==9 || code==13 || code==10) {
+                    self.skip(false);
+                    if self.take(13) {self.expect(10)?;} else {self.expect(10)?;}
+                    while self.peek()==32 || self.peek()==9 || self.peek()==10 || self.peek()==13 {self.cursor.set(self.cursor.get()+1);}
+                } else {
+                    self.cursor.set(self.cursor.get()+1);
+                    let n=if code==85 {8} else if code==117 {4} else {0};
+                    let end=self.cursor.get()+n;
+                    if end>self.source.byte_len() {return Err("invalid TOML escape")}
+                    let escaped=self.source.byte_slice(pos,end);
+                    out.write_string(text::unquote("\""+escaped+"\"",32).map_err(|_|"invalid TOML escape")?);
+                    self.cursor.set(end);
+                }
+                segment=self.cursor.get();
+            }
+        }
+    }
+
+    fn keys(self:TomlReader) -> Result[Vec[string],string] {
+        let keys=Vec::new();
+        loop {
+            self.skip(false);
+            let c=self.peek();
+            if c==34 || c==39 {keys.push(self.quoted(false)?);}
+            else {
+                let start=self.cursor.get();
+                while bare_key(self.peek()) {self.cursor.set(self.cursor.get()+1);}
+                if start==self.cursor.get() {return Err("expected TOML key")}
+                keys.push(self.source.byte_slice(start,self.cursor.get()));
+            }
+            self.skip(false);
+            if !self.take(46) {break}
+        }
+        Ok(keys)
+    }
+
+    fn value(self:TomlReader,depth:isize) -> Result[Value,string] {
+        if depth>256 {return Err("TOML nesting limit exceeded")}
+        self.skip(false);
+        let c=self.peek();
+        if c==34 || c==39 {return Ok(Value::Str(self.quoted(true)?))}
+        if self.take(91) {
+            let items=Vec::new();
+            self.skip(true);
+            while !self.take(93) {
+                items.push(self.value(depth+1)?);
+                self.skip(true);
+                if self.take(93) {break}
+                self.expect(44)?;
+                self.skip(true);
+            }
+            return Ok(Value::Array(items))
+        }
+        if self.take(123) {
+            let fields=Vec::new();
+            self.skip(false);
+            if self.take(125) {return Ok(Value::Dict(fields))}
+            loop {
+                let keys=self.keys()?;
+                self.expect(61)?;
+                assign_toml(fields,keys,self.value(depth+1)?)?;
+                self.skip(false);
+                if self.take(125) {break}
+                self.expect(44)?;
+            }
+            return Ok(Value::Dict(fields))
+        }
+        let start=self.cursor.get();
+        loop {
+            let b=self.peek();
+            if b==0 || b==10 || b==13 || b==35 || b==44 || b==93 || b==125 {break}
+            self.cursor.set(self.cursor.get()+1);
+        }
+        let token=text::trim(self.source.byte_slice(start,self.cursor.get()));
+        return toml_atom(token)
+    }
+}
+
+fn bare_key(c:byte) -> bool {
+    (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==45 || c==95
+}
+
+fn toml_atom(token:string) -> Result[Value,string] {
+    if token=="" {return Err("missing TOML value")}
+    let raw=text::replace(token,"_","");
+    if !raw.contains(".") && !raw.contains("e") && !raw.contains("E") {
+        let radix=if raw.starts_with("0x") {16} else if raw.starts_with("0o") {8} else if raw.starts_with("0b") {2} else {10};
+        let digits=if radix!=10 {raw.byte_slice(2,raw.byte_len())} else {raw};
+        if let Ok(n)=num::parse_int_bits(digits,radix,64) {return Ok(Value::Int(n))}
+        let mut integer=true;
+        let mut start=0;
+        if digits.starts_with("-") || digits.starts_with("+") {start=1;}
+        for i in start..digits.byte_len() {let c=digits.byte_get(i);if c<48 || c>57 {integer=false;break}}
+        if integer {return Err("TOML integer out of range")}
+    }
+    let table=toml::parse("v = "+token)?;
+    from_toml(toml::field(table,"v").ok_or("missing TOML value")?)
+}
+
+fn follow_table(fields:Vec[Entry],key:string) -> Result[Vec[Entry],string] {
+    if let Some(v)=values::lookup(fields,key) {
+        if let Value::Dict(nested)=v {return Ok(nested)}
+        if let Value::Array(items)=v {
+            if !items.is_empty() {if let Value::Dict(nested)=items[items.len()-1] {return Ok(nested)}}
+        }
+        return Err("expected TOML table")
+    }
+    let nested=Vec::new();
+    fields.push(Entry{key:key,value:Value::Dict(nested)});
+    Ok(nested)
+}
+
+fn assign_toml(fields:Vec[Entry],keys:Vec[string],value:Value) -> Result[(),string] {
+    let mut parent=fields;
+    for i in 0..keys.len()-1 {parent=follow_table(parent,keys[i])?;}
+    let key=keys[keys.len()-1];
+    if values::lookup(parent,key).is_some() {return Err("duplicate TOML key "+key)}
+    parent.push(Entry{key:key,value:value});
+    Ok(())
+}
+
+fn read_toml(source:string) -> Result[Value,string] {
+    let r=TomlReader{source:source,cursor:Ref::new(0)};
+    let root=Vec::new();
+    let mut fields=root;
+    loop {
+        r.skip(true);
+        if r.cursor.get()>=source.byte_len() {break}
+        if r.take(91) {
+            let array=r.take(91);
+            let keys=r.keys()?;
+            r.expect(93)?;
+            fields=root;
+            if array {r.expect(93)?;}
+            for i in 0..keys.len()-1 {fields=follow_table(fields,keys[i])?;}
+            let last=keys[keys.len()-1];
+            if array {
+                let rows=match values::lookup(fields,last) {
+                    Some(Value::Array(v))=>v,
+                    None=>{let v=Vec::new();fields.push(Entry{key:last,value:Value::Array(v)});v},
+                    _=>return Err("expected TOML table array"),
+                };
+                fields=Vec::new();
+                rows.push(Value::Dict(fields));
+            } else {fields=follow_table(fields,last)?;}
+        } else {
+            let keys=r.keys()?;
+            r.expect(61)?;
+            assign_toml(fields,keys,r.value(0)?)?;
+        }
+        r.skip(false);
+        let c=r.peek();
+        if c!=0 && c!=13 && c!=10 && c!=35 {return Err("unexpected data after TOML value")}
+    }
+    Ok(Value::Dict(root))
+}

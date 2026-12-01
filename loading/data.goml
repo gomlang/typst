@@ -62,8 +62,8 @@ pub fn builtin(name:string,args:Vec[Value],named:Vec[Entry]) -> Result[Value,str
     match name {
         "read"=>Ok(Value::Str(source)),
         "json"=>from_json(json::parse(source)?),
-        "yaml"=>from_json(yaml::to_json(yaml::parse(source).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?),
-        "toml"=>from_json(json::from_serde_value(toml::into_serde_value(toml::parse(source)?))),
+        "yaml"=>from_yaml(yaml::parse(source).map_err(|e|e.to_string())?),
+        "toml"=>read_toml(source),
         _=>Err(f"unknown data format: {name}"),
     }
 }

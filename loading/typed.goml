@@ -1,0 +1,78 @@
+package loading;
+
+use module::values;
+use module::values::{Entry,Value};
+use ecosystem::yaml;
+use std::num;
+use std::toml;
+
+fn from_yaml(v:yaml::Value) -> Result[Value,string] {
+    Ok(match v {
+        Null=>Value::None,
+        Bool(b)=>Value::Bool(b),
+        String(s)=>Value::Str(s),
+        Integer(s)=>{
+            if let Ok(i)=num::parse_int_bits(s,10,64) {return Ok(Value::Int(i))}
+            Value::Float(num::parse_float64_structured(s).map_err(|_|"invalid YAML integer")?)
+        },
+        Float(s)=>Value::Float(num::parse_float64_structured(s).map_err(|_|"invalid YAML float")?),
+        Sequence(items)=>{
+            let result=Vec::new();
+            for item in items {result.push(from_yaml(item)?);}
+            Value::Array(result)
+        },
+        Mapping(items)=>{
+            let result=Vec::new();
+            for (key,item) in items {
+                let name=match key {
+                    String(s)|Integer(s)|Float(s)=>s,
+                    Bool(b)=>b.to_string(),
+                    _=>return Err("unsupported YAML mapping key"),
+                };
+                values::insert_entry(result,name,from_yaml(item)?);
+            }
+            Value::Dict(result)
+        },
+    })
+}
+
+fn toml_date(s:string) -> Result[Value,string] {
+    let fields=Vec::new();
+    let has_date=s.byte_len()>=10 && s.byte_get(4)==45;
+    let mut at=0;
+    if has_date {
+        for (key,start,end) in [("year",0,4),("month",5,7),("day",8,10)] {
+            let n=num::parse_int_bits(s.byte_slice(start,end),10,64).map_err(|_|"invalid TOML date")?;
+            fields.push(Entry{key:key,value:Value::Int(n)});
+        }
+        at=11;
+    }
+    if !has_date || s.byte_len()>10 {
+        if s.byte_len()<at+8 {return Err("invalid TOML time")}
+        for (key,offset) in [("hour",0),("minute",3),("second",6)] {
+            let n=num::parse_int_bits(s.byte_slice(at+offset,at+offset+2),10,64).map_err(|_|"invalid TOML time")?;
+            fields.push(Entry{key:key,value:Value::Int(n)});
+        }
+    }
+    values::construct_datetime(fields)
+}
+
+fn from_toml(v:toml::Value) -> Result[Value,string] {
+    Ok(match v {
+        String(s)=>Value::Str(s),
+        Integer(n)=>Value::Int(n),
+        Float(n)=>Value::Float(n),
+        Boolean(b)=>Value::Bool(b),
+        Datetime(s)=>return toml_date(s),
+        Array(items)=>{
+            let result=Vec::new();
+            for item in items {result.push(from_toml(item)?);}
+            Value::Array(result)
+        },
+        Table(items)=>{
+            let result=Vec::new();
+            for (key,item) in items {result.push(Entry{key:key,value:from_toml(item)?});}
+            Value::Dict(result)
+        },
+    })
+}

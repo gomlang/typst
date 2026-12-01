@@ -246,7 +246,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                 }
             }
         }
-        let result = math::pow(x, y);
+        let result = if x==math::E {math::exp(y)} else {math::pow(x,y)};
         if math::is_nan(result) {
             return Err("the result is not a real number")
         }
@@ -260,7 +260,15 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         if x < 0.0 && n % 2 == 0 {
             return Err("negative numbers do not have a real nth root when n is even")
         }
-        let result = math::pow(magnitude(x), 1.0 / y);
+        let a=magnitude(x);
+        let mut result=math::pow(a,1.0/y);
+        if n==2 {result=math::sqrt(a);}
+        if n== -2 {result=1.0/math::sqrt(a);}
+        if (n==3 || n== -3) && a>0.0 && math::is_finite(a) {
+            let r=math::pow(a,1.0/3.0);
+            let refined=r+(a/(r*r)-r)/3.0;
+            result=if n==3 {refined} else {1.0/refined};
+        }
         return Ok(
             Value::Float(
                 if x < 0.0 {
