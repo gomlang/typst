@@ -6,6 +6,26 @@ use module::values;
 use module::values::{Value, Entry, Element};
 
 impl Vm {
+    pub fn citation_style_source(self: Vm, node: Node, value: Value) -> Result[Value, Error] {
+        match value {
+            Value::Str(path) => {
+                let names = path.split("/");
+                if names[names.len() - 1].contains(".") {
+                    return Ok(Value::Bytes(self.read_bytes(node, self.origin, path)?))
+                }
+                Ok(value)
+            },
+            Value::Path(root, path) => Ok(Value::Bytes(self.read_bytes(node, root, path)?)),
+            Value::Bytes(_) | Value::Auto => Ok(value),
+            _ => Err(
+                error(
+                    node,
+                    "expected string, bytes, or path, found " + values::describe_type(value),
+                ),
+            ),
+        }
+    }
+
     fn bibliography(self: Vm, node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[
         Value,
         Error,
@@ -52,6 +72,9 @@ impl Vm {
             return Err(error(location, "duplicate bibliography keys: " + duplicates.join(", ")))
         }
         let fields = named.copy();
+        if let Some(style) = values::lookup(fields, "style") {
+            values::insert_entry(fields, "style", self.citation_style_source(node, style)?);
+        }
         values::insert_entry(fields, "sources", args[0]);
         values::insert_entry(fields, "__works", Value::Dict(works));
         Ok(

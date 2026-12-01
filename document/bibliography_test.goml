@@ -42,3 +42,39 @@ fn custom_csl_uses_variables_macros_names_dates_and_prefixes() -> () {
     bibliography_rows(doc.body, "bibliography.entry", rows);
     testing::assert_eq(rows.join(""), "0/entry=Jane Doe: A book (2000)");
 }
+
+#[test]
+fn numeric_citation_ranges_retain_links_for_hidden_entries() -> () {
+    let src = "#let bib=bytes(\"@book{a,title={A}} @book{b,title={B}} @book{c,title={C}}\")\n@a @b @c\n#bibliography(bib,style:\"american-physics-society\",title:none)";
+    let doc = testing::expect_ok(compile(src), "compile numeric range");
+    let par = doc.body.children[0];
+    testing::assert_eq(text_value(par), "1–3");
+    let rows = Vec::new();
+    bibliography_rows(par, "cite", rows);
+    testing::assert_eq(rows.join(";"), "0/a=1;0/b=;0/c=3");
+}
+
+#[test]
+fn citation_style_files_and_ibid_history() -> () {
+    let style = "<style class='note'><info><title>Notes</title></info><citation><layout><choose><if position='ibid-with-locator'><text variable='locator'/></if><else-if position='ibid'><text value='again'/></else-if><else><text variable='title'/></else></choose></layout></citation></style>";
+    let source = "#set cite(style:\"notes.csl\")\n@a\n\n@a[p5]\n\n@a[p5]\n\n#bibliography(bytes(\"@book{a,title={First}}\"))";
+    let doc = testing::expect_ok(
+        compile_target(
+            source,
+            "main.typ",
+            |_, _| Err("no import"),
+            |_, p| if p == "notes.csl" {
+                Ok(std::utf8::encode(style))
+            } else {
+                Err("unknown stylesheet")
+            },
+            |o, p| Ok((o, p)),
+            Vec::new(),
+            "paged",
+        ),
+        "render note style",
+    );
+    let rows = Vec::new();
+    bibliography_rows(doc.body, "footnote", rows);
+    testing::assert_eq(rows.join(";"), "=First;=p5;=again");
+}

@@ -283,6 +283,15 @@ impl Vm {
             return self.file_call(node, name, pos, named);
         }
         let value = library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))?;
+        if name == "cite" {
+            if let Value::Content(elements) = value {
+                for elem in elements {
+                    if let Some(style) = values::lookup(elem.fields, "style") {
+                        values::insert_entry(elem.fields,"style",self.citation_style_source(node, style)?);
+                    }
+                }
+            }
+        }
         if name == "ref" || name == "cite" {
             if let Value::Content(elements) = value {
                 for elem in elements { elem.fields.push(self.source_span(node)); }

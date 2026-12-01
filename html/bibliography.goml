@@ -192,6 +192,7 @@ fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string]
 }
 
 fn cite_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    if property(c, "citation-hidden", "") == "true" {return Ok(()); }
     let key = property(c, "bibliography-link", property(c, "key", ""));
     let before = property(c, "link-prefix", "");
     let after = property(c, "link-suffix", "");

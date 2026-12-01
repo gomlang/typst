@@ -165,18 +165,27 @@ fn localized(terms: Node, key: string, form: string, plural: bool) -> Option[str
     None
 }
 
+pub fn locales(style: Style) -> Vec[Node] {
+    let lang = attr(style.locale, "lang", "en-US");
+    let options = Vec::new();
+    for tag in[lang, lang.split("-")[0], ""] {
+        for loc in style.root.children {
+            if loc.name == "locale" && attr(loc, "lang", "") == tag {
+                options.push(loc);
+            }
+        }
+    }
+    options.push(style.locale);
+    options
+}
+
 pub fn term(style: Style, key: string, form: string, plural: bool) -> string {
     let forms = Vec::from_array([form, "long"]);
     for f in forms {
-        for locale in style.root.children {
-            if locale.name == "locale" {
-                if let Some(s) = localized(child(locale, "terms"), key, f, plural) {
-                    return s;
-                }
+        for locale in locales(style) {
+            if let Some(s) = localized(child(locale, "terms"), key, f, plural) {
+                return s;
             }
-        }
-        if let Some(s) = localized(child(style.locale, "terms"), key, f, plural) {
-            return s;
         }
     }
     ""

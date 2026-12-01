@@ -116,6 +116,9 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                     span = pair.children[pair.children.len() - 1];
                 }
             }
+            let field = if (target=="bibliography" || target=="cite") && field.key=="style" {
+                values::Entry {value:vm.citation_style_source(span, field.value)?, ..field}
+            } else {field};
             set_field(styles, target, field, span)?;
         }
         for v in pos {

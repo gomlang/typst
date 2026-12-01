@@ -15,6 +15,10 @@ struct Works {
     keys: HashMap[string, Vec[isize]],
     offsets: Vec[isize],
     styles: Vec[csl::Style],
+    overrides: Vec[(Value, string, csl::Style)],
+    previous: HashMap[isize, string],
+    locators: HashMap[isize, string],
+    seen: HashMap[string, bool],
     group_serial: Ref[isize],
 }
 
@@ -188,6 +192,21 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
     };
     if i >= 0 {
         node.attrs.set("bibliography-owner", i.to_string());
+        let declared = values::lookup(node.fields, "style").unwrap_or(
+            values::lookup(node.fields, "cite.style").unwrap_or(Value::Auto),
+        );
+        if !values::equal(declared, Value::Auto) {
+            let lang = attribute(node, "text.lang", "en");
+            let mut j = 0;
+            while j < w.overrides.len()
+                && (!values::equal(w.overrides[j].0, declared) || w.overrides[j].1 != lang) {
+                j += 1;
+            }
+            if j == w.overrides.len() {
+                w.overrides.push((declared, lang, load_style_value(node, declared, false)?));
+            }
+            node.attrs.set("citation-style", j.to_string());
+        }
         let cited = w.cited[i];
         let mut seen = false;
         for k in cited {
@@ -219,7 +238,14 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
 
 fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
     let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
-    let style = w.styles[i];
+    let override_index = num::parse_int_bits(attribute(node, "citation-style", ""), 10, 64).unwrap_or(
+        -1,
+    ).to_isize();
+    let style = if override_index >= 0 {
+        w.overrides[override_index].2
+    } else {
+        w.styles[i]
+    };
     let form = node_property(node, "form", "normal");
     let mut label = "";
     for n in 0..w.cited[i].len() {
@@ -237,7 +263,24 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
         }
     }
     let cx = csl_context(style, style.citation, work, label, key, node);
-    let cx = CitationContext { locator: supplement, ..cx };
+    let unique = i.to_string() + "/" + key;
+    let position = if w.previous.get(i).unwrap_or("") == key {
+        if w.locators.get(i).unwrap_or("") == supplement {
+            "ibid"
+        } else {
+            "ibid-with-locator"
+        }
+    } else if w.seen.contains(unique) {
+        "subsequent"
+    } else {
+        "first"
+    };
+    if form != "none" {
+        w.previous.set(i, key);
+        w.locators.set(i, supplement);
+        w.seen.set(unique, true);
+    }
+    let cx = CitationContext { locator: supplement, position, ..cx };
     let layout = csl::child(style.citation, "layout");
     let items = match form {
         "none" => Vec::new(),
@@ -260,7 +303,14 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
     cite.attrs.set("key", key);
     cite.attrs.set("bibliography-link", i.to_string() + "/" + key);
     if form == "normal" {
-        cite.attrs.set("link-prefix", csl::attr(layout, "prefix", ""));
+        if csl::attr(style.root, "class", "in-text") == "note" {
+            cite.attrs.set("citation-note", "true");
+        }
+        cite.attrs.set("citation-delimiter", csl::attr(layout, "delimiter", ""));
+        if supplement == "" && csl::attr(style.citation, "collapse", "") == "citation-number" {
+            cite.attrs.set("collapse-number", label);
+        }
+        cite.attrs.set("link-prefix", citation_prefix(csl::attr(layout, "prefix", "")));
         cite.attrs.set("link-suffix", csl::attr(layout, "suffix", ""));
     }
     cite
@@ -358,6 +408,10 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         keys: HashMap::new(),
         offsets: Vec::new(),
         styles: Vec::new(),
+        overrides: Vec::new(),
+        previous: HashMap::new(),
+        locators: HashMap::new(),
+        seen: HashMap::new(),
         group_serial: Ref::new(0),
     };
     for node in nodes {
