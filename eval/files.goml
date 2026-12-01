@@ -1,0 +1,70 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+use module::library;
+use std::utf8;
+
+fn file_function(name: string) -> bool {
+    match name {
+        "image" | "read" | "cbor" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" => true,
+        _ => false,
+    }
+}
+
+impl Vm {
+    fn construct_path(self: Vm, node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[
+        Value,
+        Error,
+    ] {
+        if pos.len() != 1 || named.len() != 0 {
+            return Err(error(node, "expected one path or string"));
+        }
+        match pos[0] {
+            Value::Path(_, _) => Ok(pos[0]),
+            Value::Str(name) => {
+                let Some(resolve) = self.resolver else {
+                    return Err(error(node, "cannot access file system from here"));
+                };
+                let (root, absolute) = at(node, resolve(self.origin, name))?;
+                Ok(Value::Path(root, absolute))
+            },
+            _ => Err(error(node, "expected path or string, found " + values::type_name(pos[0]))),
+        }
+    }
+
+    fn read_bytes(self: Vm, node: Node, origin: string, path: string) -> Result[Vec[byte], Error] {
+        if let Some(reader) = self.reader {
+            return at(node, reader(origin, path));
+        }
+        let Some(loader) = self.loader else {
+            return Err(error(node, "file access is unavailable"));
+        };
+        let file = at(node, loader(origin, path))?;
+        Ok(utf8::encode(file.1))
+    }
+
+    fn file_call(self: Vm, node: Node, name: string, pos: Vec[Value], named: Vec[Entry]) -> Result[
+        Value,
+        Error,
+    ] {
+        if pos.len() == 0 || (name == "pdf.attach" && pos.len() != 1) {
+            return at(node, library::call(name, pos, named));
+        }
+        let (origin, path) = match pos[0] {
+            Value::Str(path) => (self.origin, path),
+            Value::Path(root, absolute) => (root, absolute),
+            _ => return at(node, library::call(name, pos, named)),
+        };
+        let bytes = self.read_bytes(node, origin, path)?;
+        let args = pos.slice(0, pos.len()).to_vec();
+        if name == "pdf.attach" {
+            args[0] = Value::Str(path);
+            args.push(Value::Bytes(bytes));
+        } else {
+            args[0] = Value::Bytes(bytes);
+        }
+        at(node, library::call(name, args, named))
+    }
+}

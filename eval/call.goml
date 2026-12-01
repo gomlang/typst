@@ -1,6 +1,5 @@
 package eval;
 
-use std::utf8;
 use module::parser::{Node};
 use module::values;
 use module::values::{Value, Entry, Argument};
@@ -179,10 +178,20 @@ impl Vm {
     }
 
     fn invoke_args(self: Vm, node: Node, callee: Value, args: Arguments) -> Result[Value, Error] {
+        match callee {
+            Value::Type(name) => self.invoke_native(node, name, args),
+            Value::Builtin(name) => self.invoke_native(node, name, args),
+            Value::Func(id) if id < 0 => self.invoke_partial(node, id, args),
+            Value::Func(id) => self.invoke_closure(node, id, args),
+            _ => Err(error(node, "expected function, found " + values::type_name(callee))),
+        }
+    }
+
+    fn invoke_native(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
         let pos = args.pos;
         let named = args.named;
-        match callee {
-            Value::Type("state") | Value::Builtin("state") => {
+        match name {
+            "state" => {
                 if pos.len() < 1 || pos.len() > 2 || named.len() != 0 {
                     return Err(error(node, "expected state key and optional initial value"))
                 }
@@ -204,7 +213,7 @@ impl Vm {
                     ),
                 )
             },
-            Value::Type("counter") | Value::Builtin("counter") => {
+            "counter" => {
                 if pos.len() != 1 || named.len() != 0 {
                     return Err(error(node, "expected counter key"))
                 }
@@ -215,9 +224,9 @@ impl Vm {
                     _ => Err(error(node, "expected string or locatable selector")),
                 }
             },
-            Value::Builtin("here") => self.inspect_at(node, "here", Value::None, pos, named),
-            Value::Builtin("locate") => self.inspect_at(node, "locate", Value::None, pos, named),
-            Value::Builtin("target") => {
+            "here" => self.inspect_at(node, "here", Value::None, pos, named),
+            "locate" => self.inspect_at(node, "locate", Value::None, pos, named),
+            "target" => {
                 if pos.len() != 0 || named.len() != 0 {
                     return Err(error(node, "unexpected argument"))
                 }
@@ -226,8 +235,8 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
-            Value::Builtin("eval") => self.dynamic(node, pos, named),
-            Value::Builtin("query") => {
+            "eval" => self.dynamic(node, pos, named),
+            "query" => {
                 if pos.len() != 1 || named.len() != 0 {
                     return Err(error(node, "expected one selector"))
                 }
@@ -236,182 +245,140 @@ impl Vm {
                 };
                 at(node, query(pos[0]))
             },
-            Value::Type("path") => {
-                if pos.len() != 1 || named.len() != 0 {
-                    return Err(error(node, "expected one path or string"));
+            "path" => self.construct_path(node, pos, named),
+            "arguments" => Ok(Value::Args(args.items)),
+            _ => self.invoke_library(node, name, args),
+        }
+    }
+
+    fn invoke_library(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
+        let pos = args.pos;
+        let named = args.named;
+        let parts = name.split(".");
+        if parts.len() == 2 && static_method(parts[0], parts[1]) {
+            if pos.len() == 0 {
+                return Err(error(node, "missing method receiver"))
+            }
+            if values::type_name(pos[0]) != parts[0] {
+                return Err(error(node, "expected " + parts[0]))
+            }
+            return self.method_call(
+                node,
+                pos[0],
+                parts[1],
+                make_arguments(values::argument_list(pos.slice(1, pos.len()).to_vec(), named)),
+            )
+        }
+        if file_function(name) {
+            return self.file_call(node, name, pos, named);
+        }
+        at(node, library::call(name, pos, named))
+    }
+
+    fn invoke_partial(self: Vm, node: Node, id: isize, args: Arguments) -> Result[Value, Error] {
+        let index = -1 - id;
+        if index >= self.partials.len() {
+            return Err(error(node, "invalid partial function handle"))
+        }
+        let partial = self.partials[index];
+        let items = partial.items.slice(0, partial.items.len()).to_vec();
+        for arg in args.items {
+            items.push(arg);
+        }
+        self.invoke_args(node, partial.func, make_arguments(items))
+    }
+
+    fn invoke_closure(self: Vm, node: Node, id: isize, args: Arguments) -> Result[Value, Error] {
+        let pos = args.pos;
+        let named = args.named;
+        if id < 0 || id >= self.closures.len() {
+            return Result::Err(error(node, "invalid closure handle"))
+        }
+        if self.depth >= 128 {
+            return Result::Err(error(node, "maximum function call depth exceeded"))
+        }
+        let closure = self.closures[id];
+        let scopes = Vec::from_array([closure.captures, Scope::new()]);
+        let child = Vm {
+            origin: closure.origin,
+            scopes,
+            flow: Ref::new(Flow::Normal),
+            depth: self.depth + 1,
+            loops: 0,
+            ..self,
+        };
+        if closure.name != "" {
+            child.define(closure.name, Value::Func(id));
+        }
+        let mut i = 0;
+        let used: HashMap[string, bool] = HashMap::new();
+        let mut required = 0;
+        let mut sink: Option[Node] = None;
+        let mut sink_vals: Vec[Value] = Vec::new();
+        for param in closure.params {
+            if param.default_value.is_none() && param.pattern.kind != "Spread" {
+                required += 1;
+            }
+        }
+        for param in closure.params {
+            if let Some(default) = param.default_value {
+                let key = spelling(closure.source, param.pattern);
+                used.set(key, true);
+                child.define(key, values::lookup(named, key).unwrap_or(default));
+            } else if param.pattern.kind == "Spread" {
+                if sink.is_some() {
+                    return Err(error(param.pattern, "only one argument sink is allowed"))
                 }
-                match pos[0] {
-                    Value::Path(_, _) => Ok(pos[0]),
-                    Value::Str(path) => {
-                        let Some(resolve) = self.resolver else {
-                            return Err(error(node, "cannot access file system from here"));
-                        };
-                        let (root, absolute) = at(node, resolve(self.origin, path))?;
-                        Ok(Value::Path(root, absolute))
-                    },
-                    _ => Err(
-                        error(node, "expected path or string, found " + values::type_name(pos[0])),
-                    ),
-                }
-            },
-            Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(args.items)),
-            Value::Type(name) | Value::Builtin(name) => {
-                let parts = name.split(".");
-                if parts.len() == 2 && static_method(parts[0], parts[1]) {
-                    if pos.len() == 0 {
-                        return Err(error(node, "missing method receiver"))
-                    }
-                    if values::type_name(pos[0]) != parts[0] {
-                        return Err(error(node, "expected " + parts[0]))
-                    }
-                    return self.method_call(
-                        node,
-                        pos[0],
-                        parts[1],
-                        make_arguments(
-                            values::argument_list(pos.slice(1, pos.len()).to_vec(), named),
-                        ),
+                sink = Some(param.pattern);
+                let end = i
+                    + (if pos.len() > required {
+                        pos.len() - required
+                    } else {
+                        0
+                    });
+                sink_vals = pos.slice(i, end).to_vec();
+                i = end;
+            } else {
+                if i >= pos.len() {
+                    return Result::Err(
+                        error(node, "missing argument: " + spelling(closure.source, param.pattern)),
                     )
                 }
-                match name {
-                    "image" | "read" | "cbor" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
-                        > 0
-                        && (name != "pdf.attach" || pos.len() == 1) => {
-                        let location: Option[(string, string)] = match pos[0] {
-                            Value::Str(name) => Some((self.origin, name)),
-                            Value::Path(root, absolute) => Some((root, absolute)),
-                            _ => None,
-                        };
-                        if let Some((from, path)) = location {
-                            let bytes = if let Some(reader) = self.reader {
-                                at(node, reader(from, path))?
-                            } else {
-                                let Some(loader) = self.loader else {
-                                    return Err(error(node, "file access is unavailable"))
-                                };
-                                utf8::encode(at(node, loader(from, path))?.1)
-                            };
-                            let args = pos.slice(0, pos.len()).to_vec();
-                            if name == "pdf.attach" {
-                                args[0] = Value::Str(path);
-                                args.push(Value::Bytes(bytes));
-                            } else {
-                                args[0] = Value::Bytes(bytes);
-                            }
-                            return at(node, library::call(name, args, named))
-                        }
-                    },
-                    _ => (),
+                child.bind(closure.source, param.pattern, pos[i])?;
+                i += 1;
+            }
+        }
+        if i < pos.len() {
+            return Result::Err(error(node, "unexpected positional argument"))
+        }
+        for entry in named {
+            if !used.contains(entry.key) {
+                if sink.is_none() {
+                    return Result::Err(error(node, "unexpected argument: " + entry.key))
                 }
-                at(node, library::call(name, pos, named))
-            },
-            Value::Func(id) if id < 0 => {
-                let index = -1 - id;
-                if index >= self.partials.len() {
-                    return Err(error(node, "invalid partial function handle"))
-                }
-                let partial = self.partials[index];
-                let items = partial.items.slice(0, partial.items.len()).to_vec();
+            }
+        }
+        if let Some(spread) = sink {
+            let parts = significant(spread);
+            if parts.len() > 1 {
+                let items: Vec[Argument] = Vec::new();
                 for arg in args.items {
-                    items.push(arg);
-                }
-                self.invoke_args(node, partial.func, make_arguments(items))
-            },
-            Value::Func(id) => {
-                if id < 0 || id >= self.closures.len() {
-                    return Result::Err(error(node, "invalid closure handle"))
-                }
-                if self.depth >= 128 {
-                    return Result::Err(error(node, "maximum function call depth exceeded"))
-                }
-                let closure = self.closures[id];
-                let scopes = Vec::from_array([closure.captures, Scope::new()]);
-                let child = Vm {
-                    origin: closure.origin,
-                    scopes,
-                    flow: Ref::new(Flow::Normal),
-                    depth: self.depth + 1,
-                    loops: 0,
-                    ..self,
-                };
-                if closure.name != "" {
-                    child.define(closure.name, callee);
-                }
-                let mut i = 0;
-                let used: HashMap[string, bool] = HashMap::new();
-                let mut required = 0;
-                let mut sink: Option[Node] = None;
-                let mut sink_vals: Vec[Value] = Vec::new();
-                for param in closure.params {
-                    if param.default_value.is_none() && param.pattern.kind != "Spread" {
-                        required += 1;
-                    }
-                }
-                for param in closure.params {
-                    if let Some(default) = param.default_value {
-                        let key = spelling(closure.source, param.pattern);
-                        used.set(key, true);
-                        child.define(key, values::lookup(named, key).unwrap_or(default));
-                    } else if param.pattern.kind == "Spread" {
-                        if sink.is_some() {
-                            return Err(error(param.pattern, "only one argument sink is allowed"))
-                        }
-                        sink = Some(param.pattern);
-                        let end = i
-                            + (if pos.len() > required {
-                                pos.len() - required
-                            } else {
-                                0
-                            });
-                        sink_vals = pos.slice(i, end).to_vec();
-                        i = end;
-                    } else {
-                        if i >= pos.len() {
-                            return Result::Err(
-                                error(
-                                    node,
-                                    "missing argument: " + spelling(closure.source, param.pattern),
-                                ),
-                            )
-                        }
-                        child.bind(closure.source, param.pattern, pos[i])?;
-                        i += 1;
-                    }
-                }
-                if i < pos.len() {
-                    return Result::Err(error(node, "unexpected positional argument"))
-                }
-                for entry in named {
-                    if !used.contains(entry.key) {
-                        if sink.is_none() {
-                            return Result::Err(error(node, "unexpected argument: " + entry.key))
+                    if let Some(key) = arg.key {
+                        if !used.contains(key) {
+                            items.push(arg);
                         }
                     }
                 }
-                if let Some(spread) = sink {
-                    let parts = significant(spread);
-                    if parts.len() > 1 {
-                        let items: Vec[Argument] = Vec::new();
-                        for arg in args.items {
-                            if let Some(key) = arg.key {
-                                if !used.contains(key) {
-                                    items.push(arg);
-                                }
-                            }
-                        }
-                        for value in sink_vals {
-                            items.push(Argument { key: None, value });
-                        }
-                        child.bind(closure.source, parts[1], Value::Args(items))?;
-                    }
+                for value in sink_vals {
+                    items.push(Argument { key: None, value });
                 }
-                let value = child.expr(closure.source, closure.body)?;
-                match child.flow.get() {
-                    Flow::Return(Some(v)) => Result::Ok(v),
-                    _ => Result::Ok(value),
-                }
-            },
-            _ => Result::Err(error(node, "expected function, found " + values::type_name(callee))),
+                child.bind(closure.source, parts[1], Value::Args(items))?;
+            }
+        }
+        let value = child.expr(closure.source, closure.body)?;
+        match child.flow.get() {
+            Flow::Return(Some(v)) => Result::Ok(v),
+            _ => Result::Ok(value),
         }
     }
 }
