@@ -106,6 +106,7 @@ pub fn join(a: Value, b: Value) -> Result[Value, string] {
             (v, Value::None) => v,
             (Value::Str(x), Value::Str(y)) => Value::Str(x + y),
             (Value::Array(x), Value::Array(y)) => Value::Array(append(x, y)),
+            (Value::Bytes(x), Value::Bytes(y)) => Value::Bytes(append(x, y)),
             (Value::Content(x), Value::Content(y)) => Value::Content(append(x, y)),
             (Value::Str(x), Value::Content(y)) => Value::Content(
                 append(Vec::from_array([text_element(x)]), y),

@@ -17,12 +17,15 @@ pub enum Value {
     Content(Vec[Element]),
     Func(isize),
     Builtin(string),
+    Module(string, Vec[Entry]),
     Type(string),
     Length(f64, f64),
     Ratio(f64),
     Relative(f64, f64, f64),
     Angle(f64),
     Fraction(f64),
+    Version(Vec[u32]),
+    Bytes(Vec[byte]),
 }
 
 pub struct Entry {
@@ -52,11 +55,14 @@ pub fn type_name(v: Value) -> string {
         Value::Func(_) => "function",
         Value::Builtin(_) => "function",
         Value::Type(_) => "type",
+        Value::Module(_, _) => "module",
         Value::Length(_, _) => "length",
         Value::Ratio(_) => "ratio",
         Value::Relative(_, _, _) => "relative",
         Value::Angle(_) => "angle",
         Value::Fraction(_) => "fraction",
+        Value::Bytes(_) => "bytes",
+        Value::Version(_) => "version",
     }
 }
 
@@ -88,7 +94,14 @@ pub fn lookup(entries: Vec[Entry], key: string) -> Option[Value] {
 
 pub fn field(v: Value, key: string) -> Result[Value, string] {
     let found = match v {
+        Value::Version(parts) => match key {
+            "major" => Option::Some(Value::Int(version_at(parts, 0))),
+            "minor" => Option::Some(Value::Int(version_at(parts, 1))),
+            "patch" => Option::Some(Value::Int(version_at(parts, 2))),
+            _ => Option::None,
+        },
         Value::Dict(entries) => lookup(entries, key),
+        Value::Module(_, entries) => lookup(entries, key),
         Value::Content(nodes) => {
             if nodes.len() == 1 {
                 lookup(nodes[0].fields, key)
@@ -185,11 +198,17 @@ pub fn repr(v: Value) -> string {
         Value::Label(s) => f"<{s}>",
         Value::Type(s) => f"type({s})",
         Value::Builtin(s) => s,
+        Value::Module(name, _) => f"<module {name}>",
         Value::Func(_) => "(..) => ..",
         Value::Length(p, e) => length_repr(p, e),
         Value::Relative(r, p, e) => f"{number(100.0*r)}% + {length_repr(p,e)}",
         Value::Ratio(r) => f"{number(100.0*r)}%",
         Value::Angle(a) => f"{number(a*180.0/math::PI)}deg",
+        Value::Bytes(bs) => f"bytes({bs.len()})",
+        Value::Version(parts) => {
+            let text = format_version(parts, ", ");
+            f"version({text})"
+        },
         Value::Fraction(fr) => f"{number(fr)}fr",
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {

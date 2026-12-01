@@ -361,6 +361,17 @@ fn dict_method(es: Vec[Entry], name: string, c: Call) -> Result[Value, string] {
 pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let c = Call { args, named };
     match v {
+        Value::Bytes(bs) => return bytes_method(bs, name, c),
+        Value::Version(ps) => {
+            if name == "at" {
+                c.check(1, 1, "")?;
+                let i = offset(integer(c.args[0])?, ps.len());
+                if i < 0 {
+                    return Err("component index out of bounds")
+                }
+                return Ok(Value::Int(version_at(ps, i)))
+            }
+        },
         Value::Array(xs) => return array_method(xs, name, c),
         Value::Dict(es) => return dict_method(es, name, c),
         Value::Str(s) => return string_method(s, name, c),

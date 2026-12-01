@@ -8,7 +8,7 @@ use std::num::{ToFloat};
 use std::text;
 use std::unicode;
 
-const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction";
+const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction bytes version";
 
 const ELEMENTS: string = "text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid table columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
@@ -152,6 +152,10 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
     }
     Ok(
         match (name, v) {
+            ("bytes", _) => return values::construct_bytes(v),
+            ("array", _) => return values::as_array(v),
+            ("str",Value::Bytes(bs)) => Value::Str(std::utf8::decode(bs).map_err(|_| "invalid UTF-8")?),
+            ("str",Value::Version(ps)) => Value::Str(values::format_version(ps,".")),
             ("int", Value::Int(_)) => v,
             ("int", Value::Bool(b)) => Value::Int(
                 if b {
@@ -214,6 +218,7 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     if has(ELEMENTS, name) {
         return element(name, args, named)
     }
+    if name=="version" {named_keys(named,"")?;return values::construct_version(args)}
     if has(TYPES, name) {
         arity(args, 1, 1)?;
         named_keys(

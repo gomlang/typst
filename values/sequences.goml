@@ -1,0 +1,129 @@
+package values;
+
+use std::utf8;
+
+pub fn construct_bytes(v: Value) -> Result[Value, string] {
+    match v {
+        Value::Bytes(_) => Ok(v),
+        Value::Str(s) => Ok(Value::Bytes(utf8::encode(s))),
+        Value::Array(xs) => {
+            let bytes = Vec::new();
+            for x in xs {
+                let i = integer(x)?;
+                if i < 0 || i > 255 {
+                    return Err("number must be between 0 and 255")
+                }
+                bytes.push(i.to_u8());
+            }
+            Ok(Value::Bytes(bytes))
+        },
+        _ => Err(f"cannot convert {type_name(v)} to bytes"),
+    }
+}
+
+pub fn as_array(v: Value) -> Result[Value, string] {
+    let xs = Vec::new();
+    match v {
+        Value::Array(_) => return Ok(v),
+        Value::Version(parts) => for p in parts {
+            xs.push(Value::Int(p.to_i64()));
+        },
+        Value::Bytes(bs) => for b in bs {
+            xs.push(Value::Int(b.to_i64()));
+        },
+        _ => return Err(f"cannot convert {type_name(v)} to array"),
+    }
+    Ok(Value::Array(xs))
+}
+
+pub fn construct_version(args: Vec[Value]) -> Result[Value, string] {
+    let parts = Vec::new();
+    for arg in args {
+        let xs = match arg {
+            Value::Array(a) => a,
+            _ => Vec::from_array([arg]),
+        };
+        for x in xs {
+            let i = integer(x)?;
+            if i < 0 || i > 4294967295 {
+                return Err("version component out of range")
+            }
+            parts.push(i.to_u32());
+        }
+    }
+    Ok(Value::Version(parts))
+}
+
+pub fn format_version(parts: Vec[u32], separator: string) -> string {
+    let xs = Vec::new();
+    for p in parts {
+        xs.push(f"{p}");
+    }
+    xs.join(separator)
+}
+
+fn version_at(parts: Vec[u32], i: isize) -> i64 {
+    if i < parts.len() {
+        parts[i].to_i64()
+    } else {
+        0
+    }
+}
+
+fn version_cmp(a: Vec[u32], b: Vec[u32]) -> isize {
+    let n = if a.len() > b.len() {
+        a.len()
+    } else {
+        b.len()
+    };
+    for i in 0..n {
+        let x = version_at(a, i);
+        let y = version_at(b, i);
+        if x != y {
+            return if x < y {
+                -1
+            } else {
+                1
+            }
+        }
+    }
+    0
+}
+
+fn bytes_equal(a: Vec[byte], b: Vec[byte]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn bytes_method(bs: Vec[byte], name: string, c: Call) -> Result[Value, string] {
+    match name {
+        "len" => {
+            c.check(0, 0, "")?;
+            Ok(Value::Int(bs.len().to_i64()))
+        },
+        "at" => {
+            c.check(1, 1, " default ")?;
+            let i = offset(integer(c.args[0])?, bs.len());
+            if i < 0 || i >= bs.len() {
+                return c.fallback("byte index out of bounds")
+            }
+            Ok(Value::Int(bs[i].to_i64()))
+        },
+        "slice" => {
+            let (start, end) = slice_bounds(c, bs.len())?;
+            let out = Vec::new();
+            for i in start..end {
+                out.push(bs[i]);
+            }
+            Ok(Value::Bytes(out))
+        },
+        _ => Err(f"bytes does not have method {name}"),
+    }
+}

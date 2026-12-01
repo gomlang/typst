@@ -1,0 +1,40 @@
+package values;
+
+use std::testing;
+
+#[test]
+fn versions_compare_past_trailing_zeroes_and_support_negative_indices() -> () {
+    let v = testing::expect_ok(
+        construct_version(
+            Vec::from_array([Value::Array(Vec::from_array([Value::Int(2), Value::Int(3)]))]),
+        ),
+        "version",
+    );
+    let w = testing::expect_ok(
+        construct_version(Vec::from_array([Value::Int(2), Value::Int(3), Value::Int(0)])),
+        "version",
+    );
+    testing::assert_eq(equal(v, w), true);
+    testing::assert_eq(repr(testing::expect_ok(field(v, "patch"), "patch")), "0");
+    testing::assert_eq(
+        repr(
+            testing::expect_ok(method(v, "at", Vec::from_array([Value::Int(-1)]), Vec::new()), "at"),
+        ),
+        "3",
+    );
+    testing::assert_err(method(v, "at", Vec::from_array([Value::Int(-3)]), Vec::new()));
+}
+
+#[test]
+fn byte_sequences_allow_non_utf8_and_slice_by_offset() -> () {
+    let b = testing::expect_ok(
+        construct_bytes(Value::Array(Vec::from_array([Value::Int(192), Value::Int(0)]))),
+        "bytes",
+    );
+    let c = testing::expect_ok(
+        method(b, "slice", Vec::from_array([Value::Int(-1)]), Vec::new()),
+        "slice",
+    );
+    testing::assert_eq(repr(testing::expect_ok(as_array(c), "array")), "(0,)");
+    testing::assert_err(construct_bytes(Value::Array(Vec::from_array([Value::Int(256)]))));
+}
