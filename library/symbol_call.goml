@@ -71,7 +71,7 @@ pub fn symbol_call(sym: Symbol, args: Vec[Value], named: Vec[Entry]) -> Result[V
             "math.fragment",
             // These are symbols inside lr's argument, including pairs whose
             // first glyph is a closing delimiter in Typst source syntax.
-            "\\" + sym.text + " " + math_source(args[0]) + " \\" + right,
+            "\\" + sym.text + math_source(args[0]) + "\\" + right,
             Vec::new(),
         );
         return math_builtin("lr", Vec::from_array([body]), named)

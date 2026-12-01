@@ -39,13 +39,17 @@ fn postfix_glyph(glyph: string) -> bool {
     glyph == "!" || glyph == "′" || glyph == "″" || glyph == "‴" || glyph == "⁗"
 }
 
-fn script_limits(node: Node) -> bool {
+fn compact_script_limits(node: Node, compact: bool) -> bool {
+    let compact = match attr(node, "displaystyle") {
+        Some(value) => value == "false",
+        None => compact,
+    };
     if node.tag == "mo" || node.children.is_empty() { return false }
     if node.tag == "munderover" || node.tag == "mover" && attr(node,"accent").is_none()
         || node.tag == "munder" && attr(node,"accentunder").is_none() {
-        return true
+        return compact
     }
-    script_limits(node.children[0])
+    compact_script_limits(node.children[0], compact)
 }
 
 fn core_operator(n: Node) -> Option[Node] {
@@ -242,7 +246,7 @@ fn operator_spacing(nodes: Vec[Node], level: isize, closing: bool) {
             let align_infix = start && column % 2 == 1 && (classes[i] == "r" || classes[i] == "b");
             let kind = if nodes[i].tag == "mfrac" { math_class(op) } else { classes[i] };
             tune_operator(op, kind, form, if align_infix {rs[i]} else {ls[i]}, rs[i], false, false);
-            if level > 0 && script_limits(nodes[i]) && operator_category(op.children[0].value, "prefix") == "J" {
+            if compact_script_limits(nodes[i], level > 0) && operator_category(op.children[0].value, "prefix") == "J" {
                 let mut at = 0;
                 while at < op.attrs.len() {
                     let key = op.attrs[at].0;
