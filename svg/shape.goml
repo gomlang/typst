@@ -1,0 +1,114 @@
+package svg;
+
+use module::layout;
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+struct Paint { red: u8, green: u8, blue: u8, alpha: u8 }
+
+fn hex_digit(d: u8) -> isize {
+    if d >= b'0' && d <= b'9' { return d.to_isize() - 48 }
+    if d >= b'A' && d <= b'F' { return d.to_isize() - 55 }
+    if d >= b'a' && d <= b'f' { return d.to_isize() - 87 }
+    return -1
+}
+
+fn paint(value: string) -> Paint {
+    let transparent = Paint { red: 0, green: 0, blue: 0, alpha: 0 };
+    if value == "none" { return transparent }
+    if value == "" || value == "black" { return Paint { alpha: 255, ..transparent } }
+    if value == "white" { return Paint { red: 255, green: 255, blue: 255, alpha: 255 } }
+    if !value.starts_with("#") { return transparent }
+    let n = value.byte_len() - 1;
+    let short = n == 3 || n == 4;
+    if !short && n != 6 && n != 8 { return transparent }
+    let channels: Vec[u8] = Vec::from_array([0, 0, 0, 255]);
+    let count = if short { n } else { n / 2 };
+    for i in 0..count {
+        let pos = if short { i + 1 } else { i * 2 + 1 };
+        let high = hex_digit(value.byte_get(pos));
+        let low = if short { high } else { hex_digit(value.byte_get(pos + 1)) };
+        if high < 0 || low < 0 { return transparent }
+        channels[i] = (high * 16 + low).to_u8();
+    }
+    Paint { red: channels[0], green: channels[1], blue: channels[2], alpha: channels[3] }
+}
+
+fn contour(edges: Vec[Edge], points: Vec[Vertex], reverse: bool) -> () {
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        edges.push(if reverse { Edge { a: b, b: a } } else { Edge { a, b } });
+    }
+}
+
+fn boundary(edges: Vec[Edge], x: f64, y: f64, w: f64, h: f64, ellipse: bool, reverse: bool) -> () {
+    if w <= 0.0 || h <= 0.0 { return }
+    if !ellipse {
+        contour(edges, Vec::from_array([Vertex { x, y }, Vertex { x: x + w, y },
+            Vertex { x: x + w, y: y + h }, Vertex { x, y: y + h }]), reverse);
+        return
+    }
+    let radius = 0.5 * if w > h { w } else { h };
+    // An inscribed polygon with a radial error of at most 1/16 pixel.
+    let estimate = math::ceil(8.886 * math::sqrt(radius)).try_to_isize().unwrap_or(4096);
+    let count = if estimate < 12 { 12 } else if estimate > 16384 { 16384 } else { estimate };
+    let points: Vec[Vertex] = Vec::with_capacity(count);
+    for i in 0..count {
+        let angle = 6.283185307179586 * i.to_f64() / count.to_f64();
+        points.push(Vertex { x: x + 0.5 * w * (1.0 + math::cos(angle)),
+            y: y + 0.5 * h * (1.0 + math::sin(angle)) });
+    }
+    contour(edges, points, reverse);
+}
+
+impl Canvas {
+    fn shape(self: Canvas, shape: layout::Shape, scale: f64) -> () {
+        let x = shape.x * scale;
+        let y = shape.y * scale;
+        let w = shape.width * scale;
+        let h = shape.height * scale;
+        let half = shape.thickness * scale * 0.5;
+        let stroke = paint(shape.stroke);
+        if shape.kind == "line" {
+            let len = math::sqrt(w * w + h * h);
+            if half <= 0.0 || len <= 0.0 || stroke.alpha == 0 { return }
+            let dx = -h * half / len;
+            let dy = w * half / len;
+            let edges: Vec[Edge] = Vec::new();
+            contour(edges, Vec::from_array([Vertex { x: x + dx, y: y + dy },
+                Vertex { x: x + w + dx, y: y + h + dy }, Vertex { x: x + w - dx, y: y + h - dy },
+                Vertex { x: x - dx, y: y - dy }]), false);
+            self.paint(edges, stroke);
+            return
+        }
+        let ellipse = shape.kind == "ellipse";
+        if !ellipse && shape.kind != "rect" { return }
+        let fill = paint(shape.fill);
+        if fill.alpha != 0 {
+            let edges: Vec[Edge] = Vec::new();
+            boundary(edges, x, y, w, h, ellipse, false);
+            self.paint(edges, fill);
+        }
+        if stroke.alpha != 0 && half > 0.0 {
+            let edges: Vec[Edge] = Vec::new();
+            boundary(edges, x - half, y - half, w + 2.0 * half, h + 2.0 * half, ellipse, false);
+            boundary(edges, x + half, y + half, w - 2.0 * half, h - 2.0 * half, ellipse, true);
+            self.paint(edges, stroke);
+        }
+    }
+}
+
+fn shape_element(shape: layout::Shape) -> string {
+    let x = shape.x;
+    let y = shape.y;
+    let w = shape.width;
+    let h = shape.height;
+    let attr = f" fill=\"{xml(shape.fill)}\" stroke=\"{xml(shape.stroke)}\" stroke-width=\"{shape.thickness}\"/>";
+    match shape.kind {
+        "rect" => f"<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"" + attr,
+        "ellipse" => f"<ellipse cx=\"{x + w * 0.5}\" cy=\"{y + h * 0.5}\" rx=\"{w * 0.5}\" ry=\"{h * 0.5}\"" + attr,
+        "line" => f"<line x1=\"{x}\" y1=\"{y}\" x2=\"{x + w}\" y2=\"{y + h}\"" + attr,
+        _ => "",
+    }
+}

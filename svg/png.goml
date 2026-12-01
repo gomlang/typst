@@ -1,7 +1,8 @@
 package svg;
 
 use std::bytes;
-use std::hash::adler32;
+use ecosystem::compress;
+use ecosystem::compress::zlib;
 use std::hash::crc32;
 
 fn be32(out: bytes::Bytes, value: u32) -> () {
@@ -19,95 +20,26 @@ fn chunk(out: bytes::Bytes, kind: string, data: bytes::Bytes, table: crc32::Tabl
     be32(out, crc32::checksum(out.as_slice().sub(start, out.len()), table));
 }
 
-struct BitWriter { out: bytes::Bytes, bits: Ref[isize], available: Ref[isize] }
-
-impl BitWriter {
-    fn put(self: BitWriter, value: isize, n: isize) -> () {
-        let mut bits = self.bits.get() | (value << self.available.get());
-        let mut count = self.available.get() + n;
-        while count >= 8 {
-            self.out.push(bits.to_u8());
-            bits >>= 8;
-            count -= 8;
-        }
-        self.bits.set(bits);
-        self.available.set(count);
-    }
-
-    fn code(self: BitWriter, symbol: isize) -> () {
-        let (bits, n) = if symbol <= 143 { (48 + symbol, 8) }
-            else if symbol <= 255 { (400 + symbol - 144, 9) }
-            else if symbol <= 279 { (symbol - 256, 7) }
-            else { (192 + symbol - 280, 8) };
-        let mut reversed = 0;
-        for i in 0..n { reversed = (reversed << 1) | ((bits >> i) & 1); }
-        self.put(reversed, n);
-    }
-
-    // A distance-one match is efficient for the solid areas on a page.
-    fn repeat_byte(self: BitWriter, count: isize) -> () {
-        if count == 258 {
-            self.code(285);
-        } else {
-            let mut base = 3;
-            let mut symbol = 257;
-            while symbol <= 284 {
-                let extra = if symbol <= 264 { 0 } else { (symbol - 261) / 4 };
-                let next = base + (1 << extra);
-                if count < next {
-                    self.code(symbol);
-                    self.put(count - base, extra);
-                    break
-                }
-                base = next;
-                symbol += 1;
-            }
-        }
-        self.put(0, 5);
-    }
-}
-
-fn compress(data: bytes::Bytes) -> bytes::Bytes {
-    let out = bytes::Bytes::new();
-    out.push(120);
-    out.push(1);
-    let writer = BitWriter { out, bits: Ref::new(0), available: Ref::new(0) };
-    writer.put(3, 3);
-    let mut i = 0;
-    while i < data.len() {
-        let value = data.get(i);
-        let mut count = 0;
-        if i > 0 && data.get(i - 1) == value {
-            while count < 258 && i + count < data.len() && data.get(i + count) == value { count += 1; }
-        }
-        if count >= 3 {
-            writer.repeat_byte(count);
-            i += count;
-        } else {
-            writer.code(value.to_isize());
-            i += 1;
-        }
-    }
-    writer.code(256);
-    if writer.available.get() > 0 { out.push(writer.bits.get().to_u8()); }
-    be32(out, adler32::checksum(data.as_slice()));
-    out
-}
-
-fn encode_png(width: isize, height: isize, pixels: bytes::Bytes) -> bytes::Bytes {
-    let rows = bytes::Bytes::with_capacity((width + 1) * height);
+fn encode_png(width: isize, height: isize, pixels: bytes::Bytes) -> Result[bytes::Bytes, string] {
+    let stride = width * 3;
+    let rows = bytes::Bytes::with_capacity((stride + 1) * height);
     for y in 0..height {
         rows.push(0);
-        rows.extend_from_slice(pixels.as_slice().sub(y * width, (y + 1) * width));
+        rows.extend_from_slice(pixels.as_slice().sub(y * stride, (y + 1) * stride));
     }
     let out = bytes::Bytes::from_vec(Vec::from_array([137, 80, 78, 71, 13, 10, 26, 10]));
     let header = bytes::Bytes::new();
     be32(header, width.to_u32());
     be32(header, height.to_u32());
-    header.extend_from_slice(bytes::Bytes::from_vec(Vec::from_array([8, 0, 0, 0, 0])).as_slice());
+    header.extend_from_slice(bytes::Bytes::from_vec(Vec::from_array([8, 2, 0, 0, 0])).as_slice());
     let table = crc32::Table::new(crc32::IEEE);
     chunk(out, "IHDR", header, table);
-    chunk(out, "IDAT", compress(rows), table);
+    let limits = compress::Limits {
+        max_input_bytes: rows.len(), max_output_bytes: rows.len() * 2 + 1024,
+        max_blocks: 9223372036854775807, max_work: 9223372036854775807,
+    };
+    let compressed = zlib::encode(rows, limits, 1).map_err(|error| error.to_string())?;
+    chunk(out, "IDAT", compressed, table);
     chunk(out, "IEND", bytes::Bytes::new(), table);
-    out
+    Ok(out)
 }

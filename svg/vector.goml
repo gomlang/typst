@@ -50,12 +50,22 @@ impl VectorOutput {
         let out = self.body;
         out.write_string(f"<svg x=\"0\" y=\"{y}\" width=\"{page.width}\" height=\"{page.height}\">");
         out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>");
-        for rule in page.rules {
-            out.write_string(f"<rect x=\"{rule.x}\" y=\"{rule.y}\" width=\"{rule.width}\" height=\"{rule.height}\"/>");
-        }
-        for run in page.runs {
+        let mut shape_index = 0;
+        let mut rule_index = 0;
+        for i in 0..page.runs.len() + 1 {
+            while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
+                out.write_string(shape_element(page.shapes[shape_index]));
+                shape_index += 1;
+            }
+            while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
+                let rule = page.rules[rule_index];
+                out.write_string(f"<rect x=\"{rule.x}\" y=\"{rule.y}\" width=\"{rule.width}\" height=\"{rule.height}\"/>");
+                rule_index += 1;
+            }
+            if i == page.runs.len() { break }
+            let run = page.runs[i];
             if run.link != "" { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
-            out.write_string("<g class=\"typst-text\" aria-label=\"" + xml(run.text) + "\">");
+            out.write_string("<g class=\"typst-text\" fill=\"" + xml(run.fill) + "\" aria-label=\"" + xml(run.text) + "\">");
             let mut x = run.x;
             let shaped_run = if run.math { self.book.shape_face(self.book.math_face(), run.text, run.size) }
                 else { self.book.shape(run.text, run.size, run.bold, run.italic, run.mono) };

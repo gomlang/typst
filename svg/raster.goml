@@ -98,7 +98,14 @@ fn cover_span(coverage: Vec[f64], x0: isize, x1: isize, left: f64, right: f64) -
 }
 
 impl Canvas {
-    fn paint(self: Canvas, edges: Vec[Edge]) -> () {
+    fn mix(self: Canvas, index: isize, value: u8, alpha: f64) -> () {
+        if alpha >= 1.0 { self.pixels.set(index, value); return }
+        let dst = self.pixels.get(index).to_f64();
+        let result = dst + alpha * (value.to_f64() - dst);
+        self.pixels.set(index, clamp_coordinate(result + 0.5, 255).to_u8());
+    }
+
+    fn paint(self: Canvas, edges: Vec[Edge], color: Paint) -> () {
         if edges.len() == 0 { return }
         let mut left = edges[0].a.x;
         let mut right = left;
@@ -129,10 +136,13 @@ impl Canvas {
                 }
             }
             for x in x0..x1 {
-                let index = y * self.width + x;
-                let c = coverage[x - x0];
-                let value = self.pixels.get(index).to_f64() * (1.0 - c);
-                self.pixels.set(index, clamp_coordinate(value + 0.5, 255).to_u8());
+                let index = 3 * (y * self.width + x);
+                let alpha = coverage[x - x0] * color.alpha.to_f64() / 255.0;
+                if alpha > 0.0 {
+                    self.mix(index, color.red, alpha);
+                    self.mix(index + 1, color.green, alpha);
+                    self.mix(index + 2, color.blue, alpha);
+                }
                 coverage[x - x0] = 0.0;
             }
         }
@@ -150,22 +160,27 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
     let width = raster_dimension(page.width * pixels_per_pt)?;
     let height = raster_dimension(page.height * pixels_per_pt)?;
     if width > 268435456 / height { return Err("raster dimensions exceed pixel buffer capacity") }
-    let pixels = bytes::Bytes::with_capacity(width * height);
-    for _ in 0..width * height { pixels.push(255); }
+    let pixels = bytes::Bytes::with_capacity(3 * width * height);
+    for _ in 0..3 * width * height { pixels.push(255); }
     let canvas = Canvas { width, height, pixels };
     let book = fonts::FontBook::system();
-    for rule in page.rules {
-        let x = rule.x * pixels_per_pt;
-        let y = rule.y * pixels_per_pt;
-        let right = (rule.x + rule.width) * pixels_per_pt;
-        let bottom = (rule.y + rule.height) * pixels_per_pt;
-        let a = Vertex { x, y };
-        let b = Vertex { x: right, y };
-        let c = Vertex { x: right, y: bottom };
-        let d = Vertex { x, y: bottom };
-        canvas.paint(Vec::from_array([Edge { a, b }, Edge { a: b, b: c }, Edge { a: c, b: d }, Edge { a: d, b: a }]));
-    }
-    for run in page.runs {
+    let mut shape_index = 0;
+    let mut rule_index = 0;
+    for i in 0..page.runs.len() + 1 {
+        while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
+            canvas.shape(page.shapes[shape_index], pixels_per_pt);
+            shape_index += 1;
+        }
+        while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
+            let rule = page.rules[rule_index];
+            let edges: Vec[Edge] = Vec::new();
+            boundary(edges, rule.x * pixels_per_pt, rule.y * pixels_per_pt, rule.width * pixels_per_pt, rule.height * pixels_per_pt, false, false);
+            canvas.paint(edges, paint("black"));
+            rule_index += 1;
+        }
+        if i == page.runs.len() { break }
+        let run = page.runs[i];
+        let fill = paint(run.fill);
         let mut x = run.x * pixels_per_pt;
         let shaped_run = if run.math { book.shape_face(book.math_face(), run.text, run.size) }
             else { book.shape(run.text, run.size, run.bold, run.italic, run.mono) };
@@ -175,9 +190,9 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
             let scale = run.size * pixels_per_pt / face.units.to_f64();
             let px = x + shaped.x_offset * pixels_per_pt;
             let py = (run.y - shaped.y_offset) * pixels_per_pt;
-            canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py));
+            canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py), fill);
             x += shaped.advance * pixels_per_pt;
         }
     }
-    Ok(encode_png(width, height, pixels))
+    encode_png(width, height, pixels)
 }

@@ -1,12 +1,15 @@
 package svg;
 
 use std::testing;
+use std::bytes;
+use ecosystem::compress;
+use ecosystem::compress::zlib;
 use std::text;
 use module::layout;
 
 fn test_page() -> layout::Page {
-    layout::Page { width: 4.0, height: 2.0, blocks: Vec::new(), runs: Vec::new(),
-        rules: Vec::from_array([layout::Rule { x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
+    layout::Page { width: 4.0, height: 2.0, blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+        rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 
 #[test]
@@ -19,11 +22,27 @@ fn merged_viewport_includes_gap() -> () {
 #[test]
 fn png_rectangular_rule_matches_reference_stream() -> () {
     let encoded = testing::expect_ok(render_png(test_page(), 1.0), "PNG");
-    // IDAT encoded grayscale rows, verified by Python zlib against
-    // [filter=0, black, black, white, white], [filter=0, white x 4].
-    let expected: Vec[u8] = Vec::from_array([120, 1, 99, 96, 96, 248, 255, 159, 225, 63, 16, 0, 0, 22, 243, 5, 251]);
     let len = encoded.get(36).to_isize();
-    testing::assert_eq(len, expected.len());
-    for i in 0..len { testing::assert_eq(encoded.get(41 + i), expected[i]); }
+    let limits = compress::Limits { max_input_bytes: len, max_output_bytes: 26, max_work: 100000, max_blocks: 1000 };
+    let rows = testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(encoded.slice(41, 41 + len)), limits), "inflate IDAT");
+    testing::assert_eq(rows.len(), 26);
+    for i in 0..26 {
+        let black = i < 7 || i == 13;
+        testing::assert_eq(rows.get(i), if black { 0 } else { 255 });
+    }
     testing::assert_err(render_png(test_page(), 0.0));
+}
+
+#[test]
+fn colored_shapes_and_alpha_are_ordered() -> () {
+    let base = layout::Shape { kind: "rect", before: 0, x: 0.0, y: 0.0, width: 4.0, height: 2.0, fill: "#ff0000", stroke: "none", thickness: 0.0 };
+    let overlay = layout::Shape { x: 2.0, width: 2.0, fill: "#0000ff80", ..base };
+    let page = layout::Page { shapes: Vec::from_array([base, overlay]), rules: Vec::new(), ..test_page() };
+    let encoded = testing::expect_ok(render_png(page, 1.0), "color PNG");
+    let len = encoded.get(36).to_isize();
+    let limits = compress::Limits { max_input_bytes: len, max_output_bytes: 26, max_work: 100000, max_blocks: 1000 };
+    let rows = testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(encoded.slice(41, 41 + len)), limits), "IDAT");
+    testing::assert_eq(rows.get(1), 255);
+    testing::assert_eq(rows.get(7), 127);
+    testing::assert_eq(rows.get(9), 128);
 }
