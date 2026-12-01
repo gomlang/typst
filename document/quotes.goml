@@ -2,12 +2,12 @@ package document;
 
 use std::unicode;
 
-struct QuotePair {
-    opening: string,
-    closing: string,
+pub struct QuotePair {
+    pub opening: string,
+    pub closing: string,
 }
 
-fn pair(node: Content, double: bool) -> QuotePair {
+pub fn quote_pair(node: Content, double: bool) -> QuotePair {
     let lang = attribute(node, "text.lang", "en");
     let region = attribute(node, "text.region", "");
     let alt = attribute(node, "smartquote.alternative", "false") == "true";
@@ -127,7 +127,7 @@ fn quote(node: Content, open: Vec[bool], before: char) -> string {
     if !double && !same && (unicode::is_letter(before) || before == '￼') {
         return "’";
     }
-    let p = pair(node, double);
+    let p = quote_pair(node, double);
     if same && !unicode::is_whitespace(before) && before != '(' && before != '{' && before != '[' {
         let _ = open.pop();
         p.closing

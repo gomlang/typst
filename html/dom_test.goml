@@ -103,3 +103,23 @@ fn html_footnote_marker_and_endnote() {
         "<!DOCTYPE html><body><p><sup id=\"loc-1\" role=\"doc-noteref\"><a href=\"#loc-2\">1</a></sup></p><section role=\"doc-endnotes\"><ol style=\"list-style-type: none\"><li id=\"loc-2\"><sup role=\"doc-backlink\"><a href=\"#loc-1\">1</a></sup>Source</li></ol></section></body>",
     );
 }
+
+#[test]
+fn html_citation_link_and_bibliography_backlink() {
+    let text = document::content("text", "[1]", Vec::new(), 0, 1);
+    let cite = document::content("cite", "", Vec::from_array([text]), 0, 1);
+    cite.attrs.set("key", "book");
+    let par = document::content("par", "", Vec::from_array([cite]), 0, 1);
+    let title = document::content("text", "Book", Vec::new(), 1, 5);
+    let entry = document::content("bibliography.entry", "", Vec::from_array([title]), 1, 5);
+    entry.attrs.set("key", "book");
+    entry.attrs.set("number", "1");
+    let bib = document::content("bibliography", "", Vec::from_array([entry]), 1, 5);
+    let body = document::content("document", "", Vec::from_array([par, bib]), 0, 5);
+    let tree = testing::expect_ok(document_tree(document::Document { body }), "document");
+    let html = testing::expect_ok(encode(tree.children[1], false), "export");
+    testing::assert_eq(
+        html,
+        "<!DOCTYPE html><body><p><a id=\"loc-1\" href=\"#loc-2\" role=\"doc-biblioref\">[1]</a></p><section role=\"doc-bibliography\"><ul style=\"list-style-type: none\"><li id=\"loc-2\"><span class=\"prefix\"><a href=\"#loc-1\" role=\"doc-backlink\">[1]</a></span> Book</li></ul></section></body>",
+    );
+}

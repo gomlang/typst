@@ -1,0 +1,156 @@
+package html;
+
+use module::document;
+
+// Both citation backlinks and endnote links share the document's generated ID
+// sequence. Only locations that actually receive a link need an HTML ID.
+
+struct Locations {
+    ids: HashMap[string, string],
+    prefixes: HashMap[string, string],
+    cited: HashMap[string, bool],
+    seen_cites: HashMap[string, bool],
+    reserved: HashMap[string, bool],
+    counter: Ref[isize],
+}
+
+fn bib_prefix(c: document::Content) -> string {
+    let number = property(c, "number", "");
+    property(
+        c,
+        "prefix",
+        if number == "" {
+            ""
+        } else {
+            "[" + number + "]"
+        },
+    )
+}
+
+fn scan_locations(c: document::Content, loc: Locations) {
+    let label = property(c, "label", "");
+    if label != "" {
+        loc.reserved.set(label, true);
+    }
+    let key = property(c, "key", "");
+    if c.kind == "bibliography.entry" {
+        loc.prefixes.set(key, bib_prefix(c));
+    }
+    if c.kind == "cite" {
+        loc.cited.set(key, true);
+    }
+    for child in c.children {
+        scan_locations(child, loc);
+    }
+}
+
+fn assign_location(loc: Locations, key: string, label: string) {
+    if !loc.ids.contains(key) {
+        loc.ids.set(
+            key,
+            if label != "" {
+                label
+            } else {
+                location_id(loc.counter, loc.reserved)
+            },
+        );
+    }
+}
+
+fn assign_locations(c: document::Content, loc: Locations, defs: Vec[document::Content]) {
+    let key = property(c, "key", "");
+    let label = property(c, "label", "");
+    if c.kind == "footnote" && property(c, "body", "") == "" {
+        assign_location(loc, "note." + defs.len().to_string(), label);
+        defs.push(c);
+    } else if c.kind == "cite" && loc.prefixes.get(key).unwrap_or("") != "" {
+        assign_location(loc, "cite." + key, label);
+    } else if c.kind == "bibliography.entry" && loc.cited.contains(key) {
+        assign_location(loc, "entry." + key, label);
+    }
+    for child in c.children {
+        assign_locations(child, loc, defs);
+    }
+}
+
+fn document_locations(body: document::Content) -> Locations {
+    let loc = Locations {
+        ids: HashMap::new(),
+        prefixes: HashMap::new(),
+        cited: HashMap::new(),
+        seen_cites: HashMap::new(),
+        reserved: HashMap::new(),
+        counter: Ref::new(0),
+    };
+    scan_locations(body, loc);
+    loc
+}
+
+fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string] {
+    let section = element("section");
+    section.attrs.push(("role", "doc-bibliography"));
+    if property(c, "hanging-indent", "false") == "true" {
+        section.attrs.push(("class", "hanging-indent"));
+    }
+    let list = element("ul");
+    list.attrs.push(("style", "list-style-type: none"));
+    for child in c.children {
+        if child.kind != "bibliography.entry" {
+            append(child, section.children, ctx)?;
+            continue
+        }
+        let li = element("li");
+        let key = property(child, "key", "");
+        if let Some(id) = ctx.locations.ids.get("entry." + key) {
+            li.attrs.push(("id", id));
+        }
+        let prefix = bib_prefix(child);
+        if prefix != "" {
+            let span = element("span");
+            span.attrs.push(("class", "prefix"));
+            let text = characters(prefix);
+            if let Some(id) = ctx.locations.ids.get("cite." + key) {
+                let link = wrapped_node("a", text);
+                link.attrs.push(("href", "#" + id));
+                link.attrs.push(("role", "doc-backlink"));
+                span.children.push(link);
+            } else {
+                span.children.push(text);
+            }
+            li.children.push(span);
+            li.children.push(characters(" "));
+        }
+        convert_children(child, li.children, ctx)?;
+        list.children.push(located(li, child));
+    }
+    section.children.push(list);
+    Ok(section)
+}
+
+fn cite_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    let key = property(c, "key", "");
+    let before = property(c, "link-prefix", "");
+    let after = property(c, "link-suffix", "");
+    if before != "" {
+        out.push(characters(before));
+    }
+    if let Some(dest) = ctx.locations.ids.get("entry." + key) {
+        let a = element("a");
+        if !ctx.locations.seen_cites.contains(key) {
+            ctx.locations.seen_cites.set(key, true);
+            if let Some(id) = ctx.locations.ids.get("cite." + key) {
+                a.attrs.push(("id", id));
+            }
+        }
+        a.attrs.push(("href", "#" + dest));
+        a.attrs.push(("role", "doc-biblioref"));
+        convert_children(c, a.children, ctx)?;
+        out.push(located(a, c));
+    } else {
+        convert_children(c, out, ctx)?;
+    }
+    if after != "" {
+        out.push(characters(after));
+    }
+    Ok(())
+}

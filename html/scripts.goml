@@ -1,0 +1,75 @@
+package html;
+
+use module::math;
+
+fn scripted(base: Node, lower: Option[Node], upper: Option[Node], center: bool) -> Node {
+    if lower.is_none() && upper.is_none() {
+        return base
+    }
+    let tag = if center {
+        if lower.is_none() {
+            "mover"
+        } else if upper.is_none() {
+            "munder"
+        } else {
+            "munderover"
+        }
+    } else if lower.is_none() {
+        "msup"
+    } else if upper.is_none() {
+        "msub"
+    } else {
+        "msubsup"
+    };
+    let node = wrapped_node(tag, base);
+    if let Some(part) = lower {
+        node.children.push(part);
+    }
+    if let Some(part) = upper {
+        node.children.push(part);
+    }
+    node
+}
+
+fn uses_limits(source: string, block: bool) -> bool {
+    if source.starts_with("limits(") {
+        return !source.contains("inline: false") || block
+    }
+    if !block {
+        return false
+    }
+    let sym = math::symbol(source);
+    "∑∏∐⋃⋂⋁⋀".contains(sym)
+        || " lim max min sup inf limsup liminf det gcd lcm Pr ".contains(" " + source + " ")
+        || source.starts_with("op(") && source.contains("true")
+}
+
+fn explicit_scripts(base: Node, fields: HashMap[string, Node], limits: bool) -> Node {
+    let mut t = fields.get("t");
+    let mut b = fields.get("b");
+    let mut tr = fields.get("tr");
+    let mut br = fields.get("br");
+    if !limits {
+        if tr.is_none() {
+            tr = t;
+            t = None;
+        }
+        if br.is_none() {
+            br = b;
+            b = None;
+        }
+    }
+    let left = fields.contains("tl") || fields.contains("bl");
+    let inner = if left {
+        let n = wrapped_node("mmultiscripts", base);
+        n.children.push(br.unwrap_or(element("mrow")));
+        n.children.push(tr.unwrap_or(element("mrow")));
+        n.children.push(element("mprescripts"));
+        n.children.push(fields.get("bl").unwrap_or(element("mrow")));
+        n.children.push(fields.get("tl").unwrap_or(element("mrow")));
+        n
+    } else {
+        scripted(base, br, tr, false)
+    };
+    scripted(inner, b, t, true)
+}

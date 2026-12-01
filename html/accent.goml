@@ -1,0 +1,50 @@
+package html;
+
+use module::math;
+use std::num;
+
+fn math_escape(raw: string) -> string {
+    if raw.starts_with("\\u{") && raw.ends_with("}") {
+        let value = num::parse_uint_bits(raw.byte_slice(3, raw.len() - 1), 16, 32).unwrap_or(0);
+        if let Some(c) = char_from_u32(value.to_u32()) {
+            return c.to_string()
+        }
+    }
+    raw.byte_slice(1, raw.len())
+}
+
+fn accent_node(base: Node, glyph: string, dotless: bool) -> Node {
+    let normalized = math::accent_mark(glyph);
+    let mark = if normalized == "" {
+        glyph
+    } else {
+        normalized
+    };
+    let below = math::bottom_accent(mark);
+    let n = wrapped_node(
+        if below {
+            "munder"
+        } else {
+            "mover"
+        },
+        base,
+    );
+    n.attrs.push(
+        (
+            if below {
+                "accentunder"
+            } else {
+                "accent"
+            },
+            "true",
+        ),
+    );
+    if !below && !dotless {
+        n.attrs.push(("class", "dotted"));
+    }
+    let op = token("mo", mark);
+    let stretchy = INLINE_STRETCH_GLYPHS.contains(mark);
+    tune_operator(op, "d", "postfix", 0, 0, true, stretchy);
+    n.children.push(op);
+    n
+}

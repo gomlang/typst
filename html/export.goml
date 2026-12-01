@@ -7,6 +7,8 @@ struct Context {
     targets: HashMap[string, bool],
     serial: Ref[isize],
     notes: Notes,
+    locations: Locations,
+    quote_depth: isize,
 }
 
 fn located(n: Node, c: document::Content) -> Node {
@@ -40,17 +42,6 @@ fn heading(c: document::Content) -> Node {
     element("h" + (depth + 1).to_string())
 }
 
-fn raw(c: document::Content) -> Node {
-    let code = element("code");
-    copy_attr(code, c, "lang", "data-lang");
-    code.children.push(characters(c.text));
-    if property(c, "block", "false") == "true" {
-        wrapped_node("pre", code)
-    } else {
-        code
-    }
-}
-
 fn collect_targets(c: document::Content, ctx: Context) {
     if c.kind == "ref" {
         ctx.targets.set(property(c, "target", c.text), true);
@@ -82,7 +73,7 @@ fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Resul
                 || i + 1 < c.children.len() && breaks_adjacent_space(c.children[i + 1]) {
                 continue
             }
-            if c.kind == "html.elem" && (i == 0 || i + 1 == c.children.len()) {
+            if (c.kind == "html.elem" || c.kind == "quote") && (i == 0 || i + 1 == c.children.len()) {
                 continue
             }
         }
@@ -103,13 +94,13 @@ fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), str
                 };
                 let entry = element(tag);
                 if tag == "dd" && !tight {
-                    let par = element("p");
-                    convert_children(part, par.children, ctx)?;
-                    entry.children.push(par);
+                    for block in document::paragraphs(part.children) {
+                        append(block, entry.children, ctx)?;
+                    }
                 } else {
                     convert_children(part, entry.children, ctx)?;
                 }
-                list.children.push(located(entry,part));
+                list.children.push(located(entry, part));
             }
         } else {
             let li = element("li");
@@ -123,7 +114,7 @@ fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), str
                     append(block, li.children, ctx)?;
                 }
             }
-            list.children.push(located(li,item));
+            list.children.push(located(li, item));
         }
     }
     Ok(())
@@ -146,6 +137,8 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
         "enum" => element("ol"),
         "terms" => element("dl"),
         "link" | "ref" => element("a"),
+        "cite" => return cite_nodes(c, out, ctx),
+        "bibliography" => bibliography_node(c, ctx)?,
         "footnote" => {
             if out.len() > 0 && out[out.len() - 1].tag == "" && out[out.len() - 1].value == " " {
                 let _ = out.pop();
@@ -156,24 +149,17 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
         "raw" => raw(c),
         "image" => web_image(c)?,
         "html.frame" => embedded_frame(c, ctx)?,
-        "equation" => equation_for(c.text,property(c,"block","false")=="true"),
+        "equation" => styled_equation(c.text, property(c, "block", "false") == "true", c.attrs),
         "highlight" => element("mark"),
         "super" => element("sup"),
         "sub" => element("sub"),
         "strike" => element("s"),
         "underline" | "overline" | "smallcaps" => element("span"),
-        "figure" => element("figure"),
+        "figure" => figure_node(c, ctx)?,
         "figure.caption" => element("figcaption"),
         "table" => element("table"),
-        "block" => element("div"),
-        "box" => element("span"),
-        "quote" => element(
-            if property(c, "block", "false") == "true" {
-                "blockquote"
-            } else {
-                "span"
-            },
-        ),
+        "block" | "box" => box_fragment(c, ctx)?,
+        "quote" => return quote_nodes(c, out, ctx),
         "table.cell" => element("td"),
         "table.header" => element("thead"),
         "table.footer" => element("tfoot"),
@@ -192,7 +178,7 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
         n.attrs.push(("id", label));
     }
     match c.kind {
-        "image" | "html.frame" | "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
+        "bibliography" | "figure" | "box" | "block" | "image" | "html.frame" | "raw" | "text" | "space" | "linebreak" | "smartquote" => {},
         "equation" => {
             if property(c, "block", "false") == "true" {
                 n.attrs.push(("display", "block"));
@@ -210,7 +196,6 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
         },
         _ => {
             match c.kind {
-                "box" => n.attrs.push(("style", "display: inline-block")),
                 "html.elem" => {
                     let mut i = 0;
                     while let Some(name) = c.attrs.get("html.attr." + i.to_string() + ".name") {
@@ -231,7 +216,7 @@ fn append(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), stri
             convert_children(c, n.children, ctx)?;
         },
     }
-    out.push(located(n,c));
+    out.push(located(n, c));
     Ok(())
 }
 
@@ -243,10 +228,13 @@ fn meta(name: string, value: string) -> Node {
 }
 
 pub fn document_tree(doc: document::Document) -> Result[Node, string] {
+    let locations = document_locations(doc.body);
     let ctx = Context {
+        locations,
         targets: HashMap::new(),
         serial: Ref::new(0),
-        notes: collect_notes(doc.body)?,
+        notes: collect_notes(doc.body, locations)?,
+        quote_depth: 0,
     };
     collect_targets(doc.body, ctx);
     let mut body = element("body");
@@ -304,5 +292,5 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
 }
 
 pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
-    encode(document_tree(doc)?,pretty)
+    encode(document_tree(doc)?, pretty)
 }

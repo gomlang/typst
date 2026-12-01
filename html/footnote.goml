@@ -16,23 +16,6 @@ struct Notes {
     next: Ref[isize],
 }
 
-fn scan_notes(
-    c: document::Content,
-    definitions: Vec[document::Content],
-    reserved: HashMap[string, bool],
-) {
-    let label = property(c, "label", "");
-    if label != "" {
-        reserved.set(label, true);
-    }
-    if c.kind == "footnote" && property(c, "body", "") == "" {
-        definitions.push(c);
-    }
-    for child in c.children {
-        scan_notes(child, definitions, reserved);
-    }
-}
-
 fn location_id(counter: Ref[isize], reserved: HashMap[string, bool]) -> string {
     loop {
         counter.set(counter.get() + 1);
@@ -43,22 +26,9 @@ fn location_id(counter: Ref[isize], reserved: HashMap[string, bool]) -> string {
     }
 }
 
-fn collect_notes(body: document::Content) -> Result[Notes, string] {
+fn collect_notes(body: document::Content, loc: Locations) -> Result[Notes, string] {
     let defs = Vec::new();
-    let reserved = HashMap::new();
-    scan_notes(body, defs, reserved);
-    let ids = Vec::new();
-    let counter = Ref::new(0);
-    for note in defs {
-        let name = property(note, "label", "");
-        ids.push(
-            if name == "" {
-                location_id(counter, reserved)
-            } else {
-                name
-            },
-        );
-    }
+    assign_locations(body, loc, defs);
     let notes = Notes { entries: Vec::new(), labels: HashMap::new(), next: Ref::new(0) };
     for i in 0..defs.len() {
         let note = defs[i];
@@ -68,8 +38,8 @@ fn collect_notes(body: document::Content) -> Result[Notes, string] {
         notes.entries.push(
             Endnote {
                 body: note,
-                marker_id: ids[i],
-                entry_id: location_id(counter, reserved),
+                marker_id: loc.ids.get("note." + i.to_string()).unwrap_or(""),
+                entry_id: location_id(loc.counter, loc.reserved),
                 number,
             },
         );

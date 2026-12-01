@@ -9,6 +9,55 @@ use std::math;
 use std::num;
 use std::num::{TryToInt};
 
+fn css_size(c: document::Content, key: string) -> string {
+    let fallback = model_field(c, key, "auto");
+    let (ratio, pt, em) = match values::lookup(c.fields, key) {
+        Some(values::Value::Ratio(r)) => (r, 0.0, 0.0),
+        Some(values::Value::Length(p, e)) => (0.0, p, e),
+        Some(values::Value::Relative(r, p, e)) => (r, p, e),
+        _ => return fallback,
+    };
+    let parts = Vec::new();
+    for (v, unit, precision) in[
+        (ratio * 100.0, "%", 100.0),
+        (em, "em", 10000.0),
+        (pt, "pt", 10000.0),
+    ] {
+        if v == 0.0 {
+            continue
+        }
+        let sign = if parts.len() == 0 {
+            if v < 0.0 {
+                "-"
+            } else {
+                ""
+            }
+        } else if v < 0.0 {
+            " - "
+        } else {
+            " + "
+        };
+        let magnitude = if v < 0.0 {
+            -v
+        } else {
+            v
+        };
+        let n = math::round(magnitude * precision) / precision;
+        parts.push(
+            sign
+                + num::format_float64_shortest(n, num::FloatNotation::Fixed, 1024).unwrap_or(
+                    n.to_string(),
+                )
+                + unit,
+        );
+    }
+    match parts.len() {
+        0 => "0",
+        1 => parts[0],
+        _ => "calc(" + parts.join("") + ")",
+    }
+}
+
 fn web_image(c: document::Content) -> Result[Node, string] {
     let source = values::lookup(c.fields, "data").ok_or("image data is missing")?;
     let values::Value::Bytes(data) = source else {
@@ -24,16 +73,19 @@ fn web_image(c: document::Content) -> Result[Node, string] {
     image.attrs.push(("width", math::round(info.width).try_to_isize().unwrap_or(0).to_string()));
     image.attrs.push(("height", math::round(info.height).try_to_isize().unwrap_or(0).to_string()));
     let styles = Vec::from_array(["display: block"]);
-    let scaling = property(c, "scaling", property(c, "image.scaling", "auto"));
-    if scaling == "pixelated" || scaling == "smooth" {
-        styles.push("image-rendering: " + scaling);
-    }
-    for key in["width", "height"] {
-        let size = property(c, key, property(c, "image." + key, "auto"));
-        if size != "auto" && !size.ends_with("fr") {
-            styles.push(key + ": " + size);
+    for key in["height", "image-rendering", "width"] {
+        if key == "image-rendering" {
+            let mode = model_field(c, "scaling", "auto");
+            if mode == "pixelated" || mode == "smooth" {
+                styles.push(key + ": " + mode);
+            }
+        } else {
+            let size = css_size(c, key);
+            if size != "auto" && !size.ends_with("fr") {
+                styles.push(key + ": " + size);
+            }
         }
     }
     image.attrs.push(("style", styles.join("; ")));
-    Ok(image)
+    Ok(Node { display: "block", ..image })
 }

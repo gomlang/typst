@@ -1,0 +1,77 @@
+package html;
+
+use module::document;
+use module::source;
+use module::parser;
+
+fn raw_leaf(tag: string, raw: string) -> Node {
+    let node = characters(raw);
+    let style = match tag {
+        "Comment" => "color: #74747c",
+        "Escape" | "MathOperator" | "MathGroupingParens" | "Label" | "Ref" => "color: #1d6c76",
+        "Raw" => "color: #6b6b6f",
+        "MathDelimiter" | "String" => "color: #198810",
+        "ListMarker" | "Interpolated" => "color: #8b41b1",
+        "Keyword" | "Operator" => "color: #d73948",
+        "Number" => "color: #b60157",
+        "Function" => "color: #4b69c6",
+        "Link" | "Heading" => "text-decoration: underline",
+        "Emph" => return wrapped_node("em", node),
+        "Strong" | "ListTerm" => return wrapped_node("strong", node),
+        _ => return node,
+    };
+    let span = wrapped_node(
+        "span",
+        if tag == "Heading" {
+            wrapped_node("strong", node)
+        } else {
+            node
+        },
+    );
+    span.attrs.push(("style", style));
+    span
+}
+
+fn raw(c: document::Content) -> Node {
+    let code = element("code");
+    let lang = model_field(c, "lang", "");
+    if lang != "" && lang != "none" {
+        code.attrs.push(("data-lang", lang));
+    }
+    if (lang == "typ" || lang == "typst" || lang == "typc")
+        && model_field(c, "theme", "auto") != "none" {
+        let src = if lang == "typc" {
+            source::Source::with_root("raw.typ", c.text, parser::parse_code(c.text))
+        } else {
+            source::Source::new("raw.typ", c.text)
+        };
+        let styles: Vec[string] = Vec::new();
+        for i in 0..src.entries.len() {
+            let entry = src.entries[i];
+            let parent = if entry.parent >= 0 {
+                styles[entry.parent]
+            } else {
+                ""
+            };
+            let tag = source::highlight(src, i);
+            let style = if tag == "" || tag == "Punctuation" || tag == "Error" {
+                parent
+            } else {
+                tag
+            };
+            styles.push(style);
+            if entry.node.children.len() == 0 && entry.node.end > entry.node.start {
+                code.children.push(
+                    raw_leaf(style, c.text.byte_slice(entry.node.start, entry.node.end)),
+                );
+            }
+        }
+    } else {
+        code.children.push(characters(c.text));
+    }
+    if model_field(c, "block", "false") == "true" {
+        wrapped_node("pre", code)
+    } else {
+        code
+    }
+}

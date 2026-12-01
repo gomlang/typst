@@ -5,15 +5,20 @@ use ecosystem::typst::parser;
 use std::unicode;
 
 struct MathStyle {
-    variant:string,
-    bold:bool,
-    posture:string,
-    level:isize,
+    settings: HashMap[string, string],
+    variant: string,
+    bold: bool,
+    posture: string,
+    level: isize,
 }
 
-fn script_style(style:MathStyle) -> MathStyle {
-    let n=if style.level<2 {2} else {3};
-    MathStyle{level:n,..style}
+fn script_style(style: MathStyle) -> MathStyle {
+    let n = if style.level < 2 {
+        2
+    } else {
+        3
+    };
+    MathStyle { level: n, ..style }
 }
 
 fn token(tag: string, value: string) -> Node {
@@ -27,17 +32,30 @@ fn grouped(nodes: Vec[Node]) -> Node {
     Node { children: nodes, ..element("mrow") }
 }
 
-fn symbol_node(style:MathStyle, value: string) -> Node {
-    if " arccos arcsin arctan arg cos cosh cot coth csc csch ctg deg det dim exp gcd lcm hom id im inf ker lg lim liminf limsup ln log max min mod Pr sec sech sin sinc sinh sup tan tanh tg tr ".contains(" "+value+" ") {
-        return token("mo",match value {"liminf"=>"lim inf","limsup"=>"lim sup",_=>value})
+fn symbol_node(style: MathStyle, value: string) -> Node {
+    if " arccos arcsin arctan arg cos cosh cot coth csc csch ctg deg det dim exp gcd lcm hom id im inf ker lg lim liminf limsup ln log max min mod Pr sec sech sin sinc sinh sup tan tanh tg tr ".contains(
+        " " + value + " ",
+    ) {
+        return token(
+            "mo",
+            match value {
+                "liminf" => "lim inf",
+                "limsup" => "lim sup",
+                _ => value,
+            },
+        )
     }
     let name = math::symbol(value);
     let ch = name.decode_at(0).unwrap_or((' ', 1)).0;
-    let cls=math::class(ch);
-    if name!="!" && (unicode::is_letter(ch) || cls=="a" || cls=="n" || cls=="g" || cls=="x" || cls=="s") {
-        let rendered = math::styled(name,style.variant,style.bold,style.posture);
+    let cls = math::class(ch);
+    if name != "!"
+        && (unicode::is_letter(ch) || cls == "a" || cls == "n" || cls == "g" || cls == "x"
+            || cls == "s") {
+        let rendered = math::styled(name, style.variant, style.bold, style.posture);
         let node = token("mi", rendered);
-        if rendered == name && (ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch.to_u32() >= 0x391 && ch.to_u32() <= 0x3c9) {
+        if rendered == name
+            && (ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+                || ch.to_u32() >= 0x391 && ch.to_u32() <= 0x3c9) {
             node.attrs.push(("mathvariant", "normal"));
         }
         node
@@ -52,22 +70,24 @@ fn mspace(width: string) -> Node {
     node
 }
 
-fn delimiters(spec:string) -> (string,string) {
-    let normalized=std::text::trim_chars(spec.trim(),"\"");
+fn delimiters(spec: string) -> (string, string) {
+    let normalized = std::text::trim_chars(spec.trim(), "\"");
     match normalized {
-        "#none" | "none" => ("",""),
-        "[" | "bracket.l" => ("[","]"),
-        "{" | "brace.l" => ("{","}"),
-        "|" | "bar.v" => ("|","|"),
-        "||" | "‖" | "bar.v.double" => ("‖","‖"),
-        "⟨" | "angle.l" => ("⟨","⟩"),
-        _=>("(",")"),
+        "#none" | "none" => ("", ""),
+        "[" | "bracket.l" => ("[", "]"),
+        "{" | "brace.l" => ("{", "}"),
+        "|" | "bar.v" => ("|", "|"),
+        "||" | "‖" | "bar.v.double" => ("‖", "‖"),
+        "⟨" | "angle.l" => ("⟨", "⟩"),
+        _ => ("(", ")"),
     }
 }
 
 fn fence(left: string, inner: Vec[Node], right: string) -> Node {
     let row = element("mrow");
-    if left!="" {row.children.push(token("mo",left));}
+    if left != "" {
+        row.children.push(token("mo", left));
+    }
     for node in inner {
         row.children.push(node);
     }
@@ -78,23 +98,16 @@ fn fence(left: string, inner: Vec[Node], right: string) -> Node {
 }
 
 fn primes(count: isize) -> Node {
-    let mut result = "";
-    let mut left = count;
-    while left > 0 {
-        let length = if left > 4 {
-            4
-        } else {
-            left
-        };
-        result += match length {
+    token(
+        "mo",
+        match count {
             1 => "′",
             2 => "″",
             3 => "‴",
-            _ => "⁗",
-        };
-        left -= length;
-    }
-    token("mo", result)
+            4 => "⁗",
+            _ => std::text::repeat("′", count),
+        },
+    )
 }
 
 fn skip_math(kind: string) -> bool {
@@ -104,77 +117,143 @@ fn skip_math(kind: string) -> bool {
     }
 }
 
-fn flat_math(style:MathStyle,src:string,input:Vec[parser::Node],delimited:bool) -> Vec[Node] {
-    let nodes=Vec::new();
-    let mut space=false;
+fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited: bool) -> Vec[Node] {
+    let nodes = Vec::new();
+    let mut space = false;
     for child in input {
-        if child.kind.starts_with("Space") {space=true;continue}
-        if skip_math(child.kind) || child.kind=="MathAlignPoint" || child.kind=="Linebreak" {continue}
-        let raw=src.byte_slice(child.start,child.end);
-        if (raw=="dif" || raw=="Dif") && nodes.len()>0 {nodes.push(mspace("0.1667em"));}
-        let added=if child.kind=="Math" {math_children(style,src,child)} else {Vec::from_array([math_node(style,src,child)])};
-        if space && nodes.len()>0 && added.len()>0 && (nodes[nodes.len()-1].tag=="mtext" || added[0].tag=="mtext") {
-            let before=math_class(nodes[nodes.len()-1]);
-            let after=math_class(added[0]);
-            if !"brolcp".contains(before) && !"brolcp".contains(after) {nodes.push(mspace("0.2222em"));}
+        if child.kind.starts_with("Space") {
+            space = true;
+            continue
         }
-        space=false;
-        for n in added {nodes.push(n);}
+        if skip_math(child.kind) || child.kind == "MathAlignPoint" || child.kind == "Linebreak" {
+            continue
+        }
+        let raw = src.byte_slice(child.start, child.end);
+        if (raw == "dif" || raw == "Dif") && nodes.len() > 0 {
+            nodes.push(mspace("0.1667em"));
+        }
+        let added = if child.kind == "Math" {
+            math_children(style, src, child)
+        } else {
+            Vec::from_array([math_node(style, src, child)])
+        };
+        if space && nodes.len() > 0 && added.len() > 0
+            && (nodes[nodes.len() - 1].tag == "mtext" || added[0].tag == "mtext") {
+            let before = math_class(nodes[nodes.len() - 1]);
+            let after = math_class(added[0]);
+            if !"brolcp".contains(before) && !"brolcp".contains(after) {
+                nodes.push(mspace("0.2222em"));
+            }
+        }
+        space = false;
+        for n in added {
+            nodes.push(n);
+        }
     }
-    operator_spacing(nodes,style.level,delimited);
+    operator_spacing(nodes, style.level, delimited);
     nodes
 }
 
-fn aligned_row(style:MathStyle,src:string,input:Vec[parser::Node]) -> Node {
-    let row=element("mtr");
-    let mut nodes:Vec[parser::Node]=Vec::new();
+fn aligned_row(style: MathStyle, src: string, input: Vec[parser::Node]) -> Node {
+    let row = element("mtr");
+    let mut nodes: Vec[parser::Node] = Vec::new();
     for n in input {
-        if n.kind=="MathAlignPoint" {
-            row.children.push(Node{children:flat_math(style,src,nodes,false),..element("mtd")});
-            nodes=Vec::new();
-        } else {nodes.push(n);}
+        if n.kind == "MathAlignPoint" {
+            row.children.push(
+                Node { children: flat_math(style, src, nodes, false), ..element("mtd") },
+            );
+            nodes = Vec::new();
+        } else {
+            nodes.push(n);
+        }
     }
-    row.children.push(Node{children:flat_math(style,src,nodes,false),..element("mtd")});
+    row.children.push(Node { children: flat_math(style, src, nodes, false), ..element("mtd") });
     for i in 1..row.children.len() {
-        let cell=row.children[i];
-        if cell.children.len()==0 {continue}
-        if let Some(op)=core_operator(cell.children[0]) {
-            let k=math_class(op);
-            if k=="r" || k=="b" || k=="v" {
-                let right=if style.level>=2 {0} else if k=="r" {5} else {4};
-                tune_operator(op,if k=="r" {"r"} else {"b"},"prefix",right,right,false,false);
+        let cell = row.children[i];
+        if cell.children.len() == 0 {
+            continue
+        }
+        if let Some(op) = core_operator(cell.children[0]) {
+            let k = math_class(op);
+            if k == "r" || k == "b" || k == "v" {
+                let right = if style.level >= 2 {
+                    0
+                } else if k == "r" {
+                    5
+                } else {
+                    4
+                };
+                tune_operator(
+                    op,
+                    if k == "r" {
+                        "r"
+                    } else {
+                        "b"
+                    },
+                    "prefix",
+                    right,
+                    right,
+                    false,
+                    false,
+                );
             }
         }
     }
     row
 }
 
-fn math_children(style:MathStyle,src:string,node:parser::Node) -> Vec[Node] {
-    let rows=Vec::new();
-    let mut group:Vec[parser::Node]=Vec::new();
+fn math_children(style: MathStyle, src: string, node: parser::Node) -> Vec[Node] {
+    let rows = Vec::new();
+    let mut group: Vec[parser::Node] = Vec::new();
     for child in node.children {
-        if child.kind=="Linebreak" {rows.push(group);group=Vec::new();}
-        else {group.push(child);}
+        if child.kind == "Linebreak" {
+            rows.push(group);
+            group = Vec::new();
+        } else {
+            group.push(child);
+        }
     }
-    let mut final_content=false;
-    for item in group {if !skip_math(item.kind) {final_content=true;break}}
-    if final_content || rows.len()==0 {rows.push(group);}
-    if rows.len()==1 {return flat_math(style,src,rows[0],node.kind=="MathDelimited")}
-    let table=element("mtable");
-    let mut width=1;
+    let mut final_content = false;
+    for item in group {
+        if !skip_math(item.kind) {
+            final_content = true;
+            break
+        }
+    }
+    if final_content || rows.len() == 0 {
+        rows.push(group);
+    }
+    if rows.len() == 1 {
+        return flat_math(style, src, rows[0], node.kind == "MathDelimited")
+    }
+    let table = element("mtable");
+    let mut width = 1;
     for line in rows {
-        let row=aligned_row(style,src,line);
-        if row.children.len()>width {width=row.children.len();}
+        let row = aligned_row(style, src, line);
+        if row.children.len() > width {
+            width = row.children.len();
+        }
         table.children.push(row);
     }
     for row in table.children {
-        while row.children.len()<width {row.children.push(element("mtd"));}
+        while row.children.len() < width {
+            row.children.push(element("mtd"));
+        }
     }
-    table.attrs.push(("class",if width>1 {"multiline-equation aligned"} else {"multiline-equation"}));
+    table.attrs.push(
+        (
+            "class",
+            if width > 1 {
+                "multiline-equation aligned"
+            } else {
+                "multiline-equation"
+            },
+        ),
+    );
     Vec::from_array([table])
 }
 
-fn attach(style:MathStyle, src: string, node: parser::Node) -> Node {
+fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
     let base = math_node(style, src, node.children[0]);
     let mut sub: Option[Node] = None;
     let mut sup: Option[Node] = None;
@@ -191,55 +270,56 @@ fn attach(style:MathStyle, src: string, node: parser::Node) -> Node {
         if n.kind == "MathPrimes" {
             sup = Some(primes(n.end - n.start));
         } else if next == "Underscore" {
-            sub = Some(math_node(script_style(style),src,n));
+            sub = Some(math_node(script_style(style), src, n));
         } else {
-            let exp=math_node(script_style(style),src,n);
-            if let Some(p)=sup {
-                p.attrs.push(("form","postfix"));
-                sup=Some(grouped(Vec::from_array([p,exp])));
-            } else {sup=Some(exp);}
+            let exp = math_node(script_style(style), src, n);
+            if let Some(p) = sup {
+                p.attrs.push(("form", "postfix"));
+                sup = Some(grouped(Vec::from_array([p, exp])));
+            } else {
+                sup = Some(exp);
+            }
         }
     }
-    let base_text=src.byte_slice(node.children[0].start,node.children[0].end);
-    let base_symbol=math::symbol(base_text);
-    let limits=style.level==0 && ("∑∏∐⋃⋂⋁⋀".contains(base_symbol) || " lim max min sup inf limsup liminf det gcd lcm Pr ".contains(" "+base_text+" "));
-    let tag = if limits {
-        if sub.is_none() {"mover"} else if sup.is_none() {"munder"} else {"munderover"}
-    } else if sub.is_none() {
-        "msup"
-    } else if sup.is_none() {
-        "msub"
-    } else {
-        "msubsup"
-    };
-    let result = wrapped_node(tag, base);
-    if let Some(n) = sub {
-        result.children.push(n);
-    }
-    if let Some(n) = sup {
-        result.children.push(n);
-    }
-    result
+    let base_text = src.byte_slice(node.children[0].start, node.children[0].end);
+    scripted(base, sub, sup, uses_limits(base_text, style.level == 0))
 }
 
-fn math_call(style:MathStyle, src: string, node: parser::Node) -> Node {
+fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
     let name = src.byte_slice(node.children[0].start, node.children[0].end);
-    let named:HashMap[string,string]=HashMap::new();
-    let mut style=style;
+    let named: HashMap[string, string] = HashMap::new();
+    for key in["align", "style", "size", "delim", "dotless"] {
+        if let Some(value) = style.settings.get("math." + name + "." + key) {
+            named.set(key, value);
+        }
+    }
+    let script_fields: HashMap[string, Node] = HashMap::new();
+    let mut base_source = "";
+    let mut style = style;
     match name {
-        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" => {style=MathStyle{variant:name,..style};},
-        "bold" => {style=MathStyle{bold:true,..style};},
-        "upright" | "italic" => {style=MathStyle{posture:name,..style};},
-        _=>{},
+        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" => {
+            style = MathStyle { variant: name, ..style };
+        },
+        "bold" => {
+            style = MathStyle { bold: true, ..style };
+        },
+        "upright" | "italic" => {
+            style = MathStyle { posture: name, ..style };
+        },
+        _ => {},
     }
     let args = Vec::new();
     let table = element("mtable");
     let mut row = element("mtr");
     for arg in node.children[1].children {
-        if arg.kind=="Named" && arg.children.len()>=3 {
-            let first=arg.children[0];
-            let last=arg.children[arg.children.len()-1];
-            named.set(src.byte_slice(first.start,first.end),src.byte_slice(last.start,last.end));
+        if arg.kind == "Named" && arg.children.len() >= 3 {
+            let first = arg.children[0];
+            let last = arg.children[arg.children.len() - 1];
+            let key = src.byte_slice(first.start, first.end);
+            named.set(key, src.byte_slice(last.start, last.end));
+            if name == "attach" {
+                script_fields.set(key, math_node(script_style(style), src, last));
+            }
             continue
         }
         if skip_math(arg.kind) || arg.kind == "Comma" {
@@ -249,6 +329,9 @@ fn math_call(style:MathStyle, src: string, node: parser::Node) -> Node {
             table.children.push(row);
             row = element("mtr");
             continue
+        }
+        if args.len() == 0 {
+            base_source = src.byte_slice(arg.start, arg.end);
         }
         let body = math_node(style, src, arg);
         args.push(body);
@@ -267,10 +350,13 @@ fn math_call(style:MathStyle, src: string, node: parser::Node) -> Node {
     let first = args[0];
     match name {
         "sqrt" => {
-            if first.tag=="mrow" {Node{children:first.children,..element("msqrt")}} else {wrapped_node("msqrt",first)}
+            if first.tag == "mrow" {
+                Node { children: first.children, ..element("msqrt") }
+            } else {
+                wrapped_node("msqrt", first)
+            }
         },
-        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" |
-        "limits" | "scripts" | "lr" | "underline" | "overline" => first,
+        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "limits" | "scripts" | "cancel" | "lr" | "underline" | "overline" => first,
         "frac" | "root" | "binom" if args.len() == 2 => {
             let is_root = name == "root";
             let result = wrapped_node(
@@ -299,36 +385,83 @@ fn math_call(style:MathStyle, src: string, node: parser::Node) -> Node {
                 result
             }
         },
-        "op" => if first.tag=="mtext" || first.tag=="mi" {token("mo", first.children[0].value)} else {first},
+        "attach" => explicit_scripts(
+            first,
+            script_fields,
+            uses_limits(base_source, style.level == 0),
+        ),
+        "stretch" => Node {
+            stretch_size: std::text::trim_chars(named.get("size").unwrap_or("auto"), "#"),
+            ..first,
+        },
+        "class" if args.len() == 2 && first.children.len() > 0 => {
+            let key = first.children[0].value;
+            let kind = match key {
+                "normal" => "n",
+                "alphabetic" => "a",
+                "binary" => "b",
+                "relation" => "r",
+                "opening" => "o",
+                "closing" => "c",
+                "fence" => "f",
+                "large" => "l",
+                "punctuation" => "p",
+                "unary" => "u",
+                "vary" => "v",
+                "diacritic" => "d",
+                _ => "",
+            };
+            let core = args[1];
+            if core.tag == "mi" || core.tag == "mo" {
+                let tag = if kind == "a" || kind == "n" {
+                    "mi"
+                } else {
+                    "mo"
+                };
+                Node { operator_kind: kind, tag, ..core }
+            } else {
+                Node { operator_kind: kind, ..core }
+            }
+        },
+        "op" => if first.tag == "mtext" || first.tag == "mi" {
+            token("mo", first.children[0].value)
+        } else {
+            first
+        },
         "norm" => fence("‖", args, "‖"),
         "abs" => fence("|", args, "|"),
         "floor" => fence("⌊", args, "⌋"),
         "ceil" => fence("⌈", args, "⌉"),
         "round" => fence("⌊", args, "⌉"),
         "mat" | "vec" => {
-            let (left,right)=delimiters(named.get("delim").unwrap_or("("));
-            if left=="" && right=="" {table} else {fence(left,Vec::from_array([table]),right)}
+            let (left, right) = delimiters(named.get("delim").unwrap_or("("));
+            if left == "" && right == "" {
+                table
+            } else {
+                fence(left, Vec::from_array([table]), right)
+            }
         },
         "cases" => {
             table.attrs.push(("class", "cases"));
             fence("{", Vec::from_array([table]), "")
         },
-        "hat" | "tilde" | "dot" | "dot.double" | "arrow" | "bar" | "breve" => {
-            let result = wrapped_node("mover", first);
-            result.attrs.push(("accent", "true"));
-            let mark = match name {
-                "hat" => "̂",
-                "tilde" => "̃",
-                "dot" => "̇",
-                "dot.double" => "̈",
-                "arrow" => "⃗",
-                "bar" => "̄",
-                _ => "̆",
-            };
-            result.children.push(token("mo", mark));
-            result
-        },
+        "accent" if args.len() > 1 && args[1].children.len() > 0 => accent_node(
+            first,
+            args[1].children[0].value,
+            named.get("dotless").unwrap_or("true") != "false",
+        ),
         _ => {
+            let mark = math::accent_mark(math::symbol(name));
+            if mark != "" {
+                return accent_node(
+                    first,
+                    mark,
+                    named.get("dotless").unwrap_or(
+                        style.settings.get("math.accent.dotless").unwrap_or("true"),
+                    )
+                        != "false",
+                )
+            }
             let op = token("mo", name);
             op.attrs.push(("lspace", "0em"));
             op.attrs.push(("rspace", "0em"));
@@ -344,11 +477,26 @@ fn math_call(style:MathStyle, src: string, node: parser::Node) -> Node {
     }
 }
 
-fn math_node(style:MathStyle, src: string, n: parser::Node) -> Node {
+fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
     let raw = src.byte_slice(n.start, n.end);
     match n.kind {
-        "Math" | "MathDelimited" => grouped(math_children(style, src, n)),
-        "MathNumber" | "Int" | "Float" => token("mn", math::styled(raw,style.variant,style.bold,"upright")),
+        "Math" => grouped(math_children(style, src, n)),
+        "MathDelimited" => {
+            let parts = n.children;
+            let left = src.byte_slice(parts[0].start, parts[0].end);
+            let last = parts[parts.len() - 1];
+            let right = src.byte_slice(last.start, last.end);
+            let inside = Vec::new();
+            for i in 1..parts.len() - 1 {
+                inside.push(parts[i]);
+            }
+            let body = grouped(flat_math(style, src, inside, false));
+            fence(math::symbol(left), Vec::from_array([body]), math::symbol(right))
+        },
+        "MathNumber" | "Int" | "Float" => token(
+            "mn",
+            math::styled(raw, style.variant, style.bold, "upright"),
+        ),
         "MathFrac" => {
             let result = element("mfrac");
             for c in n.children {
@@ -381,11 +529,23 @@ fn math_node(style:MathStyle, src: string, n: parser::Node) -> Node {
         "MathPrimes" => primes(raw.len()),
         "MathAttach" => attach(style, src, n),
         "MathCall" => math_call(style, src, n),
-        "Str" => token("mtext", math::styled(raw.byte_slice(1, raw.len() - 1),style.variant,style.bold,if style.posture=="auto" {"upright"} else {style.posture})),
-        "Escape" => symbol_node(style, raw.byte_slice(1, raw.len())),
+        "Str" => token(
+            "mtext",
+            math::styled(
+                raw.byte_slice(1, raw.len() - 1),
+                style.variant,
+                style.bold,
+                if style.posture == "auto" {
+                    "upright"
+                } else {
+                    style.posture
+                },
+            ),
+        ),
+        "Escape" => symbol_node(style, math_escape(raw)),
         _ => match raw {
-            "dif" => token("mo","d"),
-            "Dif" => token("mo","D"),
+            "dif" => token("mo", "d"),
+            "Dif" => token("mo", "D"),
             "quad" => mspace("1em"),
             "wide" => mspace("2em"),
             "med" => mspace("0.2222em"),
@@ -395,13 +555,24 @@ fn math_node(style:MathStyle, src: string, n: parser::Node) -> Node {
     }
 }
 
-fn equation_for(source:string,block:bool) -> Node {
-    let style=MathStyle{variant:"serif",bold:false,posture:"auto",level:if block {0} else {1}};
+fn equation_for(source: string, block: bool) -> Node {
+    styled_equation(source, block, HashMap::new())
+}
+
+fn styled_equation(source: string, block: bool, settings: HashMap[string, string]) -> Node {
+    let style = MathStyle {
+        settings,
+        variant: "serif",
+        bold: false,
+        posture: "auto",
+        level: if block {
+            0
+        } else {
+            1
+        },
+    };
     let tree = parser::parse_math(source);
-    Node {
-        children: math_children(style, source, tree),
-        ..element("math")
-    }
+    Node { children: math_children(style, source, tree), ..element("math") }
 }
 
 fn has_math(node: Node) -> bool {

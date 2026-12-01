@@ -17,8 +17,8 @@ fn color_css(v: Value) -> Result[string, string] {
     let Value::Color(c) = v else {
         return Err("expected color")
     };
-    let mut alpha = c.w;
-    let mut x = c.x;
+    let alpha = c.w;
+    let x = c.x;
     let mut y = c.y;
     let mut z = c.z;
     let name = match c.space {
@@ -31,10 +31,7 @@ fn color_css(v: Value) -> Result[string, string] {
     let mut args = "";
     if name == "rgb" {
         if c.space == "cmyk" {
-            x = (1.0 - c.x) * (1.0 - c.w);
-            y = (1.0 - c.y) * (1.0 - c.w);
-            z = (1.0 - c.z) * (1.0 - c.w);
-            alpha = 1.0;
+            return values::color_hex(v).map(|s| s.to_ascii_lowercase())
         } else if c.space == "luma" {
             y = x;
             z = x;
