@@ -65,6 +65,10 @@ pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
 }
 
 pub fn construct_symbol(args: Vec[Value], errors: Vec[(isize, string)]) -> Result[Value, string] {
+    construct_symbol_spanned(args, |index, message, _| errors.push((index, message)))
+}
+
+pub fn construct_symbol_spanned(args: Vec[Value], report: (isize, string, string) -> ()) -> Result[Value, string] {
     if args.len() == 0 {
         return Err("expected at least one variant")
     }
@@ -83,7 +87,7 @@ pub fn construct_symbol(args: Vec[Value], errors: Vec[(isize, string)]) -> Resul
             _ => return Err("expected string or array"),
         };
         if unicode_text::graphemes(s).len() != 1 {
-            errors.push((index, f"invalid variant value: {repr(Value::Str(s))}"));
+            report(index, f"invalid variant value: {repr(Value::Str(s))}", "variant value must be exactly one grapheme cluster");
         }
         let keys = symbol_mods(key);
         let mut bad_modifier = false;
@@ -98,13 +102,13 @@ pub fn construct_symbol(args: Vec[Value], errors: Vec[(isize, string)]) -> Resul
                 }
             }
             if !valid {
-                errors.push((index, f"invalid symbol modifier: {repr(Value::Str(k))}"));
+                report(index, f"invalid symbol modifier: {repr(Value::Str(k))}", "");
                 bad_modifier = true;
                 break;
             }
             for j in 0..i {
                 if keys[j] == k {
-                    errors.push((index, f"duplicate modifier within variant: {repr(Value::Str(k))}"));
+                    report(index, f"duplicate modifier within variant: {repr(Value::Str(k))}", "modifiers are not ordered, so each one may appear only once");
                     bad_modifier = true;
                     break;
                 }
@@ -116,9 +120,10 @@ pub fn construct_symbol(args: Vec[Value], errors: Vec[(isize, string)]) -> Resul
             let other = symbol_mods(e.key);
             if other.len() == keys.len() && includes_all(other, keys) {
                 if key == "" {
-                    errors.push((index, "duplicate default variant"));
+                    report(index, "duplicate default variant", "");
                 } else {
-                    errors.push((index, f"duplicate variant: {repr(Value::Str(key))}"));
+                    let hint = if key == e.key { "" } else { "variants with the same modifiers are identical, regardless of their order" };
+                    report(index, f"duplicate variant: {repr(Value::Str(key))}", hint);
                 }
                 break;
             }
