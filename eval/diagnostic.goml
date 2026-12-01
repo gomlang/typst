@@ -61,7 +61,7 @@ impl Vm {
             return call
         };
         for part in call.children {
-            if part.kind != "Args" {
+            if part.kind != "Args" && part.kind != "MathArgs" {
                 continue
             }
             for child in part.children {

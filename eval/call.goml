@@ -428,7 +428,7 @@ impl Vm {
                     } else {
                         "pattern parameter"
                     };
-                    if node.kind != "FuncCall" {
+                    if node.kind != "FuncCall" && node.kind != "MathCall" {
                         let err = missing_argument(closure.params_site,args,label).located(closure.origin,closure.source);
                         return Err(self.trace_error(err,node,f"while calling `{closure.name}`"))
                     }
@@ -439,7 +439,7 @@ impl Vm {
             }
         }
         if i < pos.len() {
-            let site=if node.kind=="FuncCall" {positional_site(node,i)} else {closure.params_site};
+            let site=if node.kind=="FuncCall" || node.kind=="MathCall" {positional_site(node,i)} else {closure.params_site};
             return Result::Err(error(site,"unexpected argument"))
         }
         for entry in named {

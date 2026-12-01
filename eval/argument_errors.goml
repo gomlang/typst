@@ -71,6 +71,16 @@ impl Vm {
                 }
             }
         }
+        if name == "math.accent" && args.pos.len() >= 2 && (msg == "expected exactly one character" || msg == "expected a single-codepoint symbol") {
+            return error(positional_site(node, 1), msg)
+        }
+        if name == "math.vec" && msg.starts_with("expected content, found ") {
+            for i in 0..args.pos.len() {
+                if msg == "expected content, found " + values::describe_type(args.pos[i]) {
+                    return error(positional_site(node, i), msg)
+                }
+            }
+        }
         if name == "toml.encode" && msg.starts_with("expected dictionary,") {
             return error(positional_site(node, 0), msg)
         }

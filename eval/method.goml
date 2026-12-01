@@ -353,12 +353,17 @@ fn missing_argument(node: Node, args: Arguments, name: string) -> Error {
 }
 
 fn positional_site(node: Node, index: isize) -> Node {
-    if node.kind != "FuncCall" {
+    if node.kind != "FuncCall" && node.kind != "MathCall" {
         return node
     }
     let parts = significant(node);
     if parts.len() != 2 {
         return node
+    }
+    if node.kind == "MathCall" {
+        for child in parts[1].children {
+            if child.kind == "Semicolon" { return parts[1] }
+        }
     }
     let mut seen = 0;
     for child in significant(parts[1]) {

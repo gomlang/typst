@@ -43,7 +43,20 @@ fn math_lookup(vm: eval::Vm, n: Node, name: string) -> Result[Value, eval::Error
     } else if let Some(v) = library::math_binding(root) {
         v
     } else {
-        return Err(eval::diagnostic(n.start, pos, "unknown variable `" + root + "`"))
+        let err = eval::diagnostic(n.start, pos, "unknown variable `" + root + "`");
+        if root == "none" || root == "auto" || root == "true" || root == "false" {
+            return Err(err.with_hint(f"if you meant to use a literal, try adding a hash before it: `#{root}`"))
+        }
+        if library::lookup(root).is_some() {
+            return Err(err.with_hint(f"`{root}` is not available directly in math, but is in the standard library")
+                .with_hint(f"to access `{root}` in code mode you can add a hash: `#{root}`")
+                .with_hint(f"or access `{root}` in math mode by using the `std` module: `std.{root}`"))
+        }
+        let letters = Vec::new();
+        for c in root.chars() { letters.push(c.to_string()); }
+        let spaced = letters.join(" ");
+        return Err(err.with_hint(f"if you meant to display multiple letters as is, try adding spaces between each letter: `{spaced}`")
+            .with_hint("or if you meant to display this as text, try placing it in quotes: `" + values::repr(Value::Str(root)) + "`"))
     };
     let mut v = value;
     for i in 1..parts.len() {
@@ -300,7 +313,7 @@ fn math_arg_parts(vm: eval::Vm, src: string, nodes: Vec[Node]) -> Result[MathVal
     Ok(math_content("", Vec::new()))
 }
 
-fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Result[
+fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable: bool) -> Result[
     MathArguments,
     eval::Error,
 ] {
@@ -312,6 +325,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
     let tokens = Vec::new();
     let mut embedded = false;
     let mut first_source="";
+    let errors: Vec[eval::Error] = Vec::new();
     let mut embedded_end = -1;
     for child in args.children {
         let k = child.kind;
@@ -362,16 +376,20 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
         }
         if k == "Named" || k == "Spread" {
             if !callable {
-                return Err(
-                    math_error(
-                        child,
-                        if k == "Named" {
-                            "named-argument syntax can only be used with functions"
-                        } else {
-                            "spread-argument syntax can only be used with functions"
-                        },
-                    ),
-                )
+                let name = spelling(src, callee);
+                let message = if k == "Named" { "named-argument" } else { "spread-argument" };
+                let err = math_error(child, message + " syntax can only be used with functions");
+                err.hints.push(eval::Diagnostic { start: callee.start, end: callee.end, message: f"`{name}` is not a function" });
+                let suggestion = if k == "Named" {
+                    let colon = child.children[1];
+                    let fixed = src.byte_slice(child.start, colon.start) + "\\" + src.byte_slice(colon.start, child.end);
+                    f"to render the colon as text, escape it: `{fixed}`"
+                } else {
+                    let fixed = ".. " + src.byte_slice(child.start + 2, child.end);
+                    f"to render the dots as text, add a space: `{fixed}`"
+                };
+                errors.push(err.with_hint(suggestion));
+                continue;
             }
             let v = math_arg_parts(vm, src, child.children)?;
             if k == "Named" {
@@ -433,6 +451,11 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
             }
         }
     }
+    if !errors.is_empty() {
+        let first = errors[0];
+        for i in 1..errors.len() { first.related.push(errors[i]); }
+        return Err(first)
+    }
     if has_rows {
         if row.len() > 0 {
             pos.push(Value::Array(row));
@@ -465,7 +488,7 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
             _ => (),
         }
         if eval::math_method_name(receiver, field) {
-            let args = math_arguments(vm, src, n.children[1], true)?;
+            let args = math_arguments(vm, src, n.children[1], target, true)?;
             return Ok(
                 math_value(eval::math_method_call(vm, n, receiver, field, args.pos, args.named)?),
             )
@@ -518,7 +541,7 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
         Value::Symbol(sym) => library::callable_symbol(sym),
         _ => false,
     };
-    let args = math_arguments(vm, src, n.children[1], callable)?;
+    let args = math_arguments(vm, src, n.children[1], target, callable)?;
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
             let rendered = vm.invoke(n, v, args.pos, args.named)?;
