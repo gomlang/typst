@@ -42,13 +42,13 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
 fn block_node(node: Content) -> bool {
     if node.kind=="html.elem" {
         return match attribute(node,"tag","") {
-            "a" | "abbr" | "area" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" | "data" | "datalist" | "del" | "dfn" | "em" | "embed" | "i" | "iframe" | "img" | "input" | "ins" | "kbd" | "label" | "link" | "map" | "mark" | "math" | "meta" | "meter" | "noscript" | "object" | "output" | "picture" | "progress" | "q" | "ruby" | "s" | "samp" | "script" | "select" | "slot" | "small" | "span" | "strong" | "sub" | "sup" | "template" | "textarea" | "time" | "u" | "var" | "video" | "wbr" => false,
+            "a" | "abbr" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "embed" | "i" | "iframe" | "img" | "input" | "ins" | "kbd" | "label" | "map" | "mark" | "math" | "meter" | "noscript" | "object" | "output" | "picture" | "progress" | "q" | "ruby" | "s" | "samp" | "select" | "slot" | "small" | "span" | "strong" | "sub" | "sup" | "textarea" | "time" | "u" | "var" | "video" | "wbr" => false,
             _ => true,
         };
     }
     match node.kind {
-        "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "quote" | "page" | "v" | "align" | "stack" | "columns" => true,
-        "raw" | "equation" => attribute(node, "block", "false") == "true",
+        "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
     }
 }
@@ -68,12 +68,30 @@ fn trim_tail(items: Vec[Content]) {
     }
 }
 
+fn item_contents(children: Vec[Content]) -> Vec[Content] {
+    for c in children {
+        if list_of(c.kind) != "" || c.kind == "parbreak" || block_node(c) {
+            return paragraphs(children);
+        }
+    }
+    children
+}
+
 fn collect_list(items: Vec[Content], index: Ref[isize], kind: string) -> Content {
     let children: Vec[Content] = Vec::new();
     let mut tight = true;
     loop {
         let entry = items[index.get()];
-        children.push(Content { kind: "item", ..entry });
+        let parts = if kind == "terms" {
+            let grouped = Vec::new();
+            for part in entry.children {
+                grouped.push(Content { children: item_contents(part.children), ..part });
+            }
+            grouped
+        } else {
+            item_contents(entry.children)
+        };
+        children.push(Content { kind: "item", children: parts, ..entry });
         index.set(index.get() + 1);
         let mut next = index.get();
         let mut loose = false;

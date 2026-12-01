@@ -34,7 +34,7 @@ fn visit(nodes:Vec[Element],selector:Value,out:Vec[Value]) -> Result[(),string] 
 
 pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
     let out=Vec::new();
-    visit(to_elements(doc.body.children),selector,out)?;
+    visit(query_elements(doc.body.children),selector,out)?;
     Ok(Value::Array(out))
 }
 

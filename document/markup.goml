@@ -55,7 +55,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
     (),
     eval::Error,
 ] {
-    let mut target = "";
+    let mut function = n;
     let mut conditional = false;
     for c in n.children {
         if c.kind == "If" {
@@ -69,29 +69,60 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             match vm.eval(source, c)? {
                 values::Value::Bool(false) => return Ok(()),
                 values::Value::Bool(true) => (),
-                _ => return Err(
-                    eval::diagnostic(c.start, c.end, "expected boolean"),
+                value => return Err(
+                    eval::diagnostic(
+                        c.start,
+                        c.end,
+                        "expected boolean, found " + values::type_name(value),
+                    ),
                 ),
             }
         } else if c.kind == "Ident" || c.kind == "FieldAccess" {
-            target = spelling(source, c);
+            function = c;
         }
     }
+    let target = match vm.eval(source, function)? {
+        values::Value::Builtin(name) => name,
+        values::Value::Func(_) => return Err(
+            eval::diagnostic(
+                function.start,
+                function.end,
+                "only element functions can be used in set rules",
+            ),
+        ),
+        v => return Err(
+            eval::diagnostic(
+                function.start,
+                function.end,
+                "expected function, found " + values::type_name(v),
+            ),
+        ),
+    };
     for args in n.children {
         if args.kind != "Args" {
             continue;
         }
         let (pos, named) = vm.eval_args(source, args)?;
         for field in named {
-            set_field(styles, target, field, args)?;
+            let mut span = args;
+            for pair in args.children {
+                if pair.kind == "Named" && pair.children.len() >= 3
+                    && spelling(source, pair.children[0]) == field.key {
+                    span = pair.children[pair.children.len() - 1];
+                }
+            }
+            set_field(styles, target, field, span)?;
         }
         for v in pos {
             let key = match target {
                 "page" => "paper",
-                "text" => if values::type_name(v) == "length" {
-                    "size"
-                } else {
-                    "font"
+                "text" => match v {
+                    values::Value::Length(_, _) => "size",
+                    values::Value::Color(_) => "fill",
+                    values::Value::Str(_) | values::Value::Array(_) => "font",
+                    _ => return Err(
+                        eval::diagnostic(args.start, args.end, "unexpected positional argument"),
+                    ),
                 },
                 "align" => "alignment",
                 _ => return Err(
@@ -307,10 +338,17 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
     let tree = parser::parse(source);
     vm.validate_root(source, tree)?;
     let initial = HashMap::new();
-    let nodes = sequence(vm, source, tree, Styles::new(), initial)?;
+    let styles = Styles::new();
+    let nodes = sequence(vm, source, tree, styles, initial)?;
+    let root_fields = Vec::new();
+    if nodes.len() == 0 {
+        for (key, value) in styles.typed.entries() {
+            root_fields.push(values::Entry { key, value });
+        }
+    }
     let body = Content {
         kind: "document",
-        fields: Vec::new(),
+        fields: root_fields,
         text: "",
         children: Vec::new(),
         attrs: initial,
@@ -382,7 +420,17 @@ pub fn compile_target(
     inputs: Vec[values::Entry],
     target: string,
 ) -> Result[Document, eval::Error] {
-    compile_target_at(source,origin,loader,reader,resolver,inputs,target,clock::snapshot(None), Option::None)
+    compile_target_at(
+        source,
+        origin,
+        loader,
+        reader,
+        resolver,
+        inputs,
+        target,
+        clock::snapshot(None),
+        Option::None,
+    )
 }
 
 pub fn compile_target_at(
@@ -410,5 +458,15 @@ pub fn compile_target_located(
     target: string,
     measure: Measure,
 ) -> Result[Document, eval::Error] {
-    compile_target_at(source,origin,loader,reader,resolver,inputs,target,clock::snapshot(None),Some(measure))
+    compile_target_at(
+        source,
+        origin,
+        loader,
+        reader,
+        resolver,
+        inputs,
+        target,
+        clock::snapshot(None),
+        Some(measure),
+    )
 }

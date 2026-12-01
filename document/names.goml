@@ -1245,7 +1245,7 @@ fn names(locale: string) -> Vec[string] {
     }
 }
 
-fn localized_name(kind: string, lang: string, region: string) -> string {
+pub fn localized_name(kind: string, lang: string, region: string) -> string {
     let index = match kind {
         "heading" => 0,
         "figure" => 1,

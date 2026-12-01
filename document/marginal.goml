@@ -1,0 +1,102 @@
+package document;
+
+use module::eval;
+use module::numbering;
+use module::values;
+use module::values::{Value, Entry};
+
+fn marginal_style(n: Content) -> bool {
+    for name in["header", "footer", "background", "foreground", "numbering"] {
+        let value = attribute(n, "page." + name, "none");
+        if value != "none" && value != "auto" {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_marginals(shell: Content, points: Vec[Point]) -> bool {
+    if marginal_style(shell) {
+        return true;
+    }
+    for p in points {
+        if marginal_style(p.node) {
+            return true;
+        }
+    }
+    false
+}
+
+fn realize_marginals(doc: Document, t: Timeline, index: RefIndex) -> Result[(), eval::Error] {
+    if t.places.pages == 0 || !has_marginals(doc.body, t.points) {
+        return Ok(());
+    }
+    let first: HashMap[isize, Content] = HashMap::new();
+    for p in t.points {
+        if let Some(place) = t.places.locations.get(p.path) {
+            if !first.contains(place.page) {
+                first.set(place.page, p.node);
+            }
+        }
+    }
+    let mut source = doc.body;
+    let vm = t.vm.querying(|sel| query(doc, sel));
+    for i in 0..t.places.pages {
+        let page = i + 1;
+        source = first.get(page).unwrap_or(source);
+        for name in["background", "header", "footer", "foreground"] {
+            let id = "page/" + page.to_string() + "/" + name;
+            if let Some(Value::Content(elements)) = values::lookup(source.fields, "page." + name) {
+                let errors = Vec::new();
+                let nodes = expand(
+                    vm,
+                    from_elements(elements, source.start, source.end),
+                    source.fields,
+                    0,
+                    id,
+                    t,
+                    Vec::new(),
+                    errors,
+                )?;
+                if errors.len() > 0 {
+                    return Err(errors[0]);
+                }
+                let result = Vec::new();
+                for node in nodes {
+                    if node.kind != "context.anchor" {
+                        result.push(
+                            resolve_quotes(resolve_ref(node, index, t)?, Vec::new(), Ref::new(' ')),
+                        );
+                    }
+                }
+                values::insert_entry(doc.body.fields, id, Value::Content(to_elements(result)));
+            }
+            if name != "header" && name != "footer" {
+                continue;
+            }
+            let format = values::lookup(source.fields, "page.numbering").unwrap_or(
+                Value::Str(attribute(source, "page.numbering", "none")),
+            );
+            let both = match format {
+                Value::Str(s) if s != "none" => numbering::pieces(s) >= 2,
+                Value::Func(_) => true,
+                _ => continue,
+            };
+            let n = physical_page_counter(t, id).map_err(|msg| at(source, msg))?;
+            let shown = display_counter(
+                t,
+                Value::Builtin("page"),
+                id,
+                n,
+                Vec::from_array([format]),
+                Vec::from_array([Entry { key: "both", value: Value::Bool(both) }]),
+            ).map_err(|msg| at(source, msg))?;
+            let text = match shown {
+                Value::Content(elements) => element_text(elements),
+                _ => scalar(shown),
+            };
+            values::insert_entry(doc.body.fields, id + ".number", Value::Str(text));
+        }
+    }
+    Ok(())
+}

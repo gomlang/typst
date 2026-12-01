@@ -46,7 +46,7 @@ fn node_property(node: Content, key: string, default: string) -> string {
     attribute(node, key, attribute(node, element + "." + key, default))
 }
 
-fn figure_kind(node: Content) -> string {
+pub fn figure_kind(node: Content) -> string {
     let explicit = node_property(node, "kind", "auto");
     if explicit != "auto" {
         return explicit;
@@ -125,6 +125,7 @@ fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), e
             return Err(at(node, "heading level must be positive"));
         }
         if node.kind == "heading" {
+            synthesize_heading(vm,node,level,depth)?;
             node.attrs.set("depth", level.to_string());
         }
         let numbering = node_property(
@@ -229,7 +230,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             } else {
                 sup + " " + scalar(label)
             };
-            return Ok(Content { text, children: Vec::new(), ..node })
+            return Ok(Content { text: "", children: Vec::from_array([content("text", text, Vec::new(), node.start, node.end)]), ..node })
         }
         if target.kind != "heading" && target.kind != "figure" && target.kind != "equation"
             && target.kind != "footnote" {

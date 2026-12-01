@@ -39,6 +39,20 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
         if node.kind == "text" || node.kind == "raw" {
             values::insert_entry(fields, "text", values::Value::Str(node.text));
         }
+        if node.kind == "list" || node.kind == "enum" || node.kind == "terms" {
+            let items = Vec::new();
+            for child in kids {
+                let name = if child.name == "item" {
+                    node.kind + ".item"
+                } else {
+                    child.name
+                };
+                items.push(
+                    values::Value::Content(Vec::from_array([values::Element { name, ..child }])),
+                );
+            }
+            values::insert_entry(fields, "children", values::Value::Array(items));
+        }
         if kids.len() > 0 {
             values::insert_entry(fields, "body", values::Value::Content(kids));
         }
@@ -47,12 +61,17 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
     elements
 }
 
-fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -> Vec[Content] {
+pub fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -> Vec[Content] {
     let nodes = Vec::new();
     for elem in elements {
         if library::math_element_name(elem.name) {
-            let equation=content("equation",elem.text,Vec::new(),start,end);
-            equation.fields.push(values::Entry{key:"body",value:values::Value::Content(Vec::from_array([elem]))});
+            let equation = content("equation", elem.text, Vec::new(), start, end);
+            equation.fields.push(
+                values::Entry {
+                    key: "body",
+                    value: values::Value::Content(Vec::from_array([elem])),
+                },
+            );
             nodes.push(equation);
             continue;
         }

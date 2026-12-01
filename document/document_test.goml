@@ -149,3 +149,75 @@ fn heading_numbering_observes_updates_and_preserves_queried_body() {
     let doc = testing::expect_ok(compile(source), "updated numbered heading");
     testing::assert_eq(flat(doc.body), "4. IntroSee Section 4. Intro");
 }
+
+#[test]
+fn nested_list_items_form_block_children() {
+    let source = "- First\n  - nested\n  - next\n- Second\n\n/ A: Desc\n  + nested";
+    let doc = testing::expect_ok(compile(source), "nested lists");
+    let item = doc.body.children[0].children[0];
+    testing::assert_eq(item.children[0].kind, "par");
+    testing::assert_eq(item.children[1].kind, "list");
+    testing::assert_eq(item.children[1].children.len(), 2);
+    let description = doc.body.children[1].children[0].children[1];
+    testing::assert_eq(description.children[1].kind, "enum");
+}
+
+#[test]
+fn conditional_set_and_resolved_function_aliases() {
+    let s = "#let alias = text\n#set alias(red, 12pt)\n#let text = \"local\"\n#set text(unknown) if false\n#set std.text(lang: \"de\")\n#text";
+    let doc = testing::expect_ok(compile(s), "set function identity");
+    let text = doc.body.children[0].children[0];
+    testing::assert_eq(attribute(text, "text.size", ""), "12pt");
+    testing::assert_eq(attribute(text, "text.lang", ""), "de");
+    testing::assert_eq(attribute(text, "text.fill", ""), "#ff4136");
+    testing::assert(compile("#let text = 2\n#set text(10pt)").is_err());
+}
+
+#[test]
+fn provisional_context_errors_retry_with_realized_document() {
+    let s = "#context query(<late>).first().body\n#context [= Found <late>]";
+    let doc = testing::expect_ok(compile(s), "late context results");
+    testing::assert_eq(flat(doc.body), "FoundFound");
+    testing::assert(compile("#context query(<missing>).first()").is_err());
+}
+
+#[test]
+fn synthesized_paragraph_and_list_show_rules() {
+    let src = "#show list: it => it.children.map(v => v.body).join([, ])\n- A\n- B";
+    let doc = testing::expect_ok(compile(src), "list show rule");
+    testing::assert_eq(flat(doc.body), "A, B");
+    let p = testing::expect_ok(compile("#show par: it => [x#it.body]\nA\n\nB"), "par show rule");
+    testing::assert_eq(flat(p.body), "xAxB");
+}
+
+#[test]
+fn marginal_context_sees_updates_in_page_order() {
+    let source = "#set page(numbering:\"1\", header: context counter(page).display(), footer: context counter(page).display())\n#counter(page).update(8) Body";
+    let doc = testing::expect_ok(
+        compile_measured(
+            source,
+            document_vm(Vec::new()),
+            "paged",
+            Some(
+                |doc| {
+                    let locations = HashMap::new();
+                    mock_positions(doc.body, locations);
+                    Placements { locations, pages: 3 }
+                },
+            ),
+        ),
+        "marginals",
+    );
+    let header = values::lookup(doc.body.fields, "page/3/header").unwrap_or(values::Value::None);
+    let footer = values::lookup(doc.body.fields, "page/3/footer").unwrap_or(values::Value::None);
+    if let values::Value::Content(elems) = header {
+        testing::assert_eq(element_text(elems), "3");
+    } else {
+        testing::assert(false);
+    }
+    if let values::Value::Content(elems) = footer {
+        testing::assert_eq(element_text(elems), "8");
+    } else {
+        testing::assert(false);
+    }
+}

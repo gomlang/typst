@@ -45,6 +45,20 @@ fn style_deep(node: Content, styles: Styles) {
 }
 
 fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Content], eval::Error] {
+    let name = match r.selector {
+        values::Value::Builtin(name) | values::Value::Selector(name, _) => name,
+        _ => "",
+    };
+    if name == "par" {
+        return apply_grouped(vm, r, paragraphs(nodes), name);
+    }
+    apply_grouped(vm, r, nodes, name)
+}
+
+fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: string) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
     let out = Vec::new();
     let text_match = match r.selector {
         values::Value::Str(_) | values::Value::Regex(_, _) => true,
@@ -52,8 +66,14 @@ fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Co
     };
     let mut i = 0;
     while i < nodes.len() {
-        let n = nodes[i];
-        i += 1;
+        let mut n = nodes[i];
+        if selector_name != "" && list_of(n.kind) == selector_name {
+            let cursor = Ref::new(i);
+            n = collect_list(nodes, cursor, selector_name);
+            i = cursor.get();
+        } else {
+            i += 1;
+        }
         if text_match && textual(n) {
             let run = Vec::from_array([n]);
             while i < nodes.len() && textual(nodes[i]) {
@@ -63,7 +83,7 @@ fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Co
             text_recipe(vm, r, run, out)?;
             continue;
         }
-        let kids = apply_to_nodes(vm, r, n.children)?;
+        let kids = apply_grouped(vm, r, n.children, selector_name)?;
         let item = Content { children: kids, ..n };
         let matches = match r.selector {
             values::Value::Builtin(name) => n.kind == name,
@@ -136,9 +156,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
         };
         return Ok(Recipe { selector, transform, styles, styled, span: c });
     }
-    Err(
-        eval::diagnostic(rule.start, rule.end, "expected show rule transformation"),
-    )
+    Err(eval::diagnostic(rule.start, rule.end, "expected show rule transformation"))
 }
 
 fn code_rule(vm: eval::Vm, source: string, rule: parser::Node, tail: parser::Node) -> Result[

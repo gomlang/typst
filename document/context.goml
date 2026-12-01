@@ -14,6 +14,7 @@ fn expand(
     prefix: string,
     timeline: Timeline,
     readings: Vec[Reading],
+    errors: Vec[eval::Error],
 ) -> Result[Vec[Content], eval::Error] {
     let result = Vec::new();
     for i in 0..nodes.len() {
@@ -42,7 +43,7 @@ fn expand(
                 let func = values::lookup(n.fields, "func").ok_or(
                     at(n, "missing context expression"),
                 )?;
-                ctx.invoke(span, func, Vec::new(), Vec::new())?
+                ctx.invoke(span, func, Vec::new(), Vec::new())
             } else {
                 let key = values::lookup(n.fields, "key").ok_or(at(n, "missing counter"))?;
                 let args = Vec::new();
@@ -55,13 +56,23 @@ fn expand(
                         named.push(f);
                     }
                 }
-                let actual = introspect(timeline, path, "display", key, args, named).map_err(
-                    |s| at(n, s),
-                )?;
-                readings.push(
-                    Reading { method: "display", receiver: key, args, named, path, actual },
-                );
-                actual
+                introspect(timeline, path, "display", key, args, named).map(
+                    |actual| {
+                        readings.push(
+                            Reading { method: "display", receiver: key, args, named, path, actual },
+                        );
+                        actual
+                    },
+                ).map_err(|s| at(n, s))
+            };
+            let v = match v {
+                Ok(value) => value,
+                Err(err) => {
+                    // A contextual error can be provisional, e.g. a missing element
+                    // created by a later context or an assertion on its page.
+                    errors.push(err);
+                    values::Value::None
+                },
             };
             for j in first..readings.len() {
                 if physical_read(readings[j]) {
@@ -79,6 +90,7 @@ fn expand(
                 path,
                 timeline,
                 readings,
+                errors,
             )?;
             for c in built {
                 for (k, value) in n.attrs.entries() {
@@ -96,7 +108,16 @@ fn expand(
             result.push(
                 Content {
                     attrs,
-                    children: expand(vm, n.children, fields, depth, path, timeline, readings)?,
+                    children: expand(
+                        vm,
+                        n.children,
+                        fields,
+                        depth,
+                        path,
+                        timeline,
+                        readings,
+                        errors,
+                    )?,
                     ..n,
                 },
             );
@@ -129,10 +150,12 @@ fn contextual_document(
             },
         );
         let readings = Vec::new();
-        let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings)?;
+        let errors = Vec::new();
+        let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings, errors)?;
         let points = Vec::new();
         capture_points(expanded, "", points);
         let blocks = paragraphs(expanded);
+        prepare_citations(blocks)?;
         let index = RefIndex {
             labels: HashMap::new(),
             duplicates: HashMap::new(),
@@ -157,7 +180,7 @@ fn contextual_document(
                     break;
                 }
             }
-            if needed || page_refs.len() > 0 {
+            if needed || page_refs.len() > 0 || has_marginals(shell, points) {
                 let provisional = Vec::new();
                 for block in blocks {
                     let resolved = resolve_ref(block, index, timeline).unwrap_or(block);
@@ -192,13 +215,19 @@ fn contextual_document(
         }
         if stable && placements.pages > 0 {
             for r in page_refs {
-                let old = resolve_ref(r, index, timeline).map(|n| n.text).unwrap_or("");
-                let new = resolve_ref(r, index, current).map(|n| n.text).unwrap_or("");
+                let old = resolve_ref(r, index, timeline).map(|n| text_value(n)).unwrap_or("");
+                let new = resolve_ref(r, index, current).map(|n| text_value(n)).unwrap_or("");
                 if old != new {
                     stable = false;
                     break;
                 }
             }
+        }
+        if errors.len() > 0 {
+            if pass == 4 {
+                return Err(errors[0]);
+            }
+            stable = false;
         }
         if stable || pass == 4 {
             for i in 0..blocks.len() {
@@ -211,6 +240,7 @@ fn contextual_document(
                     ),
                 );
             }
+            realize_marginals(doc, current, index)?;
             return Ok(doc)
         }
         previous = doc;

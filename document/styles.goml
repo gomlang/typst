@@ -2,6 +2,8 @@ package document;
 
 use ecosystem::unicode_text;
 use module::parser;
+use module::pdfformat;
+use module::library;
 use module::eval;
 use module::values;
 
@@ -50,7 +52,11 @@ fn quote_setting(styles: HashMap[string, string], key: string, v: values::Value,
                     "characters"
                 };
                 return Err(
-                    eval::diagnostic(at.start, at.end, f"expected 2 characters, found {count} {unit}"),
+                    eval::diagnostic(
+                        at.start,
+                        at.end,
+                        f"expected 2 characters, found {count} {unit}",
+                    ),
                 )
             }
         },
@@ -59,20 +65,20 @@ fn quote_setting(styles: HashMap[string, string], key: string, v: values::Value,
                 if let values::Value::Str(s) = part {
                     quotes.push(s);
                 } else {
-                    return Err(
-                        eval::diagnostic(at.start, at.end, "expected string"),
-                    )
+                    return Err(eval::diagnostic(at.start, at.end, "expected string"))
                 }
             }
             if quotes.len() != 2 {
                 return Err(
-                    eval::diagnostic(at.start, at.end, f"expected 2 quotes, found {quotes.len()} quotes"),
+                    eval::diagnostic(
+                        at.start,
+                        at.end,
+                        f"expected 2 quotes, found {quotes.len()} quotes",
+                    ),
                 )
             }
         },
-        _ => return Err(
-            eval::diagnostic(at.start, at.end, "expected string or array"),
-        ),
+        _ => return Err(eval::diagnostic(at.start, at.end, "expected string or array")),
     }
     styles.set(key + ".open", quotes[0]);
     styles.set(key + ".close", quotes[1]);
@@ -83,6 +89,11 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     (),
     eval::Error,
 ] {
+    if target.starts_with("math.") {
+        library::check_math_setting(target, field.key, field.value).map_err(
+            |msg| eval::diagnostic(at.start, at.end, msg),
+        )?;
+    }
     let key = target + "." + field.key;
     if key == "html.elem.attrs" {
         let merged: Vec[values::Entry] = match styles.typed.get(key) {
@@ -97,6 +108,13 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
         styles.typed.set(key, values::Value::Dict(merged));
     } else {
         styles.typed.set(key, field.value);
+    }
+    if target == "pdf" {
+        let value = pdfformat::setting(field.key, field.value).map_err(
+            |msg| eval::diagnostic(at.start, at.end, msg),
+        )?;
+        styles.attrs.set(key, value);
+        return Ok(())
     }
     if target == "document" {
         return metadata(styles.attrs, field, at);
@@ -172,8 +190,11 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
                 scalar(field.value),
             ),
             _ => return Err(
-                eval::diagnostic(at.start, at.end, "expected datetime, none, or auto, found "
-                        + values::type_name(field.value)),
+                eval::diagnostic(
+                    at.start,
+                    at.end,
+                    "expected datetime, none, or auto, found " + values::type_name(field.value),
+                ),
             ),
         }
     } else if field.key == "author" || field.key == "keywords" {
@@ -190,7 +211,11 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
         for item in items {
             let values::Value::Str(s) = item else {
                 return Err(
-                    eval::diagnostic(at.start, at.end, "expected string, found " + values::type_name(item)),
+                    eval::diagnostic(
+                        at.start,
+                        at.end,
+                        "expected string, found " + values::type_name(item),
+                    ),
                 )
             };
             styles.set(key + "." + parts.len().to_string(), s);
