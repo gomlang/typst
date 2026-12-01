@@ -107,9 +107,11 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
         }
         for field in named {
             let mut span = args;
+            let mut field_site = args;
             for pair in args.children {
                 if pair.kind == "Named" && pair.children.len() >= 3
                     && spelling(source, pair.children[0]) == field.key {
+                    field_site = pair;
                     span = pair.children[pair.children.len() - 1];
                 }
             }
@@ -121,9 +123,16 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                     styles.typed.set("__site."+target+"."+field.key, vm.source_span(span).value);
                 }
             }
-            set_field(styles, target, field, span)?;
+            set_field(styles, target, field, span).map_err(|err| {
+                if err.message.starts_with("unexpected argument: ") {
+                    return eval::Error { start: field_site.start, end: field_site.end, ..err }
+                }
+                err
+            })?;
         }
-        for v in pos {
+        for i in 0..pos.len() {
+            let v = pos[i];
+            let site = eval::positional_site(args, i);
             let key = match target {
                 "page" => "paper",
                 "text" => match v {
@@ -131,16 +140,16 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                     values::Value::Color(_) | values::Value::Gradient(_) | values::Value::Tiling(_) => "fill",
                     values::Value::Str(_) | values::Value::Array(_) => "font",
                     _ => return Err(
-                        eval::diagnostic(args.start, args.end, "unexpected argument"),
+                        eval::diagnostic(site.start, site.end, "unexpected argument"),
                     ),
                 },
                 "align" => "alignment",
                 _ => return Err(
-                    eval::diagnostic(args.start, args.end, "unexpected argument"),
+                    eval::diagnostic(site.start, site.end, "unexpected argument"),
                 ),
             };
-            if values::lookup(named,key).is_some() {return Err(eval::diagnostic(args.start,args.end,"unexpected argument"))}
-            set_field(styles, target, values::Entry { key, value: v }, args)?;
+            if values::lookup(named,key).is_some() {return Err(eval::diagnostic(site.start,site.end,"unexpected argument"))}
+            set_field(styles, target, values::Entry { key, value: v }, site)?;
         }
     }
     Ok(target)

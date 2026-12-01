@@ -46,7 +46,7 @@ impl Vm {
                 out.push(
                     Entry {
                         key: field.key,
-                        value: self.raw_resource(node, field.key, field.value)?,
+                        value: self.raw_resource(self.named_site(node, field.key), field.key, field.value)?,
                     },
                 );
             } else {

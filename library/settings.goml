@@ -99,6 +99,18 @@ pub fn setting_hints(name: string, field: Entry, message: string) -> Vec[string]
     let hints = Vec::new();
     if name == "text" && (field.key == "features" || field.key == "variations") {
         let _ = font_tags(field.value, field.key == "variations", hints);
+    } else if message == "coverage regex may only use dot, letters, and character classes" {
+        hints.push("the regex is applied to each letter individually");
+    } else if name == "text" && field.key == "lang" {
+        if let Value::Str(tag) = field.value {
+            if let Some((lang, region)) = text::cut(tag, "-") {
+                if ascii_letters(lang) && lang.byte_len() >= 2 && lang.byte_len() <= 3
+                    && ascii_letters(region) && region.byte_len() == 2 {
+                    hints.push("you should leave only " + values::repr(Value::Str(lang))
+                        + " in the `lang` parameter and specify " + values::repr(Value::Str(region)) + " in the `region` parameter");
+                }
+            }
+        }
     } else if message == "expected length, found integer" {
         hints.push("a length needs a unit - did you mean " + values::repr(field.value) + "pt?");
     }

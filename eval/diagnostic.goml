@@ -60,17 +60,14 @@ impl Vm {
         let Some(source) = self.sources.get(self.origin) else {
             return call
         };
+        let mut args = call;
         for part in call.children {
-            if part.kind != "Args" && part.kind != "MathArgs" {
-                continue
-            }
-            for child in part.children {
-                if child.kind != "Named" {
-                    continue
-                }
+            if part.kind == "Args" || part.kind == "MathArgs" { args = part; break; }
+        }
+        for child in args.children {
+            if child.kind == "Named" {
                 let pair = significant(child);
-                if pair.len() >= 3 && pair[0].end <= source.byte_len()
-                    && spelling(source, pair[0]) == key {
+                if pair.len() >= 3 && pair[0].end <= source.byte_len() && spelling(source, pair[0]) == key {
                     return child
                 }
             }
