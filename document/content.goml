@@ -1,0 +1,145 @@
+package document;
+
+use module::values;
+
+pub struct Content {
+    pub kind: string,
+    pub fields: Vec[values::Entry],
+    pub text: string,
+    pub children: Vec[Content],
+    pub attrs: HashMap[string, string],
+    pub start: isize,
+    pub end: isize,
+}
+
+pub struct Document {
+    pub body: Content,
+}
+
+pub fn content(kind: string, text: string, children: Vec[Content], start: isize, end: isize) -> Content {
+    Content { kind, text, children, start, end, fields: Vec::new(), attrs: HashMap::new() }
+}
+
+pub fn attribute(node: Content, key: string, fallback: string) -> string {
+    match node.attrs.get(key) {
+        Some(value) => value,
+        None => fallback,
+    }
+}
+
+fn wrapped(kind: string, children: Vec[Content]) -> Content {
+    let start = children[0].start;
+    let end = children[children.len() - 1].end;
+    let node = content(kind, "", children, start, end);
+    for (k, v) in children[0].attrs.entries() {
+        if k.starts_with("page.") || k.starts_with("par.") || k.starts_with("align.") {
+            node.attrs.set(k, v);
+        }
+    }
+    node
+}
+
+fn block_node(node: Content) -> bool {
+    if node.kind=="html.elem" {
+        return match attribute(node,"tag","") {
+            "a" | "abbr" | "area" | "audio" | "b" | "bdi" | "bdo" | "br" | "button" | "canvas" | "cite" | "code" | "data" | "datalist" | "del" | "dfn" | "em" | "embed" | "i" | "iframe" | "img" | "input" | "ins" | "kbd" | "label" | "link" | "map" | "mark" | "math" | "meta" | "meter" | "noscript" | "object" | "output" | "picture" | "progress" | "q" | "ruby" | "s" | "samp" | "script" | "select" | "slot" | "small" | "span" | "strong" | "sub" | "sup" | "template" | "textarea" | "time" | "u" | "var" | "video" | "wbr" => false,
+            _ => true,
+        };
+    }
+    match node.kind {
+        "html.frame" | "heading" | "par" | "pagebreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "quote" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "raw" | "equation" => attribute(node, "block", "false") == "true",
+        _ => false,
+    }
+}
+
+fn list_of(kind: string) -> string {
+    match kind {
+        "list.item" => "list",
+        "enum.item" => "enum",
+        "terms.item" => "terms",
+        _ => "",
+    }
+}
+
+fn trim_tail(items: Vec[Content]) {
+    if items.len() > 0 && items[items.len() - 1].kind == "space" {
+        let _ = items.pop();
+    }
+}
+
+fn collect_list(items: Vec[Content], index: Ref[isize], kind: string) -> Content {
+    let children: Vec[Content] = Vec::new();
+    let mut tight = true;
+    loop {
+        let entry = items[index.get()];
+        children.push(Content { kind: "item", ..entry });
+        index.set(index.get() + 1);
+        let mut next = index.get();
+        let mut loose = false;
+        while next < items.len() && (items[next].kind == "space" || items[next].kind == "parbreak") {
+            if items[next].kind == "parbreak" {
+                loose = true;
+            }
+            next += 1;
+        }
+        if next >= items.len() || list_of(items[next].kind) != kind {
+            break;
+        }
+        if loose {
+            tight = false;
+        }
+        index.set(next);
+    }
+    let list = wrapped(kind, children);
+    list.attrs.set("tight", tight.to_string());
+    list
+}
+
+fn flush_paragraph(inline:Vec[Content],result:Vec[Content]) {
+    trim_tail(inline);
+    if inline.len()==0 {return;}
+    for n in inline {
+        if n.kind!="metadata" && n.kind!="pdf.attach" && n.kind!="space" {
+            result.push(wrapped("par",inline));return;
+        }
+    }
+    for n in inline {if n.kind!="space" {result.push(n);}}
+}
+
+// Consecutive inline elements form a paragraph. Whitespace between paragraph
+// boundaries disappears; a non-breaking space is a text element and survives.
+
+pub fn paragraphs(items: Vec[Content]) -> Vec[Content] {
+    let result: Vec[Content] = Vec::new();
+    let mut inline: Vec[Content] = Vec::new();
+    let index = Ref::new(0);
+    while index.get() < items.len() {
+        let node = items[index.get()];
+        let list = list_of(node.kind);
+        if list != "" || block_node(node) || node.kind == "parbreak" {
+            flush_paragraph(inline,result);
+            inline = Vec::new();
+            if list != "" {
+                result.push(collect_list(items, index, list));
+                continue;
+            }
+            if node.kind != "parbreak" {
+                result.push(node);
+            }
+        } else if node.kind == "space" {
+            if inline.len() > 0 && inline[inline.len() - 1].kind != "space"
+                && inline[inline.len() - 1].kind != "linebreak" {
+                inline.push(node);
+            }
+        } else {
+            if node.kind == "linebreak" {
+                trim_tail(inline);
+            }
+            inline.push(node);
+        }
+        index.set(index.get() + 1);
+    }
+    flush_paragraph(inline,result);
+    result
+}

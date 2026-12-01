@@ -1,0 +1,128 @@
+package document;
+
+use std::unicode;
+
+struct QuotePair {
+    opening: string,
+    closing: string,
+}
+
+fn pair(node: Content, double: bool) -> QuotePair {
+    let lang = attribute(node, "text.lang", "en");
+    let region = attribute(node, "text.region", "");
+    let alt = attribute(node, "smartquote.alternative", "false") == "true";
+    let key = if double {
+        "smartquote.quotes.double"
+    } else {
+        "smartquote.quotes.single"
+    };
+    if let Some(opening) = node.attrs.get(key + ".open") {
+        return QuotePair { opening, closing: attribute(node, key + ".close", "") };
+    }
+    let symbols = match lang {
+        "de" if region == "CH" || region == "LI" => if alt {
+            "‚‘„“"
+        } else {
+            "‹›«»"
+        },
+        "fr" if !alt => {
+            if double {
+                return QuotePair { opening: "« ", closing: " »" };
+            }
+            if region == "CH" {
+                return QuotePair { opening: "‹ ", closing: " ›" };
+            }
+            "“”«»"
+        },
+        "cs" | "da" | "de" | "sk" | "sl" if alt => "›‹»«",
+        "cs" | "de" | "et" | "is" | "lt" | "lv" | "sk" | "sl" => "‚‘„“",
+        "fi" | "sv" if alt => "’’»»",
+        "bs" | "fi" | "sv" | "he" => "’’””",
+        "it" if alt => "‘’“”",
+        "la" if alt && double => return QuotePair { opening: "« ", closing: " »" },
+        "gl" | "it" | "la" | "uk" => "“”«»",
+        "es" if region == "" || region == "none" || region == "ES" => "“”«»",
+        "hu" | "pl" | "ro" => "’’„”",
+        "no" | "nb" | "nn" => if alt {
+            "‚‘„“"
+        } else {
+            "’’«»"
+        },
+        "ru" => "„“«»",
+        "el" => "‘’«»",
+        "hr" => "‘’„”",
+        "bg" => "’’„“",
+        "ar" if !alt => "’‘«»",
+        "ar" | "fa" | "ur" | "yi" => "’‘”“",
+        _ => "‘’“”",
+    };
+    let i = if double {
+        2
+    } else {
+        0
+    };
+    QuotePair {
+        opening: symbols.slice_chars(i, i + 1).unwrap_or(""),
+        closing: symbols.slice_chars(i + 1, i + 2).unwrap_or(""),
+    }
+}
+
+fn quote(node: Content, open: Vec[bool], before: char) -> string {
+    let double = if node.text == "" {
+        attribute(node, "double", "true") == "true"
+    } else {
+        node.text == "\""
+    };
+    if attribute(node, "enabled", attribute(node, "smartquote.enabled", "true")) == "false" {
+        return if double {
+            "\""
+        } else {
+            "'"
+        };
+    }
+    let same = open.len() > 0 && open[open.len() - 1] == double;
+    if unicode::is_number(before) && !same {
+        return if double {
+            "″"
+        } else {
+            "′"
+        };
+    }
+    if !double && !same && (unicode::is_letter(before) || before == '￼') {
+        return "’";
+    }
+    let p = pair(node, double);
+    if same && !unicode::is_whitespace(before) && before != '(' && before != '{' && before != '[' {
+        let _ = open.pop();
+        p.closing
+    } else {
+        if open.len() < 32 {
+            open.push(double);
+        }
+        p.opening
+    }
+}
+
+fn resolve_quotes(node: Content, open: Vec[bool], before: Ref[char]) -> Content {
+    let text = match node.kind {
+        "smartquote" => quote(node, open, before.get()),
+        _ => node.text,
+    };
+    if node.kind == "equation" {
+        before.set('￼');
+    } else {
+        for c in text.chars() {
+            before.set(c);
+        }
+    }
+    for i in 0..node.children.len() {
+        let c = node.children[i];
+        let child = if c.kind == "item" || block_node(c) {
+            resolve_quotes(c, Vec::new(), Ref::new(' '))
+        } else {
+            resolve_quotes(c, open, before)
+        };
+        node.children.set(i, child);
+    }
+    Content { text, ..node }
+}

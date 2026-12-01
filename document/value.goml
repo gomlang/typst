@@ -1,0 +1,101 @@
+package document;
+
+use ecosystem::typst::values;
+use std::num;
+
+fn scalar(v: values::Value) -> string {
+    match v {
+        values::Value::Symbol(sym) => sym.text,
+        values::Value::Color(_) => values::color_hex(v).unwrap_or(values::repr(v)),
+        values::Value::Str(s) | values::Value::Label(s) => s,
+        values::Value::Version(parts) => values::format_version(parts, "."),
+        _ => values::repr(v),
+    }
+}
+
+fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
+    let elements = Vec::new();
+    for node in nodes {
+        let fields = node.fields.copy();
+        for (k, v) in node.attrs.entries() {
+            if !k.contains(".") && !values::lookup(fields, k).is_some() {
+                let value = match k {
+                    "label" | "target" => values::Value::Label(v),
+                    "depth" | "level" | "number" if num::parse_int_bits(v, 10, 64).is_ok() => values::Value::Int(
+                        num::parse_int_bits(v, 10, 64).unwrap_or(0),
+                    ),
+                    "block" | "tight" | "double" => values::Value::Bool(v == "true"),
+                    _ => values::Value::Str(v),
+                };
+                fields.push(values::Entry { key: k, value });
+            }
+        }
+        let kids = to_elements(node.children);
+        if node.kind == "text" || node.kind == "raw" {
+            values::insert_entry(fields, "text", values::Value::Str(node.text));
+        }
+        if kids.len() > 0 {
+            values::insert_entry(fields, "body", values::Value::Content(kids));
+        }
+        elements.push(values::Element { name: node.kind, text: node.text, fields, children: kids });
+    }
+    elements
+}
+
+fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -> Vec[Content] {
+    let nodes = Vec::new();
+    for elem in elements {
+        let kids = from_elements(elem.children, start, end);
+        let node = Content {
+            fields: elem.fields,
+            ..content(elem.name, elem.text, kids, start, end),
+        };
+        for field in elem.fields {
+            match field.value {
+                values::Value::Bytes(_) => (),
+                values::Value::Dict(entries) if elem.name == "html.elem" && field.key == "attrs" => {
+                    for i in 0..entries.len() {
+                        let prefix = "html.attr." + i.to_string();
+                        node.attrs.set(prefix + ".name", entries[i].key);
+                        node.attrs.set(prefix + ".value", scalar(entries[i].value));
+                    }
+                },
+                values::Value::Label(s) if field.key == "dest" => node.attrs.set(field.key, "#" + s),
+                values::Value::Content(items) if field.key != "body" => node.attrs.set(
+                    field.key,
+                    element_text(items),
+                ),
+                values::Value::Content(_) => (),
+                _ => {
+                    node.attrs.set(field.key, scalar(field.value));
+                    if elem.name == "text" && field.key != "text" {
+                        node.attrs.set("text." + field.key, scalar(field.value));
+                    }
+                },
+            }
+        }
+        nodes.push(node);
+    }
+    nodes
+}
+
+fn displayed(v: values::Value, start: isize, end: isize) -> Vec[Content] {
+    let kind = match v {
+        values::Value::Content(elems) => return from_elements(elems, start, end),
+        values::Value::None => return Vec::new(),
+        values::Value::Symbol(_) | values::Value::Version(_) | values::Value::Decimal(_) | values::Value::Str(_) | values::Value::Int(_) | values::Value::Float(_) => "text",
+        values::Value::Label(_) => "label",
+        _ => "raw",
+    };
+    let text = if kind == "raw" {
+        values::repr(v)
+    } else {
+        scalar(v)
+    };
+    let node = content(kind, text, Vec::new(), start, end);
+    if kind == "raw" {
+        node.attrs.set("block", "false");
+        node.attrs.set("lang", "typc");
+    }
+    Vec::from_array([node])
+}

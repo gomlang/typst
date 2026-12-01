@@ -1,0 +1,99 @@
+package document;
+
+use std::testing;
+
+fn flat(node: Content) -> string {
+    let parts = Vec::from_array([node.text]);
+    for c in node.children {
+        parts.push(flat(c));
+    }
+    parts.join("")
+}
+
+#[test]
+fn markup_semantics_and_grouping() {
+    let source = "= Intro <sec>\nHere~is *bold* and _soft_...\n\n- One\n- Two\n\n/ Name: Meaning\n";
+    let doc = testing::expect_ok(compile(source), "document").body;
+    testing::assert_eq(doc.children.len(), 4);
+    testing::assert_eq(attribute(doc.children[0], "depth", ""), "1");
+    testing::assert_eq(attribute(doc.children[0], "label", ""), "sec");
+    testing::assert_eq(flat(doc.children[1]), "Here is bold and soft…");
+    testing::assert_eq(doc.children[2].kind, "list");
+    testing::assert_eq(doc.children[2].children.len(), 2);
+    testing::assert_eq(doc.children[3].children[0].children[1].kind, "description");
+}
+
+#[test]
+fn escapes_raw_and_quotes() {
+    let doc = testing::expect_ok(
+        compile("#set text(lang: \"de\")\n\"It's\" 5'11\" \\u{1F5FA}\n\n```rs\n  let x = 1;\n  ```"),
+        "raw and quotes",
+    ).body;
+    testing::assert_eq(flat(doc.children[0]), "„It’s“ 5′11″ 🗺");
+    testing::assert_eq(doc.children[1].text, "let x = 1;");
+    testing::assert_eq(attribute(doc.children[1], "lang", ""), "rs");
+    testing::assert_eq(attribute(doc.children[1], "block", ""), "true");
+}
+
+#[test]
+fn evaluated_content_rules_and_scopes() {
+    let doc = testing::expect_ok(
+        compile(
+            "#let n = 2\n#let greet(who) = [*Hi* #who]\n#show \"Hi\": [Hello]\n#greet[there]! #(n + 3)",
+        ),
+        "evaluate",
+    ).body;
+    testing::assert_eq(flat(doc.children[0]), "Hello there! 5");
+    let heading = testing::expect_ok(
+        compile("#show heading: it => [Title: #it.body]\n= Intro"),
+        "show",
+    ).body;
+    testing::assert_eq(flat(heading.children[0]), "Title: Intro");
+}
+
+#[test]
+fn page_set_propagates_per_block() {
+    let doc = testing::expect_ok(
+        compile("#set page(width: 10pt)\nA\n#set page(width: 15pt)\nB"),
+        "set page",
+    ).body;
+    testing::assert_eq(attribute(doc, "page.width", ""), "10pt");
+    testing::assert_eq(attribute(doc.children[0], "page.width", ""), "10pt");
+    testing::assert_eq(attribute(doc.children[1], "page.width", ""), "15pt");
+}
+
+#[test]
+fn contextual_styles_and_forward_query() {
+    let doc = testing::expect_ok(
+        compile(
+            "#set text(lang: \"de\")\n#context text.lang / #context query(heading).len()\n= Title",
+        ),
+        "context",
+    ).body;
+    testing::assert_eq(flat(doc.children[0]), "de / 1");
+}
+
+#[test]
+fn reference_numbering_and_supplements() {
+    let doc = testing::expect_ok(
+        compile("#set heading(numbering: \"1.\")\nSee @child.\n= Top\n== Child <child>"),
+        "reference",
+    ).body;
+    testing::assert_eq(flat(doc.children[0]), "See Section 1.1.");
+    testing::assert_eq(flat(doc.children[1]), "1. Top");
+    testing::assert_eq(flat(doc.children[2]), "1.1. Child");
+    testing::assert(compile("See @missing").is_err());
+}
+
+#[test]
+fn document_metadata_after_content_and_regex() {
+    let doc = testing::expect_ok(
+        compile(
+            "#show regex(\"a b\"): [ok]\na b\n#set document(title: [My *Title*], author: (\"A, B\", \"C\"))",
+        ),
+        "metadata",
+    ).body;
+    testing::assert_eq(attribute(doc, "document.title", ""), "My Title");
+    testing::assert_eq(attribute(doc, "document.author.0", ""), "A, B");
+    testing::assert_eq(flat(doc.children[0]), "ok");
+}

@@ -1,0 +1,119 @@
+package document;
+
+use module::eval;
+use module::values;
+
+fn textual(n: Content) -> bool {
+    n.kind == "text" || n.kind == "smartquote" || n.kind == "space";
+}
+
+fn text_piece(node: Content, start: isize, end: isize) -> Content {
+    let source_range = node.end - node.start == node.text.len();
+    Content {
+        text: node.text.byte_slice(start, end),
+        start: if source_range {
+            node.start + start
+        } else {
+            node.start
+        },
+        end: if source_range {
+            node.start + end
+        } else {
+            node.end
+        },
+        fields: node.fields.copy(),
+        ..node,
+    }
+}
+
+fn range_pieces(run: Vec[Content], start: isize, end: isize) -> Vec[Content] {
+    let nodes = Vec::new();
+    let mut offset = 0;
+    for n in run {
+        let next = offset + n.text.len();
+        if next > start && offset < end {
+            let lo = if start > offset {
+                start - offset
+            } else {
+                0
+            };
+            let hi = if end < next {
+                end - offset
+            } else {
+                n.text.len()
+            };
+            nodes.push(text_piece(n, lo, hi));
+        }
+        offset = next;
+        if offset >= end {
+            break;
+        }
+    }
+    nodes
+}
+
+fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) -> Result[
+    (),
+    eval::Error,
+] {
+    let parts = Vec::new();
+    for n in run {
+        parts.push(n.text);
+    }
+    let value = values::Value::Str(parts.join(""));
+    let found = values::method(value, "matches", Vec::from_array([r.selector]), Vec::new()).map_err(
+        |msg| at(run[0], msg),
+    )?;
+    let values::Value::Array(hits) = found else {
+        return Err(at(run[0], "expected match list"))
+    };
+    let mut pos = 0;
+    for h in hits {
+        let values::Value::Dict(fields) = h else {
+            continue;
+        };
+        let Some(values::Value::Int(begin)) = values::lookup(fields, "start") else {
+            continue;
+        };
+        let Some(values::Value::Int(stop)) = values::lookup(fields, "end") else {
+            continue;
+        };
+        let lo = begin.to_isize();
+        let hi = stop.to_isize();
+        if lo == hi {
+            return Err(at(run[0], "regex matches empty text"));
+        }
+        for n in range_pieces(run, pos, lo) {
+            out.push(n);
+        }
+        let matched = range_pieces(run, lo, hi);
+        if r.styled {
+            for n in matched {
+                style_deep(n, r.styles);
+                out.push(n);
+            }
+        } else {
+            let body = values::lookup(fields, "text").unwrap_or(values::Value::None);
+            let text = scalar(body);
+            let item = content(
+                "text",
+                text,
+                Vec::new(),
+                matched[0].start,
+                matched[matched.len() - 1].end,
+            );
+            for n in transformed(vm, r, Vec::from_array([item]))? {
+                out.push(n);
+            }
+        }
+        pos = hi;
+    }
+    let end = match value {
+        values::Value::Str(s) => s.len(),
+        _ => 0,
+    };
+    for n in range_pieces(run, pos, end) {
+        out.push(n);
+    }
+    Ok(())
+}

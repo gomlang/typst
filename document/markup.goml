@@ -1,0 +1,395 @@
+package document;
+
+use ecosystem::typst::eval;
+use ecosystem::typst::parser;
+use ecosystem::typst::values;
+
+fn spelling(source: string, n: parser::Node) -> string {
+    source.byte_slice(n.start, n.end)
+}
+
+fn valid(n: parser::Node) -> Result[(), eval::Error] {
+    if n.kind == "Error" || n.message != "" {
+        return Err(eval::Error { start: n.start, end: n.end, message: n.message })
+    }
+    for c in n.children {
+        valid(c)?;
+    }
+    Ok(())
+}
+
+fn spaces(k: string) -> bool {
+    k == "Space" || k == "SpaceNoNewline" || k == "SpaceWithNewline"
+}
+
+fn statement(k: string) -> bool {
+    match k {
+        "SetRule" | "ShowRule" | "LetBinding" | "ModuleImport" | "ModuleInclude" => true,
+        _ => false,
+    }
+}
+
+fn add(nodes: Vec[Content], item: Content, styles: Styles) {
+    if item.kind == "label" {
+        let mut i = nodes.len();
+        while i > 0 {
+            i -= 1;
+            match nodes[i].kind {
+                "space" | "parbreak" | "linebreak" => (),
+                _ => {
+                    nodes[i].attrs.set("label", item.text);
+                    break;
+                },
+            }
+        }
+    } else {
+        for (k, v) in styles.typed.entries() {
+            if values::lookup(item.fields, k).is_none() {
+                item.fields.push(values::Entry { key: k, value: v });
+            }
+        }
+        for (k, v) in styles.attrs.entries() {
+            if !item.attrs.contains(k) {
+                item.attrs.set(k, v);
+            }
+        }
+        if item.kind == "html.elem" {
+            fold_html_attributes(item, styles);
+        }
+        nodes.push(item);
+    }
+}
+
+fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Result[
+    (),
+    eval::Error,
+] {
+    let mut target = "";
+    let mut conditional = false;
+    for c in n.children {
+        if c.kind == "If" {
+            conditional = true;
+            continue;
+        }
+        if spaces(c.kind) {
+            continue;
+        }
+        if conditional {
+            match vm.eval(source, c)? {
+                values::Value::Bool(false) => return Ok(()),
+                values::Value::Bool(true) => (),
+                _ => return Err(
+                    eval::Error { start: c.start, end: c.end, message: "expected boolean" },
+                ),
+            }
+        } else if c.kind == "Ident" || c.kind == "FieldAccess" {
+            target = spelling(source, c);
+        }
+    }
+    for args in n.children {
+        if args.kind != "Args" {
+            continue;
+        }
+        let (pos, named) = vm.eval_args(source, args)?;
+        for field in named {
+            set_field(styles, target, field, args)?;
+        }
+        for v in pos {
+            let key = match target {
+                "page" => "paper",
+                "text" => if values::type_name(v) == "length" {
+                    "size"
+                } else {
+                    "font"
+                },
+                "align" => "alignment",
+                _ => return Err(
+                    eval::Error {
+                        start: args.start,
+                        end: args.end,
+                        message: "unexpected positional argument",
+                    },
+                ),
+            };
+            set_field(styles, target, values::Entry { key, value: v }, args)?;
+        }
+    }
+    Ok(())
+}
+
+fn inside(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
+    for c in n.children {
+        if c.kind == "Markup" {
+            return sequence(vm, source, c, styles.copy(), HashMap::new());
+        }
+    }
+    Ok(Vec::new())
+}
+
+fn evaluate_node(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
+    let s = spelling(source, n);
+    let node = match n.kind {
+        "Text" => content("text", s, Vec::new(), n.start, n.end),
+        "Linebreak" => content("linebreak", "\n", Vec::new(), n.start, n.end),
+        "Parbreak" => content("parbreak", "", Vec::new(), n.start, n.end),
+        "Space" | "SpaceNoNewline" | "SpaceWithNewline" => content(
+            "space",
+            " ",
+            Vec::new(),
+            n.start,
+            n.end,
+        ),
+        "Shorthand" => content("text", shorthand(s), Vec::new(), n.start, n.end),
+        "Escape" => content("text", unescape(s), Vec::new(), n.start, n.end),
+        "SmartQuote" => content("smartquote", s, Vec::new(), n.start, n.end),
+        "Raw" => raw_element(source, n),
+        "Label" => content("label", s.byte_slice(1, s.len() - 1), Vec::new(), n.start, n.end),
+        "Link" => {
+            let link = content(
+                "link",
+                "",
+                Vec::from_array([content("text", s, Vec::new(), n.start, n.end)]),
+                n.start,
+                n.end,
+            );
+            link.attrs.set("dest", s);
+            link
+        },
+        "Ref" => {
+            let marker = spelling(source, n.children[0]);
+            let body = if n.children.len() > 1 {
+                inside(vm, source, n.children[1], styles)?
+            } else {
+                Vec::new()
+            };
+            let reference = content("ref", "", body, n.start, n.end);
+            if n.children.len() > 1 {
+                reference.attrs.set("supplement-provided", "true");
+            }
+            reference.attrs.set("target", marker.byte_slice(1, marker.len()));
+            reference
+        },
+        "Strong" | "Emph" | "Heading" | "ListItem" | "EnumItem" => {
+            let kind = match n.kind {
+                "Heading" => "heading",
+                "ListItem" => "list.item",
+                "EnumItem" => "enum.item",
+                "Strong" => "strong",
+                _ => "emph",
+            };
+            let body = inside(vm, source, n, styles)?;
+            let node = content(kind, "", body, n.start, n.end);
+            let marker = spelling(source, n.children[0]);
+            if kind == "heading" {
+                node.attrs.set("depth", marker.len().to_string());
+            }
+            if kind == "enum.item" && marker.ends_with(".") {
+                node.attrs.set("number", marker.byte_slice(0, marker.len() - 1));
+            }
+            node
+        },
+        "TermItem" => {
+            let children = Vec::new();
+            for c in n.children {
+                if c.kind == "Markup" {
+                    let term = children.len() == 0;
+                    let body = sequence(vm, source, c, styles.copy(), HashMap::new())?;
+                    if !term && body.len() > 0 && body[0].kind == "space" {
+                        let _ = body.remove(0);
+                    }
+                    children.push(
+                        content(
+                            if term {
+                                "term"
+                            } else {
+                                "description"
+                            },
+                            "",
+                            body,
+                            c.start,
+                            c.end,
+                        ),
+                    );
+                }
+            }
+            content("terms.item", "", children, n.start, n.end)
+        },
+        "Math" | "Equation" => equation_node(vm, source, n)?,
+        "Hash" | "Semicolon" | "LineComment" | "BlockComment" => return Ok(Vec::new()),
+        _ => return Ok(displayed(vm.eval(source, n)?, n.start, n.end)),
+    };
+    Ok(Vec::from_array([node]))
+}
+
+fn sequence(
+    vm: eval::Vm,
+    source: string,
+    n: parser::Node,
+    styles: Styles,
+    initial: HashMap[string, string],
+) -> Result[Vec[Content], eval::Error] {
+    let result: Vec[Content] = Vec::new();
+    let mut previous_stmt = false;
+    for i in 0..n.children.len() {
+        if vm.in_flow() {
+            break;
+        }
+        let c = n.children[i];
+        let skip = previous_stmt && spaces(c.kind);
+        previous_stmt = statement(c.kind);
+        if skip {
+            continue;
+        }
+        if c.kind == "SetRule" {
+            let before = styles.copy();
+            set_rule(vm, source, c, styles)?;
+            if result.len() > 0 {
+                for (key, value) in styles.attrs.entries() {
+                    if (key.starts_with("page.") || key.starts_with("par.")
+                        || key.starts_with("align."))
+                        && before.attrs.get(key) != Option::Some(value) {
+                        result.push(content("parbreak", "", Vec::new(), c.start, c.end));
+                        break;
+                    }
+                }
+            }
+            for (k, v) in styles.attrs.entries() {
+                if result.len() == 0 || k.starts_with("document.") {
+                    initial.set(k, v);
+                }
+            }
+            for (k, _) in before.attrs.entries() {
+                if k.starts_with("document.") && !styles.attrs.contains(k) {
+                    initial.remove(k);
+                }
+            }
+        } else if c.kind == "ShowRule" {
+            let recipe = read_recipe(vm, source, c)?;
+            let tail = n.children.slice(i + 1, n.children.len()).to_vec();
+            if tail.len() > 0 && spaces(tail[0].kind) {
+                let _ = tail.remove(0);
+            }
+            let body = sequence(vm, source, parser::Node { children: tail, ..n }, styles, initial)?;
+            let transformed = if let values::Value::None = recipe.selector {
+                transformed(vm, recipe, body)?
+            } else {
+                apply_to_nodes(vm, recipe, body)?
+            };
+            for item in transformed {
+                add(result, item, styles);
+            }
+            break;
+        } else {
+            for item in evaluate_node(vm, source, c, styles)? {
+                add(result, item, styles);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn markup_callback(vm: eval::Vm, source: string, n: parser::Node) -> Result[
+    values::Value,
+    eval::Error,
+] {
+    let local_styles = Styles::new();
+    let nodes = if n.kind == "Markup" {
+        sequence(vm, source, n, local_styles, HashMap::new())?
+    } else if n.kind == "ContentBlock" {
+        inside(vm, source, n, local_styles)?
+    } else {
+        evaluate_node(vm, source, n, local_styles)?
+    };
+    Ok(values::Value::Content(to_elements(nodes)))
+}
+
+fn compile_vm(source: string, vm: eval::Vm) -> Result[Document, eval::Error] {
+    let tree = parser::parse(source);
+    valid(tree)?;
+    let initial = HashMap::new();
+    let nodes = sequence(vm, source, tree, Styles::new(), initial)?;
+    let body = Content {
+        kind: "document",
+        fields: Vec::new(),
+        text: "",
+        children: Vec::new(),
+        attrs: initial,
+        start: tree.start,
+        end: tree.end,
+    };
+    contextual_document(vm, nodes, body)
+}
+
+pub fn compile_detailed(source: string) -> Result[Document, eval::Error] {
+    compile_vm(source, document_vm(Vec::new()))
+}
+
+pub fn compile_with_loader(source: string, origin: string, loader: eval::Loader) -> Result[
+    Document,
+    eval::Error,
+] {
+    compile_vm(source, document_vm(Vec::new()).loading(origin, loader))
+}
+
+pub fn compile(source: string) -> Result[Document, string] {
+    compile_detailed(source).map_err(|err| f"{err.message} (bytes {err.start}..{err.end})")
+}
+
+fn document_vm(inputs: Vec[values::Entry]) -> eval::Vm {
+    let vm = eval::Vm::with_markup(markup_callback).with_rules(code_rule);
+    vm.define(
+        "sys",
+        values::Value::Module(
+            "sys",
+            Vec::from_array(
+                [
+                    values::Entry {
+                        key: "version",
+                        value: values::Value::Version(Vec::from_array([0, 15, 1])),
+                    },
+                    values::Entry { key: "inputs", value: values::Value::Dict(inputs) },
+                ],
+            ),
+        ),
+    );
+    vm
+}
+
+pub fn compile_in_world(
+    source: string,
+    origin: string,
+    loader: eval::Loader,
+    reader: eval::Reader,
+    resolver: eval::Resolver,
+    inputs: Vec[values::Entry],
+) -> Result[Document, eval::Error] {
+    compile_vm(
+        source,
+        document_vm(inputs).loading(origin, loader).reading(reader).resolving(resolver),
+    )
+}
+
+pub fn evaluate(source: string) -> Result[values::Value, eval::Error] {
+    document_vm(Vec::new()).eval(source, parser::parse_code(source))
+}
+
+pub fn compile_target(
+    source: string,
+    origin: string,
+    loader: eval::Loader,
+    reader: eval::Reader,
+    resolver: eval::Resolver,
+    inputs: Vec[values::Entry],
+    target: string,
+) -> Result[Document, eval::Error] {
+    let vm = document_vm(inputs).loading(origin, loader).reading(reader).resolving(resolver).targeting(
+        target,
+    );
+    compile_vm(source, vm)
+}

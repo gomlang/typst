@@ -1,0 +1,168 @@
+package document;
+
+use ecosystem::typst::eval;
+use ecosystem::typst::parser;
+use ecosystem::typst::values;
+
+struct Recipe {
+    selector: values::Value,
+    transform: values::Value,
+    styles: Styles,
+    styled: bool,
+    span: parser::Node,
+}
+
+fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Content], eval::Error] {
+    if r.styled {
+        for node in nodes {
+            style_deep(node, r.styles);
+        }
+        return Ok(nodes)
+    }
+    let body = values::Value::Content(to_elements(nodes));
+    let output = match r.transform {
+        values::Value::Func(_) | values::Value::Builtin(_) => vm.invoke(
+            r.span,
+            r.transform,
+            Vec::from_array([body]),
+            Vec::new(),
+        )?,
+        _ => r.transform,
+    };
+    Ok(displayed(output, r.span.start, r.span.end))
+}
+
+fn style_deep(node: Content, styles: Styles) {
+    for (k, v) in styles.typed.entries() {
+        values::insert_entry(node.fields, k, v);
+    }
+    for (k, v) in styles.attrs.entries() {
+        node.attrs.set(k, v);
+    }
+    for child in node.children {
+        style_deep(child, styles);
+    }
+}
+
+fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Content], eval::Error] {
+    let out = Vec::new();
+    let text_match = match r.selector {
+        values::Value::Str(_) | values::Value::Regex(_, _) => true,
+        _ => false,
+    };
+    let mut i = 0;
+    while i < nodes.len() {
+        let n = nodes[i];
+        i += 1;
+        if text_match && textual(n) {
+            let run = Vec::from_array([n]);
+            while i < nodes.len() && textual(nodes[i]) {
+                run.push(nodes[i]);
+                i += 1;
+            }
+            text_recipe(vm, r, run, out)?;
+            continue;
+        }
+        let kids = apply_to_nodes(vm, r, n.children)?;
+        let item = Content { children: kids, ..n };
+        let matches = match r.selector {
+            values::Value::Builtin(name) => n.kind == name,
+            values::Value::Label(name) => attribute(n, "label", "") == name,
+            values::Value::Selector(name, filters) => {
+                let mut matched = name == n.kind;
+                for f in filters {
+                    let field = values::lookup(n.fields, f.key).or_else(
+                        || values::lookup(n.fields, name + "." + f.key),
+                    );
+                    if let Some(v) = field {
+                        if !values::equal(v, f.value) {
+                            matched = false;
+                            break;
+                        }
+                    } else if attribute(n, f.key, attribute(n, name + "." + f.key, ""))
+                        != scalar(f.value) {
+                        matched = false;
+                        break;
+                    }
+                }
+                matched
+            },
+            _ => false,
+        };
+        if matches {
+            for result in transformed(vm, r, Vec::from_array([item]))? {
+                out.push(result);
+            }
+        } else {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recipe, eval::Error] {
+    let mut selector = values::Value::None;
+    let mut after = false;
+    for c in rule.children {
+        if c.kind == "Show" || spaces(c.kind) || c.kind == "LineComment" || c.kind == "BlockComment" {
+            continue;
+        }
+        if c.kind == "Colon" {
+            after = true;
+            continue;
+        }
+        if !after {
+            selector = vm.eval(source, c)?;
+            let msg = match selector {
+                values::Value::Str(s) if s == "" => "text selector is empty",
+                values::Value::Regex(p, _) if p == "" => "regex selector is empty",
+                values::Value::Regex(_, re) if re.find("").unwrap_or(Option::None).is_some() => "regex matches empty text",
+                values::Value::Str(_) | values::Value::Regex(_, _) | values::Value::Label(_) | values::Value::Builtin(_) | values::Value::Selector(_, _) => "",
+                _ => "expected showable selector",
+            };
+            if msg != "" {
+                return Err(eval::Error { start: c.start, end: c.end, message: msg });
+            }
+            continue;
+        }
+        let styles = Styles::new();
+        let styled = c.kind == "SetRule";
+        let transform = if styled {
+            set_rule(vm, source, c, styles)?;
+            values::Value::None
+        } else {
+            vm.eval(source, c)?
+        };
+        return Ok(Recipe { selector, transform, styles, styled, span: c });
+    }
+    Err(
+        eval::Error {
+            start: rule.start,
+            end: rule.end,
+            message: "expected show rule transformation",
+        },
+    )
+}
+
+fn code_rule(vm: eval::Vm, source: string, rule: parser::Node, tail: parser::Node) -> Result[
+    values::Value,
+    eval::Error,
+] {
+    if rule.kind == "SetRule" {
+        let styles = Styles::new();
+        set_rule(vm, source, rule, styles)?;
+        let nodes = displayed(vm.eval(source, tail)?, tail.start, tail.end);
+        for n in nodes {
+            style_deep(n, styles);
+        }
+        return Ok(values::Value::Content(to_elements(nodes)))
+    }
+    let recipe = read_recipe(vm, source, rule)?;
+    let nodes = displayed(vm.eval(source, tail)?, tail.start, tail.end);
+    let result = if let values::Value::None = recipe.selector {
+        transformed(vm, recipe, nodes)?
+    } else {
+        apply_to_nodes(vm, recipe, nodes)?
+    };
+    Ok(values::Value::Content(to_elements(result)))
+}

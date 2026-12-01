@@ -1,0 +1,63 @@
+package document;
+
+use ecosystem::typst::syntax;
+use module::parser;
+use std::num;
+
+fn unescape(s: string) -> string {
+    if s.starts_with("\\u{") && s.ends_with("}") {
+        let digits = s.byte_slice(3, s.byte_len() - 1);
+        if let Ok(code) = num::parse_uint_bits(digits, 16, 32) {
+            if let Some(c) = char_from_u32(code.to_u32()) {
+                return c.to_string();
+            }
+        }
+    }
+    s.byte_slice(1, s.byte_len())
+}
+
+fn shorthand(s: string) -> string {
+    match s {
+        "..." => "…",
+        "~" => " ",
+        "-" => "−",
+        "--" => "–",
+        "---" => "—",
+        "-?" => "­",
+        _ => s,
+    }
+}
+
+fn raw_element(source: string, node: parser::Node) -> Content {
+    let lines: Vec[string] = Vec::new();
+    let mut lang = "";
+    let mut multiline = false;
+    for leaf in node.children {
+        let text = spelling(source, leaf);
+        match leaf.kind {
+            "Text" => lines.push(text),
+            "RawLang" => {
+                lang = text;
+            },
+            "RawTrimmed" => for c in text.chars() {
+                if syntax::is_newline(c) {
+                    multiline = true;
+                }
+            },
+            _ => (),
+        }
+    }
+    let result = content("raw", lines.join("\n"), Vec::new(), node.start, node.end);
+    if lang != "" {
+        result.attrs.set("lang", lang);
+    }
+    result.attrs.set(
+        "block",
+        if multiline && node.children[0].end - node.start >= 3 {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    result
+}

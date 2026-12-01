@@ -1,0 +1,218 @@
+package document;
+
+use ecosystem::unicode_text;
+use module::parser;
+use module::eval;
+use module::values;
+
+struct Styles {
+    attrs: HashMap[string, string],
+    typed: HashMap[string, values::Value],
+}
+
+impl Styles {
+    fn new() -> Styles {
+        Styles { attrs: HashMap::new(), typed: HashMap::new() }
+    }
+
+    fn copy(self: Styles) -> Styles {
+        let out = Styles::new();
+        for (k, v) in self.attrs.entries() {
+            out.attrs.set(k, v);
+        }
+        for (k, v) in self.typed.entries() {
+            out.typed.set(k, v);
+        }
+        out
+    }
+}
+
+fn quote_setting(styles: HashMap[string, string], key: string, v: values::Value, at: parser::Node) -> Result[
+    (),
+    eval::Error,
+] {
+    let quotes: Vec[string] = Vec::new();
+    match v {
+        values::Value::Auto => {
+            let _ = styles.remove(key + ".open");
+            let _ = styles.remove(key + ".close");
+            return Ok(())
+        },
+        values::Value::Str(s) => {
+            for g in unicode_text::graphemes(s) {
+                quotes.push(g.text);
+            }
+            if quotes.len() != 2 {
+                let count = quotes.len();
+                let unit = if count == 1 {
+                    "character"
+                } else {
+                    "characters"
+                };
+                return Err(
+                    eval::Error {
+                        start: at.start,
+                        end: at.end,
+                        message: f"expected 2 characters, found {count} {unit}",
+                    },
+                )
+            }
+        },
+        values::Value::Array(parts) => {
+            for part in parts {
+                if let values::Value::Str(s) = part {
+                    quotes.push(s);
+                } else {
+                    return Err(
+                        eval::Error { start: at.start, end: at.end, message: "expected string" },
+                    )
+                }
+            }
+            if quotes.len() != 2 {
+                return Err(
+                    eval::Error {
+                        start: at.start,
+                        end: at.end,
+                        message: f"expected 2 quotes, found {quotes.len()} quotes",
+                    },
+                )
+            }
+        },
+        _ => return Err(
+            eval::Error { start: at.start, end: at.end, message: "expected string or array" },
+        ),
+    }
+    styles.set(key + ".open", quotes[0]);
+    styles.set(key + ".close", quotes[1]);
+    Ok(())
+}
+
+fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::Node) -> Result[
+    (),
+    eval::Error,
+] {
+    let key = target + "." + field.key;
+    if key == "html.elem.attrs" {
+        let merged: Vec[values::Entry] = match styles.typed.get(key) {
+            Some(values::Value::Dict(entries)) => entries.copy(),
+            _ => Vec::new(),
+        };
+        if let values::Value::Dict(entries) = field.value {
+            for entry in entries {
+                values::insert_entry(merged, entry.key, entry.value);
+            }
+        }
+        styles.typed.set(key, values::Value::Dict(merged));
+    } else {
+        styles.typed.set(key, field.value);
+    }
+    if target == "document" {
+        return metadata(styles.attrs, field, at);
+    }
+    if key == "smartquote.quotes" {
+        quote_setting(styles.attrs, key + ".single", values::Value::Auto, at)?;
+        quote_setting(styles.attrs, key + ".double", values::Value::Auto, at)?;
+        match field.value {
+            values::Value::Dict(entries) => {
+                for entry in entries {
+                    if entry.key != "single" && entry.key != "double" {
+                        return Err(
+                            eval::Error {
+                                start: at.start,
+                                end: at.end,
+                                message: "unexpected key " + entry.key,
+                            },
+                        )
+                    }
+                    quote_setting(styles.attrs, key + "." + entry.key, entry.value, at)?;
+                }
+            },
+            _ => quote_setting(styles.attrs, key + ".double", field.value, at)?,
+        }
+        return Ok(())
+    }
+    if let values::Value::Func(id) = field.value {
+        styles.attrs.set(key + ".func", id.to_string());
+    } else {
+        styles.attrs.remove(key + ".func");
+    }
+    styles.attrs.set(
+        key,
+        match field.value {
+            values::Value::Content(items) => element_text(items),
+            _ => scalar(field.value),
+        },
+    );
+    if let values::Value::Dict(entries) = field.value {
+        for entry in entries {
+            styles.attrs.set(key + "." + entry.key, scalar(entry.value));
+        }
+    }
+    Ok(())
+}
+
+fn element_text(elements: Vec[values::Element]) -> string {
+    let parts = Vec::new();
+    for e in elements {
+        parts.push(e.text);
+        parts.push(element_text(e.children));
+    }
+    parts.join("")
+}
+
+fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::Node) -> Result[
+    (),
+    eval::Error,
+] {
+    let key = "document." + field.key;
+    if field.key == "author" || field.key == "keywords" {
+        let items = match field.value {
+            values::Value::Array(items) => items,
+            _ => Vec::from_array([field.value]),
+        };
+        let parts = Vec::new();
+        let mut old = 0;
+        while styles.contains(key + "." + old.to_string()) {
+            styles.remove(key + "." + old.to_string());
+            old += 1;
+        }
+        for item in items {
+            let values::Value::Str(s) = item else {
+                return Err(
+                    eval::Error {
+                        start: at.start,
+                        end: at.end,
+                        message: "expected string, found " + values::type_name(item),
+                    },
+                )
+            };
+            styles.set(key + "." + parts.len().to_string(), s);
+            parts.push(s);
+        }
+        styles.set(key, parts.join(", "));
+    } else {
+        match field.value {
+            values::Value::Content(elems) => styles.set(key, element_text(elems)),
+            values::Value::None => styles.remove(key),
+            _ => styles.set(key, scalar(field.value)),
+        }
+    }
+    Ok(())
+}
+
+fn fold_html_attributes(item: Content, styles: Styles) {
+    let Some(values::Value::Dict(inherited)) = styles.typed.get("html.elem.attrs") else {
+        return;
+    };
+    let merged = inherited.copy();
+    if let Some(values::Value::Dict(explicit)) = values::lookup(item.fields, "attrs") {
+        for entry in explicit {
+            values::insert_entry(merged, entry.key, entry.value);
+        }
+    }
+    for i in 0..merged.len() {
+        let key = "html.attr." + i.to_string();
+        item.attrs.set(key + ".name", merged[i].key);
+        item.attrs.set(key + ".value", scalar(merged[i].value));
+    }
+}

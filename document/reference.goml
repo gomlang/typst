@@ -1,0 +1,194 @@
+package document;
+
+use module::numbering;
+use module::eval;
+use module::values;
+use module::parser;
+use std::num;
+
+struct RefIndex {
+    labels: HashMap[string, Content],
+    duplicates: HashMap[string, bool],
+    counters: HashMap[string, Vec[isize]],
+}
+
+fn at(node: Content, message: string) -> eval::Error {
+    eval::Error { start: node.start, end: node.end, message }
+}
+
+fn text_value(node: Content) -> string {
+    let parts = Vec::from_array([node.text]);
+    for item in node.children {
+        parts.push(text_value(item));
+    }
+    parts.join("")
+}
+
+fn step(index: RefIndex, counter: string, level: isize) -> Vec[isize] {
+    let counts: Vec[isize] = index.counters.get(counter).unwrap_or(Vec::new());
+    while counts.len() > level {
+        let _ = counts.pop();
+    }
+    while counts.len() < level {
+        counts.push(0);
+    }
+    counts.set(level - 1, counts[level - 1] + 1);
+    index.counters.set(counter, counts);
+    counts
+}
+
+fn node_property(node: Content, key: string, default: string) -> string {
+    let element = if node.kind == "equation" {
+        "math.equation"
+    } else {
+        node.kind
+    };
+    attribute(node, key, attribute(node, element + "." + key, default))
+}
+
+fn figure_kind(node: Content) -> string {
+    let explicit = node_property(node, "kind", "auto");
+    if explicit != "auto" {
+        return explicit;
+    }
+    for c in node.children {
+        if c.kind == "table" || c.kind == "raw" {
+            return c.kind;
+        }
+    }
+    "figure"
+}
+
+fn collect_numbers(vm: eval::Vm, node: Content, index: RefIndex) -> Result[(), eval::Error] {
+    if let Some(label) = node.attrs.get("label") {
+        if index.labels.contains(label) {
+            index.duplicates.set(label, true);
+        }
+        index.labels.set(label, node);
+    }
+    if node.kind == "heading" || node.kind == "figure" || node.kind == "equation" {
+        let depth = num::parse_int_structured(node_property(node, "depth", "1")).unwrap_or(1);
+        let level = if node.kind == "heading" {
+            let offset = num::parse_int_structured(node_property(node, "offset", "0")).unwrap_or(0);
+            num::parse_int_structured(node_property(node, "level", "auto")).unwrap_or(
+                depth + offset,
+            )
+        } else {
+            1
+        };
+        if level < 1 {
+            return Err(at(node, "heading level must be positive"));
+        }
+        if node.kind == "heading" {
+            node.attrs.set("depth", level.to_string());
+        }
+        let numbering = node_property(
+            node,
+            "numbering",
+            if node.kind == "figure" {
+                "1"
+            } else {
+                "none"
+            },
+        );
+        let func_id = node_property(node, "numbering.func", "");
+        if (numbering != "none" || func_id != "")
+            && (node.kind != "equation" || attribute(node, "block", "false") == "true") {
+            let counter = if node.kind == "figure" {
+                "figure." + figure_kind(node)
+            } else {
+                node.kind
+            };
+            let counts = step(index, counter, level);
+            let mut full = "";
+            let mut reference = "";
+            if func_id != "" {
+                let id = num::parse_int_structured(func_id).unwrap_or(-1);
+                let args = Vec::new();
+                for n in counts {
+                    args.push(values::Value::Int(n.to_i64()));
+                }
+                let span = parser::Node {
+                    kind: "Element",
+                    start: node.start,
+                    end: node.end,
+                    message: "",
+                    children: Vec::new(),
+                };
+                let v = vm.invoke(span, values::Value::Func(id), args, Vec::new())?;
+                for c in displayed(v, node.start, node.end) {
+                    full += text_value(c);
+                }
+                reference = full;
+            } else {
+                full = numbering::format(numbering, counts, false).map_err(|msg| at(node, msg))?;
+                reference = numbering::format(numbering, counts, true).map_err(|msg| at(node, msg))?;
+            }
+            node.attrs.set("number", full);
+            node.attrs.set("reference-number", reference);
+            if node.kind == "heading" {
+                node.children.insert(0, content("space", " ", Vec::new(), node.start, node.start));
+                node.children.insert(0, content("text", full, Vec::new(), node.start, node.start));
+            }
+        }
+    }
+    for child in node.children {
+        collect_numbers(vm, child, index)?;
+    }
+    Ok(())
+}
+
+fn resolve_ref(node: Content, index: RefIndex) -> Result[Content, eval::Error] {
+    if node.kind == "ref" {
+        let label = attribute(node, "target", node.text);
+        let target = index.labels.get(label).ok_or(
+            at(node, f"label `<{label}>` does not exist in the document"),
+        )?;
+        if index.duplicates.contains(label) {
+            return Err(at(node, f"label `<{label}>` occurs multiple times in the document"));
+        }
+        if node_property(node, "form", "normal") == "page" {
+            if attribute(target, "page.numbering", "none") == "none" {
+                return Err(at(node, "cannot reference without page numbering"));
+            }
+            node.attrs.set("page-target", label);
+            return Ok(node)
+        }
+        if target.kind != "heading" && target.kind != "figure" && target.kind != "equation"
+            && target.kind != "footnote" {
+            return Err(at(node, "cannot reference " + target.kind));
+        }
+        let number = target.attrs.get("reference-number").ok_or(
+            at(node, "cannot reference " + target.kind + " without numbering"),
+        )?;
+        let kind = if target.kind == "figure" {
+            figure_kind(target)
+        } else {
+            target.kind
+        };
+        let fallback = localized_name(
+            kind,
+            attribute(target, "text.lang", "en"),
+            attribute(target, "text.region", ""),
+        );
+        let supplement = node_property(
+            node,
+            "supplement",
+            node_property(target, "supplement", fallback),
+        );
+        let body = node.children.copy();
+        if body.len() == 0 && supplement != "" && supplement != "none"
+            && attribute(node, "supplement-provided", "false") != "true" {
+            body.push(content("text", supplement, Vec::new(), node.start, node.end));
+        }
+        if body.len() > 0 {
+            body.push(content("text", " ", Vec::new(), node.start, node.end));
+        }
+        body.push(content("text", number, Vec::new(), node.start, node.end));
+        return Ok(Content { text: "", children: body, ..node })
+    }
+    for i in 0..node.children.len() {
+        node.children.set(i, resolve_ref(node.children[i], index)?);
+    }
+    Ok(node)
+}
