@@ -1,0 +1,108 @@
+package cli;
+
+use std::text;
+
+const COMMANDS: string = "compile watch init eval query fonts info completions";
+
+const COMPILE_FLAGS: string = "--format --pages --ppi --pretty --no-pdf-tags --pdf-tagged --input --root --deps --deps-format --make-deps --creation-timestamp";
+
+const COMMON_FLAGS: string = "--help --features --font-path --ignore-system-fonts --ignore-embedded-fonts --package-path --package-cache-path";
+
+fn flags(command: string) -> string {
+    let specific = match command {
+        "c" | "compile" => COMPILE_FLAGS,
+        "w" | "watch" => COMPILE_FLAGS + " --no-serve --no-reload --no-fullscreen --port",
+        "fonts" => "--variants",
+        "eval" => "--in --format --output --input --target --root --creation-timestamp --pretty",
+        "query" => "--field --one --format --output --input --target --root --creation-timestamp --pretty",
+        "info" => "--format --pretty",
+        _ => "",
+    };
+    specific + " " + COMMON_FLAGS
+}
+
+pub fn help(command: string) -> Result[string, string] {
+    if command == "" {
+        return Ok(
+            "Usage: typst <COMMAND> [OPTIONS]\n\nCommands:\n  compile      Compile a document to PDF, PNG, SVG, HTML, or a bundle\n  watch        Recompile when sources change\n  init         Create a project from a template package\n  eval         Evaluate an expression\n  query        Query elements in a document\n  fonts        List discovered font families\n  info         Show version and environment information\n  completions  Generate shell completions\n\nUse typst help <COMMAND> to see its options.",
+        )
+    }
+    let syntax = match command {
+        "c" | "compile" | "w" | "watch" => "INPUT [OUTPUT]",
+        "init" => "@NAMESPACE/TEMPLATE[:VERSION] [DIRECTORY]",
+        "eval" => "EXPRESSION",
+        "query" => "INPUT SELECTOR",
+        "fonts" | "info" => "",
+        "completions" => "bash|elvish|fish|nushell|powershell|zsh",
+        _ => return Err(f"unknown command '{command}'"),
+    };
+    Ok(
+        "Usage: typst " + command + " " + syntax + " [OPTIONS]\n\nOptions:\n  "
+            + text::replace(text::trim(flags(command)), " ", "\n  "),
+    )
+}
+
+pub fn completions(shell: string) -> Result[string, string] {
+    let command_flags = text::StringBuilder::new();
+    if shell == "bash" || shell == "zsh" {
+        for name in text::split(COMMANDS, " ") {
+            command_flags.write_string("    " + name + ") choices='" + flags(name) + "' ;;\n");
+        }
+        let cases = "  case \"$command\" in\n" + command_flags.finish() + "  esac\n";
+        if shell == "bash" {
+            return Ok(
+                "_typst_complete() {\n  local command=\"" + '$'.to_string()
+                    + "{COMP_WORDS[1]}\" choices='"
+                    + COMMANDS
+                    + "'\n"
+                    + cases
+                    + "  COMPREPLY=( $(compgen -W \"$choices\" -- \""
+                    + '$'.to_string()
+                    + "{COMP_WORDS[COMP_CWORD]}\") )\n}\ncomplete -o default -F _typst_complete typst\n",
+            )
+        }
+        return Ok(
+            "#compdef typst\n_typst() {\n  local command=$words[2] choices='" + COMMANDS + "'\n"
+                + cases
+                + "  compadd -- "
+                + '$'.to_string()
+                + "{=choices}\n  _files\n}\n_typst \"$@\"\n",
+        )
+    }
+    if shell == "fish" {
+        let result = text::StringBuilder::new();
+        result.write_string("complete -c typst -n '__fish_use_subcommand' -a '" + COMMANDS + "'\n");
+        for name in text::split(COMMANDS, " ") {
+            for arg in text::split(text::trim(flags(name)), " ") {
+                result.write_string(
+                    "complete -c typst -n '__fish_seen_subcommand_from " + name + "' -l "
+                        + text::cut_prefix(arg, "--").unwrap_or(arg)
+                        + "\n",
+                );
+            }
+        }
+        return Ok(result.finish())
+    }
+    if shell == "elvish" {
+        return Ok("set edit:completion:arg-completer[typst] = {|@words| put " + COMMANDS + " }\n")
+    }
+    if shell == "nushell" {
+        let result = text::StringBuilder::new();
+        for cmd in text::split(COMMANDS, " ") {
+            result.write_string("export extern \"typst " + cmd + "\" [\n");
+            for opt in text::split(text::trim(flags(cmd)), " ") {
+                result.write_string("    " + opt + "\n");
+            }
+            result.write_string("    ...args: string\n]\n");
+        }
+        return Ok(result.finish())
+    }
+    if shell == "powershell" {
+        return Ok(
+            "Register-ArgumentCompleter -Native -CommandName typst -ScriptBlock { param($wordToComplete,$commandAst,$cursorPosition) '"
+                + COMMANDS
+                + "' -split ' ' | Where-Object { $_ -like \"$wordToComplete*\" } }\n",
+        )
+    }
+    Err(f"unknown shell '{shell}'")
+}

@@ -1,0 +1,203 @@
+package preview;
+
+use std::bytes;
+use std::io;
+use std::net;
+use std::net::url;
+use std::path;
+use std::text;
+use std::time;
+use std::utf8::{BytesUtf8};
+
+pub struct File {
+    pub route: string,
+    pub data: bytes::Bytes,
+    pub html: bool,
+}
+
+struct Site {
+    serial: isize,
+    files: HashMap[string, File],
+}
+
+pub struct Server {
+    current: Channel[Site],
+    live: bool,
+}
+
+impl Server {
+    pub fn publish(self: Server, files: Vec[File]) -> () {
+        let entries: HashMap[string, File] = HashMap::new();
+        for file in files {
+            entries.set(file.route, file);
+        }
+        if let Some(previous) = self.current.recv() {
+            self.current.send(Site { serial: previous.serial + 1, files: entries });
+        }
+    }
+
+    fn site(self: Server) -> Result[Site, string] {
+        let current = self.current.recv().ok_or("server stopped")?;
+        self.current.send(current);
+        Ok(current)
+    }
+}
+
+fn write(stream: net::TcpStream, data: bytes::Bytes) -> Result[(), string] {
+    stream.write_all_with(
+        data.as_slice(),
+        net::WaitOptions::new().with_timeout(time::Duration::from_seconds(5)),
+    ).map_err(|e| e.to_string())
+}
+
+fn response(stream: net::TcpStream, status: string, headers: string, data: bytes::Bytes, head: bool) -> Result[
+    (),
+    string,
+] {
+    write(
+        stream,
+        bytes::Bytes::from_string(
+            f"HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-cache\r\nContent-Length: {data.len()}\r\n{headers}\r\n",
+        ),
+    )?;
+    if !head {
+        write(stream, data)?;
+    }
+    Ok(())
+}
+
+fn mime(name: string) -> string {
+    match path::extension(name).unwrap_or("") {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "txt" => "text/plain; charset=utf-8",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+fn serve_client(server: Server, stream: net::TcpStream) -> Result[(), string] {
+    defer {
+        let _ = stream.close();
+    };
+    let data = bytes::Bytes::new();
+    let buf: Vec[byte] = Vec::new();
+    for _ in 0..2048 {
+        buf.push(0);
+    }
+    let mut request = "";
+    while data.len() < 16384 {
+        let n = stream.read_with(
+            buf.as_mut_slice(),
+            net::WaitOptions::new().with_timeout(time::Duration::from_seconds(5)),
+        ).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(())
+        }
+        data.extend_from_slice(buf.slice(0, n));
+        request = data.to_string_utf8().unwrap_or("");
+        if request.contains("\r\n\r\n") {
+            break
+        }
+    }
+    let line = text::cut(request, "\r\n").map(|p| p.0).unwrap_or("");
+    let fields = text::split(line, " ");
+    let empty = bytes::Bytes::new();
+    if fields.len() != 3 {
+        return response(stream, "400 Bad Request", "", empty, false)
+    }
+    let head = fields[0] == "HEAD";
+    if !head && fields[0] != "GET" {
+        return response(stream, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", empty, false)
+    }
+    let raw = text::cut(fields[1], "?").map(|p| p.0).unwrap_or(fields[1]);
+    let route = url::path_unescape(raw, 16384).map_err(|e| e.to_string())?.to_string_utf8().map_err(
+        |_| "invalid request path",
+    )?;
+    let state = server.site()?;
+    if route == "/__events" && !head && server.live {
+        write(
+            stream,
+            bytes::Bytes::from_string(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n",
+            ),
+        )?;
+        let mut ticks = 0;
+        while server.site()?.serial == state.serial {
+            time::sleep(time::Duration::from_milliseconds(200));
+            ticks += 1;
+            if ticks == 75 {
+                write(stream, bytes::Bytes::from_string(": ping\n\n"))?;
+                ticks = 0;
+            }
+        }
+        return write(stream, bytes::Bytes::from_string("event: reload\ndata:\n\n"))
+    }
+    let directory = if route.ends_with("/") {
+        route
+    } else {
+        route + "/"
+    };
+    if !route.ends_with("/") && state.files.get(route).is_none()
+        && state.files.get(directory + "index.html").is_some() {
+        return response(stream, "301 Moved Permanently", "Location: " + raw + "/\r\n", empty, head)
+    }
+    let Some(file) = (match state.files.get(route) {
+        Some(f) => Option::Some(f),
+        None => state.files.get(directory + "index.html"),
+    }) else {
+        return response(stream, "404 Not Found", "", empty, head)
+    };
+    let mut body = file.data;
+    if file.html && server.live {
+        let html = body.to_string_utf8().map_err(|_| "invalid HTML")?;
+        let script = "<script>new EventSource('/__events').addEventListener('reload',()=>location.reload())</script>";
+        body = bytes::Bytes::from_string(
+            match text::cut(html, "</body>") {
+                Some((a, b)) => a + script + "</body>" + b,
+                None => html + script,
+            },
+        );
+    }
+    let kind = if file.html {
+        "text/html; charset=utf-8"
+    } else {
+        mime(route)
+    };
+    response(stream, "200 OK", "Content-Type: " + kind + "\r\n", body, head)
+}
+
+fn listen(server: Server, listener: net::TcpListener) -> () {
+    while let Ok(pair) = listener.accept() {
+        let stream = pair.0;
+        go || {
+            let _ = serve_client(server, stream);
+        };
+    }
+}
+
+pub fn start(port: Option[isize], live: bool) -> Result[Server, string] {
+    let first = port.unwrap_or(3000);
+    let last = port.unwrap_or(3005);
+    for n in first..last + 1 {
+        let addr = net::SocketAddr::parse(f"127.0.0.1:{n}").map_err(|e| e.to_string())?;
+        if let Ok(listener) = net::TcpListener::bind(addr) {
+            let server = Server { live: live, current: Channel::new(1) };
+            server.current.send(Site { serial: 0, files: HashMap::new() });
+            let actual = listener.local_addr().map_err(|e| e.to_string())?;
+            io::eprintln("Serving at http://" + actual.to_string() + "/");
+            go || listen(server, listener);
+            return Ok(server)
+        }
+    }
+    Err("could not bind HTTP preview server")
+}

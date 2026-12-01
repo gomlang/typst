@@ -1,0 +1,127 @@
+package cli;
+
+use module::fonts;
+use module::loading;
+use ecosystem::yaml;
+use std::env;
+use std::json;
+use std::process;
+use std::text;
+use std::utf8::{BytesUtf8};
+
+fn platform(flag: string) -> string {
+    if let Ok(out) = process::Command::new("uname").arg(flag).output_structured() {
+        if out.status().success() {
+            return text::to_ascii_lowercase(
+                text::trim(out.stdout().to_string_utf8().unwrap_or("unknown")),
+            )
+        }
+    }
+    "unknown"
+}
+
+pub fn info(args: Vec[string], dirs: Vec[string], fonts: fonts::Options, features: string) -> Result[
+    string,
+    string,
+] {
+    let mut format = "";
+    let mut pretty = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if arg == "--pretty" {
+            pretty = true;
+            continue
+        }
+        if arg == "--format" || arg == "-f" {
+            if i == args.len() {
+                return Err("missing format")
+            }
+            format = args[i];
+            i += 1;
+        } else if let Some(s) = text::cut_prefix(arg, "--format=") {
+            format = s;
+        } else {
+            return Err(f"unexpected argument '{arg}'")
+        }
+    }
+    let vars = Vec::new();
+    for key in text::split(
+        "TYPST_CERT TYPST_FEATURES TYPST_FONT_PATHS TYPST_IGNORE_SYSTEM_FONTS TYPST_IGNORE_EMBEDDED_FONTS TYPST_PACKAGE_CACHE_PATH TYPST_PACKAGE_PATH TYPST_ROOT TYPST_UPDATE_BACKUP_PATH SOURCE_DATE_EPOCH XDG_CACHE_HOME XDG_DATA_HOME FONTCONFIG_FILE OPENSSL_CONF NO_COLOR NO_PROXY HTTP_PROXY HTTPS_PROXY ALL_PROXY",
+        " ",
+    ) {
+        let val = match env::var_structured(key) {
+            Ok(s) => json::Value::String(s),
+            Err(_) => json::Value::Null,
+        };
+        vars.push((key, val));
+    }
+    let paths = Vec::new();
+    for p in fonts.paths {
+        paths.push(json::Value::String(p));
+    }
+    let active = "," + features + ",";
+    let attrs = Vec::new();
+    for name in["html", "bundle", "a11y-extras"] {
+        attrs.push((name, json::Value::Bool(active.contains("," + name + ","))));
+    }
+    let system = platform("-s");
+    let arch = platform("-m");
+    let pdata = json::object(
+        Vec::from_array([("os", json::Value::String(system)), ("arch", json::Value::String(arch))]),
+    );
+    let settings = json::object(
+        Vec::from_array(
+            [("self-update", json::Value::Bool(false)), ("http-server", json::Value::Bool(true))],
+        ),
+    );
+    let build = json::object(
+        Vec::from_array(
+            [("commit", json::Value::Null), ("platform", pdata), ("settings", settings)],
+        ),
+    );
+    let font = json::object(
+        Vec::from_array(
+            [
+                ("paths", json::Value::Array(paths)),
+                ("system", json::Value::Bool(fonts.system)),
+                ("embedded", json::Value::Bool(fonts.embedded)),
+            ],
+        ),
+    );
+    let packages = json::object(
+        Vec::from_array(
+            [
+                ("package-path", json::Value::String(dirs[0])),
+                ("package-cache-path", json::Value::String(dirs[1])),
+            ],
+        ),
+    );
+    let data = json::object(
+        Vec::from_array(
+            [
+                ("version", json::Value::String("0.15.1")),
+                ("build", build),
+                ("features", json::object(attrs)),
+                ("fonts", font),
+                ("packages", packages),
+                ("env", json::object(vars)),
+            ],
+        ),
+    );
+    if format == "json" {
+        return Ok(loading::encode_json(data, pretty, 0))
+    }
+    if format == "yaml" {
+        return yaml::emit(yaml::from_json(data).map_err(|e| e.to_string())?).map_err(
+            |e| e.to_string(),
+        )
+    }
+    if format != "" {
+        return Err(f"unknown info format '{format}'")
+    }
+    Ok(
+        f"Typst 0.15.1 (GoML)\nPlatform: {system} {arch}\nFeatures: {features}\nSystem fonts: {fonts.system}\nEmbedded fonts: {fonts.embedded}\nPackage path: {dirs[0]}\nPackage cache: {dirs[1]}",
+    )
+}

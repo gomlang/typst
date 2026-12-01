@@ -12,74 +12,125 @@ use std::path;
 use std::text;
 
 pub struct File {
-    pub name:string,
-    pub data:bytes::Bytes,
+    pub name: string,
+    pub html: bool,
+    pub data: bytes::Bytes,
 }
 
-fn members(node:document::Content,files:Vec[document::Content]) -> Result[(),string] {
+fn members(node: document::Content, files: Vec[document::Content]) -> Result[(), string] {
     match node.kind {
-        "document"|"asset"=>files.push(node),
-        "par"|"sequence"=>{for child in node.children {members(child,files)?;}},
-        "parbreak"|"space"|"metadata"=>(),
-        _=>return Err(f"{node.kind} is not allowed at the top-level in bundle export"),
+        "document" | "asset" => files.push(node),
+        "par" | "sequence" => {
+            for child in node.children {
+                members(child, files)?;
+            }
+        },
+        "parbreak" | "space" | "metadata" => (),
+        _ => return Err(f"{node.kind} is not allowed at the top-level in bundle export"),
     }
     Ok(())
 }
 
-pub fn reject_nested(node:document::Content) -> Result[(),string] {
+pub fn reject_nested(node: document::Content) -> Result[(), string] {
     for child in node.children {
-        if child.kind=="asset" {return Err("assets are only supported in the bundle target")}
-        if child.kind=="document" {return Err("constructing a document is only supported in the bundle target")}
+        if child.kind == "asset" {
+            return Err("assets are only supported in the bundle target")
+        }
+        if child.kind == "document" {
+            return Err("constructing a document is only supported in the bundle target")
+        }
         reject_nested(child)?;
     }
     Ok(())
 }
 
-fn export_member(node:document::Content,name:string,pretty:bool,tagged:bool,ppi:f64,snapshot:clock::Clock) -> Result[bytes::Bytes,string] {
-    if node.kind=="asset" {
-        return match values::lookup(node.fields,"data") {
-            Some(values::Value::Str(s))=>Ok(bytes::Bytes::from_string(s)),
-            Some(values::Value::Bytes(b))=>Ok(bytes::Bytes::from_vec(b)),
-            _=>Err("missing asset data"),
+fn export_member(
+    node: document::Content,
+    name: string,
+    pretty: bool,
+    tagged: bool,
+    ppi: f64,
+    snapshot: clock::Clock,
+) -> Result[bytes::Bytes, string] {
+    if node.kind == "asset" {
+        return match values::lookup(node.fields, "data") {
+            Some(values::Value::Str(s)) => Ok(bytes::Bytes::from_string(s)),
+            Some(values::Value::Bytes(b)) => Ok(bytes::Bytes::from_vec(b)),
+            _ => Err("missing asset data"),
         }
     }
     reject_nested(node)?;
-    let mut format=document::attribute(node,"format","auto");
-    if format=="auto" {format=text::to_ascii_lowercase(path::extension(name).unwrap_or(""));}
-    for key in ["title","author","date","description","keywords"] {
-        if let Some(v)=node.attrs.get(key) {node.attrs.set("document."+key,v);}
+    let mut format = document::attribute(node, "format", "auto");
+    if format == "auto" {
+        format = text::to_ascii_lowercase(path::extension(name).unwrap_or(""));
     }
-    let doc=document::Document{body:document::Content{children:document::paragraphs(node.children),..node}};
-    if format=="html" {return Ok(bytes::Bytes::from_string(html::export(doc,pretty)?))}
-    if format!="pdf" && format!="png" && format!="svg" {return Err(f"unknown document format '{format}'")}
-    let pages=layout::paginate_checked(doc)?;
-    if format=="pdf" {
-        pdf::creation_time_at(doc.body.attrs,snapshot)?;
-        return pdf::export_document(pages,doc,tagged)
+    for key in["title", "author", "date", "description", "keywords"] {
+        if let Some(v) = node.attrs.get(key) {
+            node.attrs.set("document." + key, v);
+        }
     }
-    if pages.len()!=1 {return Err("expected document to have a single page")}
-    if format=="png" {return svg::render_png(pages[0],ppi/72.0)}
+    let doc = document::Document {
+        body: document::Content { children: document::paragraphs(node.children), ..node },
+    };
+    if format == "html" {
+        return Ok(bytes::Bytes::from_string(html::export(doc, pretty)?))
+    }
+    if format != "pdf" && format != "png" && format != "svg" {
+        return Err(f"unknown document format '{format}'")
+    }
+    let pages = layout::paginate_checked(doc)?;
+    if format == "pdf" {
+        pdf::creation_time_at(doc.body.attrs, snapshot)?;
+        return pdf::export_document(pages, doc, tagged)
+    }
+    if pages.len() != 1 {
+        return Err("expected document to have a single page")
+    }
+    if format == "png" {
+        return svg::render_png(pages[0], ppi / 72.0)
+    }
     Ok(bytes::Bytes::from_string(svg::render(pages[0])))
 }
 
-pub fn export(doc:document::Document,pretty:bool,tagged:bool,ppi:f64,snapshot:clock::Clock) -> Result[Vec[File],string] {
-    let nodes=Vec::new();
-    for child in doc.body.children {members(child,nodes)?;}
-    let result:Vec[File]=Vec::new();
-    let names:HashMap[string,bool]=HashMap::new();
-    let parents:HashMap[string,bool]=HashMap::new();
+pub fn export(doc: document::Document, pretty: bool, tagged: bool, ppi: f64, snapshot: clock::Clock) -> Result[
+    Vec[File],
+    string,
+] {
+    let nodes = Vec::new();
+    for child in doc.body.children {
+        members(child, nodes)?;
+    }
+    let result: Vec[File] = Vec::new();
+    let names: HashMap[string, bool] = HashMap::new();
+    let parents: HashMap[string, bool] = HashMap::new();
     for node in nodes {
-        let name=document::attribute(node,"path","");
-        if name=="" {return Err("missing bundle path")}
-        if names.get(name).is_some() || parents.get(name).is_some() {return Err(f"path `{name}` occurs multiple times in the bundle")}
-        let mut parent=path::parent(name);
-        while let Some(p)=parent {
-            if names.get(p).is_some() {return Err(f"bundle file `{p}` is also a directory")}
-            parents.set(p,true);
-            parent=path::parent(p);
+        let name = document::attribute(node, "path", "");
+        if name == "" {
+            return Err("missing bundle path")
         }
-        names.set(name,true);
-        result.push(File{name:name,data:export_member(node,name,pretty,tagged,ppi,snapshot)?});
+        if names.get(name).is_some() || parents.get(name).is_some() {
+            return Err(f"path `{name}` occurs multiple times in the bundle")
+        }
+        let mut parent = path::parent(name);
+        while let Some(p) = parent {
+            if names.get(p).is_some() {
+                return Err(f"bundle file `{p}` is also a directory")
+            }
+            parents.set(p, true);
+            parent = path::parent(p);
+        }
+        names.set(name, true);
+        let format = document::attribute(node, "format", "auto");
+        let html_file = node.kind == "document"
+            && (format == "html"
+                || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
+        result.push(
+            File {
+                name: name,
+                html: html_file,
+                data: export_member(node, name, pretty, tagged, ppi, snapshot)?,
+            },
+        );
     }
     Ok(result)
 }

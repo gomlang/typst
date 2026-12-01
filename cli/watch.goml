@@ -1,0 +1,57 @@
+package cli;
+
+use std::num;
+use std::text;
+
+pub struct WatchOptions {
+    pub args: Vec[string],
+    pub serve: bool,
+    pub reload: bool,
+    pub port: Option[isize],
+}
+
+pub fn watch_args(args: Vec[string], watching: bool) -> Result[WatchOptions, string] {
+    let rest = Vec::new();
+    let mut serve = watching;
+    let mut reload = true;
+    let mut port: Option[isize] = None;
+    let mut flags = watching;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if arg == "--" {
+            flags = false;
+        }
+        if flags {
+            if arg == "--no-serve" {
+                serve = false;
+                continue
+            }
+            if arg == "--no-reload" {
+                reload = false;
+                continue
+            }
+            if arg == "--no-fullscreen" {
+                continue
+            }
+            if arg == "--port" || arg.starts_with("--port=") {
+                let raw = if arg == "--port" {
+                    if i >= args.len() {
+                        return Err("missing value for --port")
+                    }
+                    i += 1;
+                    args[i - 1]
+                } else {
+                    text::cut_prefix(arg, "--port=").unwrap_or("")
+                };
+                port = Some(
+                    num::parse_uint_bits(raw, 10, 16).map_err(|_| "invalid port number")?.to_isize(),
+                );
+                continue
+            }
+        }
+        rest.push(arg);
+    }
+    Ok(WatchOptions { args: rest, serve: serve, reload: reload, port: port })
+}

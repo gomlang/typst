@@ -1,6 +1,7 @@
 package main;
 
 use module::bundle;
+use module::preview;
 use module::cli;
 use module::clock;
 use std::num;
@@ -48,25 +49,34 @@ fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,sn
     document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
 }
 
-fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string]) -> Result[(),string] {
+fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string],server:Option[preview::Server]) -> Result[(),string] {
     let snapshot=clock::snapshot(opts.creation_timestamp);
     let doc=compile_world(project,opts.inputs,if opts.format=="html" || opts.format=="bundle" {opts.format} else {"paged"},snapshot)?;
+    if opts.pdf_standard!="" {doc.body.attrs.set("pdf.standard",opts.pdf_standard);}
+    if opts.pretty_explicit {doc.body.attrs.set("pdf.pretty",opts.pretty.to_string());}
+    if opts.tagged_explicit {doc.body.attrs.set("pdf.tagged",opts.tagged.to_string());}
     if opts.format=="bundle" {
         if opts.output=="-" {return Err("cannot write bundle to standard output")}
         let files=bundle::export(doc,opts.pretty,opts.tagged,opts.ppi,snapshot)?;
         fs::create_dir_all(opts.output).map_err(|e|e.to_string())?;
         let root=fs::canonicalize(opts.output).map_err(|e|e.to_string())?;
+        let served=Vec::new();
         for file in files {
+            served.push(preview::File{route:"/"+file.name,data:file.data,html:file.html});
             let dest=world::output_path(root,file.name)?;
             write_output(dest,file.data)?;
             outputs.push(path::join(opts.output,file.name));
         }
+        if let Some(s)=server {s.publish(served);}
         return Ok(())
     }
     bundle::reject_nested(doc.body)?;
     if opts.format=="html" {
         outputs.push(opts.output);
-        return write_output(opts.output,bytes::Bytes::from_string(html::export(doc,opts.pretty)?))
+        let data=bytes::Bytes::from_string(html::export(doc,opts.pretty)?);
+        write_output(opts.output,data)?;
+        if let Some(s)=server {s.publish(Vec::from_array([preview::File{route:"/",data:data,html:true}]));}
+        return Ok(())
     }
     let pages=layout::paginate_checked(doc)?;
     let selected:Vec[layout::Page]=Vec::new();
@@ -78,6 +88,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
         }
     }
     if opts.format=="pdf" {
+        if !opts.ranges.is_empty() {doc.body.attrs.set("pdf.pages","selected");}
         pdf::creation_time_at(doc.body.attrs,snapshot)?;
         outputs.push(opts.output);
         return write_output(opts.output,pdf::export_document(selected,doc,opts.tagged)?)
@@ -94,12 +105,16 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
 }
 
 fn compile(args:Vec[string],watching:bool,packages:Vec[string]) -> Result[(),string] {
-    let opts=cli::compile_options(args)?;
+    let watch=cli::watch_args(args,watching)?;
+    let opts=cli::compile_options(watch.args)?;
+    let server:Option[preview::Server]=if watch.serve && (opts.format=="html" || opts.format=="bundle") {
+        Some(preview::start(watch.port,watch.reload)?)
+    } else {None};
     let opened=world::open(opts.input,opts.root)?;
     let mut project=opened.with_packages(packages);
     loop {
         let outputs=Vec::new();
-        let result=export_files(opts,project,outputs);
+        let result=export_files(opts,project,outputs,server);
         if opts.deps!="" {
             let written=if result.is_ok() {Option::Some(outputs)} else {Option::None};
             if let Some(report)=cli::dependencies(project.dependencies(),written,opts.deps_format)? {
@@ -212,9 +227,11 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
 fn run() -> Result[(),string] {
     let argv=env::args();
     if argv.len()<2 || argv[1]=="--help" || argv[1]=="-h" {
-        println("Usage: typst compile INPUT [OUTPUT] [--format pdf|html|svg|png] [--pages RANGES] [--ppi PPI]\n       typst eval EXPRESSION [--format json|yaml|raw] [--output PATH] [--pretty]\n       typst fonts [--variants] [--font-path DIR] [--ignore-system-fonts] [--ignore-embedded-fonts]");
+        println(cli::help("")?);
         return Ok(())
     }
+    if argv[1]=="help" {println(cli::help(if argv.len()>2 {argv[2]} else {""})?);return Ok(())}
+    let mut features=env::var_structured("TYPST_FEATURES").unwrap_or("");
     let unfiltered=Vec::new();
     let packages=world::package_dirs();
     let mut idx=2;
@@ -223,6 +240,7 @@ fn run() -> Result[(),string] {
         let arg=argv[idx];
         idx+=1;
         if arg=="--" {options=false;}
+        if options && (arg=="--help" || arg=="-h") {println(cli::help(argv[1])?);return Ok(())}
         let (key,inline)=text::cut(arg,"=").map(|pair|(pair.0,Option::Some(pair.1))).unwrap_or((arg,Option::None));
         if options && (key=="--package-path" || key=="--package-cache-path" || key=="--features") {
             let dir=match inline {
@@ -230,6 +248,7 @@ fn run() -> Result[(),string] {
                 None=>{if idx>=argv.len() {return Err(f"missing value for {key}")} idx+=1;argv[idx-1]},
             };
             if key=="--features" {
+                features=dir;
                 for feature in text::split(dir,",") {
                     if feature!="bundle" && feature!="html" && feature!="a11y-extras" {return Err(f"unknown feature '{feature}'")}
                 }
@@ -240,6 +259,11 @@ fn run() -> Result[(),string] {
     fonts::configure(parsed.options);
     let args=parsed.rest;
     match argv[1] {
+        "info"=>{println(cli::info(args,packages,parsed.options,features)?);Ok(())},
+        "completions"=>{
+            if args.len()!=1 {return Err("expected one shell name")}
+            write_output("-",bytes::Bytes::from_string(cli::completions(args[0])?))
+        },
         "fonts" => {
             let mut variants=false;
             for arg in args {
