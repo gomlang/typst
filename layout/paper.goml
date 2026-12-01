@@ -3,6 +3,7 @@ package layout;
 use std::unicode;
 
 // Standard paper dimensions, in millimetres, from typst-library/layout/page.rs.
+
 pub fn paper_mm(name: string) -> Option[(f64, f64)] {
     let dims: (f64, f64) = match unicode::lowercase(name) {
         "a0" => (841.0, 1189.0),

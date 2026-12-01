@@ -1,0 +1,65 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+fn leaf(kind: string, value: string) -> document::Content {
+    document::content(kind, value, Vec::new(), 0, 0)
+}
+
+fn body(children: Vec[document::Content], width: string, height: string) -> document::Document {
+    let root = document::content("document", "", children, 0, 0);
+    root.attrs.set("page.width", width);
+    root.attrs.set("page.height", height);
+    root.attrs.set("page.margin", "(x: 2pt, y: 3pt)");
+    document::Document { body: root }
+}
+
+#[test]
+fn fitted_page_and_explicit_pagebreak() {
+    let top = leaf("text", "Top");
+    let pages = paginate(
+        body(Vec::from_array([top, leaf("pagebreak", ""), leaf("text", "Bottom")]), "auto", "auto"),
+    );
+    testing::assert_eq(pages.len(), 2);
+    let first = pages[0].runs[0];
+    testing::assert_eq(first.x, 2.0);
+    testing::assert_eq(pages[0].width, 4.0 + first.width);
+    testing::assert_eq(pages[0].height, first.y + 3.0);
+    testing::assert_eq(pages[1].runs[0].text, "Bottom");
+}
+
+#[test]
+fn wraps_at_spaces_across_styles_and_fills_columns() {
+    let parts: Vec[document::Content] = Vec::new();
+    for i in 0..4 {
+        if i > 0 {
+            parts.push(leaf("space", " "));
+        }
+        parts.push(leaf("text", "abc"));
+        parts.push(document::content("strong", "", Vec::from_array([leaf("text", "def")]), 0, 0));
+    }
+    let para = document::content("par", "", parts, 0, 0);
+    let doc = body(Vec::from_array([para]), "100pt", "20pt");
+    doc.body.attrs.set("page.columns", "2");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 2);
+    for page in pages {
+        testing::assert_eq(page.runs.len(), 4);
+        testing::assert_eq(page.runs[1].bold, true);
+        testing::assert_eq(page.runs[0].y, page.runs[1].y);
+        testing::assert_eq(page.runs[0].y, page.runs[2].y);
+        testing::assert_eq(page.runs[2].x > page.runs[1].x, true);
+    }
+}
+
+#[test]
+fn custom_units_and_alignment() {
+    testing::assert_eq(dimension("2em + 5% - 1pt", 10.0, 200.0, 0.0), 29.0);
+    let right = leaf("text", "Right");
+    right.attrs.set("alignment", "right");
+    let pages = paginate(body(Vec::from_array([right]), "200pt", "1in"));
+    let run = pages[0].runs[0];
+    testing::assert_eq(run.x + run.width, 198.0);
+    testing::assert_eq(pages[0].height, 72.0);
+}

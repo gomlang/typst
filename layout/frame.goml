@@ -4,7 +4,8 @@ package layout;
 pub struct TextRun {
     pub text: string,
     pub x: f64,
-    pub y: f64, // baseline
+    // Baseline.
+    pub y: f64,
     pub width: f64,
     pub size: f64,
     pub bold: bool,
@@ -20,7 +21,17 @@ pub struct Rule {
     pub height: f64,
 }
 
+// A block's half-open run range on this page. A split block has one span per page.
+pub struct BlockSpan {
+    pub start: isize,
+    pub end: isize,
+    pub role: string,
+    pub title: string,
+    pub level: isize,
+}
+
 pub struct Page {
+    pub blocks: Vec[BlockSpan],
     pub width: f64,
     pub height: f64,
     pub runs: Vec[TextRun],

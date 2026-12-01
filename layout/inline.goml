@@ -1,0 +1,172 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use module::math;
+use std::text;
+
+enum InlineKind {
+    Text(string),
+    Space,
+    Break,
+    Opportunity,
+    Equation(math::Formula),
+}
+
+struct Inline {
+    kind: InlineKind,
+    style: Style,
+    width: f64,
+    ascent: f64,
+    descent: f64,
+}
+
+fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
+    Inline {
+        kind:InlineKind::Text(value), style,
+        width:book.measure(value,style.size,style.bold,style.italic,style.mono),
+        ascent:book.face(style.bold,style.italic,style.mono).cap_height() * style.size, descent:0.0,
+    }
+}
+
+fn control(kind: InlineKind, style: Style, width: f64) -> Inline {
+    Inline { kind,style,width,ascent:style.size*0.67,descent:0.0 }
+}
+
+fn ideograph(c: char) -> bool {
+    let n = c.to_u32();
+    (n >= 0x3400 && n <= 0x9fff) || (n >= 0x20000 && n <= 0x323af)
+        || (n >= 0x3041 && n <= 0x30fa) || (n >= 0xac00 && n <= 0xd7a3)
+}
+
+fn flush_word(book: fonts::FontBook, value: text::StringBuilder, style: Style, output: Vec[Inline]) {
+    if value.len() > 0 {
+        output.push(measured(book,value.finish(),style));
+        value.clear();
+    }
+}
+
+fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline], preserve: bool) {
+    let word = text::StringBuilder::new();
+    for c in value.chars() {
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            flush_word(book,word,style,output);
+            if preserve && c == '\n' { output.push(control(InlineKind::Break,style,0.0)); }
+            else if preserve && c != '\r' {
+                output.push(measured(book,if c == '\t' { "    " } else { " " },style));
+            } else if !preserve {
+                output.push(control(InlineKind::Space,style,book.measure(" ",style.size,style.bold,style.italic,style.mono)));
+            }
+        } else if ideograph(c) {
+            flush_word(book,word,style,output);
+            output.push(control(InlineKind::Opportunity,style,0.0));
+            output.push(measured(book,c.to_string(),style));
+            output.push(control(InlineKind::Opportunity,style,0.0));
+        } else {
+            word.write_char(c);
+            if c == '-' || c == '‐' {
+                flush_word(book,word,style,output);
+                output.push(control(InlineKind::Opportunity,style,0.0));
+            }
+        }
+    }
+    flush_word(book,word,style,output);
+}
+
+fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Style, output: Vec[Inline]) {
+    let mut style = styled(node,inherited);
+    match node.kind {
+        "strong" | "term" => { style = Style {bold:true,..style}; },
+        "emph" => { style = Style {italic:!style.italic,..style}; },
+        "link" => { style = Style {link:attr(node,"dest",node.text),..style}; },
+        "raw" => {
+            words(book,node.text,Style {mono:true,size:style.size*0.8,..style},output,true);
+            return
+        },
+        "equation" => {
+            let f = math::equation(node.text,style.size,attr(node,"block","false") == "true");
+            output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
+            return
+        },
+        "linebreak" | "parbreak" => { output.push(control(InlineKind::Break,style,0.0)); return },
+        "space" => { words(book," ",style,output,false); return },
+        "ref" => { words(book,attr(node,"target",node.text),style,output,false); return },
+        "h" => {
+            let w = dimension(attr(node,"amount",node.text),style.size,0.0,0.0);
+            output.push(control(InlineKind::Text(""),style,w));
+            return
+        },
+        _ => {},
+    }
+    if node.text != "" {
+        words(book,node.text,style,output,false);
+    }
+    for child in node.children { collect_inline(book,child,style,output); }
+}
+
+// Legally break only at spaces, explicit opportunities, or mandatory breaks.
+// A word spanning multiple styled nodes stays on one line.
+struct Line {
+    items: Vec[Inline],
+    width: f64,
+    ascent: f64,
+    descent: f64,
+    justify: bool,
+}
+
+fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool) -> Line {
+    let visible: Vec[Inline] = Vec::new();
+    let mut width = 0.0;
+    let mut ascent = if start == stop { 0.67*size } else { 0.0 };
+    let mut descent = 0.0;
+    for index in start..stop {
+        let item = items[index];
+        match item.kind { InlineKind::Opportunity | InlineKind::Break => continue, _ => {} }
+        width += item.width;
+        ascent = max_length(ascent,item.ascent);
+        descent = max_length(descent,item.descent);
+        visible.push(item);
+    }
+    Line {items:visible,width,ascent,descent,justify}
+}
+
+fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
+    let lines: Vec[Line] = Vec::new();
+    let mut start = 0;
+    let mut cursor = 0;
+    let mut split = -1;
+    let mut width = 0.0;
+    let mut trailing = -1;
+    let mut mandatory = false;
+    while cursor < items.len() {
+        let item = items[cursor];
+        match item.kind {
+            InlineKind::Break => {
+                lines.push(make_line(items,start,if trailing >= 0 { trailing } else { cursor },size,false));
+                start = cursor+1; split = -1; width = 0.0; trailing = -1; mandatory = true;
+            },
+            InlineKind::Space | InlineKind::Opportunity => {
+                if cursor == start { start += 1; }
+                else {
+                    if trailing < 0 { trailing = cursor; }
+                    split = trailing;
+                    width += item.width;
+                }
+            },
+            _ => {
+                mandatory = false;
+                width += item.width;
+                if width > available && split > start {
+                    lines.push(make_line(items,start,split,size,true));
+                    start = split; cursor = start; width = 0.0; split = -1; trailing = -1;
+                    continue
+                }
+                trailing = -1;
+            },
+        }
+        cursor += 1;
+    }
+    let stop = if trailing >= 0 { trailing } else { items.len() };
+    if start < stop || mandatory { lines.push(make_line(items,start,stop,size,false)); }
+    lines
+}

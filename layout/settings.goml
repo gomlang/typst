@@ -1,0 +1,195 @@
+package layout;
+
+use module::document;
+use std::math;
+use std::num;
+use std::text;
+
+fn max_length(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+fn min_length(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn dimension(value: string, em: f64, basis: f64, fallback: f64) -> f64 {
+    let mut sum: f64 = 0.0;
+    let mut pos = 0;
+    let src = value.trim();
+    if src == "" {
+        return fallback
+    }
+    while pos < src.byte_len() {
+        let mut sign: f64 = 1.0;
+        if src.byte_get(pos) == 45 {
+            sign = -1.0;
+            pos += 1;
+        } else if src.byte_get(pos) == 43 {
+            pos += 1;
+        }
+        while pos < src.byte_len() && src.byte_get(pos) == 32 {
+            pos += 1;
+        }
+        let start = pos;
+        while pos < src.byte_len() {
+            let b = src.byte_get(pos);
+            if !(b >= 48 && b <= 57 || b == 46) {
+                break
+            }
+            pos += 1;
+        }
+        if pos == start {
+            return fallback
+        }
+        let n = match num::parse_float64_structured(src.byte_slice(start, pos)) {
+            Ok(v) => v,
+            Err(_) => return fallback,
+        };
+        let unit_start = pos;
+        while pos < src.byte_len() {
+            let b = src.byte_get(pos);
+            if !(b >= 97 && b <= 122 || b == 37) {
+                break
+            }
+            pos += 1;
+        }
+        let scale: f64 = match src.byte_slice(unit_start, pos) {
+            "pt" | "" => 1.0,
+            "mm" => 72.0 / 25.4,
+            "cm" => 72.0 / 2.54,
+            "in" => 72.0,
+            "em" => em,
+            "%" => basis * 0.01,
+            _ => return fallback,
+        };
+        sum += sign * n * scale;
+        while pos < src.byte_len() && src.byte_get(pos) == 32 {
+            pos += 1;
+        }
+        if pos < src.byte_len() && src.byte_get(pos) != 43 && src.byte_get(pos) != 45 {
+            return fallback
+        }
+    }
+    if math::is_finite(sum) {
+        sum
+    } else {
+        fallback
+    }
+}
+
+#[derive(PartialEq)]
+struct Geometry {
+    width: f64,
+    height: f64,
+    fit_width: bool,
+    fit_height: bool,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    columns: isize,
+    gutter: f64,
+}
+
+fn attr(node: document::Content, key: string, fallback: string) -> string {
+    document::attribute(node, key, fallback)
+}
+
+fn geometry(node: document::Content) -> Geometry {
+    let paper = text::trim_chars(attr(node, "page.paper", "a4"), "\"");
+    let (w, h) = paper_mm(paper).unwrap_or((210.0, 297.0));
+    let mut sw = attr(node, "page.width", "");
+    let mut sh = attr(node, "page.height", "");
+    let mut width = dimension(sw, 11.0, 0.0, w * 72.0 / 25.4);
+    let mut height = dimension(sh, 11.0, 0.0, h * 72.0 / 25.4);
+    if attr(node, "page.flipped", "false") == "true" {
+        let v = width;
+        width = height;
+        height = v;
+        let s = sw;
+        sw = sh;
+        sh = s;
+    }
+    let fit_width = sw == "auto";
+    let fit_height = sh == "auto";
+    let least = if fit_width && fit_height {
+        210.0 * 72.0 / 25.4
+    } else if fit_width {
+        height
+    } else if fit_height {
+        width
+    } else {
+        min_length(width, height)
+    };
+    let default_margin = least * 2.5 / 21.0;
+    let margin = attr(node, "page.margin", "");
+    let sides: HashMap[string, string] = HashMap::new();
+    if margin.starts_with("(") {
+        for pair in text::split(text::trim_chars(margin, "()"), ",") {
+            if let Some((key, value)) = text::split_once(pair, ":") {
+                sides.set(key.trim(), value.trim());
+            }
+        }
+    } else {
+        sides.set("rest", margin);
+    }
+    let rest = sides.get("rest").unwrap_or("");
+    let horizontal = sides.get("x").unwrap_or(rest);
+    let vertical = sides.get("y").unwrap_or(rest);
+    let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
+    Geometry {
+        width,
+        height,
+        fit_width,
+        fit_height,
+        columns: if columns > 0 && !fit_width {
+            columns
+        } else {
+            1
+        },
+        gutter: dimension(attr(node, "columns.gutter", "4%"), 11.0, width, 0.04 * width),
+        left: dimension(sides.get("left").unwrap_or(horizontal), 11.0, width, default_margin),
+        right: dimension(sides.get("right").unwrap_or(horizontal), 11.0, width, default_margin),
+        top: dimension(sides.get("top").unwrap_or(vertical), 11.0, height, default_margin),
+        bottom: dimension(sides.get("bottom").unwrap_or(vertical), 11.0, height, default_margin),
+    }
+}
+
+struct Style {
+    size: f64,
+    bold: bool,
+    italic: bool,
+    mono: bool,
+    link: string,
+}
+
+fn regular() -> Style {
+    Style { size: 11.0, bold: false, italic: false, mono: false, link: "" }
+}
+
+fn styled(node: document::Content, style: Style) -> Style {
+    let size = dimension(attr(node, "text.size", ""), style.size, style.size, style.size);
+    Style {
+        size: max_length(size, 0.0),
+        bold: match attr(node, "text.weight", "") {
+            "bold" | "semibold" | "black" => true,
+            "regular" => false,
+            _ => style.bold,
+        },
+        italic: match attr(node, "text.style", "") {
+            "italic" | "oblique" => true,
+            "normal" => false,
+            _ => style.italic,
+        },
+        ..style,
+    }
+}
