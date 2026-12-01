@@ -41,7 +41,7 @@ fn realize_marginals(doc: Document, t: Timeline, index: RefIndex) -> Result[(), 
         }
     }
     let mut source = doc.body;
-    let vm = t.vm.querying(|sel| query(doc, sel));
+    let vm = t.vm.querying(|sel| query_at(doc, sel, t.places));
     for i in 0..t.places.pages {
         let page = i + 1;
         source = first.get(page).unwrap_or(source);

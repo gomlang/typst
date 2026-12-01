@@ -17,13 +17,16 @@ fn projected(e: Element) -> Element {
             }
         }
     }
+    let name = if e.name == "context.anchor" {
+        match values::lookup(e.fields,"__anchor_kind") {Some(Value::Str(s))=>s,_=>e.name}
+    } else {e.name};
     let fields = Vec::new();
     let kids = Vec::new();
     for k in e.children {
         kids.push(projected(k));
     }
     for f in e.fields {
-        if f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
+        if f.key=="__show" || f.key=="__anchor_kind" || f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
             || (f.key == "number" && e.name != "enum.item" && e.name != "item") {
             continue;
         }
@@ -33,7 +36,7 @@ fn projected(e: Element) -> Element {
             fields.push(f);
         }
     }
-    Element { fields, children: kids, ..e }
+    Element { name, fields, children: kids, ..e }
 }
 
 fn query_elements(nodes: Vec[Content]) -> Vec[Element] {

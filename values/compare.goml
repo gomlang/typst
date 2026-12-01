@@ -27,7 +27,7 @@ fn has_math_fields(element: Element) -> bool {
 
 fn intrinsic_fields(fields: Vec[Entry]) -> Vec[Entry] {
     let result=Vec::new();
-    for f in fields { if f.key!="__location" && f.key!="label" {result.push(f);} }
+    for f in fields { if !internal_element_field(f.key) && f.key!="label" {result.push(f);} }
     result
 }
 

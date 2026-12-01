@@ -8,10 +8,17 @@ fn content_name(nodes: Vec[Element]) -> string {
     }
 }
 
+fn internal_element_field(key:string) -> bool {
+    match key {
+        "__location" | "__source" | "__show" | "__anchor_kind" | "__original" => true,
+        _ => false,
+    }
+}
+
 fn visible_element_fields(fields:Vec[Entry]) -> Vec[Entry] {
     let visible = Vec::new();
     for field in fields {
-        if field.key != "__location" {visible.push(field);}
+        if !internal_element_field(field.key) {visible.push(field);}
     }
     visible
 }

@@ -270,3 +270,24 @@ fn replaced_heading_still_has_a_location_counter_and_reference() {
     let doc=testing::expect_ok(compile(s),"replaced heading");
     testing::assert(flat(doc.body).contains("Section 1 / Original / 1"));
 }
+
+#[test]
+fn context_query_and_marginal_range() {
+    let s="#set page(header:context query(selector(heading).before(here())).len(), footer:context query(selector(heading).before(here())).len())\n= A\n#context assert.eq(query(here()).first().func(), (context none).func())";
+    let vm = document_vm(Vec::new());
+    let doc=testing::expect_ok(compile_measured(s,vm,"paged",Some(|doc|{
+        let locations=HashMap::new();
+        mock_positions(doc.body,locations);
+        Placements{locations,regions:HashMap::new(),pages:3}
+    })),"context lookup and page range");
+    for (id,expected) in [("page/3/header","0"),("page/3/footer","1")] {
+        if let Some(values::Value::Content(e))=values::lookup(doc.body.fields,id) {testing::assert_eq(element_text(e),expected);} else {testing::assert(false);}
+    }
+}
+
+#[test]
+fn show_rules_apply_to_context_results_in_scope() {
+    let s="#show \"A\": [B]\n#show strong: it => it.body\n#let late = context [*A*]\n#late";
+    let doc=testing::expect_ok(compile(s),"deferred show rule");
+    testing::assert_eq(flat(doc.body),"B");
+}

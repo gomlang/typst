@@ -18,7 +18,7 @@ fn expand(
 ) -> Result[Vec[Content], eval::Error] {
     let result = Vec::new();
     for i in 0..nodes.len() {
-        let path = child_path(prefix, i);
+        let path = nodes[i].attrs.get("__measure-location").unwrap_or(child_path(prefix, i));
         let n = traced(nodes[i], path);
         let fields = inherited.copy();
         for field in n.fields {
@@ -87,17 +87,18 @@ fn expand(
                     values::Value::None
                 },
             };
+            let mut anchor = n.kind == "context";
             for j in first..readings.len() {
-                if physical_read(readings[j]) {
-                    result.push(
-                        Content { kind: "context.anchor", text: "", children: Vec::new(), ..n },
-                    );
-                    break;
-                }
+                if physical_read(readings[j]) {anchor=true;break;}
+            }
+            if anchor {
+                let anchor_fields = n.fields.copy();
+                values::insert_entry(anchor_fields,"__anchor_kind",Value::Str(n.kind));
+                result.push(Content {kind:"context.anchor",text:"",children:Vec::new(),fields:anchor_fields,..n});
             }
             let built = expand(
                 ctx,
-                displayed(v, n.start, n.end),
+                apply_deferred(ctx,n,displayed(v, n.start, n.end))?,
                 fields,
                 depth + 1,
                 path,
@@ -171,8 +172,8 @@ fn contextual_document(
         let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings, errors)?;
         let points = Vec::new();
         let blocks = paragraphs(expanded);
-        capture_points(blocks, "", points);
         prepare_citations(blocks)?;
+        capture_points(blocks, "", points);
         let index = RefIndex {
             labels: HashMap::new(),
             duplicates: HashMap::new(),

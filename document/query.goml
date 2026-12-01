@@ -35,9 +35,13 @@ fn matches(node:Element,selector:Value) -> Result[bool,string] {
 }
 
 pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
+    query_at(doc, selector, unmeasured())
+}
+
+fn query_at(doc:Document,selector:Value,placements:Placements) -> Result[Value,string] {
     let rows=Vec::new();
     flatten_query(query_elements(doc.body.children),rows);
-    let selected=selected_rows(rows,selector)?;
+    let selected=selected_rows(rows,selector,placements)?;
     let out=Vec::new();
     for i in 0..rows.len() {
         if selected[i] { out.push(Value::Content(Vec::from_array([rows[i].elem]))); }

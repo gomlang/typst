@@ -1,6 +1,7 @@
 package document;
 
 use module::values;
+use std::num;
 use module::values::{Value,Element,Entry};
 
 struct QueryRow { elem:Element, limit:isize, path:string }
@@ -33,23 +34,35 @@ fn locatable(name:string)->bool {
     }
 }
 
-fn selected_rows(rows:Vec[QueryRow], sel:Value)->Result[Vec[bool],string] {
+fn selected_rows(rows:Vec[QueryRow], sel:Value, placements:Placements)->Result[Vec[bool],string] {
     if let Value::Selector(op,fs)=sel {
         if op.starts_with("~") {
             let Some(Value::Array(args))=values::lookup(fs,"args") else {return Err("invalid selector")};
-            let result=selected_rows(rows,args[0])?;
+            let result=selected_rows(rows,args[0],placements)?;
             if op=="~base" {return Ok(result);}
             if op=="~or" || op=="~and" {
                 for j in 1..args.len() {
-                    let other=selected_rows(rows,args[j])?;
+                    let other=selected_rows(rows,args[j],placements)?;
                     for i in 0..rows.len() {
                         result.set(i,if op=="~or"{result[i]||other[i]}else{result[i]&&other[i]});
                     }
                 }
                 return Ok(result)
             }
-            let anchor=selected_rows(rows,args[1])?;
+            let anchor=selected_rows(rows,args[1],placements)?;
             let marker=match args[1] {Value::Location(s)=>s,_=>""};
+            if marker.starts_with("page/") && (op=="~before" || op=="~after") {
+                let parts=marker.split("/");
+                let page=num::parse_int_structured(parts[1]).unwrap_or(1);
+                let after_body=parts[2]=="footer" || parts[2]=="foreground";
+                for i in 0..rows.len() {
+                    if let Some(p)=placements.locations.get(rows[i].path) {
+                        let before=p.page<page || p.page==page && after_body;
+                        result.set(i,result[i] && before==(op=="~before"));
+                    } else {result.set(i,false);}
+                }
+                return Ok(result)
+            }
             if op=="~within" {
                 let mut until=0;
                 for i in 0..rows.len() {

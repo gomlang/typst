@@ -125,6 +125,8 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             for result in shown {
                 out.push(result);
             }
+        } else if n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" {
+            out.push(defer_recipe(item,r));
         } else {
             out.push(item);
         }

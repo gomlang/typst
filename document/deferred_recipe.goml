@@ -1,0 +1,90 @@
+package document;
+
+use module::eval;
+use module::parser;
+use module::values;
+use module::values::{Value, Entry};
+
+fn defer_recipe(node: Content, recipe: Recipe) -> Content {
+    let typed = Vec::new();
+    for (key, value) in recipe.styles.typed.entries() {
+        typed.push(Entry { key, value });
+    }
+    let attrs = Vec::new();
+    for (key, value) in recipe.styles.attrs.entries() {
+        attrs.push(Entry { key, value: Value::Str(value) });
+    }
+    let data = Value::Array(
+        Vec::from_array(
+            [
+                recipe.selector,
+                recipe.transform,
+                Value::Bool(recipe.styled),
+                Value::Dict(typed),
+                Value::Dict(attrs),
+                Value::Int(recipe.span.start.to_i64()),
+                Value::Int(recipe.span.end.to_i64()),
+            ],
+        ),
+    );
+    let stored = match values::lookup(node.fields, "__show") {
+        Some(Value::Array(existing)) => existing.copy(),
+        _ => Vec::new(),
+    };
+    stored.push(data);
+    let fields = node.fields.copy();
+    values::insert_entry(fields, "__show", Value::Array(stored));
+    Content { fields, ..node }
+}
+
+fn apply_deferred(vm: eval::Vm, node: Content, body: Vec[Content]) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
+    let Some(Value::Array(stored)) = values::lookup(node.fields, "__show") else {
+        return Ok(body)
+    };
+    let mut result = body;
+    for entry in stored {
+        let Value::Array(parts) = entry else {
+            continue
+        };
+        if parts.len() != 7 {
+            continue;
+        }
+        let Value::Bool(styled) = parts[2] else {
+            continue
+        };
+        let Value::Dict(typed) = parts[3] else {
+            continue
+        };
+        let Value::Dict(attrs) = parts[4] else {
+            continue
+        };
+        let Value::Int(start) = parts[5] else {
+            continue
+        };
+        let Value::Int(end) = parts[6] else {
+            continue
+        };
+        let styles = Styles::new();
+        for f in typed {
+            styles.typed.set(f.key, f.value);
+        }
+        for f in attrs {
+            if let Value::Str(s) = f.value {
+                styles.attrs.set(f.key, s);
+            }
+        }
+        let span = parser::Node {
+            kind: "ShowRule",
+            start: start.to_isize(),
+            end: end.to_isize(),
+            message: "",
+            children: Vec::new(),
+        };
+        let recipe = Recipe { selector: parts[0], transform: parts[1], styled, styles, span };
+        result = apply_to_nodes(vm, recipe, result)?;
+    }
+    Ok(result)
+}
