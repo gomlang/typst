@@ -1,0 +1,74 @@
+package library;
+
+use module::values;
+use module::values::{Value, Element, Entry};
+
+fn children_of(value: Value) -> Result[Vec[Element], string] {
+    match value {
+        Value::Content(items) => Ok(items),
+        Value::Str(s) => Ok(Vec::from_array([values::text_element(s)])),
+        Value::None => Ok(Vec::new()),
+        _ => Err(f"expected content, found {values::type_name(value)}"),
+    }
+}
+
+fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let fields = named.copy();
+    let children: Vec[Element] = Vec::new();
+    let mut literal = "";
+    let mut start = 0;
+    if has("link ref h v columns raw metadata", name) {
+        if args.is_empty() {
+            return Err("missing argument")
+        }
+        let key = match name {
+            "link" => "dest",
+            "ref" => "target",
+            "columns" => "count",
+            "raw" => "text",
+            "metadata" => "value",
+            _ => "amount",
+        };
+        values::insert_entry(fields, key, args[0]);
+        if name == "raw" {
+            literal = match args[0] {
+                Value::Str(s) => s,
+                _ => return Err("expected string"),
+            };
+        }
+        if name == "link" && args.len() == 1 {
+            if let Value::Str(s) = args[0] {
+                children.push(values::text_element(s));
+            }
+        }
+        start = 1;
+    }
+    if has("text align pad place", name) && args.len() > 1 {
+        for i in 0..args.len() - 1 {
+            let v = args[i];
+            let key = match (name, v) {
+                ("text", Value::Length(_, _)) => "size",
+                ("text", _) => "fill",
+                ("pad", _) => "rest",
+                _ => "alignment",
+            };
+            values::insert_entry(fields, key, v);
+        }
+        start = args.len() - 1;
+    }
+    for i in start..args.len() {
+        let content = children_of(args[i])?;
+        if name == "list" || name == "enum" {
+            children.push(Element { name: "item", text: "", fields: Vec::new(), children: content });
+        } else {
+            for child in content {
+                children.push(child);
+            }
+        }
+    }
+    if !children.is_empty() {
+        values::insert_entry(fields, "body", Value::Content(children));
+    }
+    let node = Element { name: name, fields: fields, children: children, text: literal };
+    Ok(Value::Content(Vec::from_array([node])))
+}

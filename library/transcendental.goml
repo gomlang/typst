@@ -1,0 +1,37 @@
+package library;
+
+#[go_ffi("math", "Sinh")]
+extern fn sinh(x: f64) -> f64;
+
+#[go_ffi("math", "Cosh")]
+extern fn cosh(x: f64) -> f64;
+
+#[go_ffi("math", "Tanh")]
+extern fn tanh(x: f64) -> f64;
+
+#[go_ffi("math", "Asinh")]
+extern fn asinh(x: f64) -> f64;
+
+#[go_ffi("math", "Acosh")]
+extern fn acosh(x: f64) -> f64;
+
+#[go_ffi("math", "Atanh")]
+extern fn atanh(x: f64) -> f64;
+
+#[go_ffi("math", "Asin")]
+extern fn asin(x: f64) -> f64;
+
+#[go_ffi("math", "Acos")]
+extern fn acos(x: f64) -> f64;
+
+#[go_ffi("math", "Atan")]
+extern fn atan(x: f64) -> f64;
+
+#[go_ffi("math", "Erf")]
+extern fn erf(x: f64) -> f64;
+
+#[go_ffi("math", "Atan2")]
+extern fn atan2(y: f64, x: f64) -> f64;
+
+#[go_ffi("math", "Mod")]
+extern fn float_mod(x: f64, y: f64) -> f64;

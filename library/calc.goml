@@ -1,0 +1,471 @@
+package library;
+
+use module::values;
+use module::values::{Entry, Value};
+use std::math;
+use std::num;
+use std::num::{ToFloat};
+
+const CALC_NAMES: string = "abs pow exp sqrt root sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh log ln erf fact perm binom gcd lcm floor ceil trunc fract round clamp min max even odd rem div-euclid rem-euclid quo norm";
+
+fn magnitude(x: f64) -> f64 {
+    if x < 0.0 {
+        -x
+    } else {
+        x
+    }
+}
+
+fn checked_abs(x: i64) -> Result[i64, string] {
+    if x >= 0 {
+        return Ok(x)
+    }
+    num::checked_subtract_int64(0, x).ok_or("number too large")
+}
+
+fn gcd(a: i64, b: i64) -> Result[i64, string] {
+    let mut left = a;
+    let mut right = b;
+    while right != 0 {
+        if right == -1 {
+            return Ok(1)
+        }
+        let next = left % right;
+        left = right;
+        right = next;
+    }
+    checked_abs(left)
+}
+
+fn count_choices(name: string, n: i64, k: i64) -> Result[i64, string] {
+    if n < 0 || k < 0 {
+        return Err("number must be at least zero")
+    }
+    if k > n {
+        return Ok(0)
+    }
+    let count = if name == "binom" && n - k < k {
+        n - k
+    } else {
+        k
+    };
+    let mut i: i64 = 0;
+    let mut result: i64 = 1;
+    while i < count {
+        let mut factor = n - i;
+        if name == "binom" {
+            let divisor = i + 1;
+            let common = gcd(factor, divisor)?;
+            factor = factor / common;
+            result = result / (divisor / common);
+        }
+        result = num::checked_multiply_int64(result, factor).ok_or("number too large")?;
+        i += 1;
+    }
+    Ok(result)
+}
+
+fn integer_pow(a: i64, b: i64) -> Result[Value, string] {
+    let mut base = a;
+    let mut exponent = b;
+    let mut product: i64 = 1;
+    while exponent > 0 {
+        if exponent % 2 == 1 {
+            product = num::checked_multiply_int64(product, base).ok_or("number too large")?;
+        }
+        exponent = exponent / 2;
+        if exponent > 0 {
+            base = num::checked_multiply_int64(base, base).ok_or("number too large")?;
+        }
+    }
+    Ok(Value::Int(product))
+}
+
+fn divide_integers(key: string, a: i64, b: i64) -> Result[Value, string] {
+    if b == 0 {
+        return Err("divisor must not be zero")
+    }
+    if a == -9223372036854775807 - 1 && b == -1 {
+        return Err("number too large")
+    }
+    let q = a / b;
+    let r = a % b;
+    Ok(
+        Value::Int(
+            match key {
+                "quo" => if (a < 0) != (b < 0) && r != 0 {
+                    q - 1
+                } else {
+                    q
+                },
+                "div-euclid" => if r >= 0 {
+                    q
+                } else if b > 0 {
+                    q - 1
+                } else {
+                    q + 1
+                },
+                "rem-euclid" => if r >= 0 {
+                    r
+                } else if b > 0 {
+                    r + b
+                } else {
+                    r - b
+                },
+                _ => r,
+            },
+        ),
+    )
+}
+
+fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    named_keys(
+        named,
+        match key {
+            "log" => "base",
+            "round" => "digits",
+            "norm" => "p",
+            _ => "",
+        },
+    )?;
+    if key == "min" || key == "max" {
+        if args.is_empty() {
+            return Err("expected at least one value")
+        }
+        let mut best = args[0];
+        for i in 1..args.len() {
+            let order = values::compare(args[i], best)?;
+            if (key == "min" && order < 0) || (key == "max" && order > 0) {
+                best = args[i];
+            }
+        }
+        return Ok(best)
+    }
+    if key == "norm" {
+        let p = number(values::lookup(named, "p").unwrap_or(Value::Float(2.0)))?;
+        if p <= 0.0 {
+            return Err("p must be greater than zero")
+        }
+        let mut max = 0.0;
+        for arg in args {
+            let x = magnitude(number(arg)?);
+            if x > max {
+                max = x;
+            }
+        }
+        if max == 0.0 || math::is_infinite(p) {
+            return Ok(Value::Float(max))
+        }
+        let mut sum = 0.0;
+        for arg in args {
+            sum += math::pow(magnitude(number(arg)?) / max, p);
+        }
+        return Ok(Value::Float(max * math::pow(sum, 1.0 / p)))
+    }
+    let count = if key == "clamp" {
+        3
+    } else if has("pow root atan2 perm binom gcd lcm rem div-euclid rem-euclid quo", key) {
+        2
+    } else {
+        1
+    };
+    arity(args, count, count)?;
+    let v = args[0];
+    if key == "abs" {
+        return Ok(
+            match v {
+                Value::Int(i) => Value::Int(checked_abs(i)?),
+                Value::Angle(x) => Value::Angle(magnitude(x)),
+                Value::Ratio(x) => Value::Ratio(magnitude(x)),
+                Value::Fraction(x) => Value::Fraction(magnitude(x)),
+                Value::Length(x, e) => {
+                    if x != 0.0 && e != 0.0 {
+                        return Err("cannot take absolute value of mixed length")
+                    }
+                    Value::Length(magnitude(x), magnitude(e))
+                },
+                _ => Value::Float(magnitude(number(v)?)),
+            },
+        )
+    }
+    if has("gcd lcm fact perm binom even odd", key) {
+        let a = integer(v)?;
+        if key == "even" || key == "odd" {
+            return Ok(Value::Bool((a % 2 == 0) == (key == "even")))
+        }
+        let b = if count == 1 {
+            a
+        } else {
+            integer(args[1])?
+        };
+        if key == "gcd" {
+            return Ok(Value::Int(gcd(a, b)?))
+        }
+        if key == "lcm" {
+            if a == 0 || b == 0 {
+                return Ok(Value::Int(0))
+            }
+            return Ok(
+                Value::Int(
+                    checked_abs(
+                        num::checked_multiply_int64(a / gcd(a, b)?, b).ok_or("number too large")?,
+                    )?,
+                ),
+            )
+        }
+        return Ok(Value::Int(count_choices(key, a, b)?))
+    }
+    let x = match v {
+        Value::Angle(r) => if has("sin cos tan", key) {
+            r
+        } else {
+            return Err("expected number")
+        },
+        _ => number(v)?,
+    };
+    let y = if count >= 2 {
+        number(args[1])?
+    } else {
+        0.0
+    };
+    if key == "pow" {
+        if x == 0.0 && y == 0.0 {
+            return Err("zero to the power of zero is undefined")
+        }
+        if let Value::Int(n) = args[1] {
+            if n < -2147483648 || n > 2147483647 {
+                return Err("exponent is too large")
+            }
+            if n >= 0 {
+                if let Value::Int(i) = v {
+                    return integer_pow(i, n)
+                }
+            }
+        }
+        let result = math::pow(x, y);
+        if math::is_nan(result) {
+            return Err("the result is not a real number")
+        }
+        return Ok(Value::Float(result))
+    }
+    if key == "root" {
+        let n = integer(args[1])?;
+        if n == 0 {
+            return Err("cannot take the 0th root of a number")
+        }
+        if x < 0.0 && n % 2 == 0 {
+            return Err("negative numbers do not have a real nth root when n is even")
+        }
+        let result = math::pow(magnitude(x), 1.0 / y);
+        return Ok(
+            Value::Float(
+                if x < 0.0 {
+                    -result
+                } else {
+                    result
+                },
+            ),
+        )
+    }
+    if has("floor ceil trunc", key) {
+        if let Value::Int(_) = v {
+            return Ok(v)
+        }
+        let rounding = match key {
+            "floor" => num::Rounding::Floor,
+            "ceil" => num::Rounding::Ceil,
+            _ => num::Rounding::TowardZero,
+        };
+        return Ok(Value::Int(num::float_to_i64(x, rounding).map_err(|_| "number too large")?))
+    }
+    if key == "round" {
+        let digits = integer(values::lookup(named, "digits").unwrap_or(Value::Int(0)))?;
+        if let Value::Int(n) = v {
+            if digits >= 0 {
+                return Ok(v)
+            }
+            if digits < -19 {
+                return Ok(Value::Int(0))
+            }
+            if digits == -19 {
+                if n >= 5000000000000000000 || n <= -5000000000000000000 {
+                    return Err("number too large")
+                }
+                return Ok(Value::Int(0))
+            }
+            let mut step: i64 = 1;
+            let mut i: i64 = 0;
+            while i < -digits {
+                step *= 10;
+                i += 1;
+            }
+            let remainder = n % step;
+            let mut base = n - remainder;
+            if checked_abs(remainder)? >= step / 2 {
+                base = num::checked_add_int64(
+                    base,
+                    if n < 0 {
+                        -step
+                    } else {
+                        step
+                    },
+                ).ok_or("number too large")?;
+            }
+            return Ok(Value::Int(base))
+        }
+        let step = math::pow(10.0, magnitude(digits.to_f64()));
+        if math::is_infinite(step) {
+            return Ok(
+                Value::Float(
+                    if digits >= 0 {
+                        x
+                    } else {
+                        0.0
+                    },
+                ),
+            )
+        }
+        return Ok(
+            Value::Float(
+                if digits >= 0 {
+                    if math::is_infinite(x * step) {
+                        x
+                    } else {
+                        math::round(x * step) / step
+                    }
+                } else {
+                    math::round(x / step) * step
+                },
+            ),
+        )
+    }
+    if key == "clamp" {
+        let z = number(args[2])?;
+        if values::compare(args[1], args[2])? > 0 {
+            return Err("max must be greater than or equal to min")
+        }
+        if values::type_name(v) == "int" && values::type_name(args[1]) == "int"
+            && values::type_name(args[2]) == "int" {
+            if values::compare(v, args[1])? < 0 {
+                return Ok(args[1])
+            }
+            if values::compare(v, args[2])? > 0 {
+                return Ok(args[2])
+            }
+            return Ok(v)
+        }
+        return Ok(
+            Value::Float(
+                if x < y {
+                    y
+                } else if x > z {
+                    z
+                } else {
+                    x
+                },
+            ),
+        )
+    }
+    if has("rem div-euclid rem-euclid quo", key) {
+        if let Value::Int(a) = v {
+            if let Value::Int(b) = args[1] {
+                return divide_integers(key, a, b)
+            }
+        }
+        if y == 0.0 {
+            return Err("divisor must not be zero")
+        }
+        let r = float_mod(x, y);
+        let q = math::trunc(x / y);
+        return Ok(
+            match key {
+                "rem" => Value::Float(r),
+                "rem-euclid" => Value::Float(
+                    if r < 0.0 {
+                        r + magnitude(y)
+                    } else {
+                        r
+                    },
+                ),
+                "div-euclid" => Value::Float(
+                    if r >= 0.0 {
+                        q
+                    } else if y > 0.0 {
+                        q - 1.0
+                    } else {
+                        q + 1.0
+                    },
+                ),
+                _ => Value::Int(
+                    num::float_to_i64(x / y, num::Rounding::Floor).map_err(|_| "number too large")?,
+                ),
+            },
+        )
+    }
+    Ok(
+        match key {
+            "sqrt" => {
+                if x < 0.0 {
+                    return Err("cannot take square root of negative number")
+                }
+                Value::Float(math::sqrt(x))
+            },
+            "exp" => Value::Float(math::exp(x)),
+            "sin" => Value::Float(math::sin(x)),
+            "cos" => Value::Float(math::cos(x)),
+            "tan" => Value::Float(math::tan(x)),
+            "sinh" => Value::Float(sinh(x)),
+            "cosh" => Value::Float(cosh(x)),
+            "tanh" => Value::Float(tanh(x)),
+            "asinh" => Value::Float(asinh(x)),
+            "acosh" => {
+                if x < 1.0 {
+                    return Err("value must be at least 1")
+                }
+                Value::Float(acosh(x))
+            },
+            "atanh" => {
+                if magnitude(x) >= 1.0 {
+                    return Err("value must be between -1 and 1")
+                }
+                Value::Float(atanh(x))
+            },
+            "asin" => {
+                if magnitude(x) > 1.0 {
+                    return Err("value must be between -1 and 1")
+                }
+                Value::Angle(asin(x))
+            },
+            "acos" => {
+                if magnitude(x) > 1.0 {
+                    return Err("value must be between -1 and 1")
+                }
+                Value::Angle(acos(x))
+            },
+            "atan" => Value::Angle(atan(x)),
+            "atan2" => Value::Angle(atan2(y, x)),
+            "erf" => Value::Float(erf(x)),
+            "fract" => match v {
+                Value::Int(_) => Value::Int(0),
+                _ => Value::Float(x - math::trunc(x)),
+            },
+            "ln" => {
+                if x <= 0.0 {
+                    return Err("value must be strictly positive")
+                }
+                Value::Float(math::log(x))
+            },
+            "log" => {
+                if x <= 0.0 {
+                    return Err("value must be strictly positive")
+                }
+                let base = number(values::lookup(named, "base").unwrap_or(Value::Float(10.0)))?;
+                if !math::is_normal(base) || base < 0.0 || base == 1.0 {
+                    return Err("invalid logarithm base")
+                }
+                Value::Float(math::log(x) / math::log(base))
+            },
+            _ => return Err(f"unknown calculation: {key}"),
+        },
+    )
+}

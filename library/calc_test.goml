@@ -1,0 +1,34 @@
+package library;
+
+use module::values;
+use module::values::{Value, Entry};
+use std::testing;
+
+#[test]
+fn arithmetic() {
+    for (key, a, b, expected) in[
+        ("binom", 20, 16, 4845),
+        ("gcd", -6, 24, 6),
+        ("lcm", 24, -18, 72),
+        ("quo", -7, 3, -3),
+        ("rem-euclid", -7, -3, 2),
+        ("pow", 3, 10, 59049),
+    ] {
+        let args = Vec::from_array([Value::Int(a), Value::Int(b)]);
+        let got = testing::expect_ok(call("calc." + key, args, Vec::new()), key);
+        testing::assert_eq(values::repr(got), expected.to_string());
+    }
+    let too_big = Vec::from_array([Value::Int(2), Value::Int(63)]);
+    testing::assert_eq(call("calc.pow", too_big, Vec::new()).is_err(), true);
+    let args = Vec::from_array([Value::Int(8), Value::Int(2)]);
+    let named = Vec::from_array(
+        [
+            Entry { key: "step", value: Value::Int(-3) },
+            Entry { key: "inclusive", value: Value::Bool(true) },
+        ],
+    );
+    testing::assert_eq(
+        values::repr(testing::expect_ok(call("range", args, named), "range")),
+        "(8, 5, 2)",
+    );
+}
