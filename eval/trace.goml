@@ -23,27 +23,31 @@ impl Vm {
 
     fn expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
         let result = self.eval_expression(source, node);
+        if let Ok(value) = result {
+            self.observe(node, value);
+        }
+        result
+    }
+
+    pub fn observe(self: Vm, node: Node, value: Value) {
         if let Some(trace) = self.expr_trace {
             if self.origin == trace.file && node.start == trace.start && node.end == trace.end
                 && node.kind == trace.kind {
-                if let Ok(value) = result {
-                    let styles = Vec::new();
-                    for (key, v) in self.styles.entries() {
-                        styles.push(Entry { key, value: v });
-                    }
-                    let record = trace.record;
-                    record(
-                        value,
-                        if self.has_context {
-                            Some(styles)
-                        } else {
-                            None
-                        },
-                    );
+                let styles = Vec::new();
+                for (key, v) in self.styles.entries() {
+                    styles.push(Entry { key, value: v });
                 }
+                let record = trace.record;
+                record(
+                    value,
+                    if self.has_context {
+                        Some(styles)
+                    } else {
+                        None
+                    },
+                );
             }
         }
-        result
     }
 
     pub fn analysis_import(self: Vm, from: string, path: string) -> Result[Value, Error] {

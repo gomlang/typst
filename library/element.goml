@@ -142,7 +142,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
             }
         }
     }
-    if !children.is_empty() {
+    if !children.is_empty() || (name == "box" && args.len() > start) {
         values::insert_entry(fields, "body", Value::Content(children));
     }
     let node = Element { name: name, fields: fields, children: children, text: literal };

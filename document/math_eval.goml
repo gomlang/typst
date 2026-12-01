@@ -112,6 +112,12 @@ fn math_punctuation(k: string) -> bool {
 }
 
 fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
+    let math = eval_math_node(vm, src, n)?;
+    vm.observe(n, math.value);
+    Ok(math)
+}
+
+fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
     let text = spelling(src, n);
     if n.kind == "MathCall" {
         return resolved_math_call(vm, src, n)
