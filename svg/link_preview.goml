@@ -1,0 +1,69 @@
+package svg;
+
+use module::layout;
+use module::fonts;
+use std::bytes;
+use std::num::{ToFloat};
+
+// The upstream snapshot runner paints annotation bounds over the final image.
+pub fn render_link_preview(page: layout::Page, scale: f64) -> Result[bytes::Bytes,string] {
+    let canvas = render_surface(page, scale, HashMap::new(), HashMap::new(), fonts::FontBook::system())?;
+    let transform = LinkTransform { a: scale, b: 0.0, c: 0.0, d: scale, e: 0.0, f: 0.0 };
+    paint_link_areas(canvas, page, transform);
+    encode_png(canvas.width, canvas.height, canvas.pixels, canvas.alpha)
+}
+
+struct LinkTransform { a:f64, b:f64, c:f64, d:f64, e:f64, f:f64 }
+
+impl LinkTransform {
+    fn point(self: LinkTransform, x:f64, y:f64) -> Vertex {
+        vertex(self.a*x+self.c*y+self.e, self.b*x+self.d*y+self.f)
+    }
+    fn group(self: LinkTransform, group:layout::Group) -> LinkTransform {
+        let origin = self.point(group.e, group.f);
+        LinkTransform {
+            a:self.a*group.a+self.c*group.b, b:self.b*group.a+self.d*group.b,
+            c:self.a*group.c+self.c*group.d, d:self.b*group.c+self.d*group.d,
+            e:origin.x, f:origin.y,
+        }
+    }
+}
+
+fn paint_link_areas(canvas: Canvas, page: layout::Page, transform: LinkTransform) {
+    let mut i = 0;
+    while i < page.runs.len() {
+        let run = page.runs[i];
+        i += 1;
+        if run.link == "" && run.link_position.is_none() { continue }
+        let mut left = run.x;
+        let mut right = run.x + run.width;
+        let top = run.y - run.link_above;
+        let bottom = run.y + run.link_below;
+        while i < page.runs.len() {
+            let next = page.runs[i];
+            if next.link != run.link || next.link_position != run.link_position
+                || next.y - next.link_above != top || next.y + next.link_below != bottom
+                || next.x > right + 0.00001 || next.x + next.width < left - 0.00001 { break }
+            left = lower(left, next.x);
+            right = higher(right, next.x + next.width);
+            i += 1;
+        }
+        let edges: Vec[Edge] = Vec::new();
+        contour(edges, Vec::from_array([transform.point(left, top), transform.point(right, top),
+            transform.point(right, bottom), transform.point(left, bottom)]), false);
+        canvas.scan_coverage(edges, false, true, |x, y, mask| {
+            let pixel = y * canvas.width + x;
+            let alpha = (40 * mask + 255) >> 8;
+            canvas.cover(pixel, alpha.to_f64() / 255.0);
+            // Tiny-skia premultiplies (40, 54, 99, 40) before coverage.
+            let source = [6, 8, 16];
+            for channel in 0..3 {
+                let index = pixel * 3 + channel;
+                let foreground = (source[channel] * mask + 255) >> 8;
+                let background = (canvas.pixels.get(index).to_isize() * (255-alpha) + 255) >> 8;
+                canvas.pixels.set(index, (foreground + background).to_u8());
+            }
+        });
+    }
+    for group in page.groups { paint_link_areas(canvas, group.frame.get(), transform.group(group)); }
+}

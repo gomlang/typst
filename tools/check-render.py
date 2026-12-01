@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Compare CLI-rendered pages with the upstream PNG fixtures (requires Pillow).
 
-The Rust test runner also draws translucent boxes for link annotations. The
-CLI emits the final publication image, so differences on links include that
-test-runner overlay.
+Link annotations use the same translucent overlay as the Rust test runner.
 """
 import argparse
 import concurrent.futures
@@ -65,6 +63,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         env = prepare(root, args.upstream.resolve(), args.assets)
+        env["TYPST_TEST_LINK_OVERLAY"] = "1"
         cases = []
         for path in sorted((root / "tests/suite").rglob("*.typ")):
             src = path.read_text()

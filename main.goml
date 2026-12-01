@@ -97,6 +97,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     for i in 0..selected.len() {
         let dest=cli::image_path(opts.output,indices[i],pages.len());
         let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render_formatted(selected[i],pretty)?)}
+            else if env::var_structured("TYPST_TEST_LINK_OVERLAY").unwrap_or("") == "1" {svg::render_link_preview(selected[i],ppi/72.0)?}
             else {svg::render_png(selected[i],ppi/72.0)?};
         write_output(dest,data)?;
         outputs.push(dest);

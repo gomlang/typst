@@ -138,6 +138,26 @@ impl Canvas {
     }
 
     fn paint_scan(self: Canvas, input: Vec[Edge], brush: Brush, even_odd:bool, aa:bool) -> () {
+        self.scan_coverage(input, even_odd, aa, |x, y, mask| {
+            let index = 3 * (y * self.width + x);
+            let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
+            let alpha=mask.to_f64()*color.alpha.to_f64()/(255.0*255.0);
+            if alpha > 0.0 {
+                self.cover(index/3,alpha);
+                if color.alpha == 255 {
+                    self.mix_mask(index,color.red,mask);
+                    self.mix_mask(index+1,color.green,mask);
+                    self.mix_mask(index+2,color.blue,mask);
+                } else {
+                    self.mix(index,color.red,alpha);
+                    self.mix(index+1,color.green,alpha);
+                    self.mix(index+2,color.blue,alpha);
+                }
+            }
+        });
+    }
+
+    fn scan_coverage(self:Canvas, input:Vec[Edge], even_odd:bool, aa:bool, paint: (isize,isize,isize) -> ()) {
         let edges=if self.origin_x==0.0 && self.origin_y==0.0 {input} else {
             let shifted=Vec::new();for edge in input {shifted.push(Edge{a:vertex(edge.a.x+self.origin_x,edge.a.y+self.origin_y),b:vertex(edge.b.x+self.origin_x,edge.b.y+self.origin_y)});}
             shifted
@@ -174,22 +194,8 @@ impl Canvas {
                 }
             }
             for x in x0..x1 {
-                let index = 3 * (y * self.width + x);
-                let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
-                let alpha=lower(255.0,coverage[x-x0])*color.alpha.to_f64()/(255.0*255.0);
-                if alpha > 0.0 {
-                    self.cover(index/3,alpha);
-                    if color.alpha == 255 {
-                        let mask = clamp_coordinate(coverage[x-x0],255);
-                        self.mix_mask(index,color.red,mask);
-                        self.mix_mask(index+1,color.green,mask);
-                        self.mix_mask(index+2,color.blue,mask);
-                    } else {
-                        self.mix(index,color.red,alpha);
-                        self.mix(index+1,color.green,alpha);
-                        self.mix(index+2,color.blue,alpha);
-                    }
-                }
+                let mask = clamp_coordinate(coverage[x-x0],255);
+                if mask != 0 { paint(x, y, mask); }
                 coverage[x - x0] = 0.0;
             }
         }
