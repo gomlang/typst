@@ -36,7 +36,7 @@ fn to_elements(nodes: Vec[Content]) -> Vec[values::Element] {
                 && node.attrs.contains("reference-number") => body,
             _ => to_elements(node.children),
         };
-        if node.kind == "text" || node.kind == "raw" {
+        if node.kind == "symbol" || node.kind == "text" || node.kind == "raw" {
             values::insert_entry(fields, "text", values::Value::Str(node.text));
         }
         if node.kind == "list" || node.kind == "enum" || node.kind == "terms" {
@@ -113,7 +113,8 @@ fn displayed(v: values::Value, start: isize, end: isize) -> Vec[Content] {
     let kind = match v {
         values::Value::Content(elems) => return from_elements(elems, start, end),
         values::Value::None => return Vec::new(),
-        values::Value::Symbol(_) | values::Value::Version(_) | values::Value::Decimal(_) | values::Value::Str(_) | values::Value::Int(_) | values::Value::Float(_) => "text",
+        values::Value::Symbol(_) => "symbol",
+        values::Value::Version(_) | values::Value::Decimal(_) | values::Value::Str(_) | values::Value::Int(_) | values::Value::Float(_) => "text",
         values::Value::Label(_) => "label",
         _ => "raw",
     };

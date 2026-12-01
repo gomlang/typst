@@ -49,4 +49,9 @@ fn equation_structural_fields_match_syntax_and_function_calls() {
     testing::assert(values::equal(v, Value::Bool(true)));
     let v = testing::expect_ok(evaluate("$pi.alt(x)$ == $pi.alt/**/(x)$"), "symbol invocation");
     testing::assert(values::equal(v, Value::Bool(true)));
+    let v = testing::expect_ok(
+        evaluate("$arrow.l.r(x)$ == $#math.arrow.l.r[\\x]$"),
+        "callable accent",
+    );
+    testing::assert(values::equal(v, Value::Bool(true)));
 }
