@@ -164,6 +164,10 @@ impl World {
         };
         let file = path::join(base, virtual_path);
         self.watched.set(file, stamp(file));
+        if !fs::try_exists(file).map_err(|e|e.to_string())? {
+            let searched=path::relative(self.root,file).unwrap_or(file);
+            return Err(f"file not found (searched at {searched})")
+        }
         let host = fs::canonicalize(file).map_err(
             |e| {
                 if e.kind() == io::ErrorKind::NotFound {

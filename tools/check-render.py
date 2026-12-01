@@ -21,6 +21,7 @@ PRELUDE = """#set page(width: 120pt, height: auto, margin: 10pt)
 #set text(size: 10pt)
 #let conifer = rgb("#9feb52")
 #let forest = rgb("#43a127")
+#let lines(n, ..args) = range(1, n + 1).map(i => numbering(args.pos().at(0, default: "A"), i)).join("\\n")
 #let test = assert.eq
 #let test-repr(a,b) = assert.eq(repr(a),repr(b))
 """
