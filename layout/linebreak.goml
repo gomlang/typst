@@ -18,7 +18,7 @@ fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
     let mut n = i;
     while n < stop {
         match items[n].kind {
-            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) => {
+            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) => {
                 n += 1;
             },
             _ => break,
@@ -59,7 +59,7 @@ fn cuts_for(book: fonts::FontBook, items: Vec[Inline], a: isize, b: isize) -> Ve
         let mut tail: Option[Inline] = None;
         let mut hyphen_factor: f64 = 0.0;
         match item.kind {
-            InlineKind::Opportunity => {},
+            InlineKind::Opportunity(_) => {},
             InlineKind::Hyphen(value, factor, _) => {
                 hyphen_factor = factor;
                 tail = Some(Inline { kind: InlineKind::Text(value), ..item });
@@ -128,7 +128,7 @@ fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
         let gap: f64 = if gaps.is_empty() { 0.0 } else { gaps[i] };
         if !gaps.is_empty() {
             trailing_tracking.push(match item.kind {
-                InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_tracking[i-1],
+                InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_tracking[i-1],
                 _ => gap,
             });
         }

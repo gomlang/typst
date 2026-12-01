@@ -515,3 +515,11 @@ fn smart_quotes_preserve_kerning_and_source_runs() {
     testing::assert(line.width > expected - 0.000001 && line.width < expected + 0.000001);
     testing::assert_eq(line.items.len(), 3);
 }
+
+#[test]
+fn unused_punctuation_break_preserves_pair_positioning() {
+    let page = paginate(body(Vec::from_array([leaf("text", "on?query=false")]), "150pt", "auto"))[0];
+    testing::assert_eq(page.runs.len(), 1);
+    let book = fonts::FontBook::system();
+    testing::assert_eq(page.runs[0].width, book.measure("on?query=false", 11.0, false, false, false));
+}

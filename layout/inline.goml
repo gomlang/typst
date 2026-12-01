@@ -16,7 +16,7 @@ enum InlineKind {
     Space,
     MathSpace,
     Break(bool),
-    Opportunity,
+    Opportunity(bool),
     Hyphen(string, f64, bool),
     Fraction(f64),
     FractionBox(document::Content, f64),
@@ -271,7 +271,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space | InlineKind::MathSpace => " ",
         InlineKind::Break(force) => if force {"\u2028"} else {"\n"},
-        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) | InlineKind::Note(_) => "",
+        InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
 }
@@ -294,7 +294,7 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
             let at=breaks[i].offset-offset;
             if at>start {
                 out.push(measured(book,value.byte_slice(start,at),range_style(item.style,value.byte_len(),start,at)));
-                out.push(control(InlineKind::Opportunity,item.style,0.0));
+                out.push(control(InlineKind::Opportunity(true),item.style,0.0));
                 start=at;
             }
             i+=1;
@@ -302,7 +302,7 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
         if start==0 {out.push(item);}
         else if start<value.byte_len() {out.push(measured(book,value.byte_slice(start,value.byte_len()),range_style(item.style,value.byte_len(),start,value.byte_len())));}
         if i<breaks.len() && breaks[i].offset==end && value!="" {
-            if !breaks[i].mandatory {out.push(control(InlineKind::Opportunity,item.style,0.0));}
+            if !breaks[i].mandatory {out.push(control(InlineKind::Opportunity(false),item.style,0.0));}
             i+=1;
         }
         offset=end;
@@ -348,7 +348,7 @@ fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
         match item.kind {
             InlineKind::Space => {},
             InlineKind::Text(s) if s != "" => {},
-            InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) | InlineKind::Anchor(_) => continue,
+            InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Anchor(_) => continue,
             _ => { previous = -1; continue; },
         }
         if previous >= 0 {
@@ -432,15 +432,18 @@ fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isiz
         let mut item = items[index];
         index += 1;
         match item.kind {
-            InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_, _, _) => continue,
+            InlineKind::Opportunity(_) | InlineKind::Break(_) | InlineKind::Hyphen(_, _, _) => continue,
             InlineKind::Text(first) => {
-                // Recover the shaping run across hyphenation opportunities that
+                // Recover the shaping run across internal break opportunities that
                 // the breaker passed over. In particular this preserves ligatures
                 // and kerning pairs spanning syllable boundaries.
                 let parts: Vec[string] = Vec::new();
                 let mut source_end = item.style.source_end;
                 while index + 1 < stop {
-                    let InlineKind::Hyphen(_, _, true) = items[index].kind else { break; };
+                    match items[index].kind {
+                        InlineKind::Opportunity(true) | InlineKind::Hyphen(_, _, true) => {},
+                        _ => break,
+                    }
                     let next = items[index + 1];
                     let InlineKind::Text(part) = next.kind else { break; };
                     if next.style.level != item.style.level { break; }
