@@ -1,0 +1,18 @@
+package values;
+use std::testing;
+
+#[test]
+fn regex_captures_keep_byte_ranges_and_missing_groups() -> () {
+    let re=testing::expect_ok(construct_regex(Value::Str("([a-z]+)([0-9]+)?")),"regex");
+    let matches=testing::expect_ok(method(Value::Str("πaa12 bb"),"matches",Vec::from_array([re]),Vec::new()),"matches");
+    testing::assert_eq(repr(matches),"((start: 2, end: 6, text: \"aa12\", captures: (\"aa\", \"12\")), (start: 7, end: 9, text: \"bb\", captures: (\"bb\", none)))");
+    let callback=|m|field(m,"text");
+    let result=testing::expect_ok(replace_with("aa bb",re,1,callback),"callback");
+    testing::assert_eq(equal(result,Value::Str("aa bb")),true);
+}
+#[test]
+fn regexp_suffix_search_includes_overlapping_matches() -> () {
+    let re=testing::expect_ok(construct_regex(Value::Str("aba")),"regex");
+    let found=testing::expect_ok(method(Value::Str("ababa"),"ends-with",Vec::from_array([re]),Vec::new()),"ends-with");
+    testing::assert_eq(equal(found,Value::Bool(true)),true);
+}

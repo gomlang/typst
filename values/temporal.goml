@@ -6,11 +6,21 @@ use std::num::{ToFloat};
 use std::math;
 use std::text;
 
-// Seconds count from the Unix epoch for dates, or from midnight for times.
-// The fractional nanosecond field is always in [0, 1_000_000_000).
-pub struct Span { pub seconds:i64, pub nanos:i64 }
-pub enum CalendarKind { Date, Time, Both }
-pub struct Calendar {pub kind:CalendarKind, pub stamp:Span}
+pub struct Span {
+    pub seconds: i64,
+    pub nanos: i64,
+}
+
+pub enum CalendarKind {
+    Date,
+    Time,
+    Both,
+}
+
+pub struct Calendar {
+    pub kind: CalendarKind,
+    pub stamp: Span,
+}
 
 fn floor_mod(x: i64, m: i64) -> i64 {
     let r = x % m;

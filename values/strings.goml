@@ -8,19 +8,6 @@ fn boundary(s: string, i: isize) -> bool {
         || (i >= 0 && i < s.byte_len() && (s.byte_get(i) < 128 || s.byte_get(i) >= 192))
 }
 
-fn found_match(start: isize, pattern: string) -> Value {
-    Value::Dict(
-        Vec::from_array(
-            [
-                Entry { key: "start", value: Value::Int(start.to_i64()) },
-                Entry { key: "end", value: Value::Int((start + pattern.byte_len()).to_i64()) },
-                Entry { key: "text", value: Value::Str(pattern) },
-                Entry { key: "captures", value: Value::Array(Vec::new()) },
-            ],
-        ),
-    )
-}
-
 fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
     let n = s.byte_len();
     match name {
@@ -100,8 +87,9 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
             if c.args.len() == 0 {
                 return Result::Ok(Value::Str(text::trim_space(s)))
             }
-            let pat = string_value(c.args[0])?;
-            let repeat = c.named_bool("repeat", true)?;
+            let repeat=c.named_bool("repeat",true)?;
+            if let Value::Regex(_,_)=c.args[0] {return regex_trim(s,c.args[0],repeat)}
+            let pat=string_value(c.args[0])?;
             let mut value = s;
             if pat != "" {
                 while value.starts_with(pat) {
@@ -127,84 +115,22 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
                     parts.push(Value::Str(part));
                 }
             } else {
-                let pat = string_value(c.args[0])?;
-                if pat == "" {
-                    parts.push(Value::Str(""));
-                    for (_, ch) in text::char_indices(s) {
-                        parts.push(Value::Str(ch.to_string()));
-                    }
-                    parts.push(Value::Str(""));
-                } else {
-                    for part in text::split_iter(s, pat) {
-                        parts.push(Value::Str(part));
-                    }
-                }
+                return pattern_split(s,c.args[0])
             }
             return Result::Ok(Value::Array(parts))
         },
         "replace" => {
             c.check(2, 2, " count ")?;
-            let pattern = string_value(c.args[0])?;
-            let replacement = string_value(c.args[1])?;
-            let count = integer(lookup(c.named, "count").unwrap_or(Value::Int(9223372036854775807)))?;
-            if count < 0 {
-                return Result::Err("count must not be negative")
-            }
-            return match text::replace_n_checked(
-                s,
-                pattern,
-                replacement,
-                count.to_isize(),
-                9223372036854775807,
-            ) {
-                Result::Ok(out) => Result::Ok(Value::Str(out)),
-                Result::Err(_) => Result::Err("string too large"),
-            }
+            let replacement=string_value(c.args[1])?;
+            let count=integer(lookup(c.named,"count").unwrap_or(Value::Int(9223372036854775807)))?;
+            return replace_with(s,c.args[0],count,|_|Ok(Value::Str(replacement)))
         },
         "contains" | "starts-with" | "ends-with" | "find" | "position" | "match" | "matches" => {
-            c.check(1, 1, "")?;
-            let pat = string_value(c.args[0])?;
-            if name == "starts-with" {
-                return Result::Ok(Value::Bool(s.starts_with(pat)))
+            c.check(1,1,"")?;
+            if let Value::Str(p)=c.args[0] {
+                if name=="ends-with" {return Ok(Value::Bool(s.ends_with(p)))}
             }
-            if name == "ends-with" {
-                return Result::Ok(Value::Bool(s.ends_with(pat)))
-            }
-            if name == "contains" {
-                return Result::Ok(Value::Bool(s.contains(pat)))
-            }
-            if name == "matches" {
-                let out = Vec::new();
-                let mut i = 0;
-                while i <= n {
-                    if let Option::Some(at) = text::find(s.byte_slice(i, n), pat) {
-                        i += at;
-                        out.push(found_match(i, pat));
-                        if pat == "" {
-                            if i == n {
-                                break;
-                            }
-                            let (_, w) = s.decode_at(i).unwrap_or((' ', 1));
-                            i += w;
-                        } else {
-                            i += pat.byte_len();
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                return Result::Ok(Value::Array(out))
-            }
-            if let Option::Some(at) = text::find(s, pat) {
-                return Result::Ok(
-                    match name {
-                        "find" => Value::Str(pat),
-                        "position" => Value::Int(at.to_i64()),
-                        _ => found_match(at, pat),
-                    },
-                )
-            }
-            return Result::Ok(Value::None)
+            return pattern_search(s,c.args[0],name)
         },
         _ => Result::Err(f"str does not have method {name}"),
     }

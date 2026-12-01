@@ -1,0 +1,209 @@
+package values;
+
+use ecosystem::regexp;
+use std::text;
+
+pub fn construct_regex(pattern: Value) -> Result[Value, string] {
+    let source = string_value(pattern)?;
+    Ok(Value::Regex(source, regexp::Regex::compile(source).map_err(|e| e.to_string())?))
+}
+
+struct Hit {
+    start: isize,
+    end: isize,
+    captures: Vec[Value],
+}
+
+impl Hit {
+    fn value(self: Hit, input: string) -> Value {
+        Value::Dict(
+            Vec::from_array(
+                [
+                    Entry { key: "start", value: Value::Int(self.start.to_i64()) },
+                    Entry { key: "end", value: Value::Int(self.end.to_i64()) },
+                    Entry { key: "text", value: Value::Str(input.byte_slice(self.start, self.end)) },
+                    Entry { key: "captures", value: Value::Array(self.captures) },
+                ],
+            ),
+        )
+    }
+}
+
+// Return false from visit to stop before requesting the next match.
+fn visit_matches(s: string, p: Value, visit: (Hit) -> Result[bool, string]) -> Result[(), string] {
+    match p {
+        Value::Regex(_, re) => {
+            let iter = re.find_iter(s).map_err(|e| e.to_string())?;
+            for result in iter {
+                let m = result.map_err(|e| e.to_string())?;
+                let captures = Vec::new();
+                for i in 1..m.captures.len() {
+                    captures.push(
+                        match m.capture(s, i) {
+                            Some(t) => Value::Str(t),
+                            None => Value::None,
+                        },
+                    );
+                }
+                if !visit(Hit { start: m.span.start, end: m.span.end, captures })? {
+                    break;
+                }
+            }
+        },
+        Value::Str(pat) => {
+            let mut i = 0;
+            let n = s.byte_len();
+            while i <= n {
+                let start = match text::find(s.byte_slice(i, n), pat) {
+                    Some(at) => i + at,
+                    None => break,
+                };
+                let end = start + pat.byte_len();
+                if !visit(Hit { start, end, captures: Vec::new() })? {
+                    break;
+                }
+                if end == start {
+                    if start == n {
+                        break;
+                    }
+                    i = start + s.decode_at(start).unwrap_or((' ', 1)).1;
+                } else {
+                    i = end;
+                }
+            }
+        },
+        _ => return Err("expected string or regex"),
+    }
+    Ok(())
+}
+
+pub fn replace_with(
+    s: string,
+    pattern: Value,
+    count: i64,
+    callback: (Value) -> Result[Value, string],
+) -> Result[Value, string] {
+    if count < 0 {
+        return Err("count must not be negative")
+    }
+    if count == 0 {
+        return Ok(Value::Str(s))
+    }
+    let pieces = Vec::new();
+    let offset = Ref::new(0);
+    let remaining = Ref::new(count);
+    visit_matches(
+        s,
+        pattern,
+        |hit| {
+            pieces.push(s.byte_slice(offset.get(), hit.start));
+            pieces.push(string_value(callback(hit.value(s))?)?);
+            offset.set(hit.end);
+            remaining.set(remaining.get() - 1);
+            Ok(remaining.get() > 0)
+        },
+    )?;
+    pieces.push(s.byte_slice(offset.get(), s.byte_len()));
+    Ok(Value::Str(pieces.join("")))
+}
+
+fn pattern_search(s: string, pattern: Value, name: string) -> Result[Value, string] {
+    if name == "ends-with" {
+        if let Value::Regex(_, re) = pattern {
+            let mut i = 0;
+            while i <= s.byte_len() {
+                let found = re.find_from_with(s, i, regexp::Limits::new()).map_err(
+                    |e| e.to_string(),
+                )?;
+                if let Some(m) = found {
+                    if m.span.end == s.byte_len() {
+                        return Ok(Value::Bool(true))
+                    }
+                    i = m.span.start + s.decode_at(m.span.start).unwrap_or((' ', 1)).1;
+                } else {
+                    break;
+                }
+            }
+            return Ok(Value::Bool(false))
+        }
+    }
+    let hits = Vec::new();
+    let first: Ref[Option[Hit]] = Ref::new(Option::None);
+    visit_matches(
+        s,
+        pattern,
+        |h| {
+            if name == "matches" {
+                hits.push(h.value(s));
+                return Ok(true)
+            }
+            first.set(Option::Some(h));
+            Ok(false)
+        },
+    )?;
+    if name == "matches" {
+        return Ok(Value::Array(hits))
+    }
+    if let Some(h) = first.get() {
+        return Ok(
+            match name {
+                "contains" => Value::Bool(true),
+                "starts-with" => Value::Bool(h.start == 0),
+                "find" => Value::Str(s.byte_slice(h.start, h.end)),
+                "position" => Value::Int(h.start.to_i64()),
+                _ => h.value(s),
+            },
+        )
+    }
+    Ok(
+        if name == "contains" || name == "starts-with" {
+            Value::Bool(false)
+        } else {
+            Value::None
+        },
+    )
+}
+
+fn pattern_split(s: string, pattern: Value) -> Result[Value, string] {
+    let out = Vec::new();
+    let last = Ref::new(0);
+    visit_matches(
+        s,
+        pattern,
+        |h| {
+            out.push(Value::Str(s.byte_slice(last.get(), h.start)));
+            last.set(h.end);
+            Ok(true)
+        },
+    )?;
+    out.push(Value::Str(s.byte_slice(last.get(), s.byte_len())));
+    Ok(Value::Array(out))
+}
+
+fn regex_trim(s: string, pattern: Value, repeat: bool) -> Result[Value, string] {
+    let start = Ref::new(0);
+    let end = Ref::new(s.byte_len());
+    let previous_end = Ref::new(-1);
+    visit_matches(
+        s,
+        pattern,
+        |h| {
+            let connected = h.start == previous_end.get();
+            if h.start == start.get() && (h.start == 0 || repeat) {
+                start.set(h.end);
+            }
+            if !connected || !repeat {
+                end.set(h.start);
+            }
+            previous_end.set(h.end);
+            Ok(true)
+        },
+    )?;
+    if previous_end.get() != s.byte_len() {
+        end.set(s.byte_len());
+    }
+    if end.get() < start.get() {
+        return Ok(Value::Str(""))
+    }
+    Ok(Value::Str(s.byte_slice(start.get(), end.get())))
+}

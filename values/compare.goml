@@ -33,6 +33,7 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
+        (Value::Regex(a,_),Value::Regex(b,_))=>a==b,
         (Value::Duration(a),Value::Duration(b))=>span_cmp(a,b)==0,
         (Value::Datetime(a),Value::Datetime(b))=>calendar_kind(a.kind)==calendar_kind(b.kind) && span_cmp(a.stamp,b.stamp)==0,
         (Value::Bytes(a), Value::Bytes(b)) => bytes_equal(a, b),

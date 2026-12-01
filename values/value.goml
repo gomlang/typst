@@ -1,5 +1,6 @@
 package values;
 
+use ecosystem::regexp;
 use std::math;
 use std::num;
 use std::text;
@@ -29,6 +30,7 @@ pub enum Value {
     Duration(Span),
     Version(Vec[u32]),
     Bytes(Vec[byte]),
+    Regex(string, regexp::Regex),
 }
 
 pub struct Entry {
@@ -68,6 +70,7 @@ pub fn type_name(v: Value) -> string {
         Value::Duration(_)=>"duration",
         Value::Datetime(_)=>"datetime",
         Value::Bytes(_) => "bytes",
+        Value::Regex(_,_)=>"regex",
         Value::Version(_) => "version",
     }
 }
@@ -217,6 +220,7 @@ pub fn repr(v: Value) -> string {
         Value::Ratio(r) => f"{number(100.0*r)}%",
         Value::Angle(a) => f"{number(a*180.0/math::PI)}deg",
         Value::Bytes(bs) => f"bytes({bs.len()})",
+        Value::Regex(s,_)=>f"regex({repr(Value::Str(s))})",
         Value::Version(parts) => {
             let text = format_version(parts, ", ");
             f"version({text})"
