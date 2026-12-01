@@ -1,0 +1,116 @@
+package math;
+
+use module::parser;
+
+fn math_operator(value: string) -> bool {
+    match value {
+        "arccos" | "arcsin" | "arctan" | "arg" | "cos" | "cosh" | "cot" | "coth" | "csc" | "csch" |
+        "ctg" | "deg" | "det" | "dim" | "exp" | "gcd" | "lcm" | "hom" | "id" | "im" | "inf" |
+        "ker" | "lg" | "lim" | "liminf" | "limsup" | "ln" | "log" | "max" | "min" | "mod" |
+        "Pr" | "sec" | "sech" | "sin" | "sinc" | "sinh" | "sup" | "tan" | "tanh" | "tg" | "tr" => true,
+        _ => false,
+    }
+}
+
+fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
+    let widths: Vec[f64] = Vec::new();
+    for cells in rows {
+        for i in 0..cells.len() {
+            if i == widths.len() {widths.push(cells[i].width);}
+            else {widths[i]=maximum(widths[i],cells[i].width);}
+        }
+    }
+    let mut out=empty();
+    let mut previous=0.0;
+    let mut baseline=0.0;
+    let leading=(if s.level>=2 {0.25} else {0.65})*points(s);
+    for row in 0..rows.len() {
+        let cells=rows[row];
+        let mut line=empty();
+        let mut x=0.0;
+        for i in 0..cells.len() {
+            let offset=if widths.len()==1 {
+                if s.level==0 {(widths[i]-cells[i].width)/2.0} else {0.0}
+            } else if i%2==0 {widths[i]-cells[i].width} else {0.0};
+            line=place(line,cells[i],x+offset,0.0);
+            x+=widths[i];
+        }
+        if row>0 {baseline+=previous+leading+line.ascent;}
+        out=place(out,line,0.0,baseline);
+        previous=line.descent;
+    }
+    out
+}
+
+fn node_class(src: string,n: parser::Node,f: Formula) -> string {
+    let name=lexeme(src,n);
+    if n.kind=="MathFrac" || n.kind=="MathRoot" {return "n"}
+    if n.kind=="Str" || n.kind=="MathNumber" {return "a"}
+    if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
+    if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
+    if math_operator(name) {return "l"}
+    if n.kind=="MathCall" && n.children.len()>0 {
+        let callee=lexeme(src,n.children[0]);
+        if callee=="op" {return "l"}
+        if callee=="class" {
+            for c in n.children[1].children {
+                if c.kind=="Str" {
+                    let kind=lexeme(src,c);
+                    return match kind {
+                        "\"relation\""=>"r", "\"binary\""=>"b", "\"large\""=>"l", "\"alphabetic\""=>"a",
+                        "\"opening\""=>"o", "\"closing\""=>"c", "\"punctuation\""=>"p", "\"fence\""=>"f",
+                        "\"unary\""=>"u", "\"vary\""=>"v", _=>"n",
+                    }
+                }
+            }
+        }
+    }
+    if f.items.len()>0 && f.items[0].text!="" {return class(f.items[0].text.get(0))}
+    "n"
+}
+
+fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
+    let rows:Vec[Vec[Formula]]=Vec::new();
+    let mut cells:Vec[Formula]=Vec::new();
+    let mut cell=empty();
+    let mut previous="";
+    let mut had_space=false;
+    let mut previous_text=false;
+    for n in nodes {
+        if n.kind=="Linebreak" || n.kind=="MathAlignPoint" {
+            cells.push(cell);
+            cell=empty();
+            if n.kind=="Linebreak" {
+                rows.push(cells); cells=Vec::new(); previous="";
+            }
+            had_space=false; previous_text=false;
+            continue;
+        }
+        if ignored(n.kind) {
+            if n.kind=="SpaceWithNewline" || n.kind=="SpaceNoNewline" {had_space=true;}
+            continue;
+        }
+        let f=render(src,n,s);
+        if f.items.is_empty() && f.width==0.0 {continue;}
+        let mut c=node_class(src,n,f);
+        if c=="v" && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
+        let mut gap=spacing(previous,c,s);
+        let text=n.kind=="Str";
+        if previous!="" && had_space && gap==0.0 && (previous=="f" || c=="f" || previous_text || text) {
+            let id=s.font.face.glyph_id(32);
+            let (w,a,d)=s.font.dimensions(id);
+            gap=w*points(s);
+        }
+        if cell.items.len()==0 && cells.len()%2==1 {
+            let last=cells.len()-1;
+            cells[last]=with_width(cells[last],cells[last].width+gap);
+            gap=0.0;
+        }
+        cell=place(cell,f,cell.width+gap,0.0);
+        previous=c;
+        previous_text=text;had_space=false;
+    }
+    cells.push(cell);
+    rows.push(cells);
+    align_rows(rows,s)
+}

@@ -10,6 +10,7 @@ pub struct MathFont {
     constants: isize,
     info: isize,
     variants: isize,
+    ssty: Vec[isize],
 }
 
 pub struct GlyphPart {
@@ -31,6 +32,7 @@ impl Face {
         let table = self.table("MATH");
         MathFont {
             face:self,
+            ssty:feature_lookups(self,"GSUB","math","ssty"),
             constants: offset16(self,table,4),
             info: offset16(self,table,6),
             variants: offset16(self,table,8),
@@ -114,5 +116,42 @@ impl MathFont {
             }
         }
         Some(GlyphConstruction{sizes,parts,overlap:unsigned16(data,table).to_f64()/units})
+    }
+}
+
+impl MathFont {
+    pub fn script_glyph(self: MathFont, id: isize, level: isize) -> isize {
+        if level < 2 { return id }
+        let d = self.face.data;
+        let mut glyph = id;
+        for lookup in self.ssty {
+            for i in 0..unsigned16(d,lookup+4) {
+                let mut sub = lookup+unsigned16(d,lookup+6+2*i);
+                let mut kind = unsigned16(d,lookup);
+                if kind == 7 {kind=unsigned16(d,sub+2);sub+=unsigned32(d,sub+4);}
+                let coverage = coverage_index(d,sub+unsigned16(d,sub+2),glyph);
+                if coverage<0 {continue;}
+                if kind==1 {
+                    glyph=if unsigned16(d,sub)==1 {(glyph+signed16(d,sub+4))&65535} else {unsigned16(d,sub+6+2*coverage)};
+                    break;
+                }
+                if kind==3 && unsigned16(d,sub)==1 && coverage<unsigned16(d,sub+4) {
+                    let alternates=sub+unsigned16(d,sub+6+2*coverage);
+                    let count=unsigned16(d,alternates);
+                    if count>0 {glyph=unsigned16(d,alternates+2+(if level>=3 && count>=2 {2} else {0}));}
+                    break;
+                }
+            }
+        }
+        glyph
+    }
+
+    pub fn accent_attachment(self: MathFont, glyph: isize) -> Option[f64] {
+        let table = offset16(self.face,self.info,2);
+        let coverage = offset16(self.face,table,0);
+        if coverage==0 {return None}
+        let i=coverage_index(self.face.data,coverage,glyph);
+        if i<0 {return None}
+        Some(signed16(self.face.data,table+4+4*i).to_f64()/self.face.units.to_f64())
     }
 }

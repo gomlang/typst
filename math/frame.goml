@@ -49,20 +49,15 @@ fn rule(width: f64, thickness: f64) -> Formula {
 }
 
 fn glyphs(s: Style, value: string, size: f64) -> Formula {
-    let mut width = 0.0;
-    let mut ascent = 0.0;
-    let mut descent = 0.0;
+    let mut out = empty();
     for ch in value.chars() {
         if ch.to_u32() >= 0xfe00 && ch.to_u32() <= 0xfe0f { continue; }
         let id = s.font.face.glyph_id(ch.to_u32().to_isize());
-        let (w,a,d) = s.font.dimensions(id);
-        let italic = if !s.font.extended(id) {s.font.italics(id)} else {0.0};
-        width += (w+italic)*size;
-        ascent = maximum(ascent,a*size);
-        descent = maximum(descent,d*size);
+        let glyph = s.font.script_glyph(id,s.level);
+        let item = fixed_glyph(s,ch.to_string(),glyph,size);
+        out = place(out,item,out.width,0.0);
     }
-    let item = Item {glyph:0,kind:"text", text:value, x:0.0,y:0.0,width,height:ascent+descent,size};
-    Formula {width,ascent,descent,items:Vec::from_array([item])}
+    out
 }
 
 fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {
@@ -99,7 +94,7 @@ fn attachments(base: Formula, top: Formula, bottom: Formula, s: Style, limits: b
     let size = points(s);
     let has_top = top.items.len()>0;
     let has_bottom = bottom.items.len()>0;
-    let mut up = maximum(s.font.factor(11,0.363)*size,top.descent+s.font.factor(13,0.108)*size);
+    let mut up = maximum((if s.cramped {s.font.factor(12,0.289)} else {s.font.factor(11,0.363)})*size,top.descent+s.font.factor(13,0.108)*size);
     let mut down = maximum(s.font.factor(8,0.247)*size,bottom.ascent-s.font.factor(9,0.344)*size);
     if limits {
         up = maximum(s.font.factor(19,0.111)*size,base.ascent+s.font.factor(18,0.2)*size+top.descent);
@@ -116,7 +111,12 @@ fn attachments(base: Formula, top: Formula, bottom: Formula, s: Style, limits: b
     }
     if has_top && has_bottom {
         let gap = up-top.descent+down-bottom.ascent;
-        down += maximum(0.0,s.font.factor(15,0.16)*size-gap);
+        let increase = maximum(0.0,s.font.factor(15,0.16)*size-gap);
+        let sup_only = maximum(0.0,s.font.factor(16,0.344)*size-(up-top.descent));
+        let extra = if sup_only < increase { sup_only } else { increase };
+        let rest = (increase-extra)/2.0;
+        up += extra+rest;
+        down += rest;
     }
     let mut out = base;
     if has_top { out = place(out,top,base.width,-up); }
