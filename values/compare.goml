@@ -33,11 +33,15 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
-        (Value::Stroke(x),Value::Stroke(y))=>entries_equal(x,y),
-        (Value::Alignment(x,y),Value::Alignment(u,v))=>x==u && y==v,
-        (Value::Direction(x),Value::Direction(y))=>x==y,
-        (Value::Color(a),Value::Color(b))=>color_equal(a,b),
-        (Value::Symbol(s),Value::Symbol(t))=>s.text==t.text,
+        (Value::State(a, x), Value::State(b, y)) => a == b
+            && equal(Value::Array(x), Value::Array(y)),
+        (Value::Counter(x), Value::Counter(y)) => equal(Value::Array(x), Value::Array(y)),
+        (Value::Location(a), Value::Location(b)) => a == b,
+        (Value::Stroke(x), Value::Stroke(y)) => entries_equal(x, y),
+        (Value::Alignment(x, y), Value::Alignment(u, v)) => x == u && y == v,
+        (Value::Direction(x), Value::Direction(y)) => x == y,
+        (Value::Color(a), Value::Color(b)) => color_equal(a, b),
+        (Value::Symbol(s), Value::Symbol(t)) => s.text == t.text,
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
         (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
         (Value::Path(x, a), Value::Path(y, b)) => x == y && a == b,
@@ -68,8 +72,12 @@ pub fn equal(a: Value, b: Value) -> bool {
             true
         },
         (Value::Dict(x), Value::Dict(y)) => entries_equal(x, y),
-        (Value::Args(a),Value::Args(b))=>{let (ax,an)=argument_parts(a);let (bx,bn)=argument_parts(b); equal(Value::Array(ax),Value::Array(bx)) && entries_equal(an,bn)},
-        (Value::Module(a), Value::Module(b)) => ptr_eq(a,b),
+        (Value::Args(a), Value::Args(b)) => {
+            let (ax, an) = argument_parts(a);
+            let (bx, bn) = argument_parts(b);
+            equal(Value::Array(ax), Value::Array(bx)) && entries_equal(an, bn)
+        },
+        (Value::Module(a), Value::Module(b)) => ptr_eq(a, b),
         _ => match (quantity(a), quantity(b)) {
             (Option::Some(x), Option::Some(y)) => {
                 let compatible = x.kind == y.kind || (scalar(x.kind) && scalar(y.kind))

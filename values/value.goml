@@ -20,6 +20,9 @@ pub enum Value {
     Array(Vec[Value]),
     Dict(Vec[Entry]),
     Content(Vec[Element]),
+    State(string, Vec[Value]),
+    Counter(Vec[Value]),
+    Location(string),
     Func(isize),
     Builtin(string),
     Selector(string, Vec[Entry]),
@@ -72,6 +75,9 @@ pub fn type_name(v: Value) -> string {
         Value::Array(_) => "array",
         Value::Dict(_) => "dictionary",
         Value::Content(_) => "content",
+        Value::State(_, _) => "state",
+        Value::Counter(_) => "counter",
+        Value::Location(_) => "location",
         Value::Func(_) => "function",
         Value::Builtin(_) => "function",
         Value::Selector(_, _) => "selector",
@@ -151,7 +157,7 @@ pub fn field(v: Value, key: string) -> Result[Value, string] {
             return Err(f"no named argument {repr(Value::Str(key))}")
         },
         Value::Dict(entries) => lookup(entries, key),
-        Value::Module(m) => lookup(m.get().fields,key),
+        Value::Module(m) => lookup(m.get().fields, key),
         Value::Content(nodes) => lookup(content_fields(nodes), key),
         Value::Relative(r, p, e) => match key {
             "ratio" => Option::Some(Value::Ratio(r)),
@@ -276,7 +282,7 @@ pub fn repr(v: Value) -> string {
         },
         Value::Builtin(s) => s,
         Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
-        Value::Module(m) => "<module "+m.get().name+">",
+        Value::Module(m) => "<module " + m.get().name + ">",
         Value::Args(items) => arguments_repr(items),
         Value::Func(_) => "(..) => ..",
         Value::Length(p, e) => length_repr(p, e),
@@ -293,6 +299,9 @@ pub fn repr(v: Value) -> string {
         Value::Datetime(c) => date_repr(c),
         Value::Color(c) => color_repr(c),
         Value::Fraction(fr) => unit_repr(fr, "fr", 100.0),
+        Value::State(k, init) => f"state({repr(Value::Str(k))}, {repr(if init.len()>0 {init[0]} else {Value::None})})",
+        Value::Counter(key) => f"counter({repr(if key.len()>0 {key[0]} else {Value::None})})",
+        Value::Location(_) => "location(..)",
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {
             if entries.len() == 0 {
