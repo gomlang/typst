@@ -230,9 +230,9 @@ fn validate_underscores(node: Node, pattern: bool) -> Node {
     let mut accept = pattern || node.kind == "Emph" || node.kind == "MathAttach" || node.kind == "Params" || node.kind == "LetBinding" || node.kind == "ForLoop" || node.kind == "DestructAssignment";
     for i in 0..node.children.len() {
         let child = node.children[i];
-        if child.kind == "Eq" || child.kind == "In" || (node.kind == "Named" && child.kind == "Colon") {accept = false;}
+        if child.kind == "Eq" || child.kind == "In" {accept = false;}
         if child.children.len() > 0 || child.kind == "Underscore" {
-            node.children.set(i,validate_underscores(child,accept));
+            node.children.set(i,validate_underscores(child,accept && !(node.kind == "Params" && child.kind == "Named")));
         }
     }
     node
