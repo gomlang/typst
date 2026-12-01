@@ -36,11 +36,15 @@ impl Vm {
 
 impl Vm {
     pub fn warn(self:Vm,node:parser::Node,message:string,hints:Vec[string]) {
+        self.warn_at(node.start, node.end, message, hints);
+    }
+
+    fn warn_at(self: Vm, start: isize, end: isize, message: string, hints: Vec[string]) {
         if let Some(report)=self.reporter {
             let details=Vec::new();
             for hint in hints {details.push(parser::Hint{start:-1,end:-1,message:hint});}
             report(self.origin,self.sources.get(self.origin).unwrap_or(""),Vec::from_array([parser::Diagnostic{
-                is_error:false,message,start:node.start,end:node.end,hints:details
+                is_error:false,message,start,end,hints:details
             }]));
         }
     }

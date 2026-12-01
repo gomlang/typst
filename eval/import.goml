@@ -197,6 +197,8 @@ fn import_item(vm: Vm, source: string, module: Value, item: Node) -> Result[Entr
         bound = spelling(source, component);
         let feature = disabled_member(binding,bound);
         if feature != "" { return Err(gated_error(component.start,component.end,"import",bound,feature)) }
+        let message = member_deprecation(binding, bound);
+        if message != "" { vm.warn(component, message, Vec::new()); }
         binding = match binding {
             Value::Module(m) => values::lookup(m.get().fields, bound).ok_or(
                 error(component, "unresolved import"),

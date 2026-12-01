@@ -1,5 +1,6 @@
 package eval;
 
+use module::parser;
 use module::parser::{Node, diagnostics, parse, parse_code, parse_math};
 use module::values;
 use module::values::{Entry, Value};
@@ -45,6 +46,15 @@ impl Vm {
             ..self,
         };
         let site = positional_site(node, 0);
+        let child = if let Some(report) = self.reporter {
+            child.reporting(|_, _, diagnostics| {
+                let relocated = Vec::new();
+                for entry in diagnostics {
+                    relocated.push(parser::Diagnostic { start: site.start, end: site.end, ..entry });
+                }
+                report(self.origin, self.sources.get(self.origin).unwrap_or(""), relocated);
+            })
+        } else { child };
         let failures: Vec[Error] = Vec::new();
         let seen: HashMap[string,bool] = HashMap::new();
         for item in diagnostics(source, tree) {

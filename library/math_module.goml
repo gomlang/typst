@@ -46,14 +46,13 @@ fn symbol_module(namespace: string) -> Value {
         };
         fields.push(Entry { key, value });
     }
-    values::builtin_module(
-        if namespace == "" {
-            "sym"
-        } else {
-            namespace
-        },
-        fields,
-    )
+    let module = values::builtin_module(if namespace == "" { "sym" } else { namespace }, fields);
+    if namespace == "" {
+        if let Value::Module(m) = module {
+            m.get().deprecations.set("spacebar", "`spacebar` is deprecated, use `keyboard.space` instead");
+        }
+    }
+    module
 }
 
 pub fn math_binding(name: string) -> Option[Value] {
@@ -87,7 +86,11 @@ fn math_module() -> Value {
     for entry in sym.get().fields {
         fields.push(entry);
     }
-    values::builtin_module("math", fields)
+    let module = values::builtin_module("math", fields);
+    if let Value::Module(m) = module {
+        for (key, message) in sym.get().deprecations.entries() { m.get().deprecations.set(key, message); }
+    }
+    module
 }
 
 pub fn math_argument_source(value: Value) -> string {

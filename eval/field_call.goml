@@ -92,6 +92,8 @@ impl Vm {
         Value,
         Error,
     ] {
+        let message = member_deprecation(receiver, key);
+        if message != "" { self.warn_at(start, end, message, Vec::new()); }
         let feature = disabled_member(receiver,key);
         if feature != "" { return Err(gated_error(start,end,"access field",key,feature)) }
         if let Some(v) = builtin_field(receiver, key) {

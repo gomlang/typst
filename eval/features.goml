@@ -30,7 +30,10 @@ impl Vm {
             Entry {key:"red",value:values::named_color("red").unwrap_or(Value::None)}]);
         if library::has_feature("html") {fields.push(Entry {key:"gated", value:Value::None});}
         let check = values::builtin_module("check", fields);
-        if let Value::Module(m) = check {m.get().gates.set("gated","html");}
+        if let Value::Module(m) = check {
+            m.get().gates.set("gated","html");
+            m.get().deprecations.set("deprecated","this value is useless");
+        }
         self.define_global("check",check);
         self.define_global("test",Value::Builtin("__test"));
         self.define_global("bounds", Value::Builtin("__test-bounds"));
@@ -70,5 +73,20 @@ impl Vm {
             lines.push(item);
         }
         at(node,values::method(Value::Array(lines),"join",Vec::from_array([Value::Str("\n")]),Vec::new()))
+    }
+}
+
+fn member_deprecation(receiver: Value, key: string) -> string {
+    match receiver {
+        Value::Module(m) => m.get().deprecations.get(key).unwrap_or(""),
+        Value::Builtin("__test") if key == "deprecated" => "this function is useless",
+        Value::Symbol(s) => {
+            let base = s.name.split(".")[0];
+            if (base == "prec" || base == "succ") && key == "curly" && (s.name == base || s.name == base + ".eq") {
+                return f"`{base}.curly.eq` is deprecated, use `{base}.eq.slant` instead"
+            }
+            ""
+        },
+        _ => "",
     }
 }
