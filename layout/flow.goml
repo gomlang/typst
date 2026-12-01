@@ -1111,6 +1111,15 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 block(flow, child, style, p, indent);
             }
         },
+        "par" => {
+            if let Some(parts) = split_scoped_paragraph(node) {
+                for part in parts {
+                    paragraph(flow, part, style, p, indent, p.spacing, p.spacing, false, "");
+                }
+            } else {
+                paragraph(flow, node, style, p, indent, p.spacing, p.spacing, false, "");
+            }
+        },
         "equation" => {
             let equation_style = Paragraph { align: "center", ..p };
             paragraph(Flow { mark_lines: false, ..flow }, node, style, equation_style, indent, p.spacing, p.spacing, false, "");

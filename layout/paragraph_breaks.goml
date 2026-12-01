@@ -1,0 +1,66 @@
+package layout;
+
+use module::document;
+
+// Keep hard paragraph breaks in the surrounding flow even when Typst wraps
+// their source in a text decoration, emphasis, or an accessibility artifact.
+fn flow_text_scope(kind: string) -> bool {
+    match kind {
+        "sequence" | "text" | "strong" | "emph" | "highlight" | "underline"
+        | "overline" | "strike" | "sub" | "super" | "hide" | "pdf.artifact" => true,
+        _ => false,
+    }
+}
+
+fn scope_breaks(children: Vec[document::Content]) -> bool {
+    for n in children {
+        if n.kind == "parbreak" || (flow_text_scope(n.kind) && scope_breaks(n.children)) { return true }
+    }
+    false
+}
+
+fn collect_fragments(nodes: Vec[document::Content], out: Vec[document::Content]) {
+    for n in nodes {
+        if !flow_text_scope(n.kind) || !scope_breaks(n.children) {
+            out.push(n);
+            continue
+        }
+        let inner = Vec::new();
+        collect_fragments(n.children, inner);
+        let mut part = Vec::new();
+        let mut first = true;
+        for i in 0..inner.len() + 1 {
+            if i < inner.len() && inner[i].kind != "parbreak" {
+                part.push(inner[i]);
+                continue
+            }
+            if !part.is_empty() {
+                let attrs = HashMap::new();
+                for (key, value) in n.attrs.entries() {
+                    if first || key != "label" { attrs.set(key, value); }
+                }
+                attrs.set("layout.paragraph-fragment", "true");
+                out.push(document::Content { attrs, children: part, ..n });
+                part = Vec::new();
+                first = false;
+            }
+            if i < inner.len() { out.push(inner[i]); }
+        }
+    }
+}
+
+fn split_scoped_paragraph(node: document::Content) -> Option[Vec[document::Content]] {
+    if !scope_breaks(node.children) { return None }
+    let fragments = Vec::new();
+    collect_fragments(node.children, fragments);
+    let parts = document::paragraphs(fragments);
+    for part in parts {
+        if part.children.len() == 1 {
+            let child = part.children[0];
+            if child.attrs.contains("layout.paragraph-fragment") {
+                child.attrs.set("layout.paragraph-language", "true");
+            }
+        }
+    }
+    Some(parts)
+}

@@ -7,6 +7,7 @@ use module::fonts;
 // Coordinates use PostScript points, with the origin at the page's top left.
 #[derive(PartialEq)]
 pub struct TextAttributes {
+    pub paragraph_language: bool,
     pub decoration: string,
     pub color: string,
     pub thickness: Option[f64],
@@ -15,7 +16,7 @@ pub struct TextAttributes {
 }
 
 fn empty_text_attrs() -> TextAttributes {
-    TextAttributes { decoration: "", color: "", thickness: None, background: "", script: None }
+    TextAttributes { paragraph_language: false, decoration: "", color: "", thickness: None, background: "", script: None }
 }
 
 pub struct TextRun {

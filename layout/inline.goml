@@ -158,7 +158,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
                     if resolved.starts_with("#") { color = resolved; }
                 }
             }
-            let attrs = TextAttributes { decoration: kind, color, thickness, ..style.attrs.unwrap_or(empty_text_attrs()) };
+            let attrs = TextAttributes { paragraph_language: node.attrs.contains("layout.paragraph-language"), decoration: kind, color, thickness, ..style.attrs.unwrap_or(empty_text_attrs()) };
             style = Style {
                 attrs: Some(attrs),
                 underline: style.underline || node.kind == "underline",
@@ -169,7 +169,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         },
         "highlight" => {
             let fill = paint(property(node, "fill", "#fffd11a1"), "#fffd11a1");
-            let attrs = TextAttributes { background: fill, ..style.attrs.unwrap_or(empty_text_attrs()) };
+            let attrs = TextAttributes { paragraph_language: node.attrs.contains("layout.paragraph-language"), background: fill, ..style.attrs.unwrap_or(empty_text_attrs()) };
             style = Style { attrs: Some(attrs), highlight: fill, ..style };
         },
         "sub" | "super" => {
@@ -177,7 +177,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             let (offset, scale) = fonts::script_metrics(face, node.kind == "super");
             let shift = dimension(property(node, "baseline", ""), style.size, style.size, offset * style.size);
             let size = dimension(property(node, "size", ""), style.size, style.size, scale * style.size);
-            let attrs = TextAttributes { script: Some((-shift, size)), ..style.attrs.unwrap_or(empty_text_attrs()) };
+            let attrs = TextAttributes { paragraph_language: node.attrs.contains("layout.paragraph-language"), script: Some((-shift, size)), ..style.attrs.unwrap_or(empty_text_attrs()) };
             style = Style { attrs: Some(attrs), size, shift: style.shift + shift, ..style };
         },
         "strong" => { style = Style {bold:true,semantic:style.semantic + "/Strong",..style}; },

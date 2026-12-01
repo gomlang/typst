@@ -326,7 +326,11 @@ impl PageContent {
                 && self.page.runs[j].language_tag == first.language_tag
                 && (dest != "" || first.attrs.is_some() || self.page.runs[j].y == first.y)
                 && self.page.runs[j].artifact == first.artifact
-                && (self.graphics.get(j).is_none() || (first.attrs.is_some() && self.page.runs[j].y != self.page.runs[j - 1].y)) {
+                && match self.graphics.get(j) {
+                    None => true,
+                    Some(batch) => first.attrs.is_some() && self.page.runs[j].y != self.page.runs[j - 1].y
+                        && !semantic_graphics(batch),
+                } {
                 j += 1;
             }
             let destination = match first.link_position {
@@ -373,8 +377,12 @@ impl PageContent {
             } else {
                 role
             };
+            let paragraph_language = match first.attrs {
+                Some(attrs) => attrs.paragraph_language && wrappers.len() == 1,
+                None => false,
+            };
             let lang = if first.language_tag != ""
-                && (first.language_tag != block_lang || wrappers.len() > 0) {
+                && (first.language_tag != block_lang || (wrappers.len() > 0 && !paragraph_language)) {
                 f"/Lang {pdf_text(first.language_tag)}"
             } else {
                 ""
@@ -823,4 +831,11 @@ fn text_properties(attrs: Option[layout::TextAttributes]) -> string {
         props.push("/LineHeight " + real(height));
     }
     if props.is_empty() { "" } else { f"/A [<< /O /Layout {props.join(" ")} >>]" }
+}
+
+fn semantic_graphics(batch: Vec[Graphic]) -> bool {
+    for graphic in batch {
+        if graphic.group.is_some() || graphic.image.is_some() || graphic.figure.is_some() { return true }
+    }
+    false
 }
