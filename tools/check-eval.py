@@ -19,19 +19,27 @@ HEADER = re.compile(r"^--- ([\w-]+) ([^\n]*?) ---\s*$", re.M)
 PRELUDE = '#import "/check.typ"\n#let conifer = rgb("#9feb52")\n' + "#let test = assert.eq\n#let test-repr(a,b) = assert.eq(repr(a),repr(b))\n"
 
 
-def sections(path):
+NOTE = re.compile(r'^\s*// Error: (?:"[^"\n]+" )?(?:(?:\d+:)?\d+(?:-(?:\d+:)?\d+)? )?(.*)$', re.M)
+
+
+def sections(path, errors):
     source = path.read_text()
     headers = list(HEADER.finditer(source))
     for index, match in enumerate(headers):
         flags = match[2].split()
         end = headers[index + 1].start() if index + 1 < len(headers) else len(source)
         body = source[match.end():end]
-        if flags == ["eval"] and not re.search(r"^[ \t]*// (?:Error|Warning):", body, re.M):
-            yield match[1], body, path
+        if flags != ["eval"]:
+            continue
+        notes = [m.replace("VERSION", "0.15.1") for m in NOTE.findall(body)]
+        if errors and notes:
+            yield match[1], body, path, notes
+        elif not errors and not re.search(r"^[ \t]*// (?:Error|Warning):", body, re.M):
+            yield match[1], body, path, []
 
 
 def run(case, binary, root, upstream):
-    name, body, path = case
+    name, body, path, notes = case
     target = root / path.resolve().relative_to(upstream).parent / (".section-" + name + ".typ")
     target.write_text(PRELUDE + body)
     try:
@@ -43,6 +51,14 @@ def run(case, binary, root, upstream):
         )
     except subprocess.TimeoutExpired:
         return name, "timeout"
+    if notes:
+        if not result.returncode:
+            return name, "unexpected success"
+        messages = [m.group(1) for line in result.stderr.splitlines()
+                    if (m := re.match(r"^error: .*?:\d+:\d+: (.*)$", line))]
+        if sorted(messages) != sorted(notes):
+            return name, f"expected {notes!r}, got {messages!r}"
+        return name, None
     if result.returncode:
         return name, result.stderr.strip().splitlines()[0] if result.stderr else str(result.returncode)
     return name, None
@@ -55,9 +71,11 @@ def main():
     parser.add_argument("--upstream", type=pathlib.Path, required=True)
     parser.add_argument("--assets", type=pathlib.Path, help="typst-dev-assets files directory")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--errors", action="store_true",
+                        help="compare negative sections by diagnostic message (excluding spans and hints)")
     args = parser.parse_args()
     files = sorted(f for path in args.files for f in (path.rglob("*.typ") if path.is_dir() else [path]))
-    cases = [case for f in files for case in sections(f)]
+    cases = [case for f in files for case in sections(f, args.errors)]
     upstream = args.upstream.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)

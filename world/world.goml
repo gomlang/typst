@@ -164,7 +164,19 @@ impl World {
         };
         let file = path::join(base, virtual_path);
         self.watched.set(file, stamp(file));
-        let host = fs::canonicalize(file).map_err(|e| e.to_string())?;
+        let host = fs::canonicalize(file).map_err(
+            |e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    let searched = path::relative(self.root, file).unwrap_or(file);
+                    f"file not found (searched at {searched})"
+                } else {
+                    e.to_string()
+                }
+            },
+        )?;
+        if fs::is_dir(host) {
+            return Err("failed to load file (is a directory)")
+        }
         contained(base, host)?;
         self.roots.set(host, base);
         Ok(host)
@@ -180,7 +192,9 @@ impl World {
         if let Some(cached) = self.sources.get(host) {
             return Ok((host, cached))
         }
-        let raw = fs::read_file_structured(host).map_err(|e| e.to_string())?;
+        let raw = std::utf8::decode(
+            fs::read_bytes_structured(host).map_err(|e| e.to_string())?.to_vec(),
+        ).map_err(|_| "file is not valid UTF-8")?;
         let source = text::cut_prefix(raw, "﻿").unwrap_or(raw);
         self.sources.set(host, source);
         Ok((host, source))
@@ -214,22 +228,35 @@ fn resolve(parent: string, name: string) -> Result[string, string] {
 }
 
 fn package_entry(spec: string, dirs: Vec[string]) -> Result[(string, string), string] {
-    let (namespace, tail) = text::cut(spec.byte_slice(1, spec.byte_len()), "/").ok_or(
-        "package specification is missing name",
-    )?;
-    let (name, version) = text::cut(tail, ":").ok_or("package specification is missing version")?;
-    for id in[namespace, name] {
+    let raw = spec.byte_slice(1, spec.byte_len());
+    let (namespace, tail) = text::cut(raw, "/").unwrap_or((raw, ""));
+    let (name, version) = text::cut(tail, ":").unwrap_or((tail, ""));
+    for (id, kind) in[(namespace, "namespace"), (name, "name")] {
+        if id == "" {
+            return Err(f"package specification is missing {kind}")
+        }
         let token = syntax::next_token(id, 0, "code");
         if token.kind != "Ident" || token.end != id.byte_len() {
-            return Err(f"invalid package identifier: {id}")
+            return Err(f"`{id}` is not a valid package {kind}")
         }
     }
-    let parts = text::split(version, ".");
-    if parts.len() != 3 {
-        return Err("package version must have three components")
+    if version == "" {
+        return Err("package specification is missing version")
     }
-    for part in parts {
-        num::parse_uint_bits(part, 10, 32).map_err(|_| "invalid package version")?;
+    let parts = text::split(version, ".");
+    let labels = ["major", "minor", "patch"];
+    for i in 0..3 {
+        let kind = labels[i];
+        if i >= parts.len() || parts[i] == "" {
+            return Err(f"version number is missing {kind} version")
+        }
+        let number = parts[i];
+        num::parse_uint_bits(number, 10, 32).map_err(
+            |_| f"`{number}` is not a valid {kind} version",
+        )?;
+    }
+    if parts.len() > 3 {
+        return Err(f"version number has unexpected fourth component: `{parts[3]}`")
     }
     let suffix = namespace + "/" + name + "/" + version;
     if namespace == "preview" && !fs::exists(path::join(path::join(dirs[0], suffix), "typst.toml"))

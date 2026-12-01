@@ -20,7 +20,7 @@ fn checked_abs(x: i64) -> Result[i64, string] {
     if x >= 0 {
         return Ok(x)
     }
-    num::checked_subtract_int64(0, x).ok_or("number too large")
+    num::checked_subtract_int64(0, x).ok_or("the result is too large")
 }
 
 fn gcd(a: i64, b: i64) -> Result[i64, string] {
@@ -28,6 +28,9 @@ fn gcd(a: i64, b: i64) -> Result[i64, string] {
     let mut right = b;
     while right != 0 {
         if right == -1 {
+            if left == -9223372036854775807 - 1 {
+                return Err("the result is too large")
+            }
             return Ok(1)
         }
         let next = left % right;
@@ -59,7 +62,7 @@ fn count_choices(name: string, n: i64, k: i64) -> Result[i64, string] {
             factor = factor / common;
             result = result / (divisor / common);
         }
-        result = num::checked_multiply_int64(result, factor).ok_or("number too large")?;
+        result = num::checked_multiply_int64(result, factor).ok_or("the result is too large")?;
         i += 1;
     }
     Ok(result)
@@ -71,11 +74,11 @@ fn integer_pow(a: i64, b: i64) -> Result[Value, string] {
     let mut product: i64 = 1;
     while exponent > 0 {
         if exponent % 2 == 1 {
-            product = num::checked_multiply_int64(product, base).ok_or("number too large")?;
+            product = num::checked_multiply_int64(product, base).ok_or("the result is too large")?;
         }
         exponent = exponent / 2;
         if exponent > 0 {
-            base = num::checked_multiply_int64(base, base).ok_or("number too large")?;
+            base = num::checked_multiply_int64(base, base).ok_or("the result is too large")?;
         }
     }
     Ok(Value::Int(product))
@@ -86,8 +89,10 @@ fn divide_integers(key: string, a: i64, b: i64) -> Result[Value, string] {
         return Err("divisor must not be zero")
     }
     if a == -9223372036854775807 - 1 && b == -1 {
-        if key=="rem" || key=="rem-euclid" {return Ok(Value::Int(0))}
-        return Err("number too large")
+        if key == "rem" || key == "rem-euclid" {
+            return Ok(Value::Int(0))
+        }
+        return Err("the result is too large")
     }
     let q = a / b;
     let r = a % b;
@@ -172,7 +177,15 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     };
     arity(args, count, count)?;
     for arg in args {
-        if let Value::Decimal(_)=arg {return values::decimal_calc(key,args,named)}
+        if let Value::Decimal(_) = arg {
+            return values::decimal_calc(key, args, named).map_err(
+                |msg| match msg {
+                    "number too large" => "the result is too large",
+                    "cannot apply to decimal and float" => "cannot apply this operation to a decimal and a float",
+                    _ => msg,
+                },
+            )
+        }
     }
     let v = args[0];
     if key == "abs" {
@@ -188,7 +201,11 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                     }
                     Value::Length(magnitude(x), magnitude(e))
                 },
-                _ => Value::Float(magnitude(number(v)?)),
+                Value::Float(x) => Value::Float(magnitude(x)),
+                _ => return Err(
+                    "expected integer, float, length, angle, ratio, fraction, or decimal, found "
+                        + values::describe_type(v),
+                ),
             },
         )
     }
@@ -212,7 +229,9 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             return Ok(
                 Value::Int(
                     checked_abs(
-                        num::checked_multiply_int64(a / gcd(a, b)?, b).ok_or("number too large")?,
+                        num::checked_multiply_int64(a / gcd(a, b)?, b).ok_or(
+                            "the result is too large",
+                        )?,
                     )?,
                 ),
             )
@@ -233,6 +252,11 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         0.0
     };
     if key == "pow" {
+        if let Value::Float(exponent) = args[1] {
+            if exponent != 0.0 && !math::is_normal(exponent) {
+                return Err("exponent may not be infinite, subnormal, or NaN")
+            }
+        }
         if x == 0.0 && y == 0.0 {
             return Err("zero to the power of zero is undefined")
         }
@@ -246,7 +270,11 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                 }
             }
         }
-        let result = if x==math::E {math::exp(y)} else {math::pow(x,y)};
+        let result = if x == math::E {
+            math::exp(y)
+        } else {
+            math::pow(x, y)
+        };
         if math::is_nan(result) {
             return Err("the result is not a real number")
         }
@@ -260,14 +288,22 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         if x < 0.0 && n % 2 == 0 {
             return Err("negative numbers do not have a real nth root when n is even")
         }
-        let a=magnitude(x);
-        let mut result=math::pow(a,1.0/y);
-        if n==2 {result=math::sqrt(a);}
-        if n== -2 {result=1.0/math::sqrt(a);}
-        if (n==3 || n== -3) && a>0.0 && math::is_finite(a) {
-            let r=math::pow(a,1.0/3.0);
-            let refined=r+(a/(r*r)-r)/3.0;
-            result=if n==3 {refined} else {1.0/refined};
+        let a = magnitude(x);
+        let mut result = math::pow(a, 1.0 / y);
+        if n == 2 {
+            result = math::sqrt(a);
+        }
+        if n == -2 {
+            result = 1.0 / math::sqrt(a);
+        }
+        if (n == 3 || n == -3) && a > 0.0 && math::is_finite(a) {
+            let r = math::pow(a, 1.0 / 3.0);
+            let refined = r + (a / (r * r) - r) / 3.0;
+            result = if n == 3 {
+                refined
+            } else {
+                1.0 / refined
+            };
         }
         return Ok(
             Value::Float(
@@ -288,7 +324,12 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             "ceil" => num::Rounding::Ceil,
             _ => num::Rounding::TowardZero,
         };
-        return Ok(Value::Int(num::float_to_i64(x, rounding).map_err(|_| "number too large")?))
+        if x <= -9223372036854775808.0 {
+            return Err("the result is too large")
+        }
+        return Ok(
+            Value::Int(num::float_to_i64(x, rounding).map_err(|_| "the result is too large")?),
+        )
     }
     if key == "round" {
         let digits = integer(values::lookup(named, "digits").unwrap_or(Value::Int(0)))?;
@@ -301,7 +342,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             }
             if digits == -19 {
                 if n >= 5000000000000000000 || n <= -5000000000000000000 {
-                    return Err("number too large")
+                    return Err("the result is too large")
                 }
                 return Ok(Value::Int(0))
             }
@@ -321,7 +362,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                     } else {
                         step
                     },
-                ).ok_or("number too large")?;
+                ).ok_or("the result is too large")?;
             }
             return Ok(Value::Int(base))
         }
@@ -409,7 +450,9 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                     },
                 ),
                 _ => Value::Int(
-                    num::float_to_i64(x / y, num::Rounding::Floor).map_err(|_| "number too large")?,
+                    num::float_to_i64(x / y, num::Rounding::Floor).map_err(
+                        |_| "the result is too large",
+                    )?,
                 ),
             },
         )
@@ -432,13 +475,13 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             "asinh" => Value::Float(asinh(x)),
             "acosh" => {
                 if x < 1.0 {
-                    return Err("value must be at least 1")
+                    return Err("value must be greater than or equal to 1")
                 }
                 Value::Float(acosh(x))
             },
             "atanh" => {
                 if magnitude(x) >= 1.0 {
-                    return Err("value must be between -1 and 1")
+                    return Err("value must be between -1 and 1 (exclusive)")
                 }
                 Value::Float(atanh(x))
             },
@@ -472,10 +515,21 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
                     return Err("value must be strictly positive")
                 }
                 let base = number(values::lookup(named, "base").unwrap_or(Value::Float(10.0)))?;
-                if !math::is_normal(base) || base < 0.0 || base == 1.0 {
-                    return Err("invalid logarithm base")
+                if !math::is_normal(base) {
+                    return Err("base may not be zero, NaN, infinite, or subnormal")
                 }
-                Value::Float(math::log(x) / math::log(base))
+                if base < 0.0 {
+                    return Err("the result is not a real number")
+                }
+                let result = if base == math::E {
+                    math::log(x)
+                } else {
+                    math::log(x) / math::log(base)
+                };
+                if math::is_nan(result) {
+                    return Err("the result is not a real number")
+                }
+                Value::Float(result)
             },
             _ => return Err(f"unknown calculation: {key}"),
         },

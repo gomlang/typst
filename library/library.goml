@@ -13,9 +13,10 @@ use std::unicode;
 
 const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color gradient counter state location selector";
 
-const ELEMENTS: string = "outline outline.entry title bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
+const ELEMENTS: string = "outline outline.entry title bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list list.item enum enum.item terms terms.item link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
-const LOADERS:string="read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
+const LOADERS: string = "read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
+
 const FUNCTIONS: string = "plugin plugin.transition type repr panic assert assert.eq assert.ne range array.range upper lower lorem eval target numbering query here locate direction.from direction.to";
 
 fn has(names: string, name: string) -> bool {
@@ -28,27 +29,63 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
-    if name.starts_with("selector.") && selector_method(name.byte_slice(9,name.byte_len())) {return Some(Value::Builtin(name))}
-    if has("int.from-bytes float.from-bytes str.from-unicode datetime.today",name) {return Some(Value::Builtin(name))}
-    if name=="color.spot" {return Some(Value::Type(name))}
-    if name=="color.map" {return Some(color_maps())}
-    if has("gradient.linear gradient.radial gradient.conic",name) {return Some(Value::Builtin(name))}
-    if name == "image" { return Some(Value::Builtin(name)) }
-    if name == "math" { return Some(math_module()) }
-    if name == "sym" { return Some(symbol_module("")) }
-    if name == "symbol" { return Some(Value::Type("symbol")) }
-    if let Some(v)=values::style_constant(name) {return Some(v)}
-    if let Some(c)=values::named_color(text::cut_prefix(name,"color.").unwrap_or(name)) {return Some(c)}
-    let space=text::cut_prefix(name,"color.").unwrap_or(name);
-    if has("rgb luma oklab oklch cmyk",space) {return Some(Value::Builtin(space))}
-    if has("color.hsl color.hsv color.linear-rgb color.mix",name) {return Some(Value::Builtin(name))}
-    if name=="pdf" {return Some(Value::Builtin(name))}
-    if name=="pdf.attach" {return Some(Value::Builtin(name))}
-    if name == "html" { return Some(html_module()) }
-    if let Some(key) = text::cut_prefix(name, "html.") {
-        if has(HTML_TAGS,key) || key == "elem" || key == "frame" {return Some(Value::Builtin(name))}
+    if name.starts_with("selector.") && selector_method(name.byte_slice(9, name.byte_len())) {
+        return Some(Value::Builtin(name))
     }
-    if has(LOADERS,name) {return Some(Value::Builtin(name))}
+    if has("int.from-bytes float.from-bytes str.from-unicode datetime.today", name) {
+        return Some(Value::Builtin(name))
+    }
+    if name == "color.spot" {
+        return Some(Value::Type(name))
+    }
+    if name == "color.map" {
+        return Some(color_maps())
+    }
+    if has("gradient.linear gradient.radial gradient.conic", name) {
+        return Some(Value::Builtin(name))
+    }
+    if name == "image" {
+        return Some(Value::Builtin(name))
+    }
+    if name == "math" {
+        return Some(math_module())
+    }
+    if name == "sym" {
+        return Some(symbol_module(""))
+    }
+    if name == "symbol" {
+        return Some(Value::Type("symbol"))
+    }
+    if let Some(v) = values::style_constant(name) {
+        return Some(v)
+    }
+    if let Some(c) = values::named_color(text::cut_prefix(name, "color.").unwrap_or(name)) {
+        return Some(c)
+    }
+    let space = text::cut_prefix(name, "color.").unwrap_or(name);
+    if has("rgb luma oklab oklch cmyk", space) {
+        return Some(Value::Builtin(space))
+    }
+    if has("color.hsl color.hsv color.linear-rgb color.mix", name) {
+        return Some(Value::Builtin(name))
+    }
+    if name == "pdf" {
+        return Some(Value::Builtin(name))
+    }
+    if name == "pdf.attach" {
+        return Some(Value::Builtin(name))
+    }
+    if name == "html" {
+        return Some(html_module())
+    }
+    if let Some(key) = text::cut_prefix(name, "html.") {
+        if has(HTML_TAGS, key) || key == "elem" || key == "frame" {
+            return Some(Value::Builtin(name))
+        }
+    }
+    if has(LOADERS, name) {
+        return Some(Value::Builtin(name))
+    }
     if has(TYPES, name) {
         return Some(Value::Type(name))
     }
@@ -63,7 +100,7 @@ pub fn lookup(name: string) -> Option[Value] {
         for key in["pi", "tau", "e", "inf"] {
             fields.push(Entry { key: key, value: calc_constant(key) });
         }
-        return Some(values::builtin_module("calc",fields))
+        return Some(values::builtin_module("calc", fields))
     }
     if let Some(key) = text::cut_prefix(name, "calc.") {
         if has(CALC_NAMES, key) {
@@ -96,7 +133,7 @@ fn calc_constant(key: string) -> Value {
 fn integer(v: Value) -> Result[i64, string] {
     match v {
         Value::Int(x) => Ok(x),
-        _ => Err(f"expected integer, found {values::type_name(v)}"),
+        _ => Err(f"expected integer, found {values::describe_type(v)}"),
     }
 }
 
@@ -104,7 +141,7 @@ fn number(v: Value) -> Result[f64, string] {
     match v {
         Value::Int(x) => Ok(x.to_f64()),
         Value::Float(x) => Ok(x),
-        _ => Err(f"expected integer or float, found {values::type_name(v)}"),
+        _ => Err(f"expected float, found {values::describe_type(v)}"),
     }
 }
 
@@ -128,6 +165,9 @@ fn named_keys(named: Vec[Entry], keys: string) -> Result[(), string] {
 }
 
 fn range_value(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if args.is_empty() {
+        return Err("missing argument: end")
+    }
     arity(args, 1, 2)?;
     named_keys(named, "step inclusive")?;
     let mut current = if args.len() == 2 {
@@ -138,7 +178,7 @@ fn range_value(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let stop = integer(args[args.len() - 1])?;
     let step = integer(values::lookup(named, "step").unwrap_or(Value::Int(1)))?;
     if step == 0 {
-        return Err("step must not be zero")
+        return Err("number must not be zero")
     }
     let inclusive = match values::lookup(named, "inclusive").unwrap_or(Value::Bool(false)) {
         Value::Bool(b) => b,
@@ -162,7 +202,11 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
     if name == "type" {
         return Ok(Value::Type(values::type_name(v)))
     }
-    if name == "str" { if let Value::Symbol(sym) = v { return Ok(Value::Str(sym.text)) } }
+    if name == "str" {
+        if let Value::Symbol(sym) = v {
+            return Ok(Value::Str(sym.text))
+        }
+    }
     let base = values::lookup(named, "base");
     if base.is_some() {
         if name == "int" && values::type_name(v) != "str" {
@@ -178,17 +222,25 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
     }
     Ok(
         match (name, v) {
-            ("decimal",_)=>return values::construct_decimal(v),
-            ("int",Value::Decimal(d))=>Value::Int(d.trunc().map_err(|_|"number too large")?.to_i64().map_err(|_|"number too large")?),
-            ("float",Value::Decimal(d))=>Value::Float(num::parse_float64_structured(d.to_fixed()).map_err(|_|"number too large")?),
-            ("str",Value::Decimal(d))=>Value::Str(text::replace(d.to_fixed(),"-","−")),
+            ("decimal", _) => return values::construct_decimal(v),
+            ("int", Value::Decimal(d)) => Value::Int(
+                d.trunc().map_err(|_| "number too large")?.to_i64().map_err(|_| "number too large")?,
+            ),
+            ("float", Value::Decimal(d)) => Value::Float(
+                num::parse_float64_structured(d.to_fixed()).map_err(|_| "number too large")?,
+            ),
+            ("str", Value::Decimal(d)) => Value::Str(text::replace(d.to_fixed(), "-", "−")),
             ("regex", _) => return values::construct_regex(v),
             ("bytes", _) => return values::construct_bytes(v),
-            ("dictionary",Value::Module(m))=>Value::Dict(m.get().fields),
-            ("dictionary",Value::Dict(_))=>v,
-            ("array", _) => return values::as_array(v),
-            ("str",Value::Bytes(bs)) => Value::Str(std::utf8::decode(bs).map_err(|_| "invalid UTF-8")?),
-            ("str",Value::Version(ps)) => Value::Str(values::format_version(ps,".")),
+            ("dictionary", Value::Module(m)) => Value::Dict(m.get().fields),
+            ("dictionary", Value::Dict(_)) => v,
+            ("array", _) => return values::as_array(v).map_err(
+                |_| "expected array, bytes, or version, found " + values::describe_type(v),
+            ),
+            ("str", Value::Bytes(bs)) => Value::Str(
+                std::utf8::decode(bs).map_err(|_| "invalid UTF-8")?,
+            ),
+            ("str", Value::Version(ps)) => Value::Str(values::format_version(ps, ".")),
             ("int", Value::Int(_)) => v,
             ("int", Value::Bool(b)) => Value::Int(
                 if b {
@@ -197,14 +249,42 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
                     0
                 },
             ),
-            ("int", Value::Float(x)) => Value::Int(
-                num::float_to_i64(x, num::Rounding::TowardZero).map_err(|_| "number too large")?,
-            ),
-            ("int", Value::Str(s)) => Value::Int(
-                num::parse_int_bits(text::replace(s, "−", "-"), radix, 64).map_err(
-                    |_| "invalid integer",
-                )?,
-            ),
+            ("int", Value::Float(x)) => {
+                if x <= -9223372036854775808.0 || x >= 9223372036854775808.0 {
+                    return Err("number too large")
+                }
+                Value::Int(
+                    if math::is_nan(x) {
+                        0
+                    } else {
+                        num::float_to_i64(x, num::Rounding::TowardZero).map_err(
+                            |_| "number too large",
+                        )?
+                    },
+                )
+            },
+            ("int", Value::Str(s)) => {
+                if s == "" {
+                    return Err("string must not be empty")
+                }
+                let raw = text::replace(s, "−", "-");
+                let n = num::parse_int_bits(raw, radix, 64).map_err(
+                    |err| {
+                        if err.to_string().contains("range") || err.to_string().contains("overflow") {
+                            if raw.starts_with("-") {
+                                "integer value is too small"
+                            } else {
+                                "integer value is too large"
+                            }
+                        } else if radix == 10 {
+                            "string contains invalid digits"
+                        } else {
+                            f"string contains invalid digits for a base {radix} integer"
+                        }
+                    },
+                )?;
+                Value::Int(n)
+            },
             ("float", Value::Ratio(x)) => Value::Float(x),
             ("float", Value::Bool(b)) => Value::Float(
                 if b {
@@ -218,55 +298,135 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
                     |_| f"invalid float: {s}",
                 )?,
             ),
-            ("float", _) => Value::Float(number(v)?),
+            ("float", Value::Float(_)) => v,
+            ("float", Value::Int(i)) => Value::Float(i.to_f64()),
+            ("float", _) => return Err(
+                "expected float, boolean, integer, decimal, ratio, or string, found "
+                    + values::describe_type(v),
+            ),
+            ("int", _) => return Err(
+                "expected integer, boolean, float, decimal, or string, found "
+                    + values::describe_type(v),
+            ),
             ("str", Value::Str(_)) => v,
             ("str", Value::Label(s)) => Value::Str(s),
             ("str", Value::Type(s)) => Value::Str(values::long_name(s)),
-            ("str",Value::Float(x))=>Value::Str(values::display_float(x)),
-            ("str",Value::Int(i))=>Value::Str(text::replace(num::format_int(i,radix).map_err(|_|"invalid integer base")?,"-","−")),
+            ("str", Value::Float(x)) => Value::Str(values::display_float(x)),
+            ("str", Value::Int(i)) => Value::Str(
+                text::replace(
+                    num::format_int(i, radix).map_err(|_| "invalid integer base")?,
+                    "-",
+                    "−",
+                ),
+            ),
             ("label", Value::Str(s)) => {
                 if s == "" {
                     return Err("label name must not be empty")
                 }
                 Value::Label(s)
             },
+            ("str", _) => return Err(
+                "expected integer, float, decimal, version, bytes, label, type, or string, found "
+                    + values::describe_type(v),
+            ),
             _ => return Err(f"cannot convert {values::type_name(v)} to {name}"),
         },
     )
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
-    if name=="selector" {return values::selector_create(name,args,named)}
-    if name.starts_with("selector.") && selector_method(name.byte_slice(9,name.byte_len())) {return values::selector_create(name.byte_slice(9,name.byte_len()),args,named)}
-    if name=="color.spot" {return values::spot_colorant(args,named)}
-    if let Some(kind)=text::cut_prefix(name,"gradient.") {return values::construct_gradient(kind,args,named)}
-    if name=="lorem" {
-        named_keys(named,"")?;arity(args,1,1)?;
-        let count=integer(args[0])?;
-        if count<0 {return Err("number must be at least zero")}
+    if name == "selector" {
+        return values::selector_create(name, args, named)
+    }
+    if name.starts_with("selector.") && selector_method(name.byte_slice(9, name.byte_len())) {
+        return values::selector_create(name.byte_slice(9, name.byte_len()), args, named)
+    }
+    if name == "color.spot" {
+        return values::spot_colorant(args, named)
+    }
+    if let Some(kind) = text::cut_prefix(name, "gradient.") {
+        return values::construct_gradient(kind, args, named)
+    }
+    if name == "lorem" {
+        if args.is_empty() {
+            return Err("missing argument: words")
+        }
+        named_keys(named, "")?;
+        arity(args, 1, 1)?;
+        let count = integer(args[0])?;
+        if count < 0 {
+            return Err("number must be at least zero")
+        }
         return Ok(Value::Str(lorem::generate(count)))
     }
-
-    if name=="int.from-bytes" || name=="float.from-bytes" {return values::from_bytes(if name=="int.from-bytes" {"int"} else {"float"},args,named)}
-    if name=="str.from-unicode" {arity(args,1,1)?;named_keys(named,"")?;return values::from_unicode(args[0])}
-    if name == "image" { return image_call(args, named) }
-    if let Some(key) = text::cut_prefix(name,"math.") { return math_builtin(key,args,named) }
-    if name == "symbol" { named_keys(named,"")?; return values::custom_symbol(args) }
-    if name=="stroke" {return values::make_stroke(args,named)}
-    if name=="direction.from" || name=="direction.to" {arity(args,1,1)?;named_keys(named,"")?;return values::side_direction(args[0],name=="direction.from")}
-
-    if has("rgb luma oklab oklch cmyk color.hsl color.hsv color.linear-rgb color.mix",name) {return values::construct_color(name,args,named)}
-    if name=="pdf" {return Err("cannot be constructed manually")}
-    if name=="pdf.attach" {return pdf_attach(args,named)}
-    if name=="numbering" {
-        if args.is_empty() {return Err("expected numbering pattern")}
-        let pattern=match args[0] {Value::Str(s)=>s,Value::Symbol(s)=>s.text,_=>return Err("expected numbering pattern")};
-        let numbers=Vec::new();
-        for i in 1..args.len() {let n=integer(args[i])?; if n<0 {return Err("number must be at least zero")} numbers.push(n.to_isize());}
-        return Ok(Value::Str(numbering::format(pattern,numbers,false)?))
+    if name == "int.from-bytes" || name == "float.from-bytes" {
+        return values::from_bytes(
+            if name == "int.from-bytes" {
+                "int"
+            } else {
+                "float"
+            },
+            args,
+            named,
+        )
     }
-    if has(LOADERS,name) {return loading::builtin(name,args,named)}
-    if let Some(key) = text::cut_prefix(name, "html.") {return html_call(key,args,named)}
+    if name == "str.from-unicode" {
+        arity(args, 1, 1)?;
+        named_keys(named, "")?;
+        return values::from_unicode(args[0])
+    }
+    if name == "image" {
+        return image_call(args, named)
+    }
+    if let Some(key) = text::cut_prefix(name, "math.") {
+        return math_builtin(key, args, named)
+    }
+    if name == "symbol" {
+        named_keys(named, "")?;
+        return values::custom_symbol(args)
+    }
+    if name == "stroke" {
+        return values::make_stroke(args, named)
+    }
+    if name == "direction.from" || name == "direction.to" {
+        arity(args, 1, 1)?;
+        named_keys(named, "")?;
+        return values::side_direction(args[0], name == "direction.from")
+    }
+    if has("rgb luma oklab oklch cmyk color.hsl color.hsv color.linear-rgb color.mix", name) {
+        return values::construct_color(name, args, named)
+    }
+    if name == "pdf" {
+        return Err("cannot be constructed manually")
+    }
+    if name == "pdf.attach" {
+        return pdf_attach(args, named)
+    }
+    if name == "numbering" {
+        if args.is_empty() {
+            return Err("expected numbering pattern")
+        }
+        let pattern = match args[0] {
+            Value::Str(s) => s,
+            Value::Symbol(s) => s.text,
+            _ => return Err("expected numbering pattern"),
+        };
+        let numbers = Vec::new();
+        for i in 1..args.len() {
+            let n = integer(args[i])?;
+            if n < 0 {
+                return Err("number must be at least zero")
+            }
+            numbers.push(n.to_isize());
+        }
+        return Ok(Value::Str(numbering::format(pattern, numbers, false)?))
+    }
+    if has(LOADERS, name) {
+        return loading::builtin(name, args, named)
+    }
+    if let Some(key) = text::cut_prefix(name, "html.") {
+        return html_call(key, args, named)
+    }
     if let Some(key) = text::cut_prefix(name, "calc.") {
         return calculate(key, args, named)
     }
@@ -274,15 +434,22 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         return range_value(args, named)
     }
     if has(ELEMENTS, name) {
-        if name=="asset" || name=="document" {return bundle_element(name,args,named)}
+        if name == "asset" || name == "document" {
+            return bundle_element(name, args, named)
+        }
         return element(name, args, named)
     }
-    if name=="datetime" || name=="duration" {
-        arity(args,0,0)?;
-        if name=="datetime" {return values::construct_datetime(named)}
+    if name == "datetime" || name == "duration" {
+        arity(args, 0, 0)?;
+        if name == "datetime" {
+            return values::construct_datetime(named)
+        }
         return values::construct_duration(named)
     }
-    if name=="version" {named_keys(named,"")?;return values::construct_version(args)}
+    if name == "version" {
+        named_keys(named, "")?;
+        return values::construct_version(args)
+    }
     if has(TYPES, name) {
         arity(args, 1, 1)?;
         named_keys(
@@ -319,25 +486,38 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         };
         arity(args, count, count)?;
         named_keys(named, "message")?;
-        let custom = values::lookup(named, "message");
-        let fallback = if name == "assert" {
-            match args[0] {
-                Value::Bool(true) => return Ok(Value::None),
-                Value::Bool(false) => "assertion failed",
-                _ => return Err("expected boolean"),
-            }
-        } else {
-            if values::equal(args[0], args[1]) == (name == "assert.eq") {
+        let prefix = match name {
+            "assert.eq" => "equality assertion failed",
+            "assert.ne" => "inequality assertion failed",
+            _ => "assertion failed",
+        };
+        let message = match values::lookup(named, "message") {
+            Some(Value::Str(s)) => Option::Some(s),
+            Some(v) => return Err("expected string, found " + values::describe_type(v)),
+            None => Option::None,
+        };
+        if name == "assert" {
+            let Value::Bool(b) = args[0] else {
+                return Err("expected boolean, found " + values::describe_type(args[0]))
+            };
+            if b {
                 return Ok(Value::None)
             }
-            f"assertion failed: {values::repr(args[0])} and {values::repr(args[1])}"
+            return Err(message.map(|s| prefix + ": " + s).unwrap_or(prefix))
+        }
+        if values::equal(args[0], args[1]) == (name == "assert.eq") {
+            return Ok(Value::None)
+        }
+        let relation = if name == "assert.eq" {
+            " was not equal to "
+        } else {
+            " was equal to "
         };
         return Err(
-            match custom {
-                Some(Value::Str(s)) => s,
-                None => fallback,
-                _ => "expected string",
-            },
+            prefix + ": "
+                + message.unwrap_or(
+                    "value " + values::repr(args[0]) + relation + values::repr(args[1]),
+                ),
         )
     }
     arity(args, 1, 1)?;
