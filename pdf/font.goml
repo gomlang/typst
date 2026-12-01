@@ -103,8 +103,26 @@ impl PdfFont {
         } else {
             0
         };
+        let cidset = if writer.archival.starts_with("a-1") && name.contains("+") {
+            let bits = bytes::Bytes::new();
+            let total = self.characters.len() + 1;
+            for i in 0..(total + 7) / 8 {
+                let remaining = total - 8 * i;
+                bits.push(
+                    if remaining >= 8 {
+                        255
+                    } else {
+                        ((255 << (8 - remaining)) & 255).to_u8()
+                    },
+                );
+            }
+            let set_id = writer.stream("", bits);
+            f"/CIDSet {set_id} 0 R"
+        } else {
+            ""
+        };
         let descriptor = writer.object(
-            f"<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [{bbox.finish()}] /Ascent {ascent} /CapHeight {ascent} /Descent {descent} /ItalicAngle {angle} /StemV 80 /FontFile2 {program} 0 R >>",
+            f"<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [{bbox.finish()}] /Ascent {ascent} /CapHeight {ascent} /Descent {descent} /ItalicAngle {angle} /StemV 80 {cidset} /FontFile2 {program} 0 R >>",
         );
         let glyphs = bytes::Bytes::new();
         glyphs.push(0);

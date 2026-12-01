@@ -1,0 +1,13 @@
+package pdfformat;
+
+use std::testing;
+
+#[test]
+fn overlapping_versions_and_duplicate_profiles() {
+    let combined = testing::expect_ok(standards(Vec::from_array(["a-2a", "ua-1"])), "compatible");
+    testing::assert(combined.version == "1.7" && combined.accessible && combined.archival == "a-2a");
+    testing::assert(standards(Vec::from_array(["a-4", "ua-1"])).is_err());
+    testing::assert(standards(Vec::from_array(["1.4", "a-4"])).is_err());
+    testing::assert(standards(Vec::from_array(["a-1b", "a-1a"])).is_err());
+    testing::assert(standards(Vec::from_array(["1.5", "1.6"])).is_err());
+}

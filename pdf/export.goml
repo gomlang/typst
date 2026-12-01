@@ -2,6 +2,8 @@ package pdf;
 
 use module::fonts;
 use module::layout;
+use module::pdfformat;
+use module::cli;
 use std::bytes;
 use std::collections;
 use std::encoding::hex;
@@ -35,7 +37,7 @@ impl Resources {
         index
     }
 
-    fn emit(self: Resources, writer: Writer) -> isize {
+    fn emit(self: Resources, writer: Writer, resource_id: isize) -> () {
         let entries = text::StringBuilder::new();
         for index in 0..self.faces.len() {
             let id = self.faces[index].emit(writer);
@@ -53,7 +55,8 @@ impl Resources {
             );
             states.write_string(f" /A{key} {id} 0 R");
         }
-        writer.object(
+        writer.define(
+            resource_id,
             f"<< /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
         )
     }
@@ -72,7 +75,15 @@ fn write_run(
     let shaped = if run.math {
         fonts_used.book.shape_math(run.text, run.size, run.math_glyph)
     } else {
-        fonts_used.book.shape_with(run.families, run.text, run.size, run.bold, run.italic, run.mono, run.rtl)
+        fonts_used.book.shape_with(
+            run.families,
+            run.text,
+            run.size,
+            run.bold,
+            run.italic,
+            run.mono,
+            run.rtl,
+        )
     };
     let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
     if styled {
@@ -144,7 +155,7 @@ fn annotation(
         },
     };
     writer.object(
-        f"<< /Type /Annot /Subtype /Link /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] {action} >>",
+        f"<< /Type /Annot /Subtype /Link /F 4 /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] {action} >>",
     )
 }
 
@@ -163,9 +174,66 @@ fn export_with_settings(
     tagged: bool,
     files: HashMap[string, Attachment],
 ) -> Result[bytes::Bytes, string] {
-    let writer = Writer::new();
+    let standards = attrs.get("pdf.standard").unwrap_or("");
+    let profile = pdfformat::standards(
+        if standards == "" {
+            Vec::new()
+        } else {
+            text::split(standards, ",")
+        },
+    )?;
+    let range = attrs.get("pdf.pages").unwrap_or("none");
+    let tag_setting = attrs.get("pdf.tagged").unwrap_or("auto");
+    if range != "none" && tag_setting == "true" {
+        return Err("cannot enable tagged PDF and export a page range")
+    }
+    let tagged = match tag_setting {
+        "true" => true,
+        "false" => false,
+        _ => tagged && range == "none",
+    };
+    if !tagged {
+        let accessible = if profile.archival.ends_with("a") {
+            profile.archival
+        } else if profile.accessible {
+            "ua-1"
+        } else {
+            ""
+        };
+        if accessible != "" {
+            return Err(
+                f"cannot set `pdf(tagged: false)` when exporting a {pdfformat::display(accessible)} document",
+            )
+        }
+    }
+    if files.len() > 0
+        && (profile.archival.starts_with("a-1") || profile.archival.starts_with("a-2")
+            || profile.archival == "a-4") {
+        return Err(f"{pdfformat::display(profile.archival)} error: embedded files are not allowed")
+    }
+    let pages = if range == "none" || range == "selected" {
+        pages
+    } else {
+        let chosen: Vec[layout::Page] = Vec::new();
+        if range != "" {
+            let ranges = cli::page_ranges(range)?;
+            for i in 0..pages.len() {
+                if cli::includes(ranges, i + 1) {
+                    chosen.push(pages[i]);
+                }
+            }
+        }
+        chosen
+    };
+    let writer = Writer {
+        objects: Vec::new(),
+        archival: profile.archival,
+        version: profile.version,
+        pretty: attrs.get("pdf.pretty").unwrap_or("") == "true",
+    };
     let catalog = writer.reserve();
     let tree = writer.reserve();
+    let resources_id = writer.reserve();
     let kids = text::StringBuilder::new();
     let resources = Resources {
         book,
@@ -184,6 +252,22 @@ fn export_with_settings(
     for i in 0..pages.len() {
         let page = pages[i];
         let id = ids[i];
+        if profile.accessible && profile.version == "1.4" {
+            for block in page.blocks {
+                if block.role == "Header" || block.role == "Footer" {
+                    return Err(
+                        "PDF/UA-1 error: headers and footers cannot be made accessible in PDF 1.4 files",
+                    )
+                }
+            }
+            for run in page.runs {
+                if run.link != "" {
+                    return Err(
+                        "PDF/UA-1 error: links and other annotations cannot be navigated accessibly in PDF 1.4 files",
+                    )
+                }
+            }
+        }
         let commands = text::StringBuilder::new();
         let annotations = text::StringBuilder::new();
         let content = PageContent {
@@ -207,16 +291,21 @@ fn export_with_settings(
         };
         writer.define(
             id,
-            f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {real(page.width)} {real(page.height)}] /Contents {stream} 0 R {annots} {structure} >>",
+            f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {real(page.width)} {real(page.height)}] /Resources {resources_id} 0 R /Contents {stream} 0 R {annots} {structure} >>",
         );
         kids.write_string(f" {id} 0 R");
     }
-    let resources_id = resources.emit(writer);
-    writer.define(
-        tree,
-        f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] /Resources {resources_id} 0 R >>",
-    );
+    if profile.archival.starts_with("a-1") && resources.alpha.len() > 0 {
+        return Err(f"{pdfformat::display(profile.archival)} error: transparency is not allowed")
+    }
+    resources.emit(writer, resources_id);
+    writer.define(tree, f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] >>");
     let (files_tree, associated) = embedded_files(writer, files, attrs);
+    let files_tree = if files_tree == "" && profile.archival == "a-4f" {
+        "/EmbeddedFiles << /Names [] >>"
+    } else {
+        files_tree
+    };
     let dest_tree = named_destinations(writer, targets);
     let names = if files_tree == "" && dest_tree == "" {
         ""
@@ -225,10 +314,20 @@ fn export_with_settings(
     };
     let structure = tags.finish(writer);
     let outlines = outline(writer, bookmarks);
-    let (info, xmp) = metadata(writer, attrs);
+    let (info, xmp) = metadata(writer, attrs, profile);
+    let output = if profile.archival == "" {
+        ""
+    } else {
+        output_intent(writer)
+    };
+    let viewer = if profile.accessible {
+        "/ViewerPreferences << /DisplayDocTitle true >>"
+    } else {
+        ""
+    };
     writer.define(
         catalog,
-        f"<< /Type /Catalog {names} {associated} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
+        f"<< /Type /Catalog {output} {viewer} {names} {associated} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
     );
     Ok(writer.finish(catalog, info))
 }

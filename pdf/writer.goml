@@ -4,10 +4,14 @@ use ecosystem::compress;
 use ecosystem::compress::zlib;
 use std::bytes;
 use std::num;
+use std::crypto::hash;
 use std::text;
 
 struct Writer {
     objects: Vec[bytes::Bytes],
+    pretty: bool,
+    archival: string,
+    version: string,
 }
 
 fn ascii(data: bytes::Bytes, value: string) -> () {
@@ -16,7 +20,7 @@ fn ascii(data: bytes::Bytes, value: string) -> () {
 
 impl Writer {
     fn new() -> Writer {
-        Writer { objects: Vec::new() }
+        Writer { objects: Vec::new(), pretty: false, archival: "", version: "1.7" }
     }
 
     fn reserve(self: Writer) -> isize {
@@ -37,7 +41,7 @@ impl Writer {
     fn stream(self: Writer, fields: string, value: bytes::Bytes) -> isize {
         let mut payload = value;
         let mut filter = "";
-        if value.len() >= 128 {
+        if !self.pretty && value.len() >= 128 {
             let limits = compress::Limits {
                 max_input_bytes: value.len(),
                 max_output_bytes: value.len(),
@@ -69,7 +73,7 @@ impl Writer {
     }
 
     fn finish(self: Writer, catalog: isize, info: isize) -> bytes::Bytes {
-        let output = bytes::Bytes::from_string("%PDF-1.7\n%");
+        let output = bytes::Bytes::from_string(f"%PDF-{self.version}\n%");
         let marker: [byte; 4] = [0xe2, 0xe3, 0xcf, 0xd3];
         for b in marker {
             output.push(b)
@@ -89,9 +93,15 @@ impl Writer {
             let digits = offset.to_string();
             ascii(output, text::repeat("0", 10 - digits.byte_len()) + digits + " 00000 n \n");
         }
+        let info_entry = if self.archival.starts_with("a-4") {
+            ""
+        } else {
+            f"/Info {info} 0 R"
+        };
+        let identifier = hash::sha256(output).byte_slice(0, 32);
         ascii(
             output,
-            f"trailer\n<< /Size {size} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{start}\n%%EOF\n",
+            f"trailer\n<< /Size {size} /Root {catalog} 0 R {info_entry} /ID [<{identifier}> <{identifier}>] >>\nstartxref\n{start}\n%%EOF\n",
         );
         output
     }

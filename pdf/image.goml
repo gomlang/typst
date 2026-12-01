@@ -108,7 +108,7 @@ fn raster_object(writer: Writer, image: layout::Image) -> Result[isize, string] 
     if image.mime == "application/pdf" {
         return import_page(writer, image.data, image.page)
     }
-    let smooth = image.scaling != "pixelated";
+    let smooth = writer.archival == "" && image.scaling != "pixelated";
     if image.mime == "image/jpeg" {
         if let Some(id) = jpeg_object(writer, image.data, smooth) {
             return Ok(id)
@@ -135,6 +135,9 @@ fn raster_object(writer: Writer, image: layout::Image) -> Result[isize, string] 
         }
     }
     let fields = image_fields(bounds.width(), bounds.height(), "DeviceRGB", 8, smooth);
+    if !opaque && writer.archival.starts_with("a-1") {
+        return Err("PDF/A-1 does not allow transparent images")
+    }
     let mask = if opaque {
         ""
     } else {

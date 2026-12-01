@@ -1,6 +1,7 @@
 package pdf;
 
 use std::bytes;
+use module::pdfformat;
 use std::text;
 
 fn pdf_text(value: string) -> string {
@@ -79,7 +80,10 @@ fn language(attrs: HashMap[string, string]) -> string {
     }
 }
 
-fn metadata(writer: Writer, attrs: HashMap[string, string]) -> (isize, isize) {
+fn metadata(writer: Writer, attrs: HashMap[string, string], profile: pdfformat::Standards) -> (
+    isize,
+    isize,
+) {
     let title = attrs.get("document.title").unwrap_or("");
     let description = attrs.get("document.description").unwrap_or("");
     let authors = metadata_values(attrs, "document.author");
@@ -108,6 +112,30 @@ fn metadata(writer: Writer, attrs: HashMap[string, string]) -> (isize, isize) {
     xmp.write_string(
         "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">",
     );
+    if profile.accessible {
+        xmp.write_string(
+            "<pdfuaid:part xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">1</pdfuaid:part>",
+        );
+    }
+    if profile.accessible && profile.archival != "" {
+        xmp.write_string(
+            "<pdfaExtension:schemas xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\"><rdf:Bag><rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema><pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI><pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix><pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>part</pdfaProperty:name><pdfaProperty:valueType>Integer</pdfaProperty:valueType><pdfaProperty:category>internal</pdfaProperty:category><pdfaProperty:description>PDF/UA part number</pdfaProperty:description></rdf:li></rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas>",
+        );
+    }
+    if profile.archival != "" {
+        let part = profile.archival.byte_slice(2, 3);
+        let id = "xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"";
+        xmp.write_string(f"<pdfaid:part {id}>{part}</pdfaid:part>");
+        if part == "4" {
+            xmp.write_string(f"<pdfaid:rev {id}>2020</pdfaid:rev>");
+        }
+        if profile.archival.len() > 3 {
+            let level = text::to_ascii_uppercase(
+                profile.archival.byte_slice(3, profile.archival.len()),
+            );
+            xmp.write_string(f"<pdfaid:conformance {id}>{level}</pdfaid:conformance>");
+        }
+    }
     if let Some((_, when)) = date {
         xmp.write_string(f"<xmp:CreateDate>{when}</xmp:CreateDate>");
     }
@@ -120,5 +148,8 @@ fn metadata(writer: Writer, attrs: HashMap[string, string]) -> (isize, isize) {
         f"<dc:format>application/pdf</dc:format><xmp:CreatorTool>{creator}</xmp:CreatorTool><pdf:Producer>{producer}</pdf:Producer>",
     );
     xmp.write_string("</rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"r\"?>");
-    (info, writer.stream("/Type /Metadata /Subtype /XML", bytes::Bytes::from_string(xmp.finish())))
+    (
+        info,
+        writer.raw_stream("/Type /Metadata /Subtype /XML", bytes::Bytes::from_string(xmp.finish())),
+    )
 }

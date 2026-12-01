@@ -2,6 +2,7 @@ package cli;
 
 use std::env;
 use module::values;
+use module::pdfformat;
 use std::math;
 use std::num;
 use std::path;
@@ -18,6 +19,9 @@ pub struct CompileOptions {
     pub creation_timestamp: Option[i64],
     pub deps: string,
     pub deps_format:string,
+    pub pdf_standard: string,
+    pub tagged_explicit: bool,
+    pub pretty_explicit: bool,
     pub tagged: bool,
     pub pretty: bool,
 }
@@ -33,6 +37,8 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let mut ppi = 144.0;
     let mut epoch:Option[string]=match env::var_structured("SOURCE_DATE_EPOCH") {Ok(s)=>Option::Some(s),Err(_)=>Option::None};
     let mut tagged:Option[bool]=None;
+    let standards:Vec[string]=Vec::new();
+    let mut pretty_explicit=false;
     let mut pretty = false;
     let mut positional = false;
     let mut i = 0;
@@ -54,12 +60,13 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
         if flag == "--no-pdf-tags" {tagged=Some(false);continue}
         if flag == "--pdf-tagged" {tagged=Some(num::parse_bool_structured(inline.unwrap_or("true")).map_err(|_| "invalid tagging option")?);continue}
         if flag == "--pretty" {
+            pretty_explicit=true;
             pretty = num::parse_bool_structured(inline.unwrap_or("true")).map_err(
                 |_| "invalid value for --pretty",
             )?;
             continue
         }
-        if flag != "--creation-timestamp" && flag != "-f" && flag != "--format" && flag != "--deps" && flag != "--deps-format" && flag != "--make-deps" && flag != "-i" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
+        if flag != "--pdf-standard" && flag != "--creation-timestamp" && flag != "-f" && flag != "--format" && flag != "--deps" && flag != "--deps-format" && flag != "--make-deps" && flag != "-i" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
             return Err(f"unexpected argument '{flag}'")
         }
         let val = match inline {
@@ -73,6 +80,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             },
         };
         match flag {
+            "--pdf-standard" => {for v in text::split(val,",") {standards.push(v);}},
             "--creation-timestamp" => {epoch=Some(val);},
             "--deps"=>{deps=val;},
             "--make-deps"=>{deps=val;deps_format="make";},
@@ -130,10 +138,14 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     if output == "" {
         return Err("output path must not be empty")
     }
+    pdfformat::standards(standards)?;
     if !ranges.is_empty() && tagged.unwrap_or(false) {return Err("cannot enable PDF tags when exporting a page range")}
     let creation_timestamp:Option[i64]=match epoch { Some(s)=>Option::Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?), None=>Option::None };
     Ok(
         CompileOptions {
+            pdf_standard:standards.join(","),
+            tagged_explicit:tagged.is_some(),
+            pretty_explicit,
             creation_timestamp,
             inputs:inputs,
             deps:deps,

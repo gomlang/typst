@@ -35,6 +35,7 @@ fn coordinates_and_unicode_scalars() -> () {
     let pages: Vec[layout::Page] = Vec::new();
     pages.push(
         layout::Page {
+                paints: HashMap::new(),
             shapes: Vec::new(),
             anchors: Vec::new(),
             images: Vec::new(),
@@ -75,6 +76,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     let pages = Vec::from_array(
         [
             layout::Page {
+                paints: HashMap::new(),
                 shapes: Vec::new(),
                 anchors: Vec::new(),
                 images: Vec::new(),
@@ -129,6 +131,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         scaling: "pixelated",
     };
     let page = layout::Page {
+                paints: HashMap::new(),
         anchors: Vec::from_array([layout::Anchor { label: "here", x: 4.0, y: 18.0 }]),
         images: Vec::from_array([image, layout::Image { x: 50.0, clip_x: 50.0, ..image }]),
         shapes: Vec::new(),

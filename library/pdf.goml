@@ -3,13 +3,6 @@ package library;
 use module::values;
 use module::values::{Value, Entry, Element};
 
-fn pdf_module() -> Value {
-    values::builtin_module(
-        "pdf",
-        Vec::from_array([Entry { key: "attach", value: Value::Builtin("pdf.attach") }]),
-    )
-}
-
 fn pdf_attach(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     arity(args, 2, 2)?;
     named_keys(named, "relationship mime-type description")?;

@@ -71,7 +71,7 @@ impl PageContent {
         if let Some(batch) = self.graphics.get(index) {
             for graphic in batch {
                 if self.tags.enabled {
-                    if graphic.alt == "" {
+                    if graphic.alt == "" || parent == 0 {
                         self.commands.write_line("/Artifact BMC");
                     } else {
                         let mcid = self.mcids.len();
@@ -104,7 +104,7 @@ impl PageContent {
             }
             let destination = self.targets.get(dest);
             let linked = dest != "" && (!dest.starts_with("#") || destination.is_some());
-            let tagged = self.tags.enabled;
+            let tagged = self.tags.enabled && parent != 0;
             let child = if tagged && linked {
                 self.writer.reserve()
             } else {
@@ -191,6 +191,22 @@ impl PageContent {
             let _ = self.runs(start, end, 0, "");
             return
         }
+        if role == "Header" || role == "Footer" || role == "Foreground" || role == "Background" {
+            let category = if role == "Header" || role == "Footer" {
+                "Pagination"
+            } else {
+                "Layout"
+            };
+            let subtype = if category == "Pagination" {
+                f"/Subtype /{role}"
+            } else {
+                ""
+            };
+            self.commands.write_line(f"/Artifact << /Type /{category} {subtype} >> BDC");
+            let _ = self.runs(start, end, 0, "");
+            self.commands.write_line("EMC");
+            return
+        }
         let id = self.writer.reserve();
         let body = if role == "LI" {
             self.writer.reserve()
@@ -256,7 +272,10 @@ impl PageContent {
                 } else {
                     "H"
                 }
-            } else if span.role == "LI" || span.role == "Formula" {
+            } else if span.role == "LI" || span.role == "Formula" || span.role == "Header"
+                || span.role == "Footer"
+                || span.role == "Background"
+                || span.role == "Foreground" {
                 span.role
             } else {
                 "P"
