@@ -20,12 +20,15 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
             let mut i = 0;
             if name == "at" {
                 c.check(1, 1, " default ")?;
-                i = offset(integer(c.args[0])?, n);
+                let index = integer(c.args[0])?;
+                i = offset(index, n);
                 if i < 0 || i >= n {
-                    return c.fallback("string index out of bounds")
+                    return c.fallback(
+                        f"no default value was specified and string index out of bounds (index: {index}, len: {n})",
+                    )
                 }
                 if !boundary(s, i) {
-                    return Result::Err("byte index is not a character boundary")
+                    return Err(f"string index {index} is not a character boundary")
                 }
             } else {
                 c.check(0, 0, " default ")?;
@@ -45,10 +48,7 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
             )
         },
         "slice" => {
-            let (i, j) = slice_bounds(c, n)?;
-            if !boundary(s, i) || !boundary(s, j) {
-                return Result::Err("byte index is not a character boundary")
-            }
+            let (i, j) = slice_bounds(c, n, "string", s)?;
             return Result::Ok(Value::Str(s.byte_slice(i, j)))
         },
         "to-unicode" => {
@@ -58,7 +58,7 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
                     return Result::Ok(Value::Int(ch.to_u32().to_i64()))
                 }
             }
-            return Result::Err("expected a single character")
+            return Result::Err("expected exactly one character")
         },
         "clusters" | "codepoints" => {
             c.check(0, 0, "")?;
@@ -147,7 +147,9 @@ fn string_method(s: string, name: string, c: Call) -> Result[Value, string] {
         },
         "replace" => {
             c.check(2, 2, " count ")?;
-            let replacement = string_value(c.args[1])?;
+            let replacement = string_value(c.args[1]).map_err(
+                |_| "expected string or function, found " + describe_type(c.args[1]),
+            )?;
             let count = integer(lookup(c.named, "count").unwrap_or(Value::Int(9223372036854775807)))?;
             return replace_with(s, c.args[0], count, |_| Ok(Value::Str(replacement)))
         },

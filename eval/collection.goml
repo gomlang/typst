@@ -113,6 +113,18 @@ impl Vm {
             }
             pairs.push(Keyed { item, key: k });
         }
+        if name == "sorted" && by.is_none() {
+            let mut ordered = true;
+            for i in 1..pairs.len() {
+                if at(node, values::compare(pairs[i].key, pairs[i - 1].key))? < 0 {
+                    ordered = false;
+                    break;
+                }
+            }
+            if ordered {
+                return Ok(Value::Array(items))
+            }
+        }
         if name == "sorted" {
             let mut width = 1;
             while width < pairs.len() {

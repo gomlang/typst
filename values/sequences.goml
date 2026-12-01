@@ -110,14 +110,17 @@ fn bytes_method(bs: Vec[byte], name: string, c: Call) -> Result[Value, string] {
         },
         "at" => {
             c.check(1, 1, " default ")?;
-            let i = offset(integer(c.args[0])?, bs.len());
+            let index = integer(c.args[0])?;
+            let i = offset(index, bs.len());
             if i < 0 || i >= bs.len() {
-                return c.fallback("byte index out of bounds")
+                return c.fallback(
+                    f"byte index out of bounds (index: {index}, len: {bs.len()}) and no default value was specified",
+                )
             }
             Ok(Value::Int(bs[i].to_i64()))
         },
         "slice" => {
-            let (start, end) = slice_bounds(c, bs.len())?;
+            let (start, end) = slice_bounds(c, bs.len(), "byte", "")?;
             let out = Vec::new();
             for i in start..end {
                 out.push(bs[i]);

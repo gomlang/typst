@@ -44,7 +44,7 @@ impl Call {
 fn integer(v: Value) -> Result[i64, string] {
     match v {
         Value::Int(i) => Result::Ok(i),
-        _ => Result::Err(f"expected integer, found {type_name(v)}"),
+        _ => Result::Err(f"expected integer, found {describe_type(v)}"),
     }
 }
 
@@ -52,7 +52,7 @@ fn string_value(v: Value) -> Result[string, string] {
     match v {
         Value::Str(s) => Result::Ok(s),
         Value::Symbol(s) => Result::Ok(s.text),
-        _ => Result::Err(f"expected string, found {type_name(v)}"),
+        _ => Result::Err(f"expected string, found {describe_type(v)}"),
     }
 }
 
@@ -64,30 +64,48 @@ fn offset(i: i64, len: isize) -> isize {
     }
 }
 
-fn slice_bounds(call: Call, len: isize) -> Result[(isize, isize), string] {
+fn slice_index(index: i64, len: isize, ty: string, s: string) -> Result[isize, string] {
+    let i = offset(index, len);
+    if i < 0 || i > len {
+        return Err(f"{ty} index out of bounds (index: {index}, len: {len})")
+    }
+    if ty == "string" && !boundary(s, i) {
+        return Err(f"string index {index} is not a character boundary")
+    }
+    Ok(i)
+}
+
+fn slice_bounds(call: Call, len: isize, ty: string, s: string) -> Result[(isize, isize), string] {
     call.check(1, 2, " count ")?;
-    let start = offset(integer(call.args[0])?, len);
-    let mut end = len;
-    if let Option::Some(c) = lookup(call.named, "count") {
-        if call.args.len() == 2 {
-            return Result::Err("`end` and `count` are mutually exclusive")
-        }
-        match num::checked_add_int64(start.to_i64(), integer(c)?) {
-            Option::Some(i) => {
-                end = offset(i, len);
+    let count = lookup(call.named, "count").unwrap_or(Value::None);
+    let end_arg = if call.args.len() == 2 {
+        call.args[1]
+    } else {
+        Value::None
+    };
+    if !equal(end_arg, Value::None) && !equal(count, Value::None) {
+        return Err("`end` and `count` are mutually exclusive")
+    }
+    let begin = integer(call.args[0])?;
+    let start = slice_index(begin, len, ty, s)?;
+    let end_index = if !equal(count, Value::None) {
+        num::checked_add_int64(start.to_i64(), integer(count)?).ok_or("index out of bounds")?
+    } else if !equal(end_arg, Value::None) {
+        integer(end_arg)?
+    } else {
+        len.to_i64()
+    };
+    let end = slice_index(end_index, len, ty, s)?;
+    Ok(
+        (
+            start,
+            if end < start {
+                start
+            } else {
+                end
             },
-            Option::None => return Result::Err("index out of bounds"),
-        }
-    } else if call.args.len() == 2 {
-        end = offset(integer(call.args[1])?, len);
-    }
-    if start < 0 || start > len || end < 0 || end > len {
-        return Result::Err("index out of bounds")
-    }
-    if end < start {
-        end = start;
-    }
-    Result::Ok((start, end))
+        ),
+    )
 }
 
 fn subset(xs: Vec[Value], start: isize, end: isize) -> Vec[Value] {
@@ -117,9 +135,12 @@ fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] 
         },
         "at" => {
             c.check(1, 1, " default ")?;
-            let i = offset(integer(c.args[0])?, n);
+            let index = integer(c.args[0])?;
+            let i = offset(index, n);
             if i < 0 || i >= n {
-                return c.fallback("array index out of bounds")
+                return c.fallback(
+                    f"array index out of bounds (index: {index}, len: {n}) and no default value was specified",
+                )
             }
             return Result::Ok(xs[i])
         },
@@ -141,7 +162,7 @@ fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] 
             return Result::Ok(Value::Bool(contains(Value::Array(xs), c.args[0])?))
         },
         "slice" => {
-            let (s, e) = slice_bounds(c, n)?;
+            let (s, e) = slice_bounds(c, n, "array", "")?;
             return Result::Ok(Value::Array(subset(xs, s, e)))
         },
         "rev" => {
@@ -221,7 +242,7 @@ fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] 
             )?;
             let size = integer(c.args[0])?.to_isize();
             if size < 1 {
-                return Result::Err("size must be positive")
+                return Result::Err("number must be positive")
             }
             let exact = name == "windows" || c.named_bool("exact", false)?;
             let mut i = 0;
@@ -250,7 +271,14 @@ fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] 
             for arg in c.args {
                 if let Value::Array(a) = arg {
                     if exact && a.len() != n {
-                        return Result::Err("arrays have different lengths")
+                        let prefix = if c.args.len() == 1 {
+                            "second array"
+                        } else {
+                            "array"
+                        };
+                        return Err(
+                            f"{prefix} has different length ({a.len()}) from first array ({n})",
+                        )
                     }
                     if a.len() < rows {
                         rows = a.len();
@@ -317,11 +345,17 @@ fn array_method(xs: Vec[Value], name: string, c: Call) -> Result[Value, string] 
             for x in xs {
                 if let Value::Array(pair) = x {
                     if pair.len() != 2 {
-                        return Result::Err("expected pairs of length 2")
+                        return Result::Err(f"expected pairs of length 2, found length {pair.len()}")
                     }
-                    insert_entry(es, string_value(pair[0])?, pair[1]);
+                    insert_entry(
+                        es,
+                        string_value(pair[0]).map_err(
+                            |_| "expected key of type string, found " + describe_type(pair[0]),
+                        )?,
+                        pair[1],
+                    );
                 } else {
-                    return Result::Err("expected (str, any) pairs")
+                    return Result::Err("expected (str, any) pairs, found " + describe_type(x))
                 }
             }
             return Result::Ok(Value::Dict(es))
@@ -337,7 +371,10 @@ fn dict_method(es: Vec[Entry], name: string, c: Call) -> Result[Value, string] {
         let key = string_value(c.args[0])?;
         return match lookup(es, key) {
             Option::Some(v) => Result::Ok(v),
-            Option::None => c.fallback(f"key \"{key}\" not found in dictionary"),
+            Option::None => c.fallback(
+                "dictionary does not contain key " + repr(Value::Str(key))
+                    + " and no default value was specified",
+            ),
         }
     }
     c.check(0, 0, "")?;
@@ -385,10 +422,25 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
             }
             if name == "at" {
                 c.check(1, 1, " default ")?;
-                if let Value::Str(_) = args[0] {
-                    return dict_method(es, name, c)
+                if let Value::Int(index) = args[0] {
+                    let i = offset(index, xs.len());
+                    if i >= 0 && i < xs.len() {
+                        return Ok(xs[i])
+                    }
+                    return c.fallback(
+                        f"no positional argument at index {index} and no default value was specified",
+                    )
                 }
-                return array_method(xs, name, c)
+                let key = string_value(args[0]).map_err(
+                    |_| "expected integer or string, found " + describe_type(args[0]),
+                )?;
+                if let Some(v) = lookup(es, key) {
+                    return Ok(v)
+                }
+                return c.fallback(
+                    "no named argument " + repr(Value::Str(key))
+                        + " and no default value was specified",
+                )
             }
         },
         Value::Duration(s) => {
@@ -408,8 +460,8 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
         Value::Content(ns) => return content_method(ns, name, c),
         Value::Int(i) => return int_method(i, name, c),
         Value::Float(x) => return float_method(x, name, c),
-        Value::Gradient(g) => return gradient_method(g,name,c),
-        Value::Spot(s) => return spot_method(s,name,c),
+        Value::Gradient(g) => return gradient_method(g, name, c),
+        Value::Spot(s) => return spot_method(s, name, c),
         Value::Color(color) => return color_method(color, name, c),
         Value::Bytes(bs) => return bytes_method(bs, name, c),
         Value::Version(ps) => {

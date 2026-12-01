@@ -189,8 +189,14 @@ fn float_method(v: f64, name: string, c: Call) -> Result[Value, string] {
 
 pub fn from_unicode(v: Value) -> Result[Value, string] {
     let i = integer(v)?;
-    if i < 0 || i > 0x10ffff || !utf8::valid_scalar(i.to_u32()) {
-        return Err("invalid Unicode codepoint")
+    if i < 0 {
+        return Err("number must be at least zero")
+    }
+    if i > 4294967295 {
+        return Err("number too large")
+    }
+    if !utf8::valid_scalar(i.to_u32()) {
+        return Err("0x" + num::format_int(i, 16).unwrap_or("") + " is not a valid codepoint")
     }
     Ok(Value::Str(char_from_u32(i.to_u32()).ok_or("invalid Unicode scalar")?.to_string()))
 }
