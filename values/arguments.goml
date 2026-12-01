@@ -1,43 +1,65 @@
 package values;
 
 pub struct Argument {
-    pub key:Option[string],
-    pub value:Value,
+    pub key: Option[string],
+    pub value: Value,
 }
 
-pub fn argument_parts(items:Vec[Argument])->(Vec[Value],Vec[Entry]) {
-    let pos=Vec::new();
-    let named=Vec::new();
+pub fn argument_parts(items: Vec[Argument]) -> (Vec[Value], Vec[Entry]) {
+    let pos = Vec::new();
+    let named = Vec::new();
     for item in items {
-        if let Some(key)=item.key { insert_entry(named,key,item.value); } else {pos.push(item.value);}
+        if let Some(key) = item.key {
+            insert_entry(named, key, item.value);
+        } else {
+            pos.push(item.value);
+        }
     }
-    return (pos,named)
+    return (pos, named)
 }
 
-pub fn argument_list(pos:Vec[Value],named:Vec[Entry])->Vec[Argument] {
-    let out=Vec::new();
-    for v in pos {out.push(Argument{key:Option::None,value:v});}
-    for e in named {out.push(Argument{key:Some(e.key),value:e.value});}
+pub fn argument_list(pos: Vec[Value], named: Vec[Entry]) -> Vec[Argument] {
+    let out = Vec::new();
+    for v in pos {
+        out.push(Argument { key: Option::None, value: v });
+    }
+    for e in named {
+        out.push(Argument { key: Some(e.key), value: e.value });
+    }
     out
 }
 
-fn arguments_repr(items:Vec[Argument])->string {
-    let out=Vec::new();
+fn arguments_repr(items: Vec[Argument]) -> string {
+    let out = Vec::new();
     for arg in items {
-        let name=if let Some(s)=arg.key {s+": "}else{""};
-        out.push(name+repr(arg.value));
+        let name = if let Some(s) = arg.key {
+            s + ": "
+        } else {
+            ""
+        };
+        out.push(name + repr(arg.value));
     }
-    "arguments("+out.join(", ")+")"
+    "arguments(" + out.join(", ") + ")"
 }
 
-fn join_arguments(left:Vec[Argument],right:Vec[Argument])->Value {
-    let replaced:HashMap[string,bool]=HashMap::new();
-    for r in right {if let Some(key)=r.key {replaced.set(key,true);}}
-    let out=Vec::new();
+fn join_arguments(left: Vec[Argument], right: Vec[Argument]) -> Value {
+    let replaced: HashMap[string, bool] = HashMap::new();
+    for r in right {
+        if let Some(key) = r.key {
+            replaced.set(key, true);
+        }
+    }
+    let out = Vec::new();
     for arg in left {
-        if let Some(key)=arg.key {if replaced.contains(key) {continue;}}
+        if let Some(key) = arg.key {
+            if replaced.contains(key) {
+                continue;
+            }
+        }
         out.push(arg);
     }
-    for arg in right {out.push(arg);}
+    for arg in right {
+        out.push(arg);
+    }
     Value::Args(out)
 }

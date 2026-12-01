@@ -242,7 +242,7 @@ impl Vm {
                     "image" | "read" | "cbor" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
                         > 0
                         && (name != "pdf.attach" || pos.len() == 1) => {
-                        let location = match pos[0] {
+                        let location:Option[(string,string)] = match pos[0] {
                             Value::Str(name) => Some((self.origin, name)),
                             Value::Path(root, absolute) => Some((root, absolute)),
                             _ => None,
