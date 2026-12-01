@@ -1,0 +1,14 @@
+package layout;
+
+use std::testing;
+
+#[test]
+fn paper_names_and_units() -> () {
+    testing::assert_eq(paper_mm("A4").unwrap_or((0.0, 0.0)).0, 210.0);
+    testing::assert_eq(paper_mm("A4").unwrap_or((0.0, 0.0)).1, 297.0);
+    testing::assert_eq(paper_mm("us-letter").unwrap_or((0.0, 0.0)).0, 215.9);
+    testing::assert_eq(paper_mm("us-letter").unwrap_or((0.0, 0.0)).1, 279.4);
+    testing::assert_eq(paper_mm("presentation-16-9").unwrap_or((0.0, 0.0)).0, 297.0);
+    testing::assert_eq(paper_mm("presentation-16-9").unwrap_or((0.0, 0.0)).1, 167.0625);
+    testing::assert_eq(paper_mm("invalid").is_none(), true);
+}

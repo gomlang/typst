@@ -1,0 +1,28 @@
+package layout;
+
+// Coordinates use PostScript points, with the origin at the page's top left.
+pub struct TextRun {
+    pub text: string,
+    pub x: f64,
+    pub y: f64, // baseline
+    pub width: f64,
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub mono: bool,
+    pub link: string,
+}
+
+pub struct Rule {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+pub struct Page {
+    pub width: f64,
+    pub height: f64,
+    pub runs: Vec[TextRun],
+    pub rules: Vec[Rule],
+}
