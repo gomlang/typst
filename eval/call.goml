@@ -354,7 +354,7 @@ impl Vm {
                 }
             }
         }
-        if name == "ref" || name == "cite" {
+        if name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link" {
             if let Value::Content(elements) = value {
                 for elem in elements { elem.fields.push(self.source_span(node)); }
             }

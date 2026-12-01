@@ -77,7 +77,12 @@ fn collect_configuration(nodes:Vec[Content], shell:Content, target:string, insid
         }
         if n.kind=="asset" || n.kind=="document" {
             if target!="bundle" || inside {
-                return Err(at(n,if n.kind=="asset" {"assets are only supported in the bundle target"}else{"constructing a document is only supported in the bundle target"}))
+                let site = context_site(n);
+                let message = if n.kind == "asset" { "assets are only supported in the bundle target" }
+                    else { "constructing a document is only supported in the bundle target" };
+                let err = eval::diagnostic(site.start, site.end, message).with_hint("try enabling the bundle target");
+                if n.kind == "document" { return Err(err.with_hint("or use a `set document(..)` rule to configure metadata")) }
+                return Err(err)
             }
             result.push(n);
             continue;

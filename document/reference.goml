@@ -232,7 +232,8 @@ fn footnote_reference(node:Content,index:RefIndex,label:string)->Result[Content,
 }
 
 fn lookup_target(node: Content, index: RefIndex, label: string) -> Result[Content, eval::Error] {
-    let target = index.labels.get(label).ok_or(at(node, f"label `<{label}>` does not exist in the document"))?;
+    let site = context_site(node);
+    let target = index.labels.get(label).ok_or(eval::diagnostic(site.start, site.end, f"label `<{label}>` does not exist in the document"))?;
     if index.duplicates.contains(label) {
         return Err(at(node, f"label `<{label}>` occurs multiple times in the document"))
     }

@@ -34,7 +34,8 @@ fn members(node: document::Content, files: Vec[document::Content], errors: Vec[e
         },
         "parbreak" | "space" | "metadata" | "context.anchor" | "counter.step" | "counter.update" | "state.update" => (),
         _ => errors.push(
-            member_error(node, f"{node.kind} is not allowed at the top-level in bundle export"),
+            member_error(node, f"{node.kind} is not allowed at the top-level in bundle export")
+                .with_hint("try wrapping the content in a `document` instead"),
         ),
     }
 }
