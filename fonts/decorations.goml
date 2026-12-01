@@ -1,0 +1,37 @@
+package fonts;
+
+use std::num::{ToFloat};
+
+pub fn decoration_metrics(face: Face, kind: string) -> (f64, f64) {
+    let post = face.table("post");
+    let height = if post == 0 {
+        0
+    } else {
+        signed16(face.data, post + 10)
+    };
+    let thickness = if height > 0 {
+        height
+    } else {
+        face.units / 12
+    };
+    let os2 = face.table("OS/2");
+    let hhea = face.table("hhea");
+    let position = match kind {
+        "line-through" => if os2 == 0 {
+            face.units / 4
+        } else {
+            signed16(face.data, os2 + 28)
+        },
+        "overline" => if hhea == 0 {
+            face.units * 4 / 5
+        } else {
+            signed16(face.data, hhea + 4)
+        },
+        _ => if post == 0 {
+            -face.units / 9
+        } else {
+            signed16(face.data, post + 8)
+        },
+    };
+    (-position.to_f64() / face.units.to_f64(), thickness.to_f64() / face.units.to_f64())
+}

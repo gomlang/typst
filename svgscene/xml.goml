@@ -145,7 +145,7 @@ fn styles(tree: Tree, n: Node, parent: HashMap[string, string]) -> HashMap[strin
             out[k] = v;
         }
     }
-    let keys = " fill fill-rule fill-opacity stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset marker-start marker-mid marker-end font-family font-size font-weight font-style font-variation-settings text-anchor dominant-baseline letter-spacing color opacity display visibility transform clip-path filter mask stop-color stop-opacity ";
+    let keys = " fill fill-rule fill-opacity stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset marker-start marker-mid marker-end font-family font-size font-weight font-style font-variation-settings text-anchor text-decoration text-decoration-line space white-space dominant-baseline letter-spacing color opacity display visibility transform clip-path filter mask stop-color stop-opacity ";
     for (k, v) in n.attrs.entries() {
         if keys.contains(" " + k + " ") {
             out[k] = v;

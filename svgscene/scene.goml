@@ -63,7 +63,12 @@ impl Scene {
             if child.tag != "#text" {
                 continue
             }
-            let text = text::fields(child.text, 100000).unwrap_or(Vec::new()).join(" ");
+            let text = if style["space"].unwrap_or("") == "preserve"
+                || style["white-space"].unwrap_or("") == "pre" {
+                child.text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+            } else {
+                text::fields(child.text, 100000).unwrap_or(Vec::new()).join(" ")
+            };
             if text == "" {
                 continue
             }
@@ -127,6 +132,37 @@ impl Scene {
                     link_below: 0.0,
                 },
             );
+            let decoration = style["text-decoration-line"].unwrap_or(
+                style["text-decoration"].unwrap_or(""),
+            );
+            if decoration != "" && decoration != "none" {
+                let face = self.fonts.face_with(families, bold, italic, false);
+                for kind in text::fields(decoration, 16).unwrap_or(Vec::new()) {
+                    if kind == "underline" || kind == "line-through" || kind == "overline" {
+                        let (pos, thick) = fonts::decoration_metrics(face, kind);
+                        page.shapes.push(
+                            layout::Shape {
+                                kind: "rect",
+                                x: start,
+                                y: y + em * (pos - thick * 0.5),
+                                width,
+                                height: em * thick,
+                                before: if kind == "line-through" {
+                                    page.runs.len()
+                                } else {
+                                    page.runs.len() - 1
+                                },
+                                fill,
+                                stroke: "none",
+                                thickness: 0.0,
+                                pen: None,
+                                even_odd: false,
+                                path: Vec::new(),
+                            },
+                        );
+                    }
+                }
+            }
             cursor.set((x + width, y));
         }
         Ok(())
