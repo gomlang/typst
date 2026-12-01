@@ -125,6 +125,12 @@ fn divide_integers(key: string, a: i64, b: i64) -> Result[Value, string] {
 }
 
 fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    calculate_spanned(key,args,named,|_,_|())
+}
+
+// Report the operand that fails validation. Errors computing a combined result
+// retain the span of the entire call.
+pub fn calculate_spanned(key:string,args:Vec[Value],named:Vec[Entry],site:(isize,string)->())->Result[Value,string] {
     named_keys(
         named,
         match key {
@@ -140,6 +146,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         }
         let mut best = args[0];
         for i in 1..args.len() {
+            site(i,"");
             let order = values::compare(args[i], best)?;
             if (key == "min" && order < 0) || (key == "max" && order > 0) {
                 best = args[i];
@@ -148,13 +155,15 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         return Ok(best)
     }
     if key == "norm" {
+        site(-1,"p");
         let p = number(values::lookup(named, "p").unwrap_or(Value::Float(2.0)))?;
         if p <= 0.0 {
             return Err("p must be greater than zero")
         }
         let mut max = 0.0;
-        for arg in args {
-            let x = magnitude(number(arg)?);
+        for i in 0..args.len() {
+            site(i,"");
+            let x = magnitude(number(args[i])?);
             if x > max {
                 max = x;
             }
@@ -176,12 +185,16 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         1
     };
     arity(args, count, count)?;
-    for arg in args {
+    for i in 0..args.len() {
+        let arg=args[i];
         if let Value::Decimal(_) = arg {
+            site(i,"");
             if has("gcd lcm fact perm binom even odd",key) {return Err(expected("integer",arg))}
             if has("sin cos tan",key) {return Err(expected("integer, float, or angle",arg))}
+            site(-1,"");
             return values::decimal_calc(key, args, named).map_err(
                 |msg| match msg {
+                    "divisor must not be zero" => {site(1,"");msg},
                     "number too large" => "the result is too large",
                     "cannot apply to decimal and float" => "cannot apply this operation to a decimal and a float",
                     _ => msg,
@@ -191,6 +204,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     }
     let v = args[0];
     if key == "abs" {
+        site(0,"");
         return Ok(
             match v {
                 Value::Int(i) => Value::Int(checked_abs(i)?),
@@ -212,6 +226,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         )
     }
     if has("gcd lcm fact perm binom even odd", key) {
+        site(0,"");
         let a = integer(v)?;
         if key == "even" || key == "odd" {
             return Ok(Value::Bool((a % 2 == 0) == (key == "even")))
@@ -219,8 +234,10 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         let b = if count == 1 {
             a
         } else {
+            site(1,"");
             integer(args[1])?
         };
+        site(-1,"");
         if key == "gcd" {
             return Ok(Value::Int(gcd(a, b)?))
         }
@@ -240,6 +257,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         }
         return Ok(Value::Int(count_choices(key, a, b)?))
     }
+    site(0,"");
     let x = match v {
         Value::Angle(r) => if has("sin cos tan", key) {
             r
@@ -249,13 +267,16 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         _ => number(v)?,
     };
     let y = if count >= 2 {
+        site(1,"");
         number(args[1])?
     } else {
         0.0
     };
+    site(-1,"");
     if key == "pow" {
         if let Value::Float(exponent) = args[1] {
             if exponent != 0.0 && !math::is_normal(exponent) {
+                site(1,"");
                 return Err("exponent may not be infinite, subnormal, or NaN")
             }
         }
@@ -264,6 +285,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         }
         if let Value::Int(n) = args[1] {
             if n < -2147483648 || n > 2147483647 {
+                site(1,"");
                 return Err("exponent is too large")
             }
             if n >= 0 {
@@ -283,6 +305,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         return Ok(Value::Float(result))
     }
     if key == "root" {
+        site(1,"");
         let n = integer(args[1])?;
         if n == 0 {
             return Err("cannot take the 0th root of a number")
@@ -422,14 +445,13 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         )
     }
     if has("rem div-euclid rem-euclid quo", key) {
+        if y==0.0 {site(1,"");return Err("divisor must not be zero")}
         if let Value::Int(a) = v {
             if let Value::Int(b) = args[1] {
                 return divide_integers(key, a, b)
             }
         }
-        if y == 0.0 {
-            return Err("divisor must not be zero")
-        }
+
         let r = float_mod(x, y);
         let q = math::trunc(x / y);
         return Ok(
@@ -463,6 +485,7 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         match key {
             "sqrt" => {
                 if x < 0.0 {
+                    site(0,"");
                     return Err("cannot take square root of negative number")
                 }
                 Value::Float(math::sqrt(x))
@@ -477,24 +500,28 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             "asinh" => Value::Float(asinh(x)),
             "acosh" => {
                 if x < 1.0 {
+                    site(0,"");
                     return Err("value must be greater than or equal to 1")
                 }
                 Value::Float(acosh(x))
             },
             "atanh" => {
                 if magnitude(x) >= 1.0 {
+                    site(0,"");
                     return Err("value must be between -1 and 1 (exclusive)")
                 }
                 Value::Float(atanh(x))
             },
             "asin" => {
                 if magnitude(x) > 1.0 {
+                    site(0,"");
                     return Err("value must be between -1 and 1")
                 }
                 Value::Angle(asin(x))
             },
             "acos" => {
                 if magnitude(x) > 1.0 {
+                    site(0,"");
                     return Err("value must be between -1 and 1")
                 }
                 Value::Angle(acos(x))
@@ -508,18 +535,22 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
             },
             "ln" => {
                 if x <= 0.0 {
+                    site(0,"");
                     return Err("value must be strictly positive")
                 }
                 Value::Float(math::log(x))
             },
             "log" => {
                 if x <= 0.0 {
+                    site(0,"");
                     return Err("value must be strictly positive")
                 }
+                site(-1,"base");
                 let base = number(values::lookup(named, "base").unwrap_or(Value::Float(10.0)))?;
                 if !math::is_normal(base) {
                     return Err("base may not be zero, NaN, infinite, or subnormal")
                 }
+                site(-1,"");
                 if base < 0.0 {
                     return Err("the result is not a real number")
                 }

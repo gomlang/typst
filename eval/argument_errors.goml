@@ -1,0 +1,164 @@
+package eval;
+
+use module::parser::{Node};
+use module::library;
+use module::values;
+use module::values::{Entry, Value};
+
+impl Vm {
+    fn calc_call(self: Vm, node: Node, key: string, args: Arguments) -> Result[Value, Error] {
+        let site = Ref::new(node);
+        library::calculate_spanned(
+            key,
+            args.pos,
+            args.named,
+            |i, name| {
+                if name != "" {
+                    site.set(self.named_site(node, name));
+                } else if i >= 0 {
+                    site.set(positional_site(node, i));
+                } else {
+                    site.set(node);
+                }
+            },
+        ).map_err(
+            |msg| {
+                let err = error(site.get(), msg);
+                if msg == "cannot apply this operation to a decimal and a float"
+                    || (msg.ends_with(", found decimal") && msg.contains("float")) {
+                    return err.with_hint(
+                        "if loss of precision is acceptable, explicitly cast the decimal to a float with `float(value)`",
+                    )
+                }
+                err
+            },
+        )
+    }
+
+    fn argument_error(self: Vm, node: Node, name: string, args: Arguments, msg: string) -> Error {
+        if msg.starts_with("unexpected argument: ") {
+            return error(self.named_pair(node, msg.byte_slice(21, msg.byte_len())), msg)
+        }
+        if msg.starts_with("the argument `") && msg.ends_with("` is positional") {
+            let key = msg.byte_slice(14, msg.byte_len() - 15);
+            return error(self.named_pair(node, key), msg).with_hint("try removing `" + key + ":`")
+        }
+        if name == "datetime" {
+            let err = error(node, msg);
+            if msg == "time is incomplete"
+                || msg == "at least one of date or time must be fully specified" {
+                err.with_hint(datetime_hint(args.named, "time", "hour minute second"));
+            }
+            if msg == "date is incomplete"
+                || msg == "at least one of date or time must be fully specified" {
+                err.with_hint(datetime_hint(args.named, "date", "year month day"));
+            }
+            return err
+        }
+        if name == "range" || name == "array.range" {
+            for i in 0..args.pos.len() {
+                if values::type_name(args.pos[i]) != "int" {
+                    return error(positional_site(node, i), msg)
+                }
+            }
+            if values::lookup(args.named, "step").is_some() {
+                return error(self.named_site(node, "step"), msg)
+            }
+        }
+        if name == "str" && msg.starts_with("base ") {
+            let err = error(self.named_site(node, "base"), msg);
+            if let Some(Value::Int(1)) = values::lookup(args.named, "base") {
+                if !args.pos.is_empty() {
+                    return err.with_hint(
+                        "generate a unary representation with `\"1\" * " + values::repr(args.pos[0])
+                            + "`",
+                    )
+                }
+            }
+            return err
+        }
+        match name {
+            "decimal" | "float" | "str" | "array" | "bytes" | "str.from-unicode" => if args.pos.len()
+                == 1 {
+                return error(positional_site(node, 0), msg)
+            },
+            "assert" if msg.starts_with("expected boolean") => return error(
+                positional_site(node, 0),
+                msg,
+            ),
+            _ => (),
+        }
+        native_call_error(node, name, args.named, msg)
+    }
+
+    fn method_error(
+        self: Vm,
+        node: Node,
+        receiver: Value,
+        name: string,
+        args: Arguments,
+        msg: string,
+    ) -> Error {
+        if msg.starts_with("unexpected argument: ") {
+            return self.argument_error(node, name, args, msg)
+        }
+        if name == "trim" && msg == "expected either `start` or `end`" {
+            return error(self.named_site(node, "at"), msg)
+        }
+        if name == "sorted" && msg.starts_with("cannot compare") {
+            return sort_error(node, msg, false)
+        }
+        let site = match name {
+            "zip" if msg.starts_with("second array has different length") => positional_site(
+                node,
+                0,
+            ),
+            "chunks" | "windows" if msg == "number must be positive" => positional_site(node, 0),
+            "bit-lshift" | "bit-rshift" if msg == "number must be at least zero" => positional_site(
+                node,
+                0,
+            ),
+            "display" if values::type_name(receiver) == "datetime" && msg.contains("at index") => positional_site(
+                node,
+                0,
+            ),
+            "replace" if msg.starts_with("expected string or function") => positional_site(node, 1),
+            "to-unicode" if msg == "expected exactly one character" => positional_site(node, 0),
+            _ => node,
+        };
+        error(site, msg)
+    }
+}
+
+fn sort_error(node: Node, msg: string, key: bool) -> Error {
+    error(node, msg).with_hint(
+        if key {
+            "consider defining the comparison with `by` or choosing a different `key`"
+        } else {
+            "consider choosing a `key` or defining the comparison with `by`"
+        },
+    )
+}
+
+fn datetime_hint(named: Vec[Entry], kind: string, keys: string) -> string {
+    let missing: Vec[string] = Vec::new();
+    for key in keys.split(" ") {
+        if values::lookup(named, key).is_none() {
+            missing.push("`" + key + "`");
+        }
+    }
+    let count = missing.len();
+    let names = if count == 1 {
+        missing[0]
+    } else if count == 2 {
+        missing.join(" and ")
+    } else {
+        missing[0] + ", " + missing[1] + ", and " + missing[2]
+    };
+    let noun = if count == 1 {
+        "argument"
+    } else {
+        "arguments"
+    };
+    f"add the {names} {noun} to get a valid {kind}"
+}

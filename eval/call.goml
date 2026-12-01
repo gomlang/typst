@@ -170,6 +170,7 @@ impl Vm {
     fn invoke_native(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
         let pos = args.pos;
         let named = args.named;
+        if name.starts_with("calc.") {return self.calc_call(node,name.byte_slice(5,name.byte_len()),args)}
         if name == "outline" {
             if let Some(Value::Symbol(sym)) = values::lookup(named, "indent") {
                 if !library::callable_symbol(sym) {
@@ -297,6 +298,16 @@ impl Vm {
         if name == "cite" && pos.len() == 1 {
             if let Value::Str(key) = pos[0] {return Err(cite_label_error(node,key));}
         }
+        if name=="decimal" {
+            let site=positional_site(node,0);
+            if site.kind=="Float" {
+                let source=self.sources.get(self.origin).unwrap_or("");
+                if site.end<=source.byte_len() {
+                    let literal=values::repr(Value::Str(spelling(source,site)));
+                    self.warn(site,"creating a decimal using imprecise float literal",Vec::from_array(["use a string in the decimal constructor to avoid loss of precision: `decimal("+literal+")`"]));
+                }
+            }
+        }
         let value = library::call(name, pos, named).map_err(|message| {
             if name=="int" && !pos.is_empty() {
                 let site = if message.starts_with("base ") {self.named_site(node,"base")} else {positional_site(node,0)};
@@ -306,7 +317,7 @@ impl Vm {
                 }
                 return err
             }
-            native_call_error(node, name, named, message)
+            self.argument_error(node,name,args,message)
         })?;
         if name=="grid" || name=="table" || name=="outline" || name=="math.cancel" {
             if let Value::Content(elements)=value {
@@ -417,12 +428,13 @@ impl Vm {
             }
         }
         if i < pos.len() {
-            return Result::Err(error(node, "unexpected argument"))
+            let site=if node.kind=="FuncCall" {positional_site(node,i)} else {closure.params_site};
+            return Result::Err(error(site,"unexpected argument"))
         }
         for entry in named {
             if !used.contains(entry.key) {
                 if sink.is_none() {
-                    return Result::Err(error(node, "unexpected argument: " + entry.key))
+                    return Result::Err(self.argument_error(node,closure.name,args,"unexpected argument: "+entry.key))
                 }
             }
         }

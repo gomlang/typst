@@ -74,7 +74,7 @@ impl Vm {
         Error,
     ] {
         if args.pos.len() > 0 {
-            return Err(error(node, "unexpected argument"))
+            return Err(error(positional_site(node,0), "unexpected argument"))
         }
         let mut key: Option[Value] = None;
         let mut by: Option[Value] = None;
@@ -116,7 +116,7 @@ impl Vm {
         if name == "sorted" && by.is_none() {
             let mut ordered = true;
             for i in 1..pairs.len() {
-                if at(node, values::compare(pairs[i].key, pairs[i - 1].key))? < 0 {
+                if values::compare(pairs[i].key, pairs[i - 1].key).map_err(|msg|sort_error(node,msg,key.is_some()))? < 0 {
                     ordered = false;
                     break;
                 }
@@ -166,7 +166,7 @@ impl Vm {
                             };
                             before
                         } else {
-                            at(node, values::compare(pairs[right].key, pairs[left].key))? >= 0
+                            values::compare(pairs[right].key, pairs[left].key).map_err(|msg|sort_error(node,msg,key.is_some()))? >= 0
                         };
                         if first {
                             out.push(pairs[left]);

@@ -75,7 +75,7 @@ impl Vm {
                             count = n;
                         }
                         return at(
-                            node,
+                            positional_site(node,1),
                             values::replace_with(
                                 s,
                                 args.pos[0],
@@ -158,7 +158,8 @@ impl Vm {
                 _ => (),
             }
         }
-        at(node, values::method(receiver, name, args.pos, args.named)).map_err(|failure| {
+        values::method(receiver,name,args.pos,args.named).map_err(|msg| {
+            let failure=self.method_error(node,receiver,name,args,msg);
             if failure.message.starts_with("cannot convert a length with non-zero em units") {
                 for message in ["use `length.to-absolute()` to resolve its em component (requires context)",
                     f"or use `length.abs.{name}()` instead to ignore its em component"] {
@@ -191,7 +192,7 @@ impl Vm {
             return Err(missing_argument(node, args, label))
         }
         if args.pos.len() > arity {
-            return Err(error(node, "unexpected argument"))
+            return Err(error(positional_site(node,arity), "unexpected argument"))
         }
         if args.named.len() > 0 {
             return Err(error(node, "unexpected argument: " + args.named[0].key))
@@ -226,7 +227,7 @@ impl Vm {
             }
             let Value::Bool(b) = v else {
                 return Result::Err(
-                    error(node, "expected boolean, found " + values::describe_type(v)),
+                    error(site, "expected boolean, found " + values::describe_type(v)),
                 )
             };
             match name {

@@ -51,6 +51,12 @@ impl Vm {
     }
 
     fn named_site(self: Vm, call: Node, key: string) -> Node {
+        let pair=self.named_pair(call,key);
+        if pair.kind=="Named" {return significant(pair)[2]}
+        call
+    }
+
+    fn named_pair(self: Vm, call: Node, key:string)-> Node {
         let Some(source) = self.sources.get(self.origin) else {
             return call
         };
@@ -65,7 +71,7 @@ impl Vm {
                 let pair = significant(child);
                 if pair.len() >= 3 && pair[0].end <= source.byte_len()
                     && spelling(source, pair[0]) == key {
-                    return pair[2]
+                    return child
                 }
             }
         }
