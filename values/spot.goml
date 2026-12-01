@@ -13,7 +13,7 @@ fn spot_repr(s:SpotColorant)->string {
 pub fn spot_colorant(args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
     Call{args,named}.check(2,2,"")?;
     let name=match args[0] {Value::None=>Option::None, Value::Str(n)=>Some(n),_=>return Err("expected string or none")};
-    let Value::Color(fallback)=args[1] else {return Err(f"expected color, found {type_name(args[1])}")};
+    let Value::Color(fallback)=args[1] else {return Err(f"expected color, found {describe_type(args[1])}")};
     if fallback.colorant.is_some() {return Err("spot color found where process color is required")}
     Ok(Value::Spot(Ref::new(SpotColorant{name,fallback})))
 }
@@ -55,7 +55,8 @@ fn mixing_space(c:Call)->Result[Value,string] {
         Value::Spot(_)=>return Ok(selected),
         Value::Builtin(s) if (" rgb luma cmyk color.linear-rgb color.hsl color.hsv oklab oklch ").contains(" "+s+" ")=>return Ok(selected),
         Value::Auto=>(),
-        _=>return Err("expected color space"),
+        Value::Builtin(_)|Value::Type(_)|Value::Func(_)=>return Err("expected `rgb`, `luma`, `cmyk`, `oklab`, `oklch`, `color.linear-rgb`, `color.hsl`, `color.hsv`, or spot colorant"),
+        _=>return Err("expected spot colorant, function, or auto, found "+describe_type(selected)),
     }
     let fallback=Value::Builtin("oklab");
     let mut common:Option[Ref[SpotColorant]]=Option::None;

@@ -95,14 +95,14 @@ fn unit_component(v: Value, bytes: bool) -> Result[f64, string] {
         Value::Int(i) => if bytes && i >= 0 && i <= 255 {
             Ok(i.to_f64() / 255.0)
         } else {
-            Err("expected color component in range")
+            if bytes {Err("number must be between 0 and 255")} else {Err("expected ratio, found integer")}
         },
         Value::Ratio(r) => if r >= 0.0 && r <= 1.0 {
             Ok(r)
         } else {
             Err("ratio must be between 0% and 100%")
         },
-        _ => Err("expected color component"),
+        _ => Err("expected "+(if bytes {"integer or ratio"} else {"ratio"})+", found "+describe_type(v)),
     }
 }
 
@@ -223,10 +223,7 @@ pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Re
         if let Value::Color(v) = args[0] {
             return Ok(Value::Color(convert_color(v, space)?))
         }
-        if let Value::Str(hex) = args[0] {
-            if space != "rgb" {
-                return Err("expected color components")
-            }
+        if let Value::Str(hex) = args[0] && space == "rgb" {
             let s = if hex.starts_with("#") {
                 hex
             } else {
@@ -234,7 +231,12 @@ pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Re
             };
             return Ok(
                 Value::Color(
-                    from_rgb(color::parse_hex(s).map_err(|_| "invalid hexadecimal color")?),
+                    from_rgb(color::parse_hex(s).map_err(|_| {
+                        for ch in text::cut_prefix(s,"#").unwrap_or(s).chars() {
+                            if !(("abcdefABCDEF0123456789").contains(ch.to_string())) {return "color string contains non-hexadecimal letters"}
+                        }
+                        "color string has wrong length"
+                    })?),
                 ),
             )
         }
@@ -244,6 +246,18 @@ pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Re
         "cmyk" => 4,
         _ => 3,
     };
+    if args.len()<n {
+        let names=match space {
+            "rgb"|"color.linear-rgb"=>"red green blue",
+            "cmyk"=>"cyan magenta yellow key/black",
+            "color.hsl"=>"hue saturation lightness",
+            "color.hsv"=>"hue saturation value",
+            "oklab"=>"lightness A B",
+            "oklch"=>"lightness chroma hue",
+            _=>"lightness",
+        };
+        return Err("missing argument: "+names.split(" ")[args.len()]+" component")
+    }
     c.check(
         n,
         if space == "cmyk" {
@@ -253,7 +267,7 @@ pub fn construct_color(space: string, args: Vec[Value], named: Vec[Entry]) -> Re
         },
         "",
     )?;
-    let bytes = space == "rgb" || space == "color.linear-rgb" || space == "luma";
+    let bytes = space == "rgb" || space == "color.linear-rgb" || space == "luma" || space=="color.hsl" || space=="color.hsv";
     let alpha = if args.len() > n {
         unit_component(args[n], bytes)?
     } else {
@@ -395,13 +409,13 @@ fn color_mix(c: Call) -> Result[Value, string] {
         let (v, weight) = match arg {
             Value::Array(pair) => {
                 if pair.len() != 2 {
-                    return Err("expected color and weight")
+                    return Err("expected a color or color-weight pair")
                 }
                 let w = match pair[1] {
                     Value::Int(n) => n.to_f64(),
                     Value::Float(x) => x,
                     Value::Ratio(x) => x,
-                    _ => return Err("expected weight"),
+                    v => return Err("expected float or ratio, found "+describe_type(v)),
                 };
                 (pair[0], w)
             },
@@ -485,18 +499,23 @@ fn color_method(c: Color, name: string, call: Call) -> Result[Value, string] {
         };
         return Ok(Value::Color(convert_color(k, c.space)?))
     }
-    call.check(1, 1, "")?;
     if name == "rotate" {
-        let h = convert_color(c, "oklch")?;
-        return Ok(
-            Value::Color(
-                convert_color(
-                    channels(h.space, h.x, h.y, h.z + hue_degrees(call.args[0])?, h.w),
-                    c.space,
-                )?,
-            ),
-        )
+        call.check(1,1," space ")?;
+        let space=match lookup(call.named,"space") {
+            Option::None=> "oklch",
+            Some(Value::Builtin(s)) if s=="oklch" || s=="color.hsl" || s=="color.hsv"=>s,
+            _=>return Err("expected `oklch`, `color.hsl`, or `color.hsv`"),
+        };
+        let h=convert_color(c,space)?;
+        let angle=hue_degrees(call.args[0])?;
+        let rotated=if space=="oklch" {
+            channels(space,h.x,h.y,h.z+angle,h.w)
+        } else {
+            channels(space,h.x+angle,h.y,h.z,h.w)
+        };
+        return Ok(Value::Color(convert_color(rotated,c.space)?))
     }
+    call.check(1,1,"")?;
     let mut f = match call.args[0] {
         Value::Ratio(r) => r,
         _ => return Err("expected ratio"),
