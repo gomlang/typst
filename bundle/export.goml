@@ -2,6 +2,7 @@ package bundle;
 
 use module::clock;
 use module::document;
+use module::eval;
 use module::html;
 use module::layout;
 use module::library;
@@ -19,18 +20,23 @@ pub struct File {
     pub data: bytes::Bytes,
 }
 
-fn members(node: document::Content, files: Vec[document::Content]) -> Result[(), string] {
+fn member_error(node: document::Content, message: string) -> eval::Error {
+    eval::diagnostic(node.start, node.end, message)
+}
+
+fn members(node: document::Content, files: Vec[document::Content], errors: Vec[eval::Error]) -> () {
     match node.kind {
         "document" | "asset" => files.push(node),
         "par" | "sequence" => {
             for child in node.children {
-                members(child, files)?;
+                members(child, files, errors);
             }
         },
         "parbreak" | "space" | "metadata" | "context.anchor" | "counter.step" | "counter.update" | "state.update" => (),
-        _ => return Err(f"{node.kind} is not allowed at the top-level in bundle export"),
+        _ => errors.push(
+            member_error(node, f"{node.kind} is not allowed at the top-level in bundle export"),
+        ),
     }
-    Ok(())
 }
 
 pub fn reject_nested(node: document::Content) -> Result[(), string] {
@@ -53,6 +59,7 @@ fn export_member(
     tagged: bool,
     ppi: Option[f64],
     snapshot: clock::Clock,
+    hints: Vec[string],
 ) -> Result[bytes::Bytes, string] {
     if node.kind == "asset" {
         return match values::lookup(node.fields, "data") {
@@ -66,10 +73,12 @@ fn export_member(
     if format == "auto" {
         format = text::to_ascii_lowercase(path::extension(name).unwrap_or(""));
     }
-    let doc = document::Document { body:node };
+    let doc = document::Document { body: node };
     let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
-        if !library::has_feature("html") {return Err("html export is only available when the `html` feature is enabled")}
+        if !library::has_feature("html") {
+            return Err("html export is only available when the `html` feature is enabled")
+        }
         return Ok(bytes::Bytes::from_string(html::export(doc, pretty)?))
     }
     if format != "pdf" && format != "png" && format != "svg" {
@@ -81,6 +90,8 @@ fn export_member(
         return pdf::export_document(pages, doc, tagged)
     }
     if pages.len() != 1 {
+        hints.push(f"the document resulted in {pages.len()} pages");
+        hints.push("documents exported to an image format only support a single page");
         return Err("expected document to have a single page")
     }
     if format == "png" {
@@ -98,42 +109,83 @@ pub fn export(
     tagged: bool,
     ppi: Option[f64],
     snapshot: clock::Clock,
-) -> Result[Vec[File], string] {
+) -> Result[Vec[File], eval::Error] {
     let nodes = Vec::new();
+    let errors = Vec::new();
     for child in doc.body.children {
-        members(child, nodes)?;
+        members(child, nodes, errors);
     }
     let result: Vec[File] = Vec::new();
-    let names: HashMap[string, bool] = HashMap::new();
+    let names: HashMap[string, document::Content] = HashMap::new();
     let parents: HashMap[string, bool] = HashMap::new();
     for node in nodes {
         let name = document::attribute(node, "path", "");
         if name == "" {
-            return Err("missing bundle path")
+            errors.push(member_error(node, "missing bundle path"));
+            continue
         }
-        if names.get(name).is_some() || parents.get(name).is_some() {
-            return Err(f"path `{name}` occurs multiple times in the bundle")
+        if let Some(first) = names.get(name) {
+            let failure = member_error(node, f"path `{name}` occurs multiple times in the bundle");
+            failure.hints.push(
+                eval::Diagnostic {
+                    start: node.start,
+                    end: node.end,
+                    message: node.kind + " paths must be unique in the bundle",
+                },
+            );
+            failure.hints.push(
+                eval::Diagnostic {
+                    start: first.start,
+                    end: first.end,
+                    message: "path is already in use here",
+                },
+            );
+            errors.push(failure);
+            continue
+        }
+        if parents.contains(name) {
+            errors.push(member_error(node, f"bundle file `{name}` is also a directory"));
+            continue
         }
         let mut parent = path::parent(name);
+        let mut conflict = false;
         while let Some(p) = parent {
-            if names.get(p).is_some() {
-                return Err(f"bundle file `{p}` is also a directory")
+            if names.contains(p) {
+                errors.push(member_error(node, f"bundle file `{p}` is also a directory"));
+                conflict = true;
+                break
             }
             parents.set(p, true);
             parent = path::parent(p);
         }
-        names.set(name, true);
+        if conflict {
+            continue
+        }
+        names.set(name, node);
         let format = document::attribute(node, "format", "auto");
         let html_file = node.kind == "document"
             && (format == "html"
                 || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
-        result.push(
-            File {
-                name: name,
-                html: html_file,
-                data: export_member(node, name, pretty, tagged, ppi, snapshot)?,
+        let hints = Vec::new();
+        match export_member(node, name, pretty, tagged, ppi, snapshot, hints) {
+            Ok(data) => result.push(File { name, html: html_file, data }),
+            Err(message) => {
+                let failure = member_error(node, message);
+                for hint in hints {
+                    failure.hints.push(
+                        eval::Diagnostic { start: node.start, end: node.end, message: hint },
+                    );
+                }
+                errors.push(failure);
             },
-        );
+        }
+    }
+    if !errors.is_empty() {
+        let first = errors[0];
+        for i in 1..errors.len() {
+            first.related.push(errors[i]);
+        }
+        return Err(first)
     }
     Ok(result)
 }
