@@ -88,8 +88,18 @@ impl Scene {
                 || (variation.contains("wght")
                     && first_number(variation.split(" ").last().unwrap_or(""), 400.0) >= 600.0);
             let italic = style["font-style"].unwrap_or("normal") != "normal";
+            let primary = self.fonts.face_with(families, bold, italic, false);
+            let axes = svg_axes(variation, weight);
+            let custom_axes = primary.supports_cff_variations()
+                && (variation != ""
+                    || (weight != "400" && weight != "normal" && weight != "bold" && weight != "700"));
+            let shaped = if custom_axes {
+                self.fonts.shape_face(primary.with_variations(axes), text, em)
+            } else {
+                self.fonts.shape_with(families, text, em, bold, italic, false, false)
+            };
             let mut width = 0.0;
-            for g in self.fonts.shape_with(families, text, em, bold, italic, false, false) {
+            for g in shaped {
                 width += g.advance;
             }
             let (x, y) = cursor.get();
@@ -106,32 +116,37 @@ impl Scene {
                 box(start, y - em, width, em),
                 view,
             )?;
-            page.runs.push(
-                layout::TextRun {
-                    link_alt: "",
-                    semantic: "",
-                    language_tag: "",
-                    artifact: "",
-                    families,
-                    source_start: 0,
-                    source_end: 0,
-                    text,
-                    x: start,
-                    y,
-                    width,
-                    size: em,
-                    bold,
-                    italic,
-                    mono: false,
-                    math: false,
-                    rtl: false,
-                    math_glyph: 0,
-                    fill,
-                    link: "",
-                    link_above: 0.0,
-                    link_below: 0.0,
-                },
-            );
+            let before = page.runs.len();
+            if custom_axes {
+                variable_glyphs(page, shaped, start, y, em, fill);
+            } else {
+                page.runs.push(
+                    layout::TextRun {
+                        link_alt: "",
+                        semantic: "",
+                        language_tag: "",
+                        artifact: "",
+                        families,
+                        source_start: 0,
+                        source_end: 0,
+                        text,
+                        x: start,
+                        y,
+                        width,
+                        size: em,
+                        bold,
+                        italic,
+                        mono: false,
+                        math: false,
+                        rtl: false,
+                        math_glyph: 0,
+                        fill,
+                        link: "",
+                        link_above: 0.0,
+                        link_below: 0.0,
+                    },
+                );
+            }
             let decoration = style["text-decoration-line"].unwrap_or(
                 style["text-decoration"].unwrap_or(""),
             );
@@ -150,7 +165,7 @@ impl Scene {
                                 before: if kind == "line-through" {
                                     page.runs.len()
                                 } else {
-                                    page.runs.len() - 1
+                                    before
                                 },
                                 fill,
                                 stroke: "none",

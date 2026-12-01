@@ -4,6 +4,7 @@ use std::collections;
 use std::env;
 use std::fs;
 use std::num;
+use std::num::{ToFloat};
 use std::path;
 use std::process;
 use std::text;
@@ -175,5 +176,10 @@ fn custom_weight(records:Vec[Record],family:string,weight:isize,italic:bool)->Op
     }
     let rec=best?;
     let Ok(data)=fs::read_bytes_structured(rec.file) else {return None};
-    Face::from_index(data,rec.index)
+    let face=Face::from_index(data,rec.index)?;
+    if face.supports_cff_variations() {
+        let settings:HashMap[string,f64]=HashMap::new();settings["wght"]=weight.to_i64().to_f64();
+        return Some(face.with_variations(settings))
+    }
+    Some(face)
 }

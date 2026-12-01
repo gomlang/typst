@@ -8,6 +8,7 @@ use std::num::{ToFloat, TryToInt};
 // one-based and relative to the beginning of their data payload.
 struct CffIndex { count:isize, offset_size:isize, offsets:isize, data:isize, end:isize }
 struct Cff {
+    version2:bool,store:isize,weights:Vec[Vec[f64]],
     base:isize,
     glyphs:CffIndex,
     global_subrs:CffIndex,
@@ -26,12 +27,16 @@ fn cff_offset(d:bytes::Bytes,p:isize,n:isize)->isize {
 }
 
 fn cff_index(d:bytes::Bytes,p:isize)->Option[CffIndex] {
-    if p<0 || p+2>d.len() {return None}
-    let count=unsigned16(d,p);
-    if count==0 {return Some(CffIndex{end:p+2,..no_index()})}
-    if p+3>d.len() {return None}
-    let width=d.get(p+2).to_isize();
-    let offsets=p+3;
+    cff_index_at(d,p,false)
+}
+fn cff_index_at(d:bytes::Bytes,p:isize,long:bool)->Option[CffIndex] {
+    let size=if long {4} else {2};
+    if p<0 || p+size>d.len() {return None}
+    let count=if long {unsigned32(d,p)} else {unsigned16(d,p)};
+    if count==0 {return Some(CffIndex{end:p+size,..no_index()})}
+    if p+size+1>d.len() {return None}
+    let width=d.get(p+size).to_isize();
+    let offsets=p+size+1;
     let data=offsets+(count+1)*width;
     if width<1 || width>4 || data>d.len() {return None}
     let last=cff_offset(d,offsets+count*width,width);
@@ -85,14 +90,14 @@ fn dict(d:bytes::Bytes,range:(isize,isize),wanted:isize)->Vec[isize] {
     Vec::new()
 }
 
-fn private_subrs(d:bytes::Bytes,base:isize,range:(isize,isize))->CffIndex {
+fn private_subrs(d:bytes::Bytes,base:isize,range:(isize,isize),version2:bool)->CffIndex {
     let v=dict(d,range,18);
     if v.len()!=2 {return no_index()}
     let start=base+v[1];
     if start<base || v[0]<0 || start+v[0]>d.len() {return no_index()}
     let sub=dict(d,(start,start+v[0]),19);
     if sub.is_empty() {return no_index()}
-    cff_index(d,start+sub[0]).unwrap_or(no_index())
+    cff_index_at(d,start+sub[0],version2).unwrap_or(no_index())
 }
 
 fn read_cff(d:bytes::Bytes,base:isize)->Option[Cff] {
@@ -109,29 +114,45 @@ fn read_cff(d:bytes::Bytes,base:isize)->Option[Cff] {
     let selects=dict(d,top,1237);
     let fd_array=if arrays.len()==1 {cff_index(d,base+arrays[0])?} else {no_index()};
     let fd_select=if selects.len()==1 {base+selects[0]} else {0};
-    Some(Cff{base,glyphs,global_subrs,local_subrs:private_subrs(d,base,top),fd_array,fd_select})
+    Some(Cff{version2:false,store:0,weights:Vec::new(),base,glyphs,global_subrs,local_subrs:private_subrs(d,base,top,false),fd_array,fd_select})
+}
+
+fn read_cff2(d:bytes::Bytes,base:isize)->Option[Cff] {
+    if base<=0 || base+5>d.len() || d.get(base)!=2 {return None}
+    let start=base+d.get(base+2).to_isize();let end=start+unsigned16(d,base+3);
+    if end>d.len(){return None}
+    let top=(start,end);let offsets=dict(d,top,17);let arrays=dict(d,top,1236);let selects=dict(d,top,1237);let vs=dict(d,top,24);
+    if offsets.len()!=1 || arrays.len()!=1 {return None}
+    let glyphs=cff_index_at(d,base+offsets[0],true)?;let global_subrs=cff_index_at(d,end,true)?;
+    let fd_array=cff_index_at(d,base+arrays[0],true)?;
+    let fd_select=if selects.is_empty(){0}else{base+selects[0]};
+    let store=if vs.is_empty(){0}else{base+vs[0]+2};
+    let local_subrs=private_subrs(d,base,entry(d,fd_array,0)?,true);
+    Some(Cff{version2:true,store,weights:region_factors(d,store,Vec::new()),base,glyphs,global_subrs,local_subrs,fd_array,fd_select})
 }
 
 fn fd_index(d:bytes::Bytes,pos:isize,glyph:isize)->isize {
     if pos<=0 || pos>=d.len() {return -1}
     if d.get(pos)==0 && pos+1+glyph<d.len() {return d.get(pos+1+glyph).to_isize()}
-    if d.get(pos)==3 {
-        let n=unsigned16(d,pos+1);
-        let mut lo=0;
-        let mut hi=n;
+    let format=d.get(pos);
+    if format==3 || format==4 {
+        let wide=format==4;let start=pos+(if wide {5} else {3});
+        let size=if wide {6} else {3};
+        let read_glyph=|p:isize|if wide {unsigned32(d,p)} else {unsigned16(d,p)};
+        let mut lo=0;let mut hi=read_glyph(pos+1);
+        if start+hi*size+(if wide{4}else{2})>d.len(){return -1}
         while lo<hi {
-            let mid=(lo+hi)/2;
-            let at=pos+3+mid*3;
-            if unsigned16(d,at)>glyph {hi=mid;}
-            else if unsigned16(d,at+3)<=glyph {lo=mid+1;}
-            else if at+3<=d.len() {return d.get(at+2).to_isize()}
-            else {break}
+            let mid=(lo+hi)/2;let at=start+mid*size;
+            if read_glyph(at)>glyph {hi=mid;}
+            else if read_glyph(at+size)<=glyph {lo=mid+1;}
+            else {return if wide {unsigned16(d,at+4)} else {d.get(at+2).to_isize()}}
         }
     }
     return -1
 }
 
 struct Pen {
+    weights:Vec[Vec[f64]],vsindex:Ref[isize],
     curves:Option[Vec[GlyphCurve]], outline:Outline, x:Ref[f64], y:Ref[f64], start:Ref[isize],
     stack:Vec[f64], storage:Vec[f64], stems:Ref[isize], width_seen:Ref[bool],
     budget:Ref[isize], local_subrs:CffIndex, global_subrs:CffIndex,
@@ -294,6 +315,20 @@ fn draw_charstring(pen:Pen,d:bytes::Bytes,stream:(isize,isize),depth:isize)->Opt
                 if draw_charstring(pen,d,entry(d,subrs,i)?,depth+1)? {return Some(true)}
                 continue
             },
+            15=>{pen.vsindex.set(operand_int(a.pop()?)?);continue},
+            16=>{
+                let count=operand_int(a.pop()?)?;let index=pen.vsindex.get();
+                if count<0 || index<0 || index>=pen.weights.len() {return None}
+                let factors=pen.weights[index];let start=a.len()-count*(1+factors.len());
+                if start<0 {return None}
+                for i in 0..count {
+                    let mut value=a[start+i];
+                    for j in 0..factors.len() {value+=factors[j]*a[start+count+i*factors.len()+j];}
+                    a[start+i]=value;
+                }
+                for _ in 0..count*factors.len() {let _=a.pop();}
+                continue
+            },
             11=>return Some(false),
             14=>{pen.close();return Some(true)},
             12=>{
@@ -368,12 +403,12 @@ fn cff_outline(d:bytes::Bytes,cff:Cff,glyph:isize,curves:Option[Vec[GlyphCurve]]
     let mut locals=cff.local_subrs;
     if cff.fd_select!=0 {
         let fd=fd_index(d,cff.fd_select,glyph);
-        locals=private_subrs(d,cff.base,entry(d,cff.fd_array,fd)?);
+        locals=private_subrs(d,cff.base,entry(d,cff.fd_array,fd)?,cff.version2);
     }
     let storage:Vec[f64]=Vec::new();
     for _ in 0..32 {storage.push(0.0);}
-    let pen=Pen{curves,outline:empty_outline(),x:Ref::new(0.0),y:Ref::new(0.0),start:Ref::new(0),
-        stack:Vec::new(),storage,stems:Ref::new(0),width_seen:Ref::new(false),budget:Ref::new(100000),
+    let pen=Pen{weights:cff.weights,vsindex:Ref::new(0),curves,outline:empty_outline(),x:Ref::new(0.0),y:Ref::new(0.0),start:Ref::new(0),
+        stack:Vec::new(),storage,stems:Ref::new(0),width_seen:Ref::new(cff.version2),budget:Ref::new(100000),
         local_subrs:locals,global_subrs:cff.global_subrs};
     let _=draw_charstring(pen,d,stream,0)?;
     pen.close();

@@ -1,0 +1,93 @@
+package svgscene;
+
+use module::fonts;
+use module::layout;
+use std::text;
+use std::num::{ToFloat};
+
+fn svg_axes(raw: string, weight: string) -> HashMap[string, f64] {
+    let axes: HashMap[string, f64] = HashMap::new();
+    if weight != "" {
+        axes["wght"] = match weight {
+            "bold" => 700.0,
+            "normal" => 400.0,
+            _ => number(weight, 400.0),
+        };
+    }
+    for pair in raw.split(",") {
+        let parts = text::fields(pair.trim(), 4).unwrap_or(Vec::new());
+        if parts.len() == 2 {
+            let tag = text::trim_chars(parts[0], "'\"");
+            if tag.byte_len() == 4 {
+                axes[tag] = number(parts[1], 0.0);
+            }
+        }
+    }
+    axes
+}
+
+fn variable_glyphs(
+    page: layout::Page,
+    shaped: Vec[fonts::ShapedGlyph],
+    start: f64,
+    baseline: f64,
+    em: f64,
+    fill: string,
+) -> () {
+    let path: Vec[layout::Segment] = Vec::new();
+    let mut cursor = start;
+    for g in shaped {
+        let scale = em / g.face.units.to_f64();
+        let ox = cursor + g.x_offset;
+        let oy = baseline - g.y_offset;
+        let mut last = (ox, oy);
+        for segment in g.face.outline(g.glyph).segments() {
+            match segment {
+                Move(p) => {
+                    last = (ox + scale * p.x, oy - scale * p.y);
+                    path.push(layout::Segment::Move(last.0, last.1));
+                },
+                Line(p) => {
+                    last = (ox + scale * p.x, oy - scale * p.y);
+                    path.push(layout::Segment::Line(last.0, last.1));
+                },
+                Quad(c, p) => {
+                    let dx = ox + scale * c.x;
+                    let dy = oy - scale * c.y;
+                    let x = ox + scale * p.x;
+                    let y = oy - scale * p.y;
+                    path.push(
+                        layout::Segment::Cubic(
+                            (last.0 + 2.0 * dx) / 3.0,
+                            (last.1 + 2.0 * dy) / 3.0,
+                            (x + 2.0 * dx) / 3.0,
+                            (y + 2.0 * dy) / 3.0,
+                            x,
+                            y,
+                        ),
+                    );
+                    last = (x, y);
+                },
+                Close => path.push(layout::Segment::Close),
+            }
+        }
+        cursor += g.advance;
+    }
+    let b = bounds(path);
+    page.shapes.push(
+        layout::Shape {
+            kind: "path",
+            x: b.x,
+            y: b.y,
+            width: b.w,
+            height: b.h,
+            before: page.runs.len(),
+            fill,
+            stroke: "none",
+            thickness: 0.0,
+            pen: None,
+            even_odd: false,
+            path: shift_path(path, -b.x, -b.y),
+        },
+    );
+}

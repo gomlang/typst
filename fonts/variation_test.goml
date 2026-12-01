@@ -1,0 +1,31 @@
+package fonts;
+
+use std::testing;
+use std::bytes;
+
+#[test]
+fn cff2_blends_per_operand_deltas_and_accepts_implicit_end_of_glyph() -> () {
+    // One CFF2 INDEX record with a 32-bit count. The charstring computes
+    // (10,20) + (20,-8)*0.5 for rmoveto, then adds a 30-unit line.
+    let data = bytes::Bytes::from_vec(
+        Vec::from_array([0, 0, 0, 1, 1, 1, 11, 149, 159, 159, 131, 141, 16, 21, 169, 139, 5, 0]),
+    );
+    let index = testing::expect_some(cff_index_at(data, 0, true), "32-bit count");
+    let table = Cff {
+        version2: true,
+        store: 0,
+        weights: Vec::from_array([Vec::from_array([0.5])]),
+        base: 0,
+        glyphs: index,
+        global_subrs: no_index(),
+        local_subrs: no_index(),
+        fd_array: no_index(),
+        fd_select: 0,
+    };
+    // Last byte of the backing store is outside the INDEX and is not painted.
+    let glyph = testing::expect_some(cff_outline(data, table, 0, None), "blended outline");
+    testing::assert_eq(glyph.points[0].x, 20.0);
+    testing::assert_eq(glyph.points[0].y, 16.0);
+    testing::assert_eq(glyph.points[1].x, 50.0);
+    testing::assert_eq(glyph.ends.len(), 1);
+}

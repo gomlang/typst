@@ -31,6 +31,7 @@ pub struct Face {
     short_locations: bool,
     outlines: isize,
     cff:Option[Cff],
+    variation_metrics:Option[VariationMetrics],
 }
 
 fn lookup(data: bytes::Bytes, tag: string) -> isize {
@@ -85,7 +86,9 @@ impl Face {
         let hhea = lookup(data, "hhea");
         let hmtx = lookup(data, "hmtx");
         let loca = lookup(data, "loca");
-        let cff = if glyf == 0 {read_cff(data,lookup(data,"CFF "))} else {None};
+        let cff = if glyf==0 {
+            if lookup(data,"CFF2")!=0 {read_cff2(data,lookup(data,"CFF2"))} else {read_cff(data,lookup(data,"CFF "))}
+        } else {None};
         if head == 0 || cmap == 0 || ((loca == 0 || glyf == 0) && cff.is_none()) || maxp == 0 || hhea == 0 || hmtx == 0 {
             return None
         }
@@ -105,7 +108,7 @@ impl Face {
         let units = unsigned16(data, head + 18);
         let metric_count = unsigned16(data, hhea + 34);
         if units == 0 || metric_count == 0 || (cmap4 == 0 && cmap12 == 0) { return None }
-        Some(Face { cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
+        Some(Face { variation_metrics:None, cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
             metrics: hmtx, metric_count, count: unsigned16(data, maxp + 4), locations: loca,
             short_locations: unsigned16(data, head + 50) == 0, outlines: glyf })
     }
@@ -168,11 +171,12 @@ impl Face {
     pub fn advance(self: Face, glyph: isize) -> isize {
         if self.metric_count == 0 { return self.units / 2 }
         let index = if glyph < self.metric_count { glyph } else { self.metric_count - 1 };
-        unsigned16(self.data, self.metrics + 4 * index)
+        let base=unsigned16(self.data,self.metrics+4*index);
+        match self.variation_metrics {Some(v)=>base+metric_delta(self.data,v,glyph),None=>base}
     }
 }
 
 fn empty_face() -> Face {
-    Face { cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
+    Face { variation_metrics:None, cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
         metrics: 0, metric_count: 0, count: 0, locations: 0, short_locations: true, outlines: 0 }
 }

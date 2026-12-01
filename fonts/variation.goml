@@ -1,0 +1,240 @@
+package fonts;
+
+use std::bytes;
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+fn f2dot14(d: bytes::Bytes, p: isize) -> f64 {
+    signed16(d, p).to_f64() / 16384.0
+}
+
+fn normalized_axes(d: bytes::Bytes, settings: HashMap[string, f64]) -> Vec[f64] {
+    let axes = axes_at(d, 0);
+    let avar = lookup(d, "avar");
+    let mapped = avar > 0 && unsigned16(d, avar) == 1 && unsigned16(d, avar + 6) == axes.len();
+    let mut pos = avar + 8;
+    let result = Vec::new();
+    for axis in axes {
+        let n = settings[axis.tag].unwrap_or(axis.default);
+        let mut t = if n < axis.default && axis.min < axis.default {
+            (n - axis.default) / (axis.default - axis.min)
+        } else if n > axis.default && axis.max > axis.default {
+            (n - axis.default) / (axis.max - axis.default)
+        } else {
+            0.0
+        };
+        if t < -1.0 {
+            t = -1.0;
+        } else if t > 1.0 {
+            t = 1.0;
+        }
+        if mapped {
+            let count = unsigned16(d, pos);
+            pos += 2;
+            for j in 1..count {
+                let end = f2dot14(d, pos + j * 4);
+                if t <= end {
+                    let x = f2dot14(d, pos + (j - 1) * 4);
+                    let y = f2dot14(d, pos + (j - 1) * 4 + 2);
+                    if end > x {
+                        t = y + (t - x) * (f2dot14(d, pos + j * 4 + 2) - y) / (end - x);
+                    }
+                    break
+                }
+            }
+            pos += 4 * count;
+        }
+        result.push(math::round(t * 16384.0) / 16384.0);
+    }
+    result
+}
+
+fn region_factors(d: bytes::Bytes, store: isize, coords: Vec[f64]) -> Vec[Vec[f64]] {
+    let sets: Vec[Vec[f64]] = Vec::new();
+    if store < 1 || unsigned16(d, store) != 1 {
+        return sets
+    }
+    let regions = store + unsigned32(d, store + 2);
+    let axes = unsigned16(d, regions);
+    let count = unsigned16(d, regions + 2);
+    let tables = unsigned16(d, store + 6);
+    if regions + 4 + count * axes * 6 > d.len() || store + 8 + tables * 4 > d.len() {
+        return sets
+    }
+    let factors = Vec::new();
+    for i in 0..count {
+        let mut scalar = 1.0;
+        for j in 0..axes {
+            let v = if j < coords.len() {
+                coords[j]
+            } else {
+                0.0
+            };
+            let at = regions + 4 + 6 * (i * axes + j);
+            let start = f2dot14(d, at);
+            let peak = f2dot14(d, at + 2);
+            let end = f2dot14(d, at + 4);
+            if peak == 0.0 || start > peak || peak > end || (start < 0.0 && end > 0.0) || v == peak {
+                continue
+            }
+            if v <= start || v >= end {
+                scalar = 0.0;
+                break
+            }
+            scalar *= if v < peak {
+                (v - start) / (peak - start)
+            } else {
+                (end - v) / (end - peak)
+            };
+        }
+        factors.push(scalar);
+    }
+    for i in 0..tables {
+        let data = store + unsigned32(d, store + 8 + 4 * i);
+        let indexes = unsigned16(d, data + 4);
+        let weights = Vec::new();
+        if data + 6 + indexes * 2 > d.len() {
+            return Vec::new()
+        }
+        for j in 0..indexes {
+            let k = unsigned16(d, data + 6 + j * 2);
+            weights.push(
+                if k < factors.len() {
+                    factors[k]
+                } else {
+                    0.0
+                },
+            );
+        }
+        sets.push(weights);
+    }
+    sets
+}
+
+struct VariationMetrics {
+    store: isize,
+    map: isize,
+    weights: Vec[Vec[f64]],
+}
+
+fn metric_delta(d: bytes::Bytes, metrics: VariationMetrics, glyph: isize) -> isize {
+    let mut outer = 0;
+    let mut inner = glyph;
+    let map = metrics.map;
+    if map > 0 && map + 4 <= d.len() {
+        let long = d.get(map) == 1;
+        let count = if long {
+            unsigned32(d, map + 2)
+        } else {
+            unsigned16(d, map + 2)
+        };
+        if count == 0 {
+            return 0
+        }
+        let fmt = d.get(map + 1).to_isize();
+        let stride = 1 + ((fmt >> 4) & 3);
+        let bits = 1 + (fmt & 15);
+        let index = if glyph < count {
+            glyph
+        } else {
+            count - 1
+        };
+        let at = map
+            + (if long {
+                6
+            } else {
+                4
+            })
+            + index * stride;
+        let v = cff_offset(d, at, stride);
+        outer = v >> bits;
+        inner = v & ((1 << bits) - 1);
+    }
+    if outer >= metrics.weights.len() {
+        return 0
+    }
+    let weights = metrics.weights[outer];
+    let table = metrics.store + unsigned32(d, metrics.store + 8 + 4 * outer);
+    if inner >= unsigned16(d, table) {
+        return 0
+    }
+    let word = unsigned16(d, table + 2);
+    let long = word & 32768 != 0;
+    let words = word & 32767;
+    if words > weights.len() {
+        return 0
+    }
+    let small = if long {
+        2
+    } else {
+        1
+    };
+    let stride = small * (weights.len() + words);
+    let mut at = table + 6 + weights.len() * 2 + stride * inner;
+    if at + stride > d.len() {
+        return 0
+    }
+    let mut sum = 0.0;
+    for i in 0..weights.len() {
+        let width = if i < words {
+            2 * small
+        } else {
+            small
+        };
+        let delta = match width {
+            4 => unsigned32(d, at).to_i32().to_isize(),
+            2 => signed16(d, at),
+            _ => d.get(at).to_i8().to_isize(),
+        };
+        sum += delta.to_f64() * weights[i];
+        at += width;
+    }
+    math::round(sum).try_to_isize().unwrap_or(0)
+}
+
+impl Face {
+    pub fn supports_cff_variations(self: Face) -> bool {
+        match self.cff {
+            Some(c) => c.version2,
+            None => false,
+        }
+    }
+
+    pub fn with_variations(self: Face, settings: HashMap[string, f64]) -> Face {
+        let Some(cff) = self.cff else {
+            return self
+        };
+        if !cff.version2 {
+            return self
+        }
+        let coords = normalized_axes(self.data, settings);
+        let hvar = self.table("HVAR");
+        let store = hvar + unsigned32(self.data, hvar + 4);
+        let map = unsigned32(self.data, hvar + 8);
+        let metrics: Option[VariationMetrics] = if hvar > 0 {
+            Some(
+                VariationMetrics {
+                    store,
+                    map: if map == 0 {
+                        0
+                    } else {
+                        hvar + map
+                    },
+                    weights: region_factors(self.data, store, coords),
+                },
+            )
+        } else {
+            None
+        };
+        let mut name = postscript_name(self.data, self.table("name"));
+        for value in coords {
+            name += f"-{math::round(value*16384.0).try_to_isize().unwrap_or(0)}";
+        }
+        Face {
+            name,
+            variation_metrics: metrics,
+            cff: Some(Cff { weights: region_factors(self.data, cff.store, coords), ..cff }),
+            ..self,
+        }
+    }
+}
