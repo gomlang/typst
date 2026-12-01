@@ -9,6 +9,9 @@ use std::text;
 use std::process;
 use std::utf8::{BytesUtf8};
 
+// Font discovery is immutable after CLI configuration. Shaping caches stay local to each book.
+static CUSTOM_CATALOG:OnceCell[Vec[Record]]=OnceCell::new();
+
 pub struct FontBook {
     cache: Vec[Option[Face]],
     assets: string,
@@ -76,13 +79,19 @@ impl FontBook {
     pub fn asset_dir(self:FontBook)->string {self.assets}
 
     pub fn system() -> FontBook {
-        FontBook::with_options(active())
+        let options=active();
+        let records=CUSTOM_CATALOG.get_or_init(||scan_paths(options.paths,false));
+        FontBook::from_catalog(options,records)
     }
 
     pub fn with_options(options:Options) -> FontBook {
+        FontBook::from_catalog(options,scan_paths(options.paths,false))
+    }
+
+    fn from_catalog(options:Options,records:Vec[Record])->FontBook {
         let cache: Vec[Option[Face]] = Vec::new();
         for _ in 0..10 { cache.push(None); }
-        FontBook { options, custom:scan_paths(options.paths,false), requested:HashMap::new(), cache, assets: locate_assets(), features: HashMap::new(), fallback: Vec::new(), unavailable: HashMap::new() }
+        FontBook { options, custom:records, requested:HashMap::new(), cache, assets: locate_assets(), features: HashMap::new(), fallback: Vec::new(), unavailable: HashMap::new() }
     }
 
     fn at(self: FontBook, index: isize) -> Face {
