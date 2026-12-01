@@ -2,6 +2,7 @@
 path = "ecosystem::typst"
 
 [dependencies]
+"ecosystem::wasm" = { path = "../wasm" }
 "ecosystem::unicode_text" = { path = "../unicode_text" }
 "ecosystem::compress" = { path = "../compress" }
 "ecosystem::datetime" = { path = "../datetime" }
@@ -13,3 +14,7 @@ path = "ecosystem::typst"
 "ecosystem::bigint" = { path = "../bigint" }
 "ecosystem::color" = { path = "../color" }
 "ecosystem::image" = { path = "../image" }
+"ecosystem::request" = { path = "../request" }
+"ecosystem::archive" = { path = "../archive" }
+"ecosystem::mime" = { path = "../mime" }
+"ecosystem::textproto" = { path = "../textproto" }

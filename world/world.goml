@@ -12,6 +12,7 @@ use module::syntax;
 
 pub struct World {
     root: string,
+    pub packages:Vec[string],
     watched:HashMap[string,(i64,i64)],
     pub main: string,
     roots: HashMap[string,string],
@@ -38,7 +39,7 @@ pub fn open(input:string, requested_root:string) -> Result[World,string] {
     let origin=if input=="-" || input=="" {path::join(root,main)} else {main};
     contained(root,origin)?;
     let source=if input=="" {""} else if input=="-" {io::read_stdin_to_string().map_err(|e|e.to_string())?} else {fs::read_file_structured(origin).map_err(|e|e.to_string())?};
-    let w=World{root:root,watched:HashMap::new(),main:origin,roots:HashMap::new(),sources:HashMap::new()};
+    let w=World{root:root,packages:package_dirs(),watched:HashMap::new(),main:origin,roots:HashMap::new(),sources:HashMap::new()};
     if input!="" && input!="-" {w.watched.set(origin,stamp(origin));}
     w.roots.set(origin,root);
     w.sources.set(origin,text::cut_prefix(source,"﻿").unwrap_or(source));
@@ -46,6 +47,8 @@ pub fn open(input:string, requested_root:string) -> Result[World,string] {
 }
 
 impl World {
+    pub fn with_packages(self:World,dirs:Vec[string]) -> World {World{packages:dirs,..self}}
+
     pub fn dependencies(self:World) -> Vec[string] {
         let cwd=env::current_dir_structured().unwrap_or(".");
         let out=Vec::new();
@@ -55,7 +58,7 @@ impl World {
     }
 
     pub fn refresh(self:World,input:string,root:string) -> Result[World,string] {
-        if input!="-" {return open(input,root)}
+        if input!="-" {let next=open(input,root)?;return Ok(World{packages:self.packages,..next})}
         let next=World{watched:HashMap::new(),sources:HashMap::new(),roots:HashMap::new(),..self};
         next.roots.set(self.main,self.root);
         next.sources.set(self.main,self.main_source());
@@ -85,7 +88,7 @@ impl World {
     }
 
     fn locate(self:World, from:string, name:string, imports:bool) -> Result[string,string] {
-        let (base,virtual_path)=if imports && name.starts_with("@") {package_entry(name)?} else {
+        let (base,virtual_path)=if imports && name.starts_with("@") {package_entry(name,self.packages)?} else {
             let (root, absolute) = self.resolve_path(from,name)?;
             (root,absolute.byte_slice(1,absolute.byte_len()))
         };
@@ -128,7 +131,7 @@ fn resolve(parent:string, name:string) -> Result[string,string] {
     Ok(components.join("/"))
 }
 
-fn package_entry(spec:string) -> Result[(string,string),string] {
+fn package_entry(spec:string,dirs:Vec[string]) -> Result[(string,string),string] {
     let (namespace,tail)=text::cut(spec.byte_slice(1,spec.byte_len()),"/").ok_or("package specification is missing name")?;
     let (name,version)=text::cut(tail,":").ok_or("package specification is missing version")?;
     for id in [namespace,name] {
@@ -138,11 +141,10 @@ fn package_entry(spec:string) -> Result[(string,string),string] {
     let parts=text::split(version,".");
     if parts.len()!=3 {return Err("package version must have three components")}
     for part in parts {num::parse_uint_bits(part,10,32).map_err(|_| "invalid package version")?;}
-    let data_dir=env::var_structured("HOME").unwrap_or("");
-    let dirs=Vec::from_array([
-        env::var_structured("TYPST_PACKAGE_PATH").unwrap_or(path::join(env::var_structured("XDG_DATA_HOME").unwrap_or(path::join(data_dir,".local/share")),"typst/packages")),
-        env::var_structured("TYPST_PACKAGE_CACHE_PATH").unwrap_or(path::join(env::var_structured("XDG_CACHE_HOME").unwrap_or(path::join(data_dir,".cache")),"typst/packages")),
-    ]);
+    let suffix=namespace+"/"+name+"/"+version;
+    if namespace=="preview" && !fs::exists(path::join(path::join(dirs[0],suffix),"typst.toml")) && !fs::exists(path::join(path::join(dirs[1],suffix),"typst.toml")) {
+        obtain_preview(name,version,dirs[1])?;
+    }
     for dir in dirs {
         let base=path::join(dir,namespace+"/"+name+"/"+version);
         let manifest=path::join(base,"typst.toml");
@@ -151,8 +153,37 @@ fn package_entry(spec:string) -> Result[(string,string),string] {
         let pkg=toml::field(parsed,"package").ok_or("missing package section")?;
         if toml::field(pkg,"name").and_then(toml::as_string).unwrap_or("")!=name {return Err("package name does not match its manifest")}
         if toml::field(pkg,"version").and_then(toml::as_string).unwrap_or("")!=version {return Err("package version does not match its manifest")}
+        if let Some(required)=toml::field(pkg,"compiler").and_then(toml::as_string) {
+            let mut v=required;
+            let count=text::split(v,".").len();
+            if count==1 {v+=".0.0";} else if count==2 {v+=".0";}
+            let need=version_parts(v).ok_or("invalid compiler version in manifest")?;
+            if newer(need,Vec::from_array([0.to_u64(),15.to_u64(),1.to_u64()])) {
+                return Err(f"package requires Typst {required} or newer (current version is 0.15.1)")
+            }
+        }
         let entry=toml::field(pkg,"entrypoint").and_then(toml::as_string).ok_or("missing package entrypoint")?;
         return Ok((fs::canonicalize(base).map_err(|e|e.to_string())?,resolve("",entry)?))
     }
     Err(f"package {spec} was not found in local package directories")
+}
+
+pub fn package_dirs() -> Vec[string] {
+    let data_dir=env::var_structured("HOME").unwrap_or("");
+    Vec::from_array([
+        env::var_structured("TYPST_PACKAGE_PATH").unwrap_or(path::join(env::var_structured("XDG_DATA_HOME").unwrap_or(path::join(data_dir,".local/share")),"typst/packages")),
+        env::var_structured("TYPST_PACKAGE_CACHE_PATH").unwrap_or(path::join(env::var_structured("XDG_CACHE_HOME").unwrap_or(path::join(data_dir,".cache")),"typst/packages")),
+    ])
+}
+
+pub fn output_path(root:string,name:string) -> Result[string,string] {
+    let parts=text::split(resolve("",name)?,"/");
+    let mut parent=root;
+    for i in 0..parts.len()-1 {
+        let dir=path::join(parent,parts[i]);
+        if !fs::exists(dir) {fs::create_dir(dir).map_err(|e|e.to_string())?;}
+        parent=fs::canonicalize(dir).map_err(|e|e.to_string())?;
+        contained(root,parent)?;
+    }
+    Ok(path::join(parent,parts[parts.len()-1]))
 }
