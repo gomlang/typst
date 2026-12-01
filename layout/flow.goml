@@ -186,6 +186,7 @@ impl Flow {
                 continue
             }
             let baseline = baseline + item.style.shift;
+            let half_leading = dimension(item.style.leading_rule,item.style.size,item.style.size,0.65*item.style.size)*0.5;
             decorate(page, item.style, x, baseline, item.width);
             match item.kind {
                 InlineKind::Note(n) => {
@@ -261,6 +262,8 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
+                                    link_above: item.ascent + half_leading,
+                                    link_below: item.descent + half_leading,
                                     semantic: item.style.semantic,
                                     language_tag: language_tag(item.style),
                                     artifact: item.style.artifact,
@@ -289,6 +292,8 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                link_above: item.ascent + half_leading,
+                                link_below: item.descent + half_leading,
                                 semantic: item.style.semantic,
                                 language_tag: language_tag(item.style),
                                 artifact: item.style.artifact,
@@ -316,6 +321,8 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
+                            link_above: item.ascent + half_leading,
+                            link_below: item.descent + half_leading,
                             semantic: item.style.semantic,
                             language_tag: language_tag(item.style),
                             artifact: item.style.artifact,
@@ -558,6 +565,8 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
+                    link_above: line.ascent+p.leading*0.5,
+                    link_below: line.descent+p.leading*0.5,
                     semantic: if role == "LI" {"/Lbl"} else {style.semantic},
                     language_tag: language_tag(style),
                     artifact: style.artifact,

@@ -12,7 +12,7 @@ struct Tags {
     children: text::StringBuilder,
     parents: Vec[string],
     ids: HashMap[string, isize],
-    lists: HashMap[string,ListTree],
+    lists: HashMap[string, ListTree],
     list_order: Vec[string],
     tables: HashMap[string, TableTree],
     table_order: Vec[string],
@@ -36,7 +36,8 @@ impl Tags {
             root,
             document,
             ids: HashMap::new(),
-            lists: HashMap::new(), list_order: Vec::new(),
+            lists: HashMap::new(),
+            list_order: Vec::new(),
             tables: HashMap::new(),
             table_order: Vec::new(),
             children: text::StringBuilder::new(),
@@ -59,7 +60,9 @@ impl Tags {
             nums.write_string(f" {k} {self.parents[k]}");
         }
         for key in self.list_order {
-            if let Some(list) = self.lists.get(key) {list.emit(writer);}
+            if let Some(list) = self.lists.get(key) {
+                list.emit(writer);
+            }
         }
         for key in self.table_order {
             if let Some(t) = self.tables.get(key) {
@@ -135,9 +138,23 @@ impl PageContent {
                             let y = im.clip_y;
                             let right = x + im.clip_width;
                             let bottom = y + im.clip_height;
-                            let rect = bounds(Vec::from_array([self.coordinates.point(x,y),self.coordinates.point(right,y),self.coordinates.point(x,bottom),self.coordinates.point(right,bottom)]));
+                            let rect = bounds(
+                                Vec::from_array(
+                                    [
+                                        self.coordinates.point(x, y),
+                                        self.coordinates.point(right, y),
+                                        self.coordinates.point(x, bottom),
+                                        self.coordinates.point(right, bottom),
+                                    ],
+                                ),
+                            );
                             let attr = f"/A [<< /O /Layout /Placement /Block /BBox [{rect}] >>]";
-                            let lang = if im.language_tag != "" && im.language_tag != self.tags.language {f"/Lang {pdf_text(im.language_tag)}"} else {""};
+                            let lang = if im.language_tag != ""
+                                && im.language_tag != self.tags.language {
+                                f"/Lang {pdf_text(im.language_tag)}"
+                            } else {
+                                ""
+                            };
                             let alt = pdf_text(im.alt);
                             let mcid = self.mcids.len();
                             let fig = self.writer.object(
@@ -149,7 +166,9 @@ impl PageContent {
                             marked = true;
                         }
                     }
-                    if !marked {self.commands.write_line("/Artifact BMC");}
+                    if !marked {
+                        self.commands.write_line("/Artifact BMC");
+                    }
                 }
                 self.commands.write_string(graphic.commands);
                 if self.tags.enabled {
@@ -159,7 +178,14 @@ impl PageContent {
         }
     }
 
-    fn runs(self: PageContent, start: isize, end: isize, parent: isize, role: string, block_lang: string) -> string {
+    fn runs(
+        self: PageContent,
+        start: isize,
+        end: isize,
+        parent: isize,
+        role: string,
+        block_lang: string,
+    ) -> string {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
@@ -193,37 +219,45 @@ impl PageContent {
                         roles.push(style);
                     }
                 }
-                if wrappers.len() > 0 { container = wrappers[wrappers.len()-1]; }
+                if wrappers.len() > 0 {
+                    container = wrappers[wrappers.len() - 1];
+                }
             }
             let child = if tagged && linked {
                 self.writer.reserve()
             } else {
                 container
             };
-            let mcid = self.mcids.len();
-            if tagged {
-                self.mcids.push(child);
-                let tag = if linked {
-                    "Link"
-                } else {
-                    role
-                };
-                let lang = if first.language_tag != "" && (first.language_tag != block_lang || wrappers.len() > 0) {
-                    f"/Lang {pdf_text(first.language_tag)}"
-                } else {""};
-                self.commands.write_line(f"/{tag} << /MCID {mcid} {lang} >> BDC");
-            }
-            let refs = text::StringBuilder::new();
+            let tag = if linked {
+                "Link"
+            } else {
+                role
+            };
+            let lang = if first.language_tag != ""
+                && (first.language_tag != block_lang || wrappers.len() > 0) {
+                f"/Lang {pdf_text(first.language_tag)}"
+            } else {
+                ""
+            };
+            let areas: Vec[LinkArea] = Vec::new();
+            let ids: Vec[isize] = Vec::new();
             let mut k = i;
             while k < j {
                 let first_line = self.page.runs[k];
-                let mut right = first_line.x + first_line.width;
+                let mut left = first_line.x;
+                let mut right = left + first_line.width;
+                let mut top = first_line.y - first_line.link_above;
+                let mut bottom = first_line.y + first_line.link_below;
+                if tagged {
+                    let mcid = self.mcids.len();
+                    self.mcids.push(child);
+                    ids.push(mcid);
+                    self.commands.write_line(f"/{tag} << /MCID {mcid} {lang} >> BDC");
+                }
                 let mut next = k;
                 while next < j {
                     let run = self.page.runs[next];
-                    if linked && next > k
-                        && (run.y != first_line.y || run.size != first_line.size
-                            || run.x < first_line.x) {
+                    if linked && next > k && run.y != first_line.y {
                         break
                     }
                     write_run(
@@ -234,38 +268,69 @@ impl PageContent {
                         run,
                         self.page.height,
                     );
+                    if run.x < left {
+                        left = run.x;
+                    }
                     if run.x + run.width > right {
                         right = run.x + run.width;
                     }
+                    if run.y - run.link_above < top {
+                        top = run.y - run.link_above;
+                    }
+                    if run.y + run.link_below > bottom {
+                        bottom = run.y + run.link_below;
+                    }
                     next += 1;
                 }
+                if tagged {
+                    self.commands.write_line("EMC");
+                }
                 if linked {
-                    let struct_key = if tagged {
-                        self.tags.parent_key(f"{child} 0 R")
-                    } else {
-                        -1
-                    };
-                    let area = layout::TextRun { width: right - first_line.x, ..first_line };
-                    let annot = annotation(
-                        self.writer,
-                        area,
-                        self.coordinates,
-                        self.id,
-                        struct_key,
-                        destination,
-                    );
-                    self.annotations.write_string(f" {annot} 0 R");
-                    refs.write_string(f" << /Type /OBJR /Pg {self.id} 0 R /Obj {annot} 0 R >>");
+                    areas.push(LinkArea { left, right, top, bottom });
                 }
                 k = next;
             }
+            let refs = text::StringBuilder::new();
+            let combined = self.writer.version != "1.4" && self.writer.version != "1.5";
+            for n in 0..areas.len() {
+                if combined && n > 0 {
+                    break
+                }
+                let struct_key = if tagged {
+                    self.tags.parent_key(f"{child} 0 R")
+                } else {
+                    -1
+                };
+                let boxes = if combined {
+                    areas
+                } else {
+                    Vec::from_array([areas[n]])
+                };
+                let annot = annotation(
+                    self.writer,
+                    dest,
+                    boxes,
+                    self.coordinates,
+                    self.id,
+                    struct_key,
+                    destination,
+                );
+                self.annotations.write_string(f" {annot} 0 R");
+                refs.write_string(f" << /Type /OBJR /Pg {self.id} 0 R /Obj {annot} 0 R >>");
+            }
             if tagged {
-                self.commands.write_line("EMC");
-                let mut content = self.reference(mcid);
+                let content_items = text::StringBuilder::new();
+                for n in 0..ids.len() {
+                    content_items.write_string(" " + self.reference(ids[n]));
+                    if n == 0 && linked {
+                        content_items.write_string(refs.finish());
+                    }
+                }
+                let mut content = content_items.finish();
                 if linked {
                     self.writer.define(
                         child,
-                        f"<< /Type /StructElem /S /Link /P {container} 0 R /Pg {self.id} 0 R /K [{content}{refs.finish()}] >>",
+                        f"<< /Type /StructElem /S /Link /P {container} 0 R /Pg {self.id} 0 R /K [{content}] >>",
                     );
                     content = f"{child} 0 R";
                 }
@@ -273,8 +338,15 @@ impl PageContent {
                 while depth > 0 {
                     depth -= 1;
                     let wrapper = wrappers[depth];
-                    let outer = if depth == 0 {parent} else {wrappers[depth-1]};
-                    self.writer.define(wrapper, f"<< /Type /StructElem /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>");
+                    let outer = if depth == 0 {
+                        parent
+                    } else {
+                        wrappers[depth - 1]
+                    };
+                    self.writer.define(
+                        wrapper,
+                        f"<< /Type /StructElem /S /{roles[depth]} /P {outer} 0 R /Pg {self.id} 0 R /K [{content}] >>",
+                    );
                     content = f"{wrapper} 0 R";
                 }
                 kids.write_string(f" {content}");
@@ -338,7 +410,7 @@ impl PageContent {
             role
         };
         let mut block_lang = self.page.runs[start].language_tag;
-        for i in start+1..end {
+        for i in start + 1..end {
             if self.page.runs[i].language_tag != block_lang {
                 block_lang = self.tags.language;
                 break
@@ -346,7 +418,9 @@ impl PageContent {
         }
         let lang = if block_lang != "" && block_lang != self.tags.language {
             f"/Lang {pdf_text(block_lang)}"
-        } else {""};
+        } else {
+            ""
+        };
         let children = self.runs(start, end, body, actual, block_lang);
         if role == "LI" {
             self.writer.define(
@@ -404,7 +478,7 @@ impl PageContent {
             self.block(cursor, span.start, "P", "", parent, siblings);
             if self.tags.enabled {
                 if let Some(item) = span.list {
-                    self.list_item(item,span,parent,siblings);
+                    self.list_item(item, span, parent, siblings);
                     cursor = span.end;
                     continue
                 }
@@ -443,7 +517,18 @@ impl PageContent {
                 }
                 self.block(span.start, span.end, role, "", list, items);
             } else {
-                self.block(span.start, span.end, role, if span.role == "H" {span.title} else {""}, parent, siblings);
+                self.block(
+                    span.start,
+                    span.end,
+                    role,
+                    if span.role == "H" {
+                        span.title
+                    } else {
+                        ""
+                    },
+                    parent,
+                    siblings,
+                );
             }
             cursor = span.end;
         }

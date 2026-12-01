@@ -113,7 +113,7 @@ fn write_run(
     }
     let size = real(run.size);
     let shaped = if run.math {
-        fonts_used.book.shape_math(run.text, run.size, run.math_glyph)
+        fonts_used.book.shape_math_with(run.families,run.text, run.size, run.math_glyph)
     } else {
         fonts_used.book.shape_with(
             run.families,
@@ -171,9 +171,17 @@ fn write_run(
     }
 }
 
+struct LinkArea {
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+}
+
 fn annotation(
     writer: Writer,
-    run: layout::TextRun,
+    target: string,
+    areas: Vec[LinkArea],
     coordinates: Coordinates,
     page: isize,
     parent_key: isize,
@@ -184,16 +192,44 @@ fn annotation(
     } else {
         ""
     };
-    let rect = coordinates.link_rect(run);
+    let points = Vec::new();
+    let list = text::StringBuilder::new();
+    for area in areas {
+        for (x, y) in coordinates.link_quad(area) {
+            points.push((x, y));
+            list.write_string(f" {real(x)} {real(y)}");
+        }
+    }
+    let multi = areas.len() > 1;
+    let quads = if multi {
+        f"/QuadPoints [{list.finish()}]"
+    } else {
+        ""
+    };
+    let rect = expanded_bounds(
+        points,
+        if multi {
+            0.001
+        } else {
+            0.0
+        },
+    );
+    let description = if target.starts_with("mailto:") {
+        "Email " + target.byte_slice(7, target.byte_len())
+    } else if target.starts_with("tel:") {
+        "Telephone " + target.byte_slice(4, target.byte_len())
+    } else {
+        target
+    };
     let action = match destination {
         Some(position) => f"/Dest {position}",
         None => {
-            let uri = hex::encode_upper(bytes::Bytes::from_string(run.link));
+            let uri = hex::encode_upper(bytes::Bytes::from_string(target));
             f"/A << /Type /Action /S /URI /URI <{uri}> >>"
         },
     };
     writer.object(
-        f"<< /Type /Annot /Subtype /Link /F 4 /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{rect}] /Border [0 0 0] {action} >>",
+        f"<< /Type /Annot /Subtype /Link /F 4 /P {page} 0 R {tags} /Contents {pdf_text(description)} /Rect [{rect}] {quads} /Border [0 0 0] {action} >>",
     )
 }
 
@@ -278,7 +314,7 @@ fn export_with_settings(
     let resources_id = writer.reserve();
     let kids = text::StringBuilder::new();
     let resources = Resources::new(book, 0);
-    let tags = Tags {language: language(attrs), ..Tags::new(writer, tagged)};
+    let tags = Tags { language: language(attrs), ..Tags::new(writer, tagged) };
     let bookmarks: Vec[Bookmark] = Vec::new();
     let ids: Vec[isize] = Vec::new();
     for _ in pages {

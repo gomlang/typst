@@ -60,7 +60,11 @@ fn coordinates_and_unicode_scalars() -> () {
 #[test]
 fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
-        semantic: "", language_tag: "en", artifact: "",
+        link_above: 8.0,
+        link_below: 2.2,
+        semantic: "",
+        language_tag: "en",
+        artifact: "",
         families: Vec::new(),
         source_start: 0,
         source_end: 5,
@@ -79,7 +83,8 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         link: "",
     };
     let heading = layout::BlockSpan {
-        list: None, cell: None,
+        list: None,
+        cell: None,
         start: 0,
         end: 1,
         role: "H",
@@ -263,7 +268,15 @@ fn table_spans_include_empty_cells_and_header_associations() {
     };
     for cell in[tag, layout::CellTag { row: 1, col: 1, cols: 1, header: false, ..tag }] {
         page.blocks.push(
-            layout::BlockSpan { list: None, cell: Some(cell), start: 0, end: 0, title: "", role: "", level: 0 },
+            layout::BlockSpan {
+                list: None,
+                cell: Some(cell),
+                start: 0,
+                end: 0,
+                title: "",
+                role: "",
+                level: 0,
+            },
         );
     }
     let data = testing::expect_ok(export(Vec::from_array([page])), "table").as_slice();
@@ -349,7 +362,11 @@ fn transformed_links_target_outer_page_and_keep_form_structure() {
     let child = empty_page();
     child.runs.push(
         layout::TextRun {
-            semantic: "", language_tag: "en", artifact: "",
+            link_above: 8.0,
+            link_below: 2.2,
+            semantic: "",
+            language_tag: "en",
+            artifact: "",
             families: Vec::new(),
             source_start: 0,
             source_end: 1,
@@ -394,4 +411,34 @@ fn transformed_links_target_outer_page_and_keep_form_structure() {
     ] {
         testing::assert(bytes::contains(data, text.to_bytes().as_slice()));
     }
+}
+
+#[test]
+fn embeds_svg_paths_as_vector_forms() {
+    let page = empty_page();
+    let data = bytes::Bytes::from_string(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='60'><path fill='red' d='M 0 0 L 75 5 L 8 52 Z'/></svg>",
+    );
+    page.images.push(
+        layout::Image {
+            language_tag: "en",
+            page: 1,
+            alt: "Triangle",
+            before: 0,
+            x: 5.0,
+            y: 6.0,
+            width: 48.0,
+            height: 36.0,
+            clip_x: 5.0,
+            clip_y: 6.0,
+            clip_width: 48.0,
+            clip_height: 36.0,
+            scaling: "auto",
+            mime: "image/svg+xml",
+            data,
+        },
+    );
+    let out = testing::expect_ok(export(Vec::from_array([page])), "SVG image").as_slice();
+    testing::assert(bytes::contains(out, b"/Subtype /Form".as_slice()));
+    testing::assert(!bytes::contains(out, b"/Subtype /Image".as_slice()));
 }

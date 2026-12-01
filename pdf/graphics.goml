@@ -179,7 +179,12 @@ struct Graphic {
     image: Option[layout::Image],
 }
 
-fn add_graphic(batches: HashMap[isize, Vec[Graphic]], index: isize, commands: string, image: Option[layout::Image]) {
+fn add_graphic(
+    batches: HashMap[isize, Vec[Graphic]],
+    index: isize,
+    commands: string,
+    image: Option[layout::Image],
+) {
     if commands == "" {
         return
     }
@@ -206,7 +211,7 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
     }
     for image in page.images {
         let command = text::StringBuilder::new();
-        resources.images.place(writer, image, page.height, command)?;
+        resources.images.place(writer, resources, image, page.height, command)?;
         add_graphic(batches, image.before, command.finish(), Some(image));
     }
     for rule in page.rules {

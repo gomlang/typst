@@ -2,6 +2,7 @@ package pdf;
 
 use module::layout;
 use module::media;
+use module::svgscene;
 use std::bytes;
 use std::crypto::hash;
 use std::text;
@@ -104,9 +105,24 @@ fn png_object(writer: Writer, data: bytes::Bytes, smooth: bool) -> Option[isize]
     )
 }
 
-fn raster_object(writer: Writer, image: layout::Image) -> Result[isize, string] {
+fn image_object(writer: Writer, resources: Resources, image: layout::Image) -> Result[isize, string] {
     if image.mime == "application/pdf" {
         return import_page(writer, image.data, image.page)
+    }
+    if image.mime == "image/svg+xml" {
+        if resources.depth >= 32 {
+            return Err("SVG images are nested too deeply")
+        }
+        if let Ok(frame) = svgscene::read(image.data) {
+            if frame.width <= 0.0 || frame.height <= 0.0 {
+                return Err("invalid SVG viewport")
+            }
+            let inner = Resources::new(resources.book, resources.depth + 1);
+            let (dict, data) = frame_stream(writer, inner, frame)?;
+            let scale = f"{real(1.0/frame.width)} 0 0 {real(1.0/frame.height)} 0 0";
+            let fields = f"/Type /XObject /Subtype /Form /FormType 1 /Matrix [{scale}] /BBox [0 0 {real(frame.width)} {real(frame.height)}] /Resources {dict} 0 R";
+            return Ok(writer.stream(fields, data))
+        }
     }
     let smooth = writer.archival == "" && image.scaling != "pixelated";
     if image.mime == "image/jpeg" {
@@ -158,6 +174,7 @@ impl ImageBank {
     fn place(
         self: ImageBank,
         writer: Writer,
+        resources: Resources,
         image: layout::Image,
         page_height: f64,
         out: text::StringBuilder,
@@ -166,7 +183,7 @@ impl ImageBank {
         let id = match self.names.get(key) {
             Some(n) => n,
             None => {
-                let n = raster_object(writer, image)?;
+                let n = image_object(writer, resources, image)?;
                 self.objects.push(n);
                 self.names.set(key, n);
                 n

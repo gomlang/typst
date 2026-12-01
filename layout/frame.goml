@@ -5,6 +5,8 @@ use module::values;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub link_above: f64,
+    pub link_below: f64,
     pub semantic: string,
     pub language_tag: string,
     pub artifact:string,

@@ -46,25 +46,23 @@ impl Coordinates {
         ((self.d * px - self.c * py) / det, (self.a * py - self.b * px) / det)
     }
 
-    fn link_rect(self: Coordinates, run: layout::TextRun) -> string {
-        let left = run.x;
-        let right = run.x + run.width;
-        let top = run.y - run.size * 0.8;
-        let bottom = run.y + run.size * 0.22;
-        bounds(
-            Vec::from_array(
-                [
-                    self.point(left, top),
-                    self.point(right, top),
-                    self.point(left, bottom),
-                    self.point(right, bottom),
-                ],
-            ),
+    fn link_quad(self: Coordinates, area: LinkArea) -> Vec[(f64, f64)] {
+        Vec::from_array(
+            [
+                self.point(area.left, area.bottom),
+                self.point(area.right, area.bottom),
+                self.point(area.right, area.top),
+                self.point(area.left, area.top),
+            ],
         )
     }
 }
 
 fn bounds(points: Vec[(f64, f64)]) -> string {
+    expanded_bounds(points, 0.0)
+}
+
+fn expanded_bounds(points: Vec[(f64, f64)], padding: f64) -> string {
     let mut l = points[0].0;
     let mut r = l;
     let mut b = points[0].1;
@@ -83,7 +81,7 @@ fn bounds(points: Vec[(f64, f64)]) -> string {
             t = y;
         }
     }
-    f"{real(l)} {real(b)} {real(r)} {real(t)}"
+    f"{real(l-padding)} {real(b-padding)} {real(r+padding)} {real(t+padding)}"
 }
 
 fn form_bbox(space: Coordinates, g: layout::Group, h: f64) -> string {
@@ -143,4 +141,31 @@ impl PageContent {
         self.commands.write_line(f"/G{form} Do");
         Ok(())
     }
+}
+
+fn frame_stream(writer: Writer, inner: Resources, frame: layout::Page) -> Result[
+    (isize, bytes::Bytes),
+    string,
+] {
+    let commands = text::StringBuilder::new();
+    let content = PageContent {
+        stream: 0,
+        bookmarks: Vec::new(),
+        coordinates: Coordinates::page(frame.width, frame.height),
+        writer,
+        resources: inner,
+        tags: Tags::new(writer, false),
+        page: frame,
+        id: 0,
+        commands,
+        annotations: text::StringBuilder::new(),
+        mcids: Vec::new(),
+        graphics: graphics(writer, inner, frame)?,
+        targets: HashMap::new(),
+    };
+    let _ = content.render(Vec::new());
+    check_resources(writer, inner)?;
+    let dict = writer.reserve();
+    inner.emit(writer, dict);
+    Ok((dict, bytes::Bytes::from_string(commands.finish())))
 }

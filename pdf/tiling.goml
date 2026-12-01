@@ -34,6 +34,9 @@ fn tiling_pattern(
         return Err("tiling patterns are nested too deeply")
     }
     let frame = tile.frame.get();
+    if writer.accessible && frame_contains_link(frame) {
+        return Err("PDF/UA-1 error: PDF artifacts may not contain links")
+    }
     let width = tile.width;
     let height = tile.height;
     let sx = width + tile.gap_x;
@@ -42,33 +45,28 @@ fn tiling_pattern(
         return Err("tiling cell and repetition step must be positive")
     }
     let inner = Resources::new(resources.book, resources.depth + 1);
-    let commands = text::StringBuilder::new();
-    let content = PageContent {
-        stream: 0,
-        bookmarks: Vec::new(),
-        coordinates: Coordinates::page(frame.width, frame.height),
-        writer,
-        resources: inner,
-        tags: Tags::new(writer, false),
-        page: frame,
-        id: 0,
-        commands,
-        annotations: text::StringBuilder::new(),
-        mcids: Vec::new(),
-        graphics: graphics(writer, inner, frame)?,
-        targets: HashMap::new(),
-    };
-    let _ = content.render(Vec::new());
-    check_resources(writer, inner)?;
-    let dict = writer.reserve();
-    inner.emit(writer, dict);
+    let (dict, commands) = frame_stream(writer, inner, frame)?;
     let c = math::cos(tile.angle);
     let s = math::sin(tile.angle);
     let x = left + tile.offset_x - height * s;
     let y = page.height - top - tile.offset_y - height * c;
     let fields = f"/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {real(width)} {real(height)}] /XStep {real(sx)} /YStep {real(sy)} /Matrix [{real(c)} {real(-s)} {real(s)} {real(c)} {real(x)} {real(y)}] /Resources {dict} 0 R";
-    let id = writer.stream(fields, bytes::Bytes::from_string(commands.finish()));
+    let id = writer.stream(fields, commands);
     resources.tiles.set(cache, id);
     resources.patterns.ids.push(Pattern { id, mask: 0 });
     Ok(id)
+}
+
+fn frame_contains_link(frame: layout::Page) -> bool {
+    for run in frame.runs {
+        if run.link != "" {
+            return true
+        }
+    }
+    for group in frame.groups {
+        if frame_contains_link(group.frame.get()) {
+            return true
+        }
+    }
+    false
 }

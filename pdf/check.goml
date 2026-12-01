@@ -16,6 +16,37 @@ fn visible_text(node: document::Content) -> bool {
     false
 }
 
+fn has_element(node: document::Content, kind: string) -> bool {
+    if node.kind == kind {
+        return true
+    }
+    for child in node.children {
+        if has_element(child, kind) {
+            return true
+        }
+    }
+    false
+}
+
+fn figure_described(node: document::Content) -> bool {
+    let alt = document::attribute(node, "alt", "");
+    if alt != "" && alt != "none" {
+        return true
+    }
+    if node.kind == "text" && node.text.trim() != "" {
+        return true
+    }
+    if node.kind == "table" || node.kind == "raw" {
+        return true
+    }
+    for child in node.children {
+        if figure_described(child) {
+            return true
+        }
+    }
+    false
+}
+
 fn check_structure(node: document::Content, artifact: bool, decoration: string) -> Result[
     (),
     string,
@@ -28,6 +59,22 @@ fn check_structure(node: document::Content, artifact: bool, decoration: string) 
     }
     if node.kind == "heading" && !visible_text(node) {
         return Err("PDF/UA-1 error: heading title is empty")
+    }
+    if node.kind == "figure" {
+        if !figure_described(node) {
+            return Err("PDF/UA-1 error: missing alt text")
+        }
+        if has_element(node, "table") && has_element(node, "figure.caption")
+            && document::attribute(node, "caption", "") != "" {
+            return Err("PDF/UA-1 error: invalid table (Table) structure")
+        }
+    }
+    if (node.kind == "link" || node.kind == "term")
+        && (has_element(node, "parbreak") || has_element(node, "colbreak")
+            || has_element(node, "pagebreak")) {
+        return Err(
+            "PDF/UA-1 error: invalid document structure, this element's PDF tag would be split up",
+        )
     }
     let decorated = node.kind == "underline" || node.kind == "overline" || node.kind == "strike";
     if decorated && decoration != "" && decoration != node.kind {
@@ -50,6 +97,11 @@ fn check_structure(node: document::Content, artifact: bool, decoration: string) 
 fn check_headings(pages: Vec[layout::Page]) -> Result[(), string] {
     let mut previous = 0;
     for page in pages {
+        for run in page.runs {
+            if run.artifact != "" && run.link != "" {
+                return Err("PDF/UA-1 error: PDF artifacts may not contain links")
+            }
+        }
         for block in page.blocks {
             if block.role != "H" {
                 continue
