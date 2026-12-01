@@ -59,42 +59,28 @@ fn nav_body(
             h.attrs.set("outlined", "false");
             children.push(h);
         }
+        let parents:Vec[isize]=Vec::new();
         for i in 0..items.len() {
             let item = items[i];
-            if node_property(item, "outlined", "true") == "false" {
-                continue
-            }
             let e = query_elements(Vec::from_array([item]))[0];
             if !matches(e, selector).map_err(|m| at(node, m))? {
                 continue
             }
             let level = num::parse_int_structured(attribute(item, "depth", "1")).unwrap_or(1);
-            if level > max_level {
+            while !parents.is_empty() && parents[parents.len()-1]>=level {let _=parents.pop();}
+            if node_property(item,"outlined","true")=="false" || level > max_level {
                 continue
             }
+            parents.push(level);
             let token = attribute(item, "label", "outline-" + (i + 1).to_string());
             item.attrs.set("outline-id", token);
             let kids = if item.kind == "figure" {
-                let result = Vec::new();
-                for child in item.children {
-                    if child.kind == "caption" || child.kind == "figure.caption" {
-                        for c in child.children {
-                            result.push(c);
-                        }
-                    }
-                }
-                if result.is_empty() {
-                    if let Some(Value::Content(c)) = values::lookup(item.fields, "caption") {
-                        for k in from_elements(c, node.start, node.end) {
-                            result.push(k);
-                        }
-                    }
-                }
-                result
+                figure_caption(item).children
             } else {
                 item.children.copy()
             };
             let entry = content("outline.entry", "", kids, node.start, node.end);
+            entry.attrs.set("tree-level",parents.len().to_string());
             entry.attrs.set("level", level.to_string());
             entry.attrs.set("target", token);
             let mut prefix = attribute(item, "number", "");
@@ -111,7 +97,7 @@ fn nav_body(
             entry.attrs.set(
                 "separator",
                 if item.kind == "figure" {
-                    ": "
+                    figure_separator(item, figure_caption(item))
                 } else {
                     " "
                 },

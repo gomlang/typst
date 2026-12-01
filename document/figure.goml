@@ -1,0 +1,25 @@
+package document;
+
+use module::values;
+
+pub fn figure_caption(node: Content) -> Content {
+    let body = match values::lookup(node.fields, "caption") {
+        Some(values::Value::Content(elements)) => from_elements(elements, node.start, node.end),
+        Some(values::Value::Str(s)) => Vec::from_array([leaf(s, node)]),
+        _ => Vec::new(),
+    };
+    if body.len() == 1 && body[0].kind == "figure.caption" {
+        return body[0]
+    }
+    Content { kind: "figure.caption", children: body, ..node }
+}
+
+pub fn figure_separator(node: Content, caption: Content) -> string {
+    let local = match attribute(node, "text.lang", "en") {
+        "zh" => " ",
+        "fr" => ". – ",
+        "ru" => ". ",
+        _ => ": ",
+    };
+    node_property(caption, "separator", attribute(node, "figure.caption.separator", local))
+}

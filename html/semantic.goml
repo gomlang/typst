@@ -72,16 +72,10 @@ fn figure_node(c: document::Content, ctx: Context) -> Result[Node, string] {
     for block in document::paragraphs(c.children) {
         append(block, fig.children, ctx)?;
     }
-    let content = field_body(c, "caption");
-    if content.len() == 0 {
+    let caption = document::figure_caption(c);
+    if caption.children.is_empty() {
         return Ok(fig)
     }
-    let single = content.len() == 1 && content[0].kind == "figure.caption";
-    let caption = if single {
-        content[0]
-    } else {
-        document::Content { kind: "figure.caption", children: content, ..c }
-    };
     let n = element("figcaption");
     let number = property(c, "number", "");
     let lang = property(c, "text.lang", "en");
@@ -92,16 +86,10 @@ fn figure_node(c: document::Content, ctx: Context) -> Result[Node, string] {
     );
     let supplement = model_field(c, "supplement", default);
     if number != "" && supplement != "none" {
-        let sep = match lang {
-            "zh" => " ",
-            "fr" => ". – ",
-            "ru" => ". ",
-            _ => ": ",
-        };
         if supplement != "" {
             n.children.push(characters(supplement + " "));
         }
-        n.children.push(characters(number + model_field(caption, "separator", sep)));
+        n.children.push(characters(number + document::figure_separator(c, caption)));
     }
     convert_children(caption, n.children, ctx)?;
     let position = model_field(
