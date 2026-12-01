@@ -23,12 +23,15 @@ fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Conte
     }
     let body = values::Value::Content(to_elements(nodes));
     let output = match r.transform {
-        values::Value::Func(_) | values::Value::Builtin(_) => vm.invoke(
-            r.span,
-            r.transform,
-            Vec::from_array([body]),
-            Vec::new(),
-        )?,
+        values::Value::Func(_) | values::Value::Builtin(_) => {
+            if vm.target_name()=="bundle" {return Ok(pending_transform(r,nodes));}
+            let ctx=if nodes.len()==1 {vm.styled(contextual_fields(nodes[0],Vec::new())).contextual()}else{vm.contextual()};
+            match ctx.invoke(r.span,r.transform,Vec::from_array([body]),Vec::new()) {
+                Ok(value)=>value,
+                Err(e) if e.message=="query requires a document context" || e.message=="can only be used when context is known" => return Ok(pending_transform(r,nodes)),
+                Err(e)=>return Err(e),
+            }
+        },
         _ => r.transform,
     };
     Ok(displayed(output, r.span.start, r.span.end))
@@ -43,6 +46,24 @@ fn style_deep(node: Content, styles: Styles) {
     }
     for child in node.children {
         style_deep(child, styles);
+    }
+}
+
+fn apply_outer_style(node:Content,styles:Styles) {
+    for (k,v) in styles.typed.entries() {
+        if let Some(inner)=values::lookup(node.fields,k) {
+            if k=="text.size" {
+                let size=fold_size(inner,v);
+                values::insert_entry(node.fields,k,size);
+                node.attrs.set(k,scalar(size));
+            }
+        }else{values::insert_entry(node.fields,k,v);}
+    }
+    for (k,v) in styles.attrs.entries() {
+        if !node.attrs.contains(k) {node.attrs.set(k,v);}
+    }
+    if node.kind!="document" {
+        for child in node.children {apply_outer_style(child,styles);}
     }
 }
 
@@ -138,7 +159,7 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
         if matches {
             let target=if r.styled {item} else {input};
             let shown = transformed(vm, r, Vec::from_array([target]))?;
-            if !r.styled {
+            if !r.styled && !(shown.len()==1 && shown[0].kind=="show.transform") {
                 if let Some(tag) = preserved_tag(target, shown) {
                     out.push(tag);
                 }
@@ -146,7 +167,7 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             for result in shown {
                 out.push(result);
             }
-        } else if n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" {
+        } else if n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
             out.push(defer_recipe(item,r));
         } else {
             out.push(item);
@@ -246,7 +267,7 @@ fn code_rule(vm: eval::Vm, source: string, rule: parser::Node, tail: parser::Nod
         let target=set_rule(vm, source, rule, styles)?;
         let nodes = displayed(vm.eval(source, tail)?, tail.start, tail.end);
         for n in nodes {
-            style_deep(n, styles);
+            apply_outer_style(n, styles);
         }
         if let Some(mark)=configuration(target,styles,rule) {nodes.insert(0,mark);}
         return Ok(values::Value::Content(to_elements(nodes)))

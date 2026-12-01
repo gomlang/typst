@@ -1,0 +1,35 @@
+package document;
+
+use module::values;
+use module::values::{Value,Entry};
+
+// Text sizes form an affine expression in the surrounding font size.
+fn fold_size(inner:Value,outer:Value)->Value {
+    if let Value::Length(pt,em)=inner {
+        if let Value::Length(base,relative)=outer {
+            return Value::Length(pt+em*base,em*relative)
+        }
+    }
+    inner
+}
+
+fn contextual_fields(n:Content,inherited:Vec[Entry])->Vec[Entry] {
+    let fields=inherited.copy();
+    for f in n.fields {
+        if f.key.contains("."){values::insert_entry(fields,f.key,f.value);}
+        if n.kind=="text" && !f.key.contains(".") && f.key!="body" && f.key!="text" && !f.key.starts_with("__"){
+            values::insert_entry(fields,"text."+f.key,f.value);
+        }
+    }
+    let mut size=values::lookup(inherited,"text.size").unwrap_or(Value::Length(11.0,0.0));
+    if let Some(rule)=values::lookup(n.fields,"text.size") {
+        let before=values::lookup(inherited,"__text_size_rule").unwrap_or(Value::None);
+        if !values::equal(rule,before) {size=fold_size(rule,size);}
+        values::insert_entry(fields,"__text_size_rule",rule);
+    }
+    if n.kind=="text" {
+        if let Some(inner)=values::lookup(n.fields,"size") {size=fold_size(inner,size);}
+    }
+    values::insert_entry(fields,"text.size",size);
+    fields
+}

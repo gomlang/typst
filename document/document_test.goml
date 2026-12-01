@@ -328,3 +328,19 @@ fn bundle_documents_realize_with_independent_targets_and_queries() {
     testing::assert(flat(doc.body).contains("html"));
     testing::assert(flat(doc.body).contains("B"));
 }
+
+#[test]
+fn show_transforms_have_implicit_styles_and_locations() {
+    let source="#set text(lang:\"de\")\n#show heading: it => [#text.lang #target() #query(heading).len() #(here()==it.location()) #it.body]\n= Heading";
+    let doc=testing::expect_ok(compile(source),"contextual heading show");
+    testing::assert_eq(flat(doc.body),"de paged 1 true Heading");
+}
+
+#[test]
+fn relative_text_sizes_follow_the_enclosing_font() {
+    for s in [
+        "#set text(20pt)\n#set text(2em)\n#context assert.eq(text.size,40pt)",
+        "#set text(20pt)\n#text(2em)[#context assert.eq(text.size,40pt)]",
+        "#{set text(20pt); set text(2em); context assert.eq(text.size,40pt)}"
+    ] {let _=testing::expect_ok(compile(s),"relative contextual text size");}
+}

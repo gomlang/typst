@@ -88,3 +88,47 @@ fn apply_deferred(vm: eval::Vm, node: Content, body: Vec[Content]) -> Result[
     }
     Ok(result)
 }
+
+fn pending_transform(r:Recipe,nodes:Vec[Content])->Vec[Content] {
+    let result=content("show.transform","",Vec::new(),r.span.start,r.span.end);
+    result.fields.push(Entry{key:"func",value:r.transform});
+    result.fields.push(Entry{key:"input",value:Value::Content(to_elements(nodes))});
+    if !values::equal(r.selector,Value::None) && nodes.len()==1 {
+        result.fields.push(Entry{key:"tag",value:Value::Bool(true)});
+        for (k,v) in nodes[0].attrs.entries(){result.attrs.set(k,v);}
+        for f in nodes[0].fields {if f.key.contains("."){result.fields.push(f);}}
+    }
+    Vec::from_array([result])
+}
+
+fn transform_input(n:Content,path:string)->Value {
+    let input=values::lookup(n.fields,"input").unwrap_or(Value::None);
+    if let Value::Content(elems)=input {
+        if elems.len()==1 && values::lookup(n.fields,"tag").is_some() {
+            let fields=elems[0].fields.copy();
+            values::insert_entry(fields,"__location",Value::Location(path));
+            return Value::Content(Vec::from_array([values::Element{fields,..elems[0]}]))
+        }
+    }
+    input
+}
+
+fn finish_transform(n:Content,path:string,output:Vec[Content])->Vec[Content] {
+    if values::lookup(n.fields,"tag").is_none(){return output;}
+    let Value::Content(inputs)=transform_input(n,path) else {return output};
+    let item=from_elements(inputs,n.start,n.end)[0];
+    if let Some(marker)=preserved_tag(item,output) {
+        marker.attrs.set("__measure-location",path);
+        output.insert(0,marker);
+    } else {
+        keep_transform_location(output,path);
+    }
+    output
+}
+
+fn keep_transform_location(nodes:Vec[Content],path:string) {
+    for n in nodes {
+        if let Some(Value::Location(p))=values::lookup(n.fields,"__location"){if p==path {n.attrs.set("__measure-location",path);}}
+        keep_transform_location(n.children,path);
+    }
+}
