@@ -11,3 +11,5 @@ path = "ecosystem::typst"
 "ecosystem::regexp" = { path = "../regexp" }
 "ecosystem::decimal" = { path = "../decimal" }
 "ecosystem::bigint" = { path = "../bigint" }
+"ecosystem::color" = { path = "../color" }
+"ecosystem::image" = { path = "../image" }

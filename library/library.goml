@@ -27,6 +27,7 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if name == "image" { return Some(Value::Builtin(name)) }
     if name=="pdf" {return Some(pdf_module())}
     if name=="pdf.attach" {return Some(Value::Builtin(name))}
     if name == "html" { return Some(html_module()) }
@@ -224,6 +225,7 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name == "image" { return image_call(args, named) }
     if name=="pdf.attach" {return pdf_attach(args,named)}
     if name=="numbering" {
         if args.is_empty() {return Err("expected numbering pattern")}

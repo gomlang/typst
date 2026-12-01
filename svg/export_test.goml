@@ -8,7 +8,7 @@ use std::text;
 use module::layout;
 
 fn test_page() -> layout::Page {
-    layout::Page { width: 4.0, height: 2.0, blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+    layout::Page { width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 

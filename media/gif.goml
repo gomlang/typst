@@ -1,0 +1,92 @@
+package media;
+
+use ecosystem::color::{Nrgba8, Rgba8};
+use ecosystem::image::{Image, Rect};
+use ecosystem::compress;
+use ecosystem::compress::lzw;
+use std::bytes;
+
+fn gif_blocks(data: bytes::Bytes, start: isize, output: bytes::Bytes) -> Result[isize, string] {
+    let mut pos = start;
+    while pos < data.len() {
+        let len = data.get(pos).to_isize();
+        pos += 1;
+        if len == 0 { return Ok(pos) }
+        if len > data.len() - pos { break }
+        output.extend_from_slice(data.slice(pos, pos + len));
+        pos += len;
+    }
+    Err("truncated GIF sub-block")
+}
+
+fn rows_order(height: isize, interlaced: bool) -> Vec[isize] {
+    let rows: Vec[isize] = Vec::new();
+    if interlaced {
+        for part in [(0,8), (4,8), (2,4), (1,2)] {
+            let (mut row,step) = part;
+            while row < height { rows.push(row); row += step; }
+        }
+    } else { for i in 0..height { rows.push(i); } }
+    rows
+}
+
+fn decode_gif(data: bytes::Bytes) -> Result[Image, string] {
+    if data.len() < 13 { return Err("truncated GIF header") }
+    let canvas_w = integer(data, 6, 2, true);
+    let canvas_h = integer(data, 8, 2, true);
+    let bounds = Rect::new(0, 0, canvas_w, canvas_h).map_err(|e|e.to_string())?;
+    let out = Image::new(bounds).map_err(|e|e.to_string())?;
+    let packed = data.get(10).to_isize();
+    let global = if packed & 128 != 0 { 2 << (packed & 7) } else { 0 };
+    let mut p = 13 + global * 3;
+    let mut transparent = -1;
+    while p < data.len() {
+        let marker = data.get(p);
+        p += 1;
+        if marker == 0x21 {
+            if p >= data.len() { break }
+            let tag = data.get(p);
+            p += 1;
+            if tag == 0xf9 && p + 5 <= data.len() && data.get(p) == 4 {
+                transparent = if data.get(p + 1) & 1 != 0 { data.get(p + 4).to_isize() } else { -1 };
+            }
+            p = gif_blocks(data, p, bytes::Bytes::new())?;
+            continue
+        }
+        if marker != 0x2c || p + 9 > data.len() { break }
+        let left = integer(data,p,2,true);
+        let top = integer(data,p+2,2,true);
+        let w = integer(data,p+4,2,true);
+        let h = integer(data,p+6,2,true);
+        let flags = data.get(p+8).to_isize();
+        p += 9;
+        if w == 0 || h == 0 || left + w > canvas_w || top + h > canvas_h { return Err("GIF frame exceeds canvas") }
+        let local = flags & 128 != 0;
+        let palette = if local { p } else { 13 };
+        let colors = if local { 2 << (flags & 7) } else { global };
+        if local { p += colors * 3; }
+        if colors == 0 || p >= data.len() { return Err("invalid GIF palette") }
+        let width = data.get(p).to_isize();
+        let input = bytes::Bytes::new();
+        let _ = gif_blocks(data, p + 1, input)?;
+        let limits = compress::Limits { max_input_bytes: input.len(), max_output_bytes: w*h,
+            max_blocks: 9223372036854775807, max_work: 9223372036854775807 };
+        let pixels = lzw::decode(input, limits, lzw::BitOrder::Lsb, width).map_err(|e|e.to_string())?;
+        if pixels.len() != w * h { return Err("invalid GIF pixel count") }
+        let rows = rows_order(h, flags & 64 != 0);
+        let table: Vec[Rgba8] = Vec::new();
+        for i in 0..colors {
+            let q = palette + 3 * i;
+            table.push(Nrgba8::new(data.get(q),data.get(q+1),data.get(q+2), if i == transparent {0} else {255}).to_rgba8());
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let index = pixels.get(y*w+x).to_isize();
+                if index >= table.len() { return Err("invalid GIF palette index") }
+                out.set(left+x, top+rows[y], table[index]).map_err(|e|e.to_string())?;
+            }
+        }
+        return Ok(out)
+    }
+    Err("GIF has no image frame")
+}

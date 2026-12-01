@@ -164,12 +164,17 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
     for _ in 0..3 * width * height { pixels.push(255); }
     let canvas = Canvas { width, height, pixels };
     let book = fonts::FontBook::system();
+    let mut image_index = 0;
     let mut shape_index = 0;
     let mut rule_index = 0;
     for i in 0..page.runs.len() + 1 {
         while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
             canvas.shape(page.shapes[shape_index], pixels_per_pt);
             shape_index += 1;
+        }
+        while image_index < page.images.len() && page.images[image_index].before <= i {
+            canvas.draw_image(page.images[image_index], pixels_per_pt)?;
+            image_index += 1;
         }
         while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
             let rule = page.rules[rule_index];

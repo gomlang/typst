@@ -1,0 +1,49 @@
+package library;
+
+use module::media;
+use module::values;
+use module::values::{Value, Entry, Element};
+use std::bytes;
+
+fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    arity(args, 1, 1)?;
+    named_keys(named, "format width height alt page fit scaling icc")?;
+    let Value::Bytes(raw) = args[0] else { return Err("expected image path or bytes") };
+    let fields = named.copy();
+    let mut data = bytes::Bytes::from_vec(raw);
+    let mut packed = false;
+    if let Some(Value::Dict(format)) = values::lookup(named,"format") {
+        let width = integer(values::lookup(format,"width").ok_or("missing image width")?)?;
+        let height = integer(values::lookup(format,"height").ok_or("missing image height")?)?;
+        let Some(Value::Str(encoding)) = values::lookup(format,"encoding") else {return Err("missing pixel encoding")};
+        data = media::raw_png(data,width.to_isize(),height.to_isize(),encoding)?;
+        packed = true;
+    }
+    let validated = media::identify(data)?;
+    for e in named {
+        match e.key {
+            "fit" => {
+                let Value::Str(mode) = e.value else { return Err("expected fit mode") };
+                if !has("cover contain stretch", mode) { return Err("unknown image fit mode") }
+            },
+            "scaling" => match e.value {
+                Value::Auto => {},
+                Value::Str(mode) if has("smooth pixelated", mode) => {},
+                _ => return Err("expected smooth, pixelated, or auto"),
+            },
+            "format" => match e.value {
+                Value::Auto => {},
+                Value::Dict(_) if packed => {},
+                Value::Str(format) => {
+                    let mime = match format { "jpg" => "image/jpeg", "svg" => "image/svg+xml", _ => "image/" + format };
+                    if validated.mime != mime { return Err("image data does not match supplied format") }
+                },
+                _ => return Err("invalid image format"),
+            },
+            _ => {},
+        }
+    }
+    values::insert_entry(fields, "data", Value::Bytes(data.to_vec()));
+    values::insert_entry(fields, "source", Value::Bytes(raw));
+    Ok(Value::Content(Vec::from_array([Element { name: "image", fields, children: Vec::new(), text: "" }])))
+}

@@ -1,0 +1,76 @@
+package svg;
+
+use module::layout;
+use module::media;
+use ecosystem::image::{Image};
+use std::math;
+use std::num::{ToFloat, TryToInt};
+use std::encoding::base64;
+
+fn embed_image(item: layout::Image) -> string {
+    let cx = item.clip_x;
+    let cy = item.clip_y;
+    let cw = item.clip_width;
+    let ch = item.clip_height;
+    let x = item.x - cx;
+    let y = item.y - cy;
+    let hint = match item.scaling {
+        "pixelated" => " style=\"image-rendering: pixelated\"",
+        "smooth" => " style=\"image-rendering: smooth\"",
+        _ => "",
+    };
+    let alt = if item.alt == "" { "" } else { " aria-label=\"" + xml(item.alt) + "\"" };
+    f"<svg x=\"{cx}\" y=\"{cy}\" width=\"{cw}\" height=\"{ch}\" overflow=\"hidden\"><image x=\"{x}\" y=\"{y}\" width=\"{item.width}\" height=\"{item.height}\" preserveAspectRatio=\"none\"" +
+        hint + alt + " xlink:href=\"data:" + xml(item.mime) + ";base64," + base64::encode(item.data) + "\"/></svg>"
+}
+
+struct Sample { r: f64, g: f64, b: f64, a: f64 }
+
+fn sample(data: Image, x: isize, y: isize, w: isize, h: isize) -> Sample {
+    let px = if x < 0 {0} else if x >= w {w-1} else {x};
+    let py = if y < 0 {0} else if y >= h {h-1} else {y};
+    let Some(color) = data.at(px,py) else { return Sample {r:0.0,g:0.0,b:0.0,a:0.0} };
+    Sample {r:color.red().to_f64(),g:color.green().to_f64(),b:color.blue().to_f64(),a:color.alpha().to_f64()}
+}
+
+fn lerp(a: Sample,b: Sample,t:f64) -> Sample {
+    Sample {r:a.r+(b.r-a.r)*t,g:a.g+(b.g-a.g)*t,b:a.b+(b.b-a.b)*t,a:a.a+(b.a-a.a)*t}
+}
+
+fn resample(image: Image, x: f64, y: f64, w: isize, h: isize, nearest: bool) -> Sample {
+    let px = math::floor(x).try_to_isize().unwrap_or(0);
+    let py = math::floor(y).try_to_isize().unwrap_or(0);
+    let fx = x - px.to_f64();
+    let fy = y - py.to_f64();
+    if nearest {
+        return sample(image, if fx < 0.5 {px} else {px+1}, if fy < 0.5 {py} else {py+1}, w,h)
+    }
+    lerp(lerp(sample(image,px,py,w,h),sample(image,px+1,py,w,h),fx),
+        lerp(sample(image,px,py+1,w,h),sample(image,px+1,py+1,w,h),fx),fy)
+}
+
+impl Canvas {
+    fn draw_image(self: Canvas, item: layout::Image, scale: f64) -> Result[(),string] {
+        if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
+        let img = media::decode(item.data,item.mime)?;
+        let w = img.bounds().width();
+        let h = img.bounds().height();
+        let l = scale * if item.x > item.clip_x {item.x} else {item.clip_x};
+        let t = scale * if item.y > item.clip_y {item.y} else {item.clip_y};
+        let r = scale * if item.x + item.width < item.clip_x + item.clip_width {item.x + item.width} else {item.clip_x + item.clip_width};
+        let b = scale * if item.y + item.height < item.clip_y + item.clip_height {item.y + item.height} else {item.clip_y + item.clip_height};
+        for y in clamp_coordinate(math::ceil(t - 0.5),self.height)..clamp_coordinate(math::ceil(b - 0.5),self.height) {
+            let sy = ((y.to_f64()+0.5)/scale - item.y)*h.to_f64()/item.height - 0.5;
+            for x in clamp_coordinate(math::ceil(l - 0.5),self.width)..clamp_coordinate(math::ceil(r - 0.5),self.width) {
+                let sx = ((x.to_f64()+0.5)/scale - item.x)*w.to_f64()/item.width - 0.5;
+                let src = resample(img,sx,sy,w,h,item.scaling == "pixelated");
+                let i = 3 * (y*self.width+x);
+                let keep = 1.0 - src.a/255.0;
+                self.pixels.set(i,clamp_coordinate(src.r+keep*self.pixels.get(i).to_f64()+0.5,255).to_u8());
+                self.pixels.set(i+1,clamp_coordinate(src.g+keep*self.pixels.get(i+1).to_f64()+0.5,255).to_u8());
+                self.pixels.set(i+2,clamp_coordinate(src.b+keep*self.pixels.get(i+2).to_f64()+0.5,255).to_u8());
+            }
+        }
+        Ok(())
+    }
+}

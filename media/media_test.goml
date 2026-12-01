@@ -1,0 +1,34 @@
+package media;
+
+use std::bytes;
+use std::testing;
+
+#[test]
+fn svg_dimensions_use_css_units_and_viewbox() -> () {
+    let data = bytes::Bytes::from_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1in\" viewBox=\"0 0 25 60\"/>");
+    let info = testing::expect_ok(identify(data), "SVG viewport");
+    testing::assert(info.width == 96.0 && info.height == 60.0 && info.ppi == 96.0);
+}
+
+#[test]
+fn first_gif_frame_decodes_using_local_lzw() -> () {
+    let raw: Vec[byte] = Vec::from_array([71,73,70,56,57,97,1,0,1,0,128,0,0,255,0,0,0,0,255,
+        44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59]);
+    let data = bytes::Bytes::from_vec(raw);
+    let info = testing::expect_ok(identify(data), "GIF dimensions");
+    testing::assert(info.width == 1.0 && info.height == 1.0);
+    let image = testing::expect_ok(decode(data,info.mime), "GIF frame");
+    let color = testing::expect_some(image.at(0,0), "pixel");
+    testing::assert_eq(color.red(),255);
+    testing::assert_eq(color.blue(),0);
+}
+
+#[test]
+fn raw_pixels_preserve_alpha_in_png() -> () {
+    let data = bytes::Bytes::from_vec(Vec::from_array([10,64,255,128]));
+    let encoded = testing::expect_ok(raw_png(data,1,1,"rgba8"), "encode raw pixels");
+    let img = testing::expect_ok(decode(encoded,"image/png"), "decode PNG");
+    let c = testing::expect_some(img.at(0,0), "pixel");
+    testing::assert_eq(c.alpha(),128);
+    testing::assert_eq(c.blue(),128);
+}

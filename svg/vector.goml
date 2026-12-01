@@ -23,6 +23,7 @@ struct VectorOutput {
     defs: text::StringBuilder,
     glyphs: HashMap[string, string],
     book: fonts::FontBook,
+    namespace: string,
 }
 
 fn point(p: fonts::Point) -> string { f"{p.x} {p.y}" }
@@ -31,9 +32,9 @@ impl VectorOutput {
     fn glyph(self: VectorOutput, face: fonts::Face, glyph: isize) -> string {
         let key = f"{face.name}-{glyph}";
         match self.glyphs[key] { Some(id) => return id, None => {}, }
-        let id = f"g{self.glyphs.len()}";
+        let id = self.namespace + f"g{self.glyphs.len()}";
         self.glyphs[key] = id;
-        self.defs.write_string("<path id=\"" + id + "\" d=\"");
+        self.defs.write_string("<path id=\"" + xml(id) + "\" d=\"");
         for segment in face.outline(glyph).segments() {
             match segment {
                 Move(p) => self.defs.write_string("M" + point(p)),
@@ -46,16 +47,24 @@ impl VectorOutput {
         id
     }
 
-    fn page(self: VectorOutput, page: layout::Page, y: f64) -> () {
+    fn page(self: VectorOutput, page: layout::Page, y: f64, background: bool) -> () {
         let out = self.body;
         out.write_string(f"<svg x=\"0\" y=\"{y}\" width=\"{page.width}\" height=\"{page.height}\">");
-        out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>");
+        if background { out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>"); }
+        for anchor in page.anchors {
+            out.write_string(f"<g id=\"{xml(anchor.label)}\" transform=\"translate({anchor.x} {anchor.y})\"/>");
+        }
+        let mut image_index = 0;
         let mut shape_index = 0;
         let mut rule_index = 0;
         for i in 0..page.runs.len() + 1 {
             while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
                 out.write_string(shape_element(page.shapes[shape_index]));
                 shape_index += 1;
+            }
+            while image_index < page.images.len() && page.images[image_index].before <= i {
+                out.write_string(embed_image(page.images[image_index]));
+                image_index += 1;
             }
             while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
                 let rule = page.rules[rule_index];
@@ -78,7 +87,7 @@ impl VectorOutput {
                     out.write_string(f"<text x=\"{px}\" y=\"{py}\" font-size=\"{run.size}\">" + xml(shaped.text) + "</text>");
                 } else {
                     let id = self.glyph(face, shaped.glyph);
-                    out.write_string(f"<use xlink:href=\"#{id}\" transform=\"translate({px} {py}) scale({scale} {-scale})\"/>");
+                    out.write_string(f"<use xlink:href=\"#{xml(id)}\" transform=\"translate({px} {py}) scale({scale} {-scale})\"/>");
                 }
                 x += shaped.advance;
             }
@@ -91,14 +100,14 @@ impl VectorOutput {
 
 pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
     let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
-        glyphs: HashMap::new(), book: fonts::FontBook::system() };
+        glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace: "" };
     let mut width = 0.0;
     let mut height = 0.0;
     for i in 0..pages.len() {
         if i > 0 { height += gap; }
         let page = pages[i];
         if page.width > width { width = page.width; }
-        output.page(page, height);
+        output.page(page, height, true);
         height += page.height;
     }
     f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\"><defs>" +
@@ -106,3 +115,15 @@ pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
 }
 
 pub fn render(page: layout::Page) -> string { render_merged(Vec::from_array([page]), 0.0) }
+
+
+pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> string {
+    let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
+        glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace };
+    output.page(page, 0.0, false);
+    let unit = if em > 0.0 { em } else { 1.0 };
+    let size = f"overflow: visible; width: {page.width / unit}em; height: {page.height / unit}em;";
+    let id_attr = if id == "" { "" } else { " id=\"" + xml(id) + "\"" };
+    f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {page.width} {page.height}\"" +
+        id_attr + " style=\"" + xml(size + " " + style) + "\"><defs>" + output.defs.finish() + "</defs>" + output.body.finish() + "</svg>"
+}

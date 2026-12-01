@@ -1,0 +1,152 @@
+package media;
+
+use ecosystem::xml;
+use std::bytes;
+use std::num;
+use std::num::{ToFloat};
+use std::text;
+
+pub struct Info {
+    pub mime: string,
+    pub width: f64,
+    pub height: f64,
+    pub ppi: f64,
+}
+
+fn signature(data: bytes::Bytes, offset: isize, tag: string) -> bool {
+    if offset < 0 || offset + tag.byte_len() > data.len() { return false }
+    for i in 0..tag.byte_len() { if data.get(offset + i) != tag.byte_get(i) { return false } }
+    true
+}
+
+fn integer(data: bytes::Bytes, offset: isize, n: isize, little: bool) -> isize {
+    if offset < 0 || offset + n > data.len() { return 0 }
+    let mut result = 0;
+    for i in 0..n {
+        let idx = if little { n - i - 1 } else { i };
+        result = (result << 8) | data.get(offset + idx).to_isize();
+    }
+    result
+}
+
+fn info(mime: string, w: isize, h: isize, ppi: f64) -> Result[Info, string] {
+    if w <= 0 || h <= 0 { return Err("zero-sized images are not allowed") }
+    Ok(Info { mime, width: w.to_f64(), height: h.to_f64(), ppi: if ppi > 0.0 { ppi } else { 72.0 } })
+}
+
+fn png_info(data: bytes::Bytes) -> Result[Info, string] {
+    if data.len() < 33 || !signature(data, 12, "IHDR") { return Err("invalid PNG image header") }
+    let mut p = 33;
+    let mut ppi = 72.0;
+    while p + 12 <= data.len() {
+        let n = integer(data, p, 4, false);
+        if n > data.len() - p - 12 { return Err("truncated PNG chunk") }
+        if signature(data, p + 4, "IDAT") { break }
+        if signature(data, p + 4, "pHYs") && n == 9 && data.get(p + 16) == 1 {
+            let x = integer(data, p + 8, 4, false);
+            let y = integer(data, p + 12, 4, false);
+            ppi = (if x > y { x } else { y }).to_f64() * 0.0254;
+        }
+        p += n + 12;
+    }
+    info("image/png", integer(data, 16, 4, false), integer(data, 20, 4, false), ppi)
+}
+
+fn jpeg_info(data: bytes::Bytes) -> Result[Info, string] {
+    let mut p = 2;
+    let mut ppi = 72.0;
+    while p < data.len() {
+        if data.get(p) != 255 { break }
+        while p < data.len() && data.get(p) == 255 { p += 1; }
+        if p + 3 > data.len() { break }
+        let tag = data.get(p).to_isize();
+        p += 1;
+        let n = integer(data, p, 2, false);
+        if n < 2 || n > data.len() - p { break }
+        if tag == 224 && n >= 16 && signature(data, p + 2, "JFIF") {
+            let unit = data.get(p + 9);
+            let x = integer(data, p + 10, 2, false);
+            let y = integer(data, p + 12, 2, false);
+            if unit == 1 || unit == 2 {
+                ppi = (if x > y { x } else { y }).to_f64() * (if unit == 2 { 2.54 } else { 1.0 });
+            }
+        }
+        if n >= 8 && tag >= 192 && tag <= 207 && tag != 196 && tag != 200 && tag != 204 {
+            return info("image/jpeg", integer(data, p + 5, 2, false), integer(data, p + 3, 2, false), ppi)
+        }
+        if tag == 218 || tag == 217 { break }
+        p += n;
+    }
+    Err("invalid JPEG frame header")
+}
+
+fn webp_info(data: bytes::Bytes) -> Result[Info, string] {
+    if data.len() >= 30 && signature(data, 12, "VP8X") {
+        return info("image/webp", integer(data, 24, 3, true) + 1, integer(data, 27, 3, true) + 1, 72.0)
+    }
+    if data.len() >= 25 && signature(data, 12, "VP8L") && data.get(20) == 47 {
+        let packed = integer(data, 21, 4, true);
+        return info("image/webp", 1 + (packed & 16383), 1 + ((packed >> 14) & 16383), 72.0)
+    }
+    if data.len() >= 30 && signature(data, 12, "VP8 ") && integer(data, 23, 3, false) == 0x9d012a {
+        return info("image/webp", integer(data, 26, 2, true) & 16383, integer(data, 28, 2, true) & 16383, 72.0)
+    }
+    Err("invalid WebP frame header")
+}
+
+fn svg_length(value: string, fallback: f64) -> f64 {
+    if value == "" || value == "auto" { return fallback }
+    let v = text::trim(value);
+    for suffix in ["px", "in", "pt", "pc", "cm", "mm", "%"] {
+        if let Some(prefix) = text::cut_suffix(v, suffix) {
+            let unit = match suffix {
+                "in" => 96.0, "pt" => 96.0 / 72.0, "pc" => 16.0, "cm" => 96.0 / 2.54, "mm" => 96.0 / 25.4,
+                "%" => fallback / 100.0, _ => 1.0,
+            };
+            return num::parse_float64_structured(prefix).unwrap_or(0.0) * unit
+        }
+    }
+    num::parse_float64_structured(v).unwrap_or(0.0)
+}
+
+fn svg_info(data: bytes::Bytes) -> Result[Info, string] {
+    let tokens = xml::read_all(data.as_slice(), xml::Limits::standard()).map_err(|e|e.to_string())?;
+    for token in tokens {
+        if let xml::Token::Start(elem) = token {
+            if elem.name.local != "svg" { return Err("unknown image format") }
+            let mut w = "";
+            let mut h = "";
+            let mut vw = 300.0;
+            let mut vh = 150.0;
+            for attr in elem.attributes {
+                match attr.name.local {
+                    "width" => {w = attr.value;},
+                    "height" => {h = attr.value;},
+                    "viewBox" => {
+                        let fields = text::fields(text::replace(attr.value, ",", " "), 8).unwrap_or(Vec::new());
+                        if fields.len() == 4 {
+                            vw = num::parse_float64_structured(fields[2]).unwrap_or(0.0);
+                            vh = num::parse_float64_structured(fields[3]).unwrap_or(0.0);
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            let width = svg_length(w, vw);
+            let height = svg_length(h, vh);
+            if !(width > 0.0 && height > 0.0) { return Err("invalid SVG size") }
+            return Ok(Info { mime: "image/svg+xml", width, height, ppi: 96.0 })
+        }
+    }
+    Err("unknown image format")
+}
+
+pub fn identify(data: bytes::Bytes) -> Result[Info, string] {
+    if integer(data, 0, 4, false) == 0x89504e47 && integer(data, 4, 4, false) == 0x0d0a1a0a { return png_info(data) }
+    if integer(data, 0, 2, false) == 0xffd8 { return jpeg_info(data) }
+    if signature(data, 0, "RIFF") && signature(data, 8, "WEBP") { return webp_info(data) }
+    if signature(data, 0, "GIF87a") || signature(data, 0, "GIF89a") {
+        return info("image/gif", integer(data, 6, 2, true), integer(data, 8, 2, true), 72.0)
+    }
+    svg_info(data)
+}
