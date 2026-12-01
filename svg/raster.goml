@@ -273,7 +273,7 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
             let px = x + shaped.x_offset * pixels_per_pt;
             let py = (run.y - shaped.y_offset) * pixels_per_pt;
             if !canvas.vector_image && run.size * pixels_per_pt <= 100.0 {
-                canvas.paint_glyph(face,shaped.glyph,scale,px,py,fill);
+                canvas.paint_glyph(face,shaped.glyph,run.size.to_f32()*pixels_per_pt.to_f32(),px,py,fill);
             } else {
                 canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py), fill);
             }

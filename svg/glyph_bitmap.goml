@@ -5,82 +5,139 @@ use std::math;
 use std::cmp;
 use std::num::{ToFloat, TryToInt};
 
-// Device-space subdivision and signed pixel-area accumulation follow
 // pixglyph 0.6.1, font-rs and kurbo (Apache-2.0, see NOTICE).
-fn smaller(a:f64,b:f64)->f64 { if a<b {a} else {b} }
-fn larger(a:f64,b:f64)->f64 { if a>b {a} else {b} }
+struct GlyphPoint { x: f32, y: f32 }
+struct GlyphBitmap { width: isize, height: isize, deltas: Vec[f32] }
 
-fn interpolate(a: Vertex, b: Vertex, t: f64) -> Vertex {
-    Vertex { x: a.x + t * (b.x-a.x), y: a.y + t * (b.y-a.y) }
+fn glyph_lerp(a: GlyphPoint, b: GlyphPoint, t: f32) -> GlyphPoint {
+    GlyphPoint { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }
 }
 
-fn glyph_quad(edges: Vec[Edge], a: Vertex, c: Vertex, b: Vertex) -> () {
-    let dx = a.x - 2.0 * c.x + b.x;
-    let dy = a.y - 2.0 * c.y + b.y;
-    let deviation = dx*dx + dy*dy;
-    let count = if deviation < 0.333 { 1 } else {
-        1 + clamp_coordinate(math::floor(math::sqrt(math::sqrt(3.0 * deviation))), 30)
+fn glyph_floor(v: f32) -> isize { math::floor(v.to_f64()).try_to_isize().unwrap_or(0) }
+fn glyph_ceil(v: f32) -> isize { math::ceil(v.to_f64()).try_to_isize().unwrap_or(0) }
+
+impl GlyphBitmap {
+    fn add(self: GlyphBitmap, row: isize, x: isize, delta: f32) {
+        let index = row + x;
+        if x >= 0 && index < self.deltas.len() { self.deltas[index] += delta; }
+    }
+
+    fn line(self: GlyphBitmap, a: GlyphPoint, b: GlyphPoint) {
+        let (p, q, dir): (GlyphPoint, GlyphPoint, f32) = if a.y < b.y { (a,b,1.0) } else { (b,a,-1.0) };
+        if q.y - p.y <= 0.00000011920928955078125 { return }
+        let dxdy = (q.x - p.x) / (q.y - p.y);
+        let mut x = if p.y < 0.0 { p.x - p.y * dxdy } else { p.x };
+        for y in cmp::max(0, glyph_floor(p.y))..cmp::min(self.height, glyph_ceil(q.y)) {
+            let start = if p.y > y.to_f32() { p.y } else { y.to_f32() };
+            let end = if q.y < (y+1).to_f32() { q.y } else { (y+1).to_f32() };
+            let dy = end - start;
+            let next = x + dxdy * dy;
+            let (lo,hi) = if x < next { (x,next) } else { (next,x) };
+            let first = glyph_floor(lo);
+            let last = glyph_ceil(hi);
+            let d = dy * dir;
+            let row = y * self.width;
+            if last <= first + 1 {
+                let half = 0.5 * (x + next) - first.to_f32();
+                self.add(row, first, d - d * half);
+                self.add(row, first + 1, d * half);
+            } else {
+                let slope = 1.0 / (hi - lo);
+                let left = lo - first.to_f32();
+                let right = hi - last.to_f32() + 1.0;
+                let a0 = 0.5 * slope * (1.0 - left) * (1.0 - left);
+                let am = 0.5 * slope * right * right;
+                self.add(row, first, d * a0);
+                if last == first + 2 {
+                    self.add(row, first + 1, d * (1.0 - a0 - am));
+                } else {
+                    let a1 = slope * (1.5 - left);
+                    self.add(row, first + 1, d * (a1 - a0));
+                    for col in first+2..last-1 { self.add(row, col, d * slope); }
+                    let a2 = a1 + (last - first - 3).to_f32() * slope;
+                    self.add(row, last - 1, d * (1.0 - a2 - am));
+                }
+                self.add(row, last, d * am);
+            }
+            x = next;
+        }
+    }
+
+    fn quad(self: GlyphBitmap, a: GlyphPoint, c: GlyphPoint, b: GlyphPoint) {
+        let dx = a.x - 2.0 * c.x + b.x;
+        let dy = a.y - 2.0 * c.y + b.y;
+        let error = dx*dx + dy*dy;
+        if error < 0.333 { self.line(a,b); return }
+        let root = math::sqrt((3.0 * error).to_f64()).to_f32();
+        let count = 1 + cmp::min(glyph_floor(math::sqrt(root.to_f64()).to_f32()),30);
+        let step = 1.0 / count.to_f32();
+        let mut t: f32 = 0.0;
+        let mut last = a;
+        for _ in 1..count {
+            t += step;
+            let next = glyph_lerp(glyph_lerp(a,c,t),glyph_lerp(c,b,t),t);
+            self.line(last,next);
+            last = next;
+        }
+        self.line(last,b);
+    }
+
+    fn cubic(self: GlyphBitmap, a: GlyphPoint, b: GlyphPoint, c: GlyphPoint, d: GlyphPoint) {
+        let dx = (3.0*c.x-d.x) - (3.0*b.x-a.x);
+        let dy = (3.0*c.y-d.y) - (3.0*b.y-a.y);
+        let error = (dx*dx + dy*dy) / (432.0 * 0.333 * 0.333);
+        let count = cmp::max(1,cmp::min(20,glyph_ceil(math::pow(error.to_f64(),1.0/6.0).to_f32())));
+        let step = 1.0 / count.to_f32();
+        let derivative = |from:GlyphPoint,to:GlyphPoint| GlyphPoint{x:3.0*(to.x-from.x),y:3.0*(to.y-from.y)};
+        let da = derivative(a,b);
+        let db = derivative(b,c);
+        let dc = derivative(c,d);
+        let mut t: f32 = 0.0;
+        let mut last = a;
+        let mut tangent = da;
+        for _ in 0..count {
+            t += step;
+            let ab = glyph_lerp(a,b,t);
+            let bc = glyph_lerp(b,c,t);
+            let cd = glyph_lerp(c,d,t);
+            let next = glyph_lerp(glyph_lerp(ab,bc,t),glyph_lerp(bc,cd,t),t);
+            let slope = glyph_lerp(glyph_lerp(da,db,t),glyph_lerp(db,dc,t),t);
+            let control = GlyphPoint {
+                x:(last.x+next.x)/2.0 + (step/4.0)*(tangent.x-slope.x),
+                y:(last.y+next.y)/2.0 + (step/4.0)*(tangent.y-slope.y),
+            };
+            self.quad(last,control,next);
+            last = next;
+            tangent = slope;
+        }
+    }
+}
+
+// Bounds use the unscaled extrema of all outline points, including handles,
+// truncated to the integer font design units reported by ttf-parser.
+fn glyph_bounds(curves: Vec[fonts::GlyphCurve]) -> (f32, f32, f32, f32) {
+    let first = match curves[0] {
+        Straight(p,_) | Quadratic(p,_,_) | Cubic(p,_,_,_) => p,
     };
-    let mut last = a;
-    for i in 1..count {
-        let t = i.to_f64() / count.to_f64();
-        let next = interpolate(interpolate(a,c,t), interpolate(c,b,t), t);
-        edges.push(Edge { a: last, b: next });
-        last = next;
-    }
-    edges.push(Edge { a: last, b });
-}
-
-fn glyph_cubic(edges: Vec[Edge], a: Vertex, b: Vertex, c: Vertex, d: Vertex) -> () {
-    let dx = 3.0*(c.x-b.x) + a.x-d.x;
-    let dy = 3.0*(c.y-b.y) + a.y-d.y;
-    let error = (dx*dx+dy*dy)/(432.0*0.333*0.333);
-    let count = cmp::max(clamp_coordinate(math::ceil(math::pow(error,1.0/6.0)),20),1);
-    let step = 1.0/count.to_f64();
-    let mut last = a;
-    let mut derivative = Vertex { x: 3.0*(b.x-a.x), y: 3.0*(b.y-a.y) };
-    for i in 1..count+1 {
-        let t = i.to_f64()*step;
-        let ab=interpolate(a,b,t);
-        let bc=interpolate(b,c,t);
-        let cd=interpolate(c,d,t);
-        let abc=interpolate(ab,bc,t);
-        let bcd=interpolate(bc,cd,t);
-        let next=interpolate(abc,bcd,t);
-        let tangent=Vertex { x:3.0*(bcd.x-abc.x), y:3.0*(bcd.y-abc.y) };
-        let control=Vertex {
-            x:(last.x+next.x)*0.5 + step*(derivative.x-tangent.x)*0.25,
-            y:(last.y+next.y)*0.5 + step*(derivative.y-tangent.y)*0.25,
+    let mut xmin = first.x;
+    let mut xmax = first.x;
+    let mut ymin = first.y;
+    let mut ymax = first.y;
+    for curve in curves {
+        let points = match curve {
+            Straight(a,b) => [a,b,a,b],
+            Quadratic(a,b,c) => [a,b,c,c],
+            Cubic(a,b,c,d) => [a,b,c,d],
         };
-        glyph_quad(edges,last,control,next);
-        last=next;
-        derivative=tangent;
+        for p in points {
+            if p.x < xmin { xmin=p.x; }
+            if p.x > xmax { xmax=p.x; }
+            if p.y < ymin { ymin=p.y; }
+            if p.y > ymax { ymax=p.y; }
+        }
     }
-}
-
-// Integral of the covered width to the left of a sample within a pixel.
-// Its divided difference is the mean coverage along a sloping edge.
-fn integrated_width(t: f64) -> f64 {
-    if t <= 0.0 { 0.0 } else if t < 1.0 { t*t*0.5 } else { t-0.5 }
-}
-
-fn add_scanline(row: Vec[f64], left: isize, right: isize, from: f64, to: f64, height: f64) -> () {
-    let lo=smaller(from,to);
-    let hi=larger(from,to);
-    let first=cmp::max(clamp_coordinate(math::floor(lo),right),left);
-    let end=clamp_coordinate(math::ceil(hi),right);
-    let mut previous=0.0;
-    for col in first..end {
-        let x=col.to_f64();
-        let average=if hi-lo < 0.000001 {
-            smaller(larger(1.0+x-(lo+hi)*0.5,0.0),1.0)
-        } else {
-            (integrated_width(1.0+x-lo)-integrated_width(1.0+x-hi))/(hi-lo)
-        };
-        row[col-left] += height*(average-previous);
-        previous=average;
-    }
-    if end < right { row[cmp::max(end,left)-left] += height*(1.0-previous); }
+    let unit = |v:f64| v.to_f32().try_to_isize().unwrap_or(0).to_f32();
+    return (unit(xmin),unit(ymin),unit(xmax),unit(ymax))
 }
 
 // Pixel alpha and color arithmetic use eight-bit premultiplied source-over.
@@ -90,51 +147,53 @@ fn glyph_channel(src: u8, alpha: isize, coverage: isize, dst: u8, inverse: isize
 }
 
 impl Canvas {
-    fn paint_glyph(self: Canvas, face: fonts::Face, id: isize, scale: f64, x: f64, y: f64, fill: Brush) -> () {
-        let edges = Vec::new();
-        let transform = |p:fonts::Point| device(p,scale,x+self.origin_x,y+self.origin_y);
-        for curve in face.glyph_curves(id) {
+    fn paint_glyph(self: Canvas, face: fonts::Face, id: isize, ppem: f32, x: f64, y: f64, fill: Brush) -> () {
+        let curves = face.glyph_curves(id);
+        if curves.is_empty() { return }
+        let (xmin,ymin,xmax,ymax) = glyph_bounds(curves);
+        let ox = (x + self.origin_x).to_f32();
+        let oy = (y + self.origin_y).to_f32();
+        let s = ppem / face.units.to_f32();
+        let left = glyph_floor(ox + s*xmin - 0.01);
+        let right = glyph_ceil(ox + s*xmax + 0.01);
+        let top = glyph_floor(oy - s*ymax);
+        let bottom = glyph_ceil(oy - s*ymin);
+        if left>=self.width || top>=self.height || right<=0 || bottom<=0 { return }
+        let width = right-left;
+        let height = bottom-top;
+        if width<=0 || height<=0 {return}
+        // A malformed outline can span millions of pixels at a small point size.
+        // Fall back to the page-clipped path scanner when its bitmap is too big.
+        if width > cmp::max(1048576, self.width*self.height)/height {
+            self.paint(glyph_edges(face.outline(id),s.to_f64(),x,y),fill);
+            return
+        }
+        let deltas: Vec[f32] = Vec::with_capacity(width*height+4);
+        for _ in 0..width*height+4 { deltas.push(0.0); }
+        let bitmap = GlyphBitmap { width,height,deltas };
+        let dx = ox-left.to_f32();
+        let dy = oy-top.to_f32();
+        let at = |p:fonts::Point| GlyphPoint{x:dx+p.x.to_f32()*s,y:dy-p.y.to_f32()*s};
+        for curve in curves {
             match curve {
-                Straight(a,b) => edges.push(Edge { a: transform(a), b: transform(b) }),
-                Quadratic(a,b,c) => glyph_quad(edges,transform(a),transform(b),transform(c)),
-                Cubic(a,b,c,d) => glyph_cubic(edges,transform(a),transform(b),transform(c),transform(d)),
+                Straight(a,b) => bitmap.line(at(a),at(b)),
+                Quadratic(a,b,c) => bitmap.quad(at(a),at(b),at(c)),
+                Cubic(a,b,c,d) => bitmap.cubic(at(a),at(b),at(c),at(d)),
             }
         }
-        if edges.is_empty() { return }
-        let mut min_x=edges[0].a.x;
-        let mut max_x=min_x;
-        let mut min_y=edges[0].a.y;
-        let mut max_y=min_y;
-        for edge in edges {
-            min_x=smaller(min_x,smaller(edge.a.x,edge.b.x));
-            max_x=larger(max_x,larger(edge.a.x,edge.b.x));
-            min_y=smaller(min_y,smaller(edge.a.y,edge.b.y));
-            max_y=larger(max_y,larger(edge.a.y,edge.b.y));
-        }
-        let left=clamp_coordinate(math::floor(min_x),self.width);
-        let right=clamp_coordinate(math::ceil(max_x),self.width);
-        let top=clamp_coordinate(math::floor(min_y),self.height);
-        let bottom=clamp_coordinate(math::ceil(max_y),self.height);
-        if left>=right || top>=bottom { return }
-        let row: Vec[f64]=Vec::with_capacity(right-left);
-        for _ in left..right {row.push(0.0);}
-        for line in top..bottom {
-            let y0=line.to_f64();
-            for edge in edges {
-                let (a,b,sign)=if edge.a.y<edge.b.y {(edge.a,edge.b,1.0)} else {(edge.b,edge.a,-1.0)};
-                let start=larger(y0,a.y);
-                let end=smaller(y0+1.0,b.y);
-                if end<=start || b.y-a.y<=0.00000012 {continue;}
-                let slope=(b.x-a.x)/(b.y-a.y);
-                add_scanline(row,left,right,a.x+(start-a.y)*slope,a.x+(end-a.y)*slope,(end-start)*sign);
-            }
-            let mut area=0.0;
-            for col in left..right {
-                area+=row[col-left];
-                row[col-left]=0.0;
-                let coverage=clamp_coordinate(255.0*(if area<0.0 {-area} else {area}),255);
-                if coverage==0 {continue;}
-                let color=fill.sample(col.to_f64()+0.5-self.origin_x,y0+0.5-self.origin_y);
+        // Prefix accumulation spans row boundaries. Rounding each row separately
+        // loses the small signed residuals left by previous contour segments.
+        let mut area: f32 = 0.0;
+        for row in 0..height {
+            let line = top+row;
+            for column in 0..width {
+                let col = left+column;
+                area += deltas[row*width+column];
+                if col<0 || col>=self.width || line<0 || line>=self.height {continue}
+                let abs = if area<0.0 {-area} else {area};
+                let coverage = clamp_coordinate((255.0 * abs).to_f64(),255);
+                if coverage==0 {continue}
+                let color=fill.sample(col.to_f64()+0.5-self.origin_x,line.to_f64()+0.5-self.origin_y);
                 let alpha=color.alpha.to_isize();
                 let pixel=line*self.width+col;
                 // Upstream tests the low byte of its packed premultiplied RGBA
