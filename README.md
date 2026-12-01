@@ -23,7 +23,8 @@ The binary looks for the bundled fonts in `fonts/assets` relative to its ancesto
 ```sh
 ~/git/goml/stage3/bin/goml test
 python3 tools/check-cli.py _artifact/bin/typst
-python3 tools/check-parser.py --help
+PATH=~/git/goml/stage3/bin:$PATH python3 tools/check-parser.py --upstream ~/git/typst
+PATH=~/git/goml/stage3/bin:$PATH python3 tools/check-reparse.py --upstream ~/git/typst --sample 3831
 python3 tools/check-eval.py _artifact/bin/typst --upstream ~/git/typst \
     --assets /path/to/typst-dev-assets/files \
     ~/git/typst/tests/suite/{foundations,loading,scripting,syntax}

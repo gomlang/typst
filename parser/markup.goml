@@ -48,14 +48,30 @@ fn markup_indented(parent: State, stop: string, single_line: bool, initial: bool
         if (stop == "Star" || stop == "Underscore")
             && (t.kind == "Parbreak" || t.kind == "RightBracket" && brackets == 0) {
             if t.kind == "Parbreak" {
-                nodes.push(take(p, "markup"));
+                while trivia(peek(p, "markup").kind) {
+                    nodes.push(take(p, "markup"));
+                }
             }
             break;
         }
         brackets = markup_item(p, t, nodes, at_start, brackets);
-        at_start = newline(t) || (at_start && trivia(t.kind));
+        at_start = after_markup(t, nodes[nodes.len() - 1], at_start);
     }
     group("Markup", nodes, start)
+}
+
+fn after_markup(token: syntax::Token, parsed: Node, prior: bool) -> bool {
+    if (parsed.kind == "Emph" || parsed.kind == "Strong") && parsed.children[0].kind == "Error" {
+        let body = parsed.children[1].children;
+        let mut i = body.len();
+        while i > 0 && trivia(body[i - 1].kind) {
+            i -= 1;
+            if body[i].kind == "Parbreak" || body[i].kind == "SpaceWithNewline" {
+                return true;
+            }
+        }
+    }
+    newline(token) || prior && trivia(token.kind)
 }
 
 fn markup_item(p: State, t: syntax::Token, nodes: Vec[Node], at_start: bool, nesting: isize) -> isize {
@@ -86,7 +102,7 @@ fn markup_item(p: State, t: syntax::Token, nodes: Vec[Node], at_start: bool, nes
             );
         },
         "HeadingMarker" | "EnumMarker" | "ListMarker" | "TermMarker" if at_start => {
-            nodes.push(marked_item(p,t,children));
+            nodes.push(marked_item(p, t, children));
         },
         "RefMarker" => {
             if peek(p, "markup").kind == "LeftBracket" {
@@ -114,13 +130,7 @@ fn markup_item(p: State, t: syntax::Token, nodes: Vec[Node], at_start: bool, nes
                 brackets -= 1;
             }
             nodes.push(
-                Node {
-                    kind: "Text",
-                    start: t.start,
-                    end: t.end,
-                    children: Vec::new(),
-                    message: "",
-                },
+                Node { kind: "Text", start: t.start, end: t.end, children: Vec::new(), message: "" },
             );
         },
         _ => {
@@ -206,5 +216,5 @@ fn marked_item(p: State, t: syntax::Token, children: Vec[Node]) -> Node {
     if rest.len() > 0 {
         p.pos.set(rest[0].start);
     }
-    group(name,children,t.start)
+    group(name, children, t.start)
 }

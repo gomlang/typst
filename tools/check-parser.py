@@ -98,7 +98,7 @@ def fixtures(files):
             yield header[1], body
 
 
-def build_probes(upstream, work, packages=("syntax", "parser"), goml=GOML, rust=RUST):
+def build_probes(upstream, work, packages=("syntax", "parser"), goml=GOML, rust=RUST, name="parseoracle"):
     repo = Path(__file__).resolve().parents[1]
     for package in packages:
         directory = work / package
@@ -112,7 +112,7 @@ def build_probes(upstream, work, packages=("syntax", "parser"), goml=GOML, rust=
 
     crate = upstream / "crates/typst-syntax"
     (work / "Cargo.toml").write_text(
-        '[package]\nname="parseoracle"\nversion="0.1.0"\nedition="2024"\n'
+        f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
         f'[dependencies]\ntypst-syntax={{path={json.dumps(str(crate))}}}\n'
     )
     (work / "src").mkdir()
@@ -120,7 +120,7 @@ def build_probes(upstream, work, packages=("syntax", "parser"), goml=GOML, rust=
     shutil.copy(upstream / "Cargo.lock", work / "Cargo.lock")
     subprocess.run(["cargo", "build", "--ignore-rust-version"], cwd=work, check=True)
     target = work / os.environ.get("CARGO_TARGET_DIR", "target")
-    return work / "_artifact/bin/typst", target / "debug/parseoracle"
+    return work / "_artifact/bin/typst", target / "debug" / name
 
 
 def compare(paths, local, upstream, folder):

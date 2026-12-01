@@ -16,6 +16,7 @@ struct State {
     depth: isize,
     newlines: string,
     predictions: HashMap[isize, (Node, isize)],
+    balanced: Ref[bool],
 }
 
 fn scanner(source: string) -> State {
@@ -25,6 +26,7 @@ fn scanner(source: string) -> State {
         depth: 0,
         newlines: "contextual",
         predictions: HashMap::new(),
+        balanced: Ref::new(true),
     }
 }
 
@@ -189,6 +191,7 @@ fn nested(p: State) -> State {
         depth: p.depth + 1,
         newlines: p.newlines,
         predictions: p.predictions,
+        balanced: p.balanced,
     }
 }
 

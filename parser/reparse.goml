@@ -20,7 +20,8 @@ pub fn reparse_block(source: string, start: isize, end: isize) -> Option[Node] {
     let p = scanner(source);
     p.pos.set(start);
     let n = primary_block(p);
-    if n.end != end || !balanced_fragment(n) {
+    if (n.kind != "ContentBlock" && n.kind != "CodeBlock") || n.end != end || !p.balanced.get()
+        || !balanced_fragment(n) {
         return None;
     }
     Some(validate_underscores(n, false))
@@ -48,13 +49,13 @@ pub fn reparse_markup(
             break;
         }
         brackets = markup_item(p, t, out, line, brackets);
-        line = newline(t) || (line && trivia(t.kind));
+        line = after_markup(t, out[out.len() - 1], line);
     }
     if p.pos.get() != end {
         return None;
     }
     let root = group("Markup", out, start);
-    if !balanced_fragment(root) {
+    if !p.balanced.get() || !balanced_fragment(root) {
         return None;
     }
     Some((validate_underscores(root, false), line, brackets))

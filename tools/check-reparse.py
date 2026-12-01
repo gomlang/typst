@@ -124,7 +124,7 @@ def main():
     upstream = args.upstream.resolve()
     with TemporaryDirectory(prefix="typst-reparse-") as directory:
         temp = Path(directory)
-        local, reference = support["build_probes"](upstream,temp,("syntax","parser","source"),GOML,RUST)
+        local, reference = support["build_probes"](upstream,temp,("syntax","parser","source"),GOML,RUST,"reparseoracle")
         return int(not compare(list(cases(upstream,args.sample)),local,reference,temp))
 
 
