@@ -245,6 +245,8 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
             -1.0
         },
     );
+    let forced_width = w;
+    let forced_height = h;
     let padding = side_lengths(node, "inset", if box { "0pt" } else { "5pt" });
     let offered_width = if w >= 0.0 { w } else { s.available };
     let offered_height = if h >= 0.0 { h } else { s.height };
@@ -258,34 +260,31 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
         0.0,
         offered_width * (1.0 - 2.0 * ratio) - inset.left - inset.right,
     );
-    let parts: Vec[Inline] = Vec::new();
     let inside_height = max_length(0.0, offered_height * (1.0 - 2.0 * ratio) - inset.top - inset.bottom);
-    let child_style=Style {available:inner,height:inside_height,region_height:if h>=0.0 {inside_height} else {s.region_height},..s};
-    let mut block_body = false;
-    for child in node.children {
-        if document::block_node(child) {
-            block_body = true;
-            break;
-        }
-    }
-    if block_body {
-        parts.push(shape_block_body(book,node,child_style,h>=0.0));
-    } else {
-        for child in node.children {collect_inline(book,child,child_style,parts);}
-    }
-    let lines = break_lines(book,opportunities(book, parts, s.rtl), inner, s.size);
-    let mut natural_width = 0.0;
-    let mut natural_height = 0.0;
-    let leading = s.size * 0.65;
-    for i in 0..lines.len() {
-        let line = lines[i];
-        natural_width = max_length(natural_width, line.width);
-        natural_height += line.ascent + line.descent;
-        if i > 0 {
-            natural_height += leading;
-        }
-    }
     let content = !node.children.is_empty();
+    let mut child_style = Style {available:inner,height:inside_height,region_height:if h>=0.0 {inside_height} else {s.region_height},..s};
+    let mut expand_child = h >= 0.0;
+    if square && content {
+        let inner_side = if w >= 0.0 && h >= 0.0 {
+            min_length(inner, inside_height)
+        } else if w >= 0.0 {
+            inner
+        } else if h >= 0.0 {
+            inside_height
+        } else {
+            let measured = shape_body_lines(book, node, child_style, false);
+            let (nw, nh) = shape_body_size(measured, s.size * 0.65);
+            min_length(max_length(nw, nh), min_length(inner, inside_height))
+        };
+        inner = inner_side;
+        w = grow_axis(inner_side, padding.left, padding.right, s.size, ratio);
+        h = grow_axis(inner_side, padding.top, padding.bottom, s.size, ratio);
+        child_style = Style {available:inner_side,height:inner_side,region_height:inner_side,..s};
+        expand_child = true;
+    }
+    let lines = shape_body_lines(book, node, child_style, expand_child);
+    let leading = s.size * 0.65;
+    let (natural_width, natural_height) = shape_body_size(lines, leading);
     let dw = if content || box {
         grow_axis(natural_width, padding.left, padding.right, s.size, ratio)
     } else {
@@ -296,15 +295,13 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
     } else {
         min_length(s.height, 30.0)
     };
-    if square {
+    if square && !content {
         let k = if w >= 0.0 && h >= 0.0 {
             min_length(w, h)
         } else if h >= 0.0 {
             h
         } else if w >= 0.0 {
             w
-        } else if content {
-            max_length(dw, dh)
         } else {
             min_length(dw, dh)
         };
@@ -358,8 +355,35 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
             for i in 0..layers.len() { page.shapes.insert(i, layers[i]); }
         }
     }
-    let baseline = if box { box_baseline(node,h,local.first_baseline.get().unwrap_or(h),s.size) } else { h };
-    (page, baseline)
+    let outer_width = if square && forced_width >= 0.0 { forced_width } else { w };
+    let outer_height = if square && forced_height >= 0.0 { forced_height } else { h };
+    let baseline = if box { box_baseline(node,h,local.first_baseline.get().unwrap_or(h),s.size) } else { outer_height };
+    (Page {width:outer_width,height:outer_height,..page}, baseline)
+}
+
+fn shape_body_lines(book: fonts::FontBook, node: document::Content, style: Style, expand: bool) -> Vec[Line] {
+    let parts: Vec[Inline] = Vec::new();
+    let mut block_body = false;
+    for child in node.children {
+        if document::block_node(child) { block_body = true; break; }
+    }
+    if block_body {
+        parts.push(shape_block_body(book, node, style, expand));
+    } else {
+        for child in node.children { collect_inline(book, child, style, parts); }
+    }
+    break_lines(book, opportunities(book, parts, style.rtl), style.available, style.size)
+}
+
+fn shape_body_size(lines: Vec[Line], leading: f64) -> (f64, f64) {
+    let mut width = 0.0;
+    let mut height = 0.0;
+    for i in 0..lines.len() {
+        width = max_length(width, lines[i].width);
+        height += lines[i].ascent + lines[i].descent;
+        if i > 0 { height += leading; }
+    }
+    return (width, height)
 }
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {
