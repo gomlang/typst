@@ -126,3 +126,20 @@ fn explicit_math_styles_apply_cramped_defaults_and_overrides() {
     let overline = equation("overline(x^2)", 10.0, true);
     testing::assert(overline.items[1].y > nested.items[1].y);
 }
+
+#[test]
+fn inline_math_breaks_after_top_level_operators() {
+    let book = fonts::FontBook::system();
+    let parts = |s: string| paragraph_equation(book, Vec::new(), s, 10.0, HashMap::new());
+    let broken = parts("a + b = c");
+    testing::assert_eq(broken.len(), 5);
+    let joined = equation("a + b = c", 10.0, false);
+    let mut width = 0.0;
+    for part in broken {
+        width += match part { Frame(f) => f.width, WeakSpace(w) => w };
+    }
+    testing::assert(width > joined.width - 0.00001 && width < joined.width + 0.00001);
+    testing::assert_eq(parts("(a + b)").len(), 1);
+    testing::assert_eq(parts("a + b \\ c + d").len(), 1);
+    testing::assert_eq(parts("a < = b").len(), 3);
+}

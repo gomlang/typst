@@ -12,6 +12,7 @@ enum InlineKind {
     Text(string),
     Anchor(string),
     Space,
+    MathSpace,
     Break,
     Opportunity,
     Hyphen(string),
@@ -145,8 +146,20 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             settings.set("text.top-edge",style.top_edge);
             settings.set("text.bottom-edge",style.bottom_edge);
             settings.set("par.leading",style.leading_rule);
-            let f = math::equation_book(book,style.families,node.text,style.size,attr(node,"block","false") == "true",settings);
-            output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
+            if attr(node, "block", "false") == "true" {
+                let frame = math::equation_book(book, style.families, node.text, style.size, true, settings);
+                output.push(Inline { kind: InlineKind::Equation(frame), style,
+                                     width: frame.width, ascent: frame.ascent, descent: frame.descent });
+            } else {
+                let math_style = Style { rtl: false, ..style };
+                for part in math::paragraph_equation(book, style.families, node.text, style.size, settings) {
+                    match part {
+                        Frame(frame) => output.push(Inline { kind: InlineKind::Equation(frame), style: math_style,
+                                                           width: frame.width, ascent: frame.ascent, descent: frame.descent }),
+                        WeakSpace(width) => output.push(control(InlineKind::MathSpace, math_style, width)),
+                    }
+                }
+            }
             return
         },
         "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break,..measured(book,"",style)}); return },
@@ -225,7 +238,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
 fn item_source(item:Inline) -> string {
     match item.kind {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
-        InlineKind::Space => " ",
+        InlineKind::Space | InlineKind::MathSpace => " ",
         InlineKind::Break => "\n",
         InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) | InlineKind::Note(_) => "",
         _ => "\ufffc",

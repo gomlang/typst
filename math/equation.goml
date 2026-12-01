@@ -312,6 +312,13 @@ fn styled_in(
     display: bool,
     settings: HashMap[string, string],
 ) -> Formula {
+    let style = equation_style(book, face, size, display, settings);
+    let frame = render(source, parser::parse_math(source), style);
+    if display { frame } else { inline_edges(face, frame, size, settings) }
+}
+
+fn equation_style(book: fonts::FontBook, face: fonts::Face, size: f64,
+                  display: bool, settings: HashMap[string, string]) -> Style {
     let level = match settings.get("math.equation.size").unwrap_or("") {
         "script" => 2,
         "scriptscript" => 3,
@@ -323,7 +330,7 @@ fn styled_in(
             1
         },
     };
-    let style = Style {
+    Style {
         book,
         relative_width: None,
         mid_height: None,
@@ -341,11 +348,43 @@ fn styled_in(
             "false" => "upright",
             _ => "auto",
         },
-    };
-    let frame = render(source, parser::parse_math(source), style);
-    if display {
-        return frame
     }
+}
+
+pub enum ParagraphPart {
+    Frame(Formula),
+    WeakSpace(f64),
+}
+
+pub fn paragraph_equation(book: fonts::FontBook, families: Vec[string], source: string,
+                          size: f64, settings: HashMap[string, string]) -> Vec[ParagraphPart] {
+    let face = book.math_face_with(families);
+    let style = equation_style(book, face, size, false, settings);
+    let node = parser::parse_math(source);
+    let mut count = node.children.len();
+    while count > 0 && ignored(node.children[count - 1].kind) { count -= 1; }
+    if count > 0 && node.children[count - 1].kind == "Linebreak" { count -= 1; }
+    let parts: Vec[ParagraphPart] = Vec::new();
+    for i in 0..count {
+        let kind = node.children[i].kind;
+        if kind == "Linebreak" || kind == "MathAlignPoint" {
+            let frame = render(source, node, style);
+            parts.push(ParagraphPart::Frame(inline_edges(face, frame, size, settings)));
+            return parts
+        }
+    }
+    let rows = collect_rows(source, node.children, style, true, Some(parts));
+    parts.push(ParagraphPart::Frame(rows[0][0]));
+    for i in 0..parts.len() {
+        if let ParagraphPart::Frame(frame) = parts[i] {
+            parts[i] = ParagraphPart::Frame(inline_edges(face, frame, size, settings));
+        }
+    }
+    parts
+}
+
+fn inline_edges(face: fonts::Face, frame: Formula, size: f64,
+                settings: HashMap[string, string]) -> Formula {
     let slack = 0.7 * measure(settings.get("par.leading").unwrap_or(""), size, size, 0.65 * size);
     let edge = |key: string, bounds: f64| {
         if key == "bounds" {

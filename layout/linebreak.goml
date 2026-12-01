@@ -13,7 +13,7 @@ fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
     let mut n = i;
     while n < stop {
         match items[n].kind {
-            InlineKind::Space | InlineKind::Opportunity | InlineKind::Hyphen(_) => {
+            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_) => {
                 n += 1;
             },
             _ => break,
@@ -35,7 +35,7 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
             InlineKind::Hyphen(value) => {
                 tail = Some(Inline { kind: InlineKind::Text(value), ..item });
             },
-            InlineKind::Space => continue,
+            InlineKind::Space | InlineKind::MathSpace => continue,
             _ => {
                 end = i + 1;
                 continue;

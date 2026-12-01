@@ -103,12 +103,18 @@ fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
 }
 
 fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[Vec[Formula]] {
+    collect_rows(src, nodes, s, strip_breaks, None)
+}
+
+fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: bool,
+                paragraph: Option[Vec[ParagraphPart]]) -> Vec[Vec[Formula]] {
     let rows:Vec[Vec[Formula]]=Vec::new();
     let mut cells:Vec[Formula]=Vec::new();
     let mut cell=empty();
     let mut previous="";
     let mut had_space=false;
     let mut previous_text=false;
+    let mut weak_space = 0.0;
     for n in nodes {
         if strip_breaks && n.kind=="Linebreak" {continue;}
         if n.kind=="Linebreak" || n.kind=="MathAlignPoint" {
@@ -127,6 +133,11 @@ fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[
         let f=render(src,n,s);
         if f.items.is_empty() {
             if f.width==0.0 {continue;}
+            if paragraph.is_some() && (previous == "r" || previous == "b") {
+                weak_space += f.width;
+                had_space = false;
+                continue;
+            }
             cell=with_width(cell,cell.width+f.width);
             previous="";
             previous_text=false;
@@ -143,6 +154,18 @@ fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[
             let (w,a,d)=s.font.dimensions(id);
             gap=w*points(s);
         }
+        if let Some(parts) = paragraph {
+            let after_operator = previous == "r" || previous == "b";
+            if after_operator && c != "c" && !(previous == "r" && c == "r") {
+                parts.push(ParagraphPart::Frame(cell));
+                parts.push(ParagraphPart::WeakSpace(if weak_space != 0.0 { weak_space } else { gap }));
+                cell = empty();
+                gap = 0.0;
+            } else if weak_space != 0.0 {
+                gap = weak_space;
+            }
+            weak_space = 0.0;
+        }
         if cell.items.len()==0 && cells.len()%2==1 {
             let last=cells.len()-1;
             cells[last]=with_width(cells[last],cells[last].width+gap);
@@ -152,6 +175,7 @@ fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[
         previous=if edges!="" {fence_edge(src,n,false)} else {c};
         previous_text=text;had_space=false;
     }
+    if weak_space != 0.0 { cell = with_width(cell, cell.width + weak_space); }
     if rows.is_empty() || !cell.items.is_empty() || cell.width!=0.0 || !cells.is_empty() {
         cells.push(cell);
         rows.push(cells);
