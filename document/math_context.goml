@@ -75,12 +75,20 @@ impl MathContext {
                 }
                 let (body,altered)=self.value(Value::Content(element.children),p+"/children")?;
                 if element.name=="math.cancel" && resolve_cancel_angle(self,element,fields,modified || altered)? {modified=true;}
-                if modified || altered {
+                let updated = if modified || altered {
                     let children=match body {Value::Content(elems)=>elems,_=>element.children};
                     let next=Element{fields,children,..element};
-                    copy.push(Element{text:library::math_rebuilt_source(element,next),..next});
                     changed=true;
-                } else {copy.push(element);}
+                    Element{text:library::math_rebuilt_source(element,next),..next}
+                } else { element };
+                if self.vm.target_name() == "html" && library::math_element_name(updated.name) {
+                    if let Some(shown) = show_native_math(self, updated)? {
+                        copy.extend(shown);
+                        changed = true;
+                        continue
+                    }
+                }
+                copy.push(updated);
             }
             if changed{return Ok((Value::Content(copy),true));}
         }

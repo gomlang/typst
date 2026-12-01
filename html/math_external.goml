@@ -1,0 +1,103 @@
+package html;
+
+use module::parser;
+use module::document;
+use module::library;
+use module::values;
+use module::values::{Value, Element, Entry};
+
+struct MathFragment {
+    node: Node,
+    body: Option[string],
+}
+
+fn mathml_tag(name: string) -> bool {
+    match name {
+        "annotation" | "annotation-xml" | "maction" | "math" | "merror" | "mfrac" | "mi" | "mmultiscripts"
+        | "mn" | "mo" | "mover" | "mpadded" | "mphantom" | "mprescripts" | "mroot" | "mrow" | "ms"
+        | "mspace" | "msqrt" | "mstyle" | "msub" | "msubsup" | "msup" | "mtable" | "mtd" | "mtext"
+        | "mtr" | "munder" | "munderover" | "semantics" => true,
+        _ => false,
+    }
+}
+
+fn math_fragment_node(style: MathStyle, src: string, args: parser::Node) -> Node {
+    let index = std::num::parse_int_structured(src.byte_slice(args.start + 1, args.end - 1)).unwrap_or(-1);
+    if index < 0 || index >= style.fragments.len() { return grouped(Vec::new()) }
+    let fragment = style.fragments[index];
+    if let Some(body) = fragment.body {
+        return Node { children: math_children(style, body, parser::parse_math(body)), ..fragment.node }
+    }
+    fragment.node
+}
+
+// Native math content is reconstructed only when one of its operands needs
+// ordinary HTML realization. Keep the resulting HTML outside the math parser.
+fn external_math(value: Value, origin: document::Content, ctx: Context, fragments: Vec[MathFragment]) -> Result[(Value, bool), string] {
+    if let Value::Array(items) = value {
+        let array = Vec::new();
+        let mut changed = false;
+        for item in items {
+            let (replacement, did) = external_math(item, origin, ctx, fragments)?;
+            array.push(replacement);
+            changed = changed || did;
+        }
+        if changed { return Ok((Value::Array(array), true)) }
+    }
+    if let Value::Content(elements) = value {
+        let result = Vec::new();
+        let mut changed = false;
+        for item in elements {
+            if library::math_element_name(item.name) || item.name == "equation" {
+                let fields = Vec::new();
+                let mut updated = false;
+                for field in item.fields {
+                    if field.key.starts_with("__") { fields.push(field); continue }
+                    let (value, did) = external_math(field.value, origin, ctx, fragments)?;
+                    fields.push(Entry { value, ..field });
+                    updated = updated || did;
+                }
+                if updated {
+                    let replacement = Element { fields, ..item };
+                    result.push(Element { text: library::math_rebuilt_source(item, replacement), ..replacement });
+                    changed = true;
+                } else { result.push(item); }
+            } else if item.name == "sequence" {
+                let (body, did) = external_math(Value::Content(item.children), origin, ctx, fragments)?;
+                if let Value::Content(nodes) = body { result.extend(nodes); }
+                changed = changed || did;
+            } else if item.name == "text" || item.name == "symbol" || item.name == "h"
+                || item.name == "space" || item.name == "linebreak" {
+                result.push(item);
+            } else {
+                let rendered = Vec::new();
+                let child = document::from_elements(Vec::from_array([item]), origin.start, origin.end)[0];
+                let tag = property(child, "tag", "");
+                let mut body: Option[string] = None;
+                if item.name == "html.elem" && mathml_tag(tag) {
+                    let empty = document::Content { children: Vec::new(), ..child };
+                    append(empty, rendered, ctx)?;
+                    let (inner, _) = external_math(Value::Content(item.children), origin, ctx, fragments)?;
+                    body = Some(library::math_body_text(inner));
+                } else { match item.name {
+                    "html.elem" | "box" | "block" | "strong" | "emph" | "link" | "ref" | "raw" | "image"
+                    | "underline" | "overline" | "strike" | "highlight" | "smallcaps" | "quote" | "super" | "sub" =>
+                        append(child, rendered, ctx)?,
+                    _ => {},
+                } }
+                let i = fragments.len();
+                let fragment = if rendered.is_empty() { element("#ignored") }
+                    else if rendered.len() == 1 { rendered[0] }
+                    else { Node { children: rendered, flatten_math: true, ..element("mrow") } };
+                fragments.push(MathFragment { node: fragment, body });
+                result.push(Element {
+                    name: "math.fragment", fields: Vec::new(), children: Vec::new(),
+                    text: "#htmlmathfragment(" + i.to_string() + ")",
+                });
+                changed = true;
+            }
+        }
+        if changed { return Ok((Value::Content(result), true)) }
+    }
+    Ok((value, false))
+}

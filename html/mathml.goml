@@ -6,6 +6,7 @@ use std::unicode;
 
 struct MathStyle {
     track_origins: bool,
+    fragments: Vec[MathFragment],
     delimiter_size: string,
     settings: HashMap[string, string],
     variant: string,
@@ -464,7 +465,7 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         "scripts" => Node { limits: "never", ..first },
         "op" => {
             let core = if first.tag == "mtext" || first.tag == "mi" || first.tag == "mo" {
-                token("mo", first.children[0].value)
+                Node { stretch_size: first.stretch_size, ..token("mo", first.children[0].value) }
             } else {
                 first
             };
@@ -602,6 +603,9 @@ fn math_component_inner(style: MathStyle, src: string, n: parser::Node) -> Node 
         "MathPrimes" => primes(raw.len()),
         "MathAttach" => attach(style, src, n),
         "MathCall" => math_call(style, src, n),
+        "FuncCall" if !style.fragments.is_empty()
+            && src.byte_slice(n.children[0].start, n.children[0].end) == "htmlmathfragment" =>
+                math_fragment_node(style, src, n.children[1]),
         "FuncCall" if src.byte_slice(n.children[0].start, n.children[0].end) == "h" => horizontal_space(style, src, n.children[1]),
         "Str" => math_text(style, raw),
         "Escape" => symbol_node(style, math_escape(raw)),
@@ -623,12 +627,12 @@ fn equation_for(source: string, block: bool) -> Node {
 }
 
 fn styled_equation(source: string, block: bool, settings: HashMap[string, string]) -> Node {
-    equation_in_style(source, block, settings, None, false)
+    equation_in_style(source, block, settings, None, false, Vec::new())
 }
 
-fn equation_in_style(source: string, block: bool, settings: HashMap[string, string], inherited: Option[(isize, bool)], track_origins: bool) -> Node {
+fn equation_in_style(source: string, block: bool, settings: HashMap[string, string], inherited: Option[(isize, bool)], track_origins: bool, fragments: Vec[MathFragment]) -> Node {
     let outer = MathStyle {
-        track_origins,
+        track_origins, fragments,
         delimiter_size: "",
         settings,
         variant: "serif",

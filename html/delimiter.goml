@@ -107,6 +107,12 @@ fn delimiter_call(style: MathStyle, src: string, group: parser::Node) -> Node {
         if only.tag == "mo" && "ocf".contains(math_class(only)) {
             return delimiter_end(only, false, true, size)
         }
+        if only.tag == "mo" && only.operator_kind != "text-op" {
+            let glyph = only.children[0].value;
+            if glyph.char_count() == 1 && !INLINE_STRETCH_GLYPHS.contains(glyph) {
+                return Node { stretch_size: size, ..only }
+            }
+        }
         return only
     }
     let children = Vec::new();

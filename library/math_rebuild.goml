@@ -3,7 +3,7 @@ package library;
 use module::values;
 use module::values::{Element,Value};
 
-fn math_body_text(value:Value)->string {
+pub fn math_body_text(value:Value)->string {
     if let Value::Content(items)=value {
         let parts=Vec::new();
         for item in items {

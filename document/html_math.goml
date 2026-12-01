@@ -1,5 +1,6 @@
 package document;
 
+use module::eval;
 use module::values;
 use module::values::{Value};
 
@@ -64,4 +65,41 @@ fn with_html_realizer(doc: Document, t: Timeline, refs: RefIndex) -> Document {
         Ok(result)
     };
     Document { html_realizer: Some(realize), ..doc }
+}
+
+// Apply a math element's own show rules to its typed fields before creating
+// MathML. A transform can return ordinary Typst content or another formula.
+fn show_native_math(ctx: MathContext, elem: values::Element) -> Result[Option[Vec[values::Element]], eval::Error] {
+    let origin = ctx.origin;
+    let Some(Value::Array(stored)) = values::lookup(origin.fields, "__show") else { return Ok(None) };
+    let name = if elem.name.starts_with("math.") { elem.name } else { "math." + elem.name };
+    let rules = Vec::new();
+    for rule in stored {
+        if let Value::Array(parts) = rule {
+            if parts.len() == 7 && element_selector(parts[0]) == name && values::equal(parts[2], Value::Bool(false)) {
+                rules.push(rule);
+            }
+        }
+    }
+    if rules.is_empty() { return Ok(None) }
+    let fields = origin.fields.copy();
+    values::insert_entry(fields, "__show", Value::Array(rules));
+    let base = content(name, elem.text, Vec::new(), origin.start, origin.end);
+    let current = elem.fields.copy();
+    if name == "math.root" && values::lookup(current, "index").is_none() {
+        values::insert_entry(current, "index", Value::None);
+    }
+    let input = Content { fields: current, ..base };
+    let shown = apply_deferred(ctx.vm, Content { fields, ..origin }, Vec::from_array([input]))?;
+    let output = Vec::new();
+    for node in shown {
+        if node.kind == "context.anchor" { continue }
+        if node.kind == "context" || node.kind == "show.transform" {
+            let built = expand(ctx.vm, Vec::from_array([node]), ctx.styles, ctx.depth + 1, "", ctx.timeline, ctx.reads, ctx.errors)?;
+            for child in built {
+                if child.kind != "context.anchor" { output.extend(to_elements(Vec::from_array([child]))); }
+            }
+        } else { output.extend(to_elements(Vec::from_array([node]))); }
+    }
+    Ok(Some(output))
 }

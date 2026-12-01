@@ -53,8 +53,14 @@ fn protect_math_text(node: Node) {
     if node.tag == "mtext" {
         preserve_whitespace(node);
     } else {
-        for child in node.children {
-            protect_math_text(child);
+        let mut i = 0;
+        while i < node.children.len() {
+            if node.children[i].tag == "#ignored" {
+                let _ = node.children.remove(i);
+            } else {
+                protect_math_text(node.children[i]);
+                i += 1;
+            }
         }
     }
 }

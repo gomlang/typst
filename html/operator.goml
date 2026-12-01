@@ -1,6 +1,7 @@
 package html;
 
 use module::math;
+use module::fonts;
 
 fn operator_category(glyph: string, form: string) -> string {
     let cp = glyph.decode_at(0).unwrap_or((' ', 1)).0.to_u32().to_isize();
@@ -86,10 +87,12 @@ fn math_class(n: Node) -> string {
         if glyph == "d" || glyph == "D" {
             return "u"
         }
-        if glyph.char_count() > 1 {
-            return "l"
+        let (base, size) = glyph.decode_at(0).unwrap_or((' ', 1));
+        if size < glyph.byte_len() {
+            let (next, tail) = glyph.decode_at(size).unwrap_or((' ', 1));
+            if size + tail != glyph.byte_len() || !fonts::variation_selector(next.to_u32().to_isize()) { return "l" }
         }
-        return math::default_class(glyph.decode_at(0).unwrap_or((' ', 1)).0)
+        return math::default_class(base)
     }
     if n.tag == "mrow" && n.children.len() > 0 && n.children[0].tag == "mo"
         && math_class(n.children[0]) == "o" {

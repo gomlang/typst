@@ -1,6 +1,7 @@
 package html;
 
 use module::document;
+use module::library;
 use module::values;
 use module::values::{Value, Entry};
 
@@ -33,7 +34,13 @@ fn mathml_content(node: Node, source: document::Content) -> document::Content {
 fn append_equation(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
     let block = property(c, "block", "false") == "true";
     let has_rules = ctx.realize_math.is_some() && document::has_mathml_rules(c);
-    let math = equation_in_style(c.text, block, c.attrs, ctx.math_style, has_rules);
+    let fragments = Vec::new();
+    let mut source = c.text;
+    if let Some(body) = values::lookup(c.fields, "body") {
+        let (projected, changed) = external_math(body, c, ctx, fragments)?;
+        if changed { source = library::math_body_text(projected); }
+    }
+    let math = equation_in_style(source, block, c.attrs, ctx.math_style, has_rules, fragments);
     if block { math.attrs.push(("display", "block")); }
     if let Some(realize) = ctx.realize_math {
         if has_rules {
