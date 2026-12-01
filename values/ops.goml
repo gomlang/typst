@@ -117,25 +117,13 @@ pub fn join(a: Value, b: Value) -> Result[Value, string] {
         match (a, b) {
             (Value::None, v) => v,
             (v, Value::None) => v,
-            (Value::Str(x), Value::Str(y)) | (Value::Str(x), Value::Symbol(_, y)) | (
-                Value::Symbol(_, x),
-                Value::Str(y),
-            ) | (Value::Symbol(_, x), Value::Symbol(_, y)) => Value::Str(x + y),
-            (Value::Symbol(_, s), Value::Content(ns)) => Value::Content(
-                append(Vec::from_array([symbol_element(s)]), ns),
-            ),
-            (Value::Content(ns), Value::Symbol(_, s)) => Value::Content(
-                append(ns, Vec::from_array([symbol_element(s)])),
-            ),
-            (Value::Args(a, x), Value::Args(b, y)) => {
-                let entries = Vec::new();
-                for e in x {
-                    if lookup(y, e.key).is_none() {
-                        entries.push(e);
-                    }
-                }
-                Value::Args(append(a, b), append(entries, y))
-            },
+            (Value::Str(x),Value::Str(y))=>Value::Str(x+y),
+            (Value::Str(x),Value::Symbol(y))=>Value::Str(x+y.text),
+            (Value::Symbol(x),Value::Str(y))=>Value::Str(x.text+y),
+            (Value::Symbol(x),Value::Symbol(y))=>Value::Str(x.text+y.text),
+            (Value::Symbol(s),Value::Content(ns))=>Value::Content(append(Vec::from_array([symbol_element(s.text)]),ns)),
+            (Value::Content(ns),Value::Symbol(s))=>Value::Content(append(ns,Vec::from_array([symbol_element(s.text)]))),
+            (Value::Args(a),Value::Args(b))=>join_arguments(a,b),
             (Value::Array(x), Value::Array(y)) => Value::Array(append(x, y)),
             (Value::Bytes(x), Value::Bytes(y)) => Value::Bytes(append(x, y)),
             (Value::Content(x), Value::Content(y)) => Value::Content(append(x, y)),
@@ -252,6 +240,16 @@ fn combine(op: string, a: Quantity, b: Quantity) -> Result[Value, string] {
 }
 
 pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
+    if op=="+" {
+        match (a,b) {
+            (Value::Alignment(x,y),Value::Alignment(u,v))=>return combine_align(x,y,u,v),
+            (Value::Color(_),Value::Length(_,_))|(Value::Length(_,_),Value::Color(_))=>{
+                let color_first=type_name(a)=="color";
+                return Ok(Value::Stroke(Vec::from_array([Entry{key:"paint",value:if color_first {a} else {b}},Entry{key:"thickness",value:if color_first {b} else {a}}])))
+            },
+            _=>(),
+        }
+    }
     if op == "==" || op == "!=" {
         return Result::Ok(Value::Bool(equal(a, b) == (op == "==")))
     }

@@ -1,0 +1,132 @@
+package values;
+
+use std::text;
+
+pub fn style_constant(name:string) -> Option[Value] {
+    let key=text::cut_prefix(name,"alignment.").unwrap_or(name);
+    match key {
+        "left"|"right"|"center"|"start"|"end"=>return Some(Value::Alignment(key,"")),
+        "top"|"bottom"|"horizon"=>return Some(Value::Alignment("",key)),
+        _=>(),
+    }
+    let dir=text::cut_prefix(name,"direction.").unwrap_or(name);
+    match dir {"ltr"|"rtl"|"ttb"|"btt"=>Some(Value::Direction(dir)),_=>Option::None}
+}
+
+fn inverse(name:string) -> string {
+    match name {"left"=>"right","right"=>"left","top"=>"bottom","bottom"=>"top","start"=>"end","end"=>"start","ltr"=>"rtl","rtl"=>"ltr","ttb"=>"btt","btt"=>"ttb",_=>name}
+}
+
+pub fn side_direction(side:Value, from:bool) -> Result[Value,string] {
+    let dir=match side {
+        Value::Alignment("left","")=>"ltr", Value::Alignment("right","")=>"rtl",
+        Value::Alignment("","top")=>"ttb", Value::Alignment("","bottom")=>"btt",
+        _=>return Err("cannot convert this alignment to a side"),
+    };
+    Ok(Value::Direction(if from {dir} else {inverse(dir)}))
+}
+
+fn style_method(v:Value,name:string) -> Result[Value,string] {
+    if let Value::Alignment(x,y)=v {
+        if name=="inv" {return Ok(Value::Alignment(inverse(x),inverse(y)))}
+        if name=="axis" {return Ok(if x=="" {Value::Str("vertical")} else if y=="" {Value::Str("horizontal")} else {Value::None})}
+    }
+    if let Value::Direction(d)=v {
+        let positive=d=="ltr" || d=="ttb";
+        let side=match d {"ltr"=>"left","rtl"=>"right","ttb"=>"top",_=>"bottom"};
+        return Ok(match name {
+            "axis"=>Value::Str(if d=="ltr" || d=="rtl" {"horizontal"} else {"vertical"}),
+            "inv"=>Value::Direction(inverse(d)),
+            "sign"=>Value::Int(if positive {1} else {-1}),
+            "start"=>style_constant(side).unwrap_or(Value::None),
+            "end"=>style_constant(inverse(side)).unwrap_or(Value::None),
+            _=>return Err(f"direction does not have method {name}"),
+        })
+    }
+    Err(f"alignment does not have method {name}")
+}
+
+fn combine_align(x:string,y:string,u:string,v:string) -> Result[Value,string] {
+    if x!="" && u!="" {
+        if y=="" && v=="" {return Err("cannot add two horizontal alignments")}
+        if y!="" && v!="" {return Err("cannot add two 2D alignments")}
+        return Err("cannot add a horizontal and a 2D alignment")
+    }
+    if y!="" && v!="" {
+        if x=="" && u=="" {return Err("cannot add two vertical alignments")}
+        return Err("cannot add a vertical and a 2D alignment")
+    }
+    Ok(Value::Alignment(x+u,y+v))
+}
+
+fn has_stroke_field(key:string) -> bool {
+    match key {"paint"|"thickness"|"cap"|"join"|"miter-limit"|"dash"=>true,_=>false}
+}
+
+fn dash_pattern(v:Value) -> Result[Value,string] {
+    if let Value::None=v {return Ok(v)}
+    let mut phase=Value::Length(0.0,0.0);
+    let items=match v {
+        Value::Array(xs)=>xs,
+        Value::Dict(entries)=>{
+            phase=lookup(entries,"phase").unwrap_or(phase);
+            let Some(Value::Array(xs))=lookup(entries,"array") else {return Err("expected dash array")};
+            xs
+        },
+        Value::Str(s)=>{
+            let parts=Vec::new();
+            let gap=if s.starts_with("densely-") {1.0} else if s.starts_with("loosely-") {4.0} else {2.0};
+            let pt=Value::Length(gap,0.0);
+            if s.ends_with("dash-dotted") {parts.push(Value::Length(3.0,0.0));parts.push(pt);parts.push(Value::Str("dot"));parts.push(pt);}
+            else if s.ends_with("dotted") {parts.push(Value::Str("dot"));parts.push(pt);}
+            else if s.ends_with("dashed") {parts.push(Value::Length(3.0,0.0));parts.push(Value::Length(if gap==1.0 {2.0} else if gap==4.0 {6.0} else {3.0},0.0));}
+            else if s!="solid" {return Err("unknown dash pattern")}
+            parts
+        },
+        _=>return Err("expected dash pattern"),
+    };
+    if type_name(phase)!="length" {return Err("expected length for dash phase")}
+    for item in items {match item {Value::Length(_,_)|Value::Str("dot")=>(),_=>return Err("expected length or dot")}}
+    Ok(Value::Dict(Vec::from_array([Entry{key:"array",value:Value::Array(items)},Entry{key:"phase",value:phase}])))
+}
+
+pub fn make_stroke(args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
+    let mut fields=named;
+    if !args.is_empty() {
+        if args.len()!=1 || !named.is_empty() {return Err("unexpected argument")}
+        match args[0] {
+            Value::Color(_)=>{fields=Vec::from_array([Entry{key:"paint",value:args[0]}]);},
+            Value::Length(_,_)=>{fields=Vec::from_array([Entry{key:"thickness",value:args[0]}]);},
+            Value::Dict(es)=>{fields=es;}, Value::Stroke(_)=>return Ok(args[0]),
+            _=>return Err("expected stroke, dictionary, length, or color"),
+        }
+    }
+    let out=Vec::new();
+    for e in fields {
+        if !has_stroke_field(e.key) {return Err(f"unexpected key {e.key}")}
+        let normalized=match (e.key,e.value) {
+            (_,Value::Auto)=>continue,
+            ("paint",Value::Color(_))|("thickness",Value::Length(_,_))=>e.value,
+            ("cap",Value::Str("round"|"butt"|"square"))|("join",Value::Str("round"|"miter"|"bevel"))=>e.value,
+            ("miter-limit",Value::Float(_))|("miter-limit",Value::Int(_))=>e.value,
+            ("dash",v)=>dash_pattern(v)?,
+            _=>return Err(f"invalid stroke {e.key}"),
+        };
+        insert_entry(out,e.key,normalized);
+    }
+    Ok(Value::Stroke(out))
+}
+
+fn stroke_repr(fields:Vec[Entry]) -> string {
+    if fields.is_empty() {return "stroke()"}
+    let parts:Vec[string]=Vec::new();
+    for key in ["thickness","paint"] {
+        if let Some(v)=lookup(fields,key) {parts.push(repr(v));}
+    }
+    if parts.len()==fields.len() {return parts.join(" + ")}
+    let ordered=Vec::new();
+    for key in ["paint","thickness","cap","join","dash","miter-limit"] {
+        if let Some(v)=lookup(fields,key) {ordered.push(Entry{key:key,value:v});}
+    }
+    repr(Value::Dict(ordered))
+}

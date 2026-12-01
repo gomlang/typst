@@ -33,7 +33,11 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
-        (Value::Symbol(_, s), Value::Symbol(_, t)) => s == t,
+        (Value::Stroke(x),Value::Stroke(y))=>entries_equal(x,y),
+        (Value::Alignment(x,y),Value::Alignment(u,v))=>x==u && y==v,
+        (Value::Direction(x),Value::Direction(y))=>x==y,
+        (Value::Color(a),Value::Color(b))=>color_equal(a,b),
+        (Value::Symbol(s),Value::Symbol(t))=>s.text==t.text,
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
         (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
         (Value::Path(x, a), Value::Path(y, b)) => x == y && a == b,
@@ -64,8 +68,7 @@ pub fn equal(a: Value, b: Value) -> bool {
             true
         },
         (Value::Dict(x), Value::Dict(y)) => entries_equal(x, y),
-        (Value::Args(a, x), Value::Args(b, y)) => equal(Value::Array(a), Value::Array(b))
-            && entries_equal(x, y),
+        (Value::Args(a),Value::Args(b))=>{let (ax,an)=argument_parts(a);let (bx,bn)=argument_parts(b); equal(Value::Array(ax),Value::Array(bx)) && entries_equal(an,bn)},
         (Value::Module(a, x), Value::Module(b, y)) => a == b && entries_equal(x, y),
         _ => match (quantity(a), quantity(b)) {
             (Option::Some(x), Option::Some(y)) => {

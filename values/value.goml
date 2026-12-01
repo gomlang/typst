@@ -2,7 +2,6 @@ package values;
 
 use ecosystem::regexp;
 use ecosystem::decimal::{Decimal};
-use module::symbols;
 use std::math;
 use std::num;
 use std::text;
@@ -16,7 +15,7 @@ pub enum Value {
     Decimal(Decimal),
     Str(string),
     Path(string, string),
-    Symbol(string, string),
+    Symbol(Symbol),
     Label(string),
     Array(Vec[Value]),
     Dict(Vec[Entry]),
@@ -25,12 +24,16 @@ pub enum Value {
     Builtin(string),
     Selector(string, Vec[Entry]),
     Module(string, Vec[Entry]),
-    Args(Vec[Value], Vec[Entry]),
+    Args(Vec[Argument]),
     Type(string),
     Length(f64, f64),
     Ratio(f64),
     Relative(f64, f64, f64),
     Angle(f64),
+    Color(Color),
+    Alignment(string,string),
+    Direction(string),
+    Stroke(Vec[Entry]),
     Fraction(f64),
     Datetime(Calendar),
     Duration(Span),
@@ -53,6 +56,7 @@ pub struct Element {
 
 pub fn type_name(v: Value) -> string {
     match v {
+        Value::Alignment(_,_)=>"alignment",Value::Direction(_)=>"direction",Value::Stroke(_)=>"stroke",
         Value::None => "none",
         Value::Auto => "auto",
         Value::Bool(_) => "bool",
@@ -61,7 +65,7 @@ pub fn type_name(v: Value) -> string {
         Value::Decimal(_) => "decimal",
         Value::Str(_) => "str",
         Value::Path(_, _) => "path",
-        Value::Symbol(_, _) => "symbol",
+        Value::Symbol(_) => "symbol",
         Value::Label(_) => "label",
         Value::Array(_) => "array",
         Value::Dict(_) => "dictionary",
@@ -71,12 +75,13 @@ pub fn type_name(v: Value) -> string {
         Value::Selector(_, _) => "selector",
         Value::Type(_) => "type",
         Value::Module(_, _) => "module",
-        Value::Args(_, _) => "arguments",
+        Value::Args(_) => "arguments",
         Value::Length(_, _) => "length",
         Value::Ratio(_) => "ratio",
         Value::Relative(_, _, _) => "relative",
         Value::Angle(_) => "angle",
         Value::Fraction(_) => "fraction",
+        Value::Color(_)=>"color",
         Value::Duration(_) => "duration",
         Value::Datetime(_) => "datetime",
         Value::Bytes(_) => "bytes",
@@ -113,15 +118,21 @@ pub fn lookup(entries: Vec[Entry], key: string) -> Option[Value] {
 
 pub fn field(v: Value, key: string) -> Result[Value, string] {
     let found = match v {
+        Value::Stroke(es) if has_stroke_field(key)=>Option::Some(lookup(es,key).unwrap_or(Value::Auto)),
+        Value::Alignment(x,y) if key=="x" || key=="y"=>Option::Some(style_constant(if key=="x" {x} else {y}).unwrap_or(Value::None)),
         Value::Version(parts) => match key {
             "major" => Option::Some(Value::Int(version_at(parts, 0))),
             "minor" => Option::Some(Value::Int(version_at(parts, 1))),
             "patch" => Option::Some(Value::Int(version_at(parts, 2))),
             _ => Option::None,
         },
-        Value::Symbol(name, _) => {
-            let path = name + "." + key;
-            symbols::resolve(path).map(|s| Value::Symbol(path, s))
+        Value::Symbol(s)=>return s.field(key),
+        Value::Args(items)=>{
+            for i in 0..items.len() {
+                let item=items[items.len()-1-i];
+                if let Some(name)=item.key {if name==key {return Ok(item.value)}}
+            }
+            return Err(f"no named argument {repr(Value::Str(key))}")
         },
         Value::Dict(entries) => lookup(entries, key),
         Value::Module(_, entries) => lookup(entries, key),
@@ -193,7 +204,7 @@ fn entries_repr(entries: Vec[Entry]) -> Vec[string] {
 fn content_repr(nodes: Vec[Element]) -> string {
     let parts = Vec::new();
     for node in nodes {
-        if node.name == "text" {
+        if node.name == "text" || node.name=="symbol" {
             parts.push(f"[{node.text}]");
         } else {
             let body = entries_repr(node.fields).join(", ");
@@ -210,6 +221,7 @@ fn content_repr(nodes: Vec[Element]) -> string {
 
 pub fn repr(v: Value) -> string {
     match v {
+        Value::Alignment(x,y)=>if x=="" || y=="" {x+y} else {x+" + "+y}, Value::Direction(d)=>d,Value::Stroke(es)=>stroke_repr(es),
         Value::None => "none",
         Value::Auto => "auto",
         Value::Bool(b) => if b {
@@ -227,22 +239,15 @@ pub fn repr(v: Value) -> string {
                 s
             }
         },
-        Value::Symbol(_, s) => f"symbol({repr(Value::Str(s))})",
+        Value::Symbol(s)=>symbol_repr(s),
         Value::Path(_, path) => f"path({repr(Value::Str(path))})",
         Value::Str(s) => text::quote(s, 9223372036854775807).unwrap_or(s),
         Value::Label(s) => f"<{s}>",
-        Value::Type(s) => f"type({s})",
+        Value::Type(s) => if s=="none" || s=="auto" {f"type({s})"} else {s},
         Value::Builtin(s) => s,
         Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
         Value::Module(name, _) => f"<module {name}>",
-        Value::Args(xs, es) => {
-            let parts = Vec::new();
-            for x in xs {
-                parts.push(repr(x));
-            }
-            let body = append(parts, entries_repr(es)).join(", ");
-            f"arguments({body})"
-        },
+        Value::Args(items)=>arguments_repr(items),
         Value::Func(_) => "(..) => ..",
         Value::Length(p, e) => length_repr(p, e),
         Value::Relative(r, p, e) => f"{number(100.0*r)}% + {length_repr(p,e)}",
@@ -256,6 +261,7 @@ pub fn repr(v: Value) -> string {
         },
         Value::Duration(s) => duration_repr(s),
         Value::Datetime(c) => date_repr(c),
+        Value::Color(c)=>color_repr(c),
         Value::Fraction(fr) => f"{number(fr)}fr",
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {

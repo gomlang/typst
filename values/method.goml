@@ -362,7 +362,10 @@ fn dict_method(es: Vec[Entry], name: string, c: Call) -> Result[Value, string] {
 pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let c = Call { args, named };
     match v {
-        Value::Args(xs,es)=> {
+        Value::Alignment(_,_)|Value::Direction(_)=>{c.check(0,0,"")?;return style_method(v,name)},
+        Value::Args(items)=> {
+            let (xs,es)=argument_parts(items);
+            if name=="len" {c.check(0,0,"")?;return Ok(Value::Int(items.len().to_i64()))}
             if name=="pos" || name=="named" {
                 c.check(0,0,"")?;
                 return Ok(if name=="pos" {Value::Array(xs)} else {Value::Dict(es)})
@@ -383,6 +386,7 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
             c.check(0,0,"")?;
             return component(d,name)
         },
+        Value::Color(color)=>return color_method(color,name,c),
         Value::Bytes(bs) => return bytes_method(bs, name, c),
         Value::Version(ps) => {
             if name == "at" {
