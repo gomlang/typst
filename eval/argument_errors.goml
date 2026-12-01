@@ -43,6 +43,37 @@ impl Vm {
             let key = msg.byte_slice(14, msg.byte_len() - 15);
             return error(self.named_pair(node, key), msg).with_hint("try removing `" + key + ":`")
         }
+        if library::element_function(name) {
+            for field in args.named {
+                if let Err(reason) = library::validate_setting(name, field.key, field.value) {
+                    if reason == msg {
+                        return error(self.named_site(node, field.key), msg)
+                    }
+                }
+            }
+        }
+        if msg.starts_with("cannot place a ") || msg.starts_with("cannot use `") {
+            for i in 0..args.pos.len() {
+                if let Value::Content(children) = args.pos[i] {
+                    for child in children {
+                        if let Err(reason) = library::grid_child(name, child) {
+                            if reason == msg {
+                                let err = error(positional_site(node, i), msg);
+                                if msg.starts_with("cannot use `") {
+                                    let family = name.split(".")[0];
+                                    let kind = child.name.split(".")[1];
+                                    return err.with_hint(f"use `{family}.{kind}` instead")
+                                }
+                                return err
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if name == "toml.encode" && msg.starts_with("expected dictionary,") {
+            return error(positional_site(node, 0), msg)
+        }
         if name == "datetime" {
             let err = error(node, msg);
             if msg == "time is incomplete"
@@ -78,6 +109,7 @@ impl Vm {
             return err
         }
         match name {
+            "direction.to" | "direction.from" | "link" if !args.pos.is_empty() => return error(positional_site(node, 0), msg),
             "str.from-unicode" if msg.ends_with("is not a valid codepoint") => return error(node,msg),
             "decimal" | "float" | "str" | "array" | "bytes" | "str.from-unicode" => if args.pos.len()
                 == 1 {

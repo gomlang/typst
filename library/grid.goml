@@ -4,7 +4,7 @@ use module::values;
 use module::values::{Value, Element};
 use std::text;
 
-fn grid_child(parent: string, child: Element) -> Result[(), string] {
+pub fn grid_child(parent: string, child: Element) -> Result[(), string] {
     let Some((family, kind)) = text::cut(child.name, ".") else {
         return Ok(())
     };

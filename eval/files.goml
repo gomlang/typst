@@ -19,6 +19,24 @@ fn file_function(name: string) -> bool {
     }
 }
 
+fn path_error(node: Node, path: string, message: string) -> Error {
+    let err = error(node, message);
+    if message == "path must not contain a backslash" {
+        let normalized = values::repr(Value::Str(path.split("\\").join("/")));
+        return err.with_hint("use forward slashes instead: `" + normalized + "`")
+            .with_hint("in earlier Typst versions, backslashes indicated path separators on Windows")
+            .with_hint("this behavior is no longer supported as it is not portable")
+    }
+    if message.ends_with("would escape the project root") {
+        return err.with_hint("cannot access files outside of the project sandbox")
+            .with_hint("you can adjust the project root with the `--root` argument")
+    }
+    if message.ends_with("would escape the package root") {
+        return err.with_hint("cannot access files outside of the package sandbox")
+    }
+    err
+}
+
 impl Vm {
     fn construct_path(self: Vm, node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[
         Value,
@@ -33,7 +51,7 @@ impl Vm {
                 let Some(resolve) = self.resolver else {
                     return Err(error(node, "cannot access file system from here"));
                 };
-                let (root, absolute) = at(node, resolve(self.origin, name))?;
+                let (root, absolute) = resolve(self.origin, name).map_err(|msg| path_error(positional_site(node, 0), name, msg))?;
                 Ok(Value::Path(root, absolute))
             },
             _ => Err(error(node, "expected path or string, found " + values::describe_type(pos[0]))),
@@ -42,13 +60,29 @@ impl Vm {
 
     fn read_bytes(self: Vm, node: Node, origin: string, path: string) -> Result[Vec[byte], Error] {
         if let Some(reader) = self.reader {
-            return at(node, reader(origin, path));
+            return reader(origin, path).map_err(|msg| path_error(node, path, msg));
         }
         let Some(loader) = self.loader else {
             return Err(error(node, "file access is unavailable"));
         };
-        let file = at(node, loader(origin, path))?;
+        let file = loader(origin, path).map_err(|msg| path_error(node, path, msg))?;
         Ok(utf8::encode(file.1))
+    }
+
+    fn data_error(self: Vm, node: Node, message: string) -> Error {
+        let site = match message {
+            "delimiter must be an ASCII character" => self.named_site(node, "delimiter"),
+            "row-type must be array or dictionary" => self.named_site(node, "row-type"),
+            "expected utf8 or none" => self.named_site(node, "encoding"),
+            _ if message.starts_with("unexpected argument: ") => self.named_pair(node, message.byte_slice(21, message.byte_len())),
+            "expected one argument" => node,
+            _ => positional_site(node, 0),
+        };
+        let err = error(site, message);
+        if message == "failed to parse JSON (unexpected Byte Order Mark at 1:1)" {
+            return err.with_hint("JSON requires UTF-8 without a BOM")
+        }
+        err
     }
 
     fn file_call(self: Vm, node: Node, name: string, pos: Vec[Value], named: Vec[Entry]) -> Result[
@@ -62,6 +96,8 @@ impl Vm {
             Value::Str(path) => (self.origin, path),
             Value::Path(root, absolute) => (root, absolute),
             Value::Bytes(data) if name=="image"=>return self.image_at(node,pos,named,self.origin,"",data),
+            Value::Bytes(_) if name != "pdf.attach" => return library::call(name, pos, named)
+                .map_err(|msg| self.data_error(node, msg)),
             _ => return at(node, library::call(name, pos, named)),
         };
         let bytes = self.read_bytes(positional_site(node,0), origin, path)?;
@@ -92,7 +128,7 @@ impl Vm {
                         return self.trace_error(diagnostic(start,end,message).located(host,source),node,f"while calling `{name}`")
                     }
                 }
-                error(node,message)
+                self.data_error(node, message)
             })
         }
         at(node, library::call(name, args, named))

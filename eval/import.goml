@@ -12,7 +12,7 @@ impl Vm {
         let Some(loader) = self.loader else {
             return Result::Err(error(node, "file access is unavailable"))
         };
-        let (canonical, text) = at(node, loader(from, path_name))?;
+        let (canonical, text) = loader(from, path_name).map_err(|msg| path_error(node, path_name, msg))?;
         for active in self.route {
             if active == canonical {
                 return Result::Err(error(node, "cyclic import"))
@@ -114,14 +114,25 @@ impl Vm {
             };
             let ident = syntax::next_token(name, 0, "code");
             if ident.kind != "Ident" || ident.end != name.byte_len() {
-                return Err(error(expression, "module name would not be a valid identifier"))
+                return Err(error(expression, "module name would not be a valid identifier")
+                    .with_hint("you can rename the import with `as`"))
+            }
+            if expression.kind == "Ident" {
+                self.warn(expression, "this import has no effect", Vec::new());
             }
             self.define(name, module);
         }
         for i in 2..parts.len() {
             let item = parts[i];
             match item.kind {
-                "As" => self.define(spelling(source, parts[i + 1]), module),
+                "As" => {
+                    let alias = parts[i + 1];
+                    let name = spelling(source, alias);
+                    if expression.kind == "Ident" && spelling(source, expression) == name {
+                        self.warn(alias, "unnecessary import rename to same name", Vec::new());
+                    }
+                    self.define(name, module);
+                },
                 "Star" => {
                     let fields = match module {
                         Value::Module(m) => m.get().fields,
@@ -150,7 +161,7 @@ impl Vm {
                     let failures = Vec::new();
                     let hints = Vec::new();
                     for field in significant(item) {
-                        match import_item(source, module, field) {
+                        match import_item(self, source, module, field) {
                             Ok(entry) => self.define(entry.key, entry.value),
                             Err(e) => {
                                 failures.push(Diagnostic {start:e.start,end:e.end,message:e.message});
@@ -169,7 +180,7 @@ impl Vm {
     }
 }
 
-fn import_item(source: string, module: Value, item: Node) -> Result[Entry, Error] {
+fn import_item(vm: Vm, source: string, module: Value, item: Node) -> Result[Entry, Error] {
     let (path, alias) = if item.kind == "RenamedImportItem" {
         let rename = significant(item);
         (rename[0], spelling(source, rename[2]))
@@ -204,6 +215,9 @@ fn import_item(source: string, module: Value, item: Node) -> Result[Entry, Error
             ),
         };
         prev = component;
+    }
+    if alias != "" && alias == bound {
+        vm.warn(significant(item)[2], "unnecessary import rename to same name", Vec::new());
     }
     Ok(
         Entry {
