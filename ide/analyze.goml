@@ -36,7 +36,7 @@ fn analyze_value(project: Project, src: source::Source, visible: Vec[Binding], e
 fn add_value_fields(c: Candidates, v: values::Value) -> () {
     let rows = match v {
         Dict(entries) => entries,
-        Module(_, entries) => entries,
+        Module(m) => m.get().fields,
         Content(nodes) => if nodes.len() == 1 {
             nodes[0].fields
         } else {
