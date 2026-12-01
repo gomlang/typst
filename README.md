@@ -22,6 +22,7 @@ The binary looks for the bundled fonts in `fonts/assets` relative to its ancesto
 
 ```sh
 ~/git/goml/stage3/bin/goml test
+python3 tools/check-cli.py _artifact/bin/typst
 python3 tools/check-parser.py --help
 python3 tools/check-eval.py _artifact/bin/typst --upstream ~/git/typst \
     --assets /path/to/typst-dev-assets/files \
@@ -29,5 +30,7 @@ python3 tools/check-eval.py _artifact/bin/typst --upstream ~/git/typst \
 python3 tools/check-html.py _artifact/bin/typst ~/git/typst \
     --assets /path/to/typst-dev-assets/files
 ```
+
+The render runner in `tools/check-render.py` also compares PNG output with upstream fixtures using Pillow.
 
 The evaluation runner checks selected positive upstream sections. The parser and HTML runners compare against the Rust parser and stored HTML hashes respectively. Passing one comparison establishes compatibility only for the cases and properties it checks.
