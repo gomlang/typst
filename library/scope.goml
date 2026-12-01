@@ -3,7 +3,7 @@ package library;
 use module::values;
 use module::values::{Entry, Value};
 
-const GLOBALS: string = "calc math sym emoji pdf html symbol image rgb luma oklab oklch cmyk black gray silver white navy blue aqua teal eastern purple fuchsia maroon red orange yellow olive green lime left right center start end top bottom horizon ltr rtl ttb btt";
+const GLOBALS: string = "format calc math sym emoji pdf html symbol image rgb luma oklab oklch cmyk black gray silver white navy blue aqua teal eastern purple fuchsia maroon red orange yellow olive green lime left right center start end top bottom horizon ltr rtl ttb btt";
 
 pub fn standard(globals: HashMap[string, Value]) -> Value {
     let fields = Vec::new();
@@ -29,6 +29,12 @@ pub fn standard(globals: HashMap[string, Value]) -> Value {
 
 pub fn scope_of(name: string) -> Vec[Entry] {
     let fields = Vec::new();
+    if name == "html" {
+        return html_scope()
+    }
+    if name == "bundle" {
+        return Vec::from_array([Entry { key: "asset", value: Value::Builtin("asset") }])
+    }
     let prefix = name + ".";
     for list in[
         FUNCTIONS,
@@ -61,4 +67,11 @@ pub fn element_function(name: string) -> bool {
         return lookup(name).is_some()
     }
     has(ELEMENTS, name) || name == "image"
+}
+
+pub fn has_constructor(name: string) -> bool {
+    has(
+        "int float str path array dictionary type label stroke arguments bytes version duration datetime regex decimal tiling color.spot counter state selector symbol",
+        name,
+    )
 }

@@ -2,6 +2,7 @@ package pdf;
 
 use module::layout;
 use std::text;
+use std::collections;
 
 struct Tags {
     enabled: bool,
@@ -9,7 +10,9 @@ struct Tags {
     root: isize,
     children: text::StringBuilder,
     parents: Vec[string],
-    ids: text::StringBuilder,
+    ids: HashMap[string, isize],
+    tables: HashMap[string, TableTree],
+    table_order: Vec[string],
 }
 
 impl Tags {
@@ -28,7 +31,9 @@ impl Tags {
             enabled,
             root,
             document,
-            ids: text::StringBuilder::new(),
+            ids: HashMap::new(),
+            tables: HashMap::new(),
+            table_order: Vec::new(),
             children: text::StringBuilder::new(),
             parents: Vec::new(),
         }
@@ -48,10 +53,24 @@ impl Tags {
         for k in 0..self.parents.len() {
             nums.write_string(f" {k} {self.parents[k]}");
         }
-        let ids = if self.ids.is_empty() {
+        for key in self.table_order {
+            if let Some(t) = self.tables.get(key) {
+                t.emit(writer, self);
+            }
+        }
+        let ids = if self.ids.len() == 0 {
             ""
         } else {
-            let id_tree = writer.object(f"<< /Names [{self.ids.finish()}] >>");
+            let keys: Vec[string] = Vec::new();
+            for (name, _) in self.ids.entries() {
+                keys.push(name);
+            }
+            collections::sort(keys);
+            let names = text::StringBuilder::new();
+            for key in keys {
+                names.write_string(f" ({key}) {self.ids.get(key).unwrap_or(0)} 0 R");
+            }
+            let id_tree = writer.object(f"<< /Names [{names.finish()}] >>");
             f"/IDTree {id_tree} 0 R"
         };
         let lookup = writer.object(f"<< /Nums [{nums.finish()}] >>");
@@ -113,12 +132,19 @@ impl PageContent {
             let first = self.page.runs[i];
             let dest = first.link;
             let mut j = i + 1;
-            while j < end && self.page.runs[j].link == dest && self.graphics.get(j).is_none() {
+            while j < end && self.page.runs[j].link == dest
+                && self.page.runs[j].artifact == first.artifact
+                && self.graphics.get(j).is_none() {
                 j += 1;
             }
             let destination = self.targets.get(dest);
-            let linked = dest != "" && (!dest.starts_with("#") || destination.is_some());
-            let tagged = self.tags.enabled && parent != 0;
+            let linked = self.id != 0 && dest != ""
+                && (!dest.starts_with("#") || destination.is_some());
+            let artifact = self.tags.enabled && first.artifact != "";
+            let tagged = self.tags.enabled && parent != 0 && !artifact;
+            if artifact {
+                self.commands.write_line(artifact_start(first.artifact, self.writer.version));
+            }
             let child = if tagged && linked {
                 self.writer.reserve()
             } else {
@@ -192,6 +218,9 @@ impl PageContent {
                     kids.write_string(f" {mcid}");
                 }
             }
+            if artifact {
+                self.commands.write_line("EMC");
+            }
             i = j;
         }
         kids.finish()
@@ -208,7 +237,14 @@ impl PageContent {
         if start == end {
             return
         }
-        if !self.tags.enabled {
+        let mut decorative = true;
+        for i in start..end {
+            if self.page.runs[i].artifact == "" {
+                decorative = false;
+                break
+            }
+        }
+        if !self.tags.enabled || decorative {
             let _ = self.runs(start, end, 0, "");
             return
         }
@@ -252,7 +288,7 @@ impl PageContent {
         } else {
             let identity = if role == "Note" {
                 let label = "Note" + hex_number(id, 8);
-                self.tags.ids.write_string(f" ({label}) {id} 0 R");
+                self.tags.ids.set(label, id);
                 f"/ID ({label})"
             } else {
                 ""
@@ -270,7 +306,8 @@ impl PageContent {
         let mut list = 0;
         let items = text::StringBuilder::new();
         for span in self.page.blocks {
-            if span.start < cursor || span.end > self.page.runs.len() || span.end <= span.start {
+            if span.start < cursor || span.end > self.page.runs.len()
+                || (span.end < span.start || (span.end == span.start && span.cell.is_none())) {
                 continue
             }
             if list != 0 && (span.role != "LI" || span.start > cursor) {
@@ -282,6 +319,13 @@ impl PageContent {
                 list = 0;
             }
             self.block(cursor, span.start, "P", self.tags.document, self.tags.children);
+            if self.tags.enabled {
+                if let Some(cell) = span.cell {
+                    self.table_cell(cell, span);
+                    cursor = span.end;
+                    continue
+                }
+            }
             let role = if span.role == "H" {
                 if span.title != "" {
                     let run = self.page.runs[span.start];
@@ -342,4 +386,30 @@ impl PageContent {
             f"/StructParents {key} /Tabs /S"
         }
     }
+}
+
+fn artifact_start(kind: string, version: string) -> string {
+    let (category, subtype) = match kind {
+        "header" => ("Pagination", "Header"),
+        "footer" => ("Pagination", "Footer"),
+        "watermark" => ("Pagination", "Watermark"),
+        "page-number" if version == "2.0" => ("Pagination", "PageNum"),
+        "line-number" if version == "2.0" => ("Pagination", "LineNum"),
+        "redaction" if version == "2.0" => ("Pagination", "Redaction"),
+        "bates" if version == "2.0" => ("Pagination", "Bates"),
+        "page" => ("Page", ""),
+        "pagination-other" | "page-number" | "line-number" | "redaction" | "bates" => (
+            "Pagination",
+            "",
+        ),
+        "layout" => ("Layout", ""),
+        "background" if version == "2.0" => ("Background", ""),
+        _ => return "/Artifact BMC",
+    };
+    let sub = if subtype == "" {
+        ""
+    } else {
+        f"/Subtype /{subtype}"
+    };
+    f"/Artifact << /Type /{category} {sub} >> BDC"
 }

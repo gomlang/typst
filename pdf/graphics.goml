@@ -105,10 +105,47 @@ fn draw(
     if stroke {
         out.write_line(painted(writer, resources, page, shape.stroke, area, true, false));
         out.write_line(f"{real(shape.thickness)} w");
+        if let Some(pen) = shape.pen {
+            let cap = match pen.cap {
+                "round" => 1,
+                "square" => 2,
+                _ => 0,
+            };
+            let join = match pen.join {
+                "round" => 1,
+                "bevel" => 2,
+                _ => 0,
+            };
+            let dashes = Vec::new();
+            for dash in pen.dash {
+                dashes.push(real(dash));
+            }
+            out.write_line(
+                f"{cap} J {join} j {real(pen.miter)} M [{dashes.join(" ")}] {real(pen.phase)} d",
+            );
+        }
     }
     opacity(resources, out, f.alpha, s.alpha);
     let y = height - shape.y - shape.height;
     match shape.kind {
+        "path" => {
+            let x = shape.x;
+            let top = height - shape.y;
+            for segment in shape.path {
+                match segment {
+                    layout::Segment::Move(dx, dy) => out.write_line(
+                        f"{real(x+dx)} {real(top-dy)} m",
+                    ),
+                    layout::Segment::Line(dx, dy) => out.write_line(
+                        f"{real(x+dx)} {real(top-dy)} l",
+                    ),
+                    layout::Segment::Cubic(x1, y1, x2, y2, x3, y3) => out.write_line(
+                        f"{real(x+x1)} {real(top-y1)} {real(x+x2)} {real(top-y2)} {real(x+x3)} {real(top-y3)} c",
+                    ),
+                    layout::Segment::Close => out.write_line("h"),
+                }
+            }
+        },
         "ellipse" => ellipse(out, shape.x, y, shape.width, shape.height),
         "line" => out.write_line(
             f"{real(shape.x)} {real(height-shape.y)} m {real(shape.x+shape.width)} {real(y)} l",
@@ -119,11 +156,19 @@ fn draw(
     }
     out.write_line(
         if stroke && fill {
-            "B Q"
+            if shape.even_odd {
+                "B* Q"
+            } else {
+                "B Q"
+            }
         } else if stroke {
             "S Q"
         } else {
-            "f Q"
+            if shape.even_odd {
+                "f* Q"
+            } else {
+                "f Q"
+            }
         },
     );
 }

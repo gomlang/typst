@@ -1,0 +1,92 @@
+package pdf;
+
+use module::document;
+use module::pdfformat;
+use module::layout;
+
+fn visible_text(node: document::Content) -> bool {
+    if node.text.trim() != "" {
+        return true
+    }
+    for child in node.children {
+        if visible_text(child) {
+            return true
+        }
+    }
+    false
+}
+
+fn check_structure(node: document::Content, artifact: bool, decoration: string) -> Result[
+    (),
+    string,
+] {
+    let artifact = artifact || node.kind == "pdf.artifact";
+    if artifact
+        && (node.kind == "ref" || node.kind == "link" || node.kind == "cite"
+            || node.kind == "footnote") {
+        return Err("PDF/UA-1 error: PDF artifacts may not contain links")
+    }
+    if node.kind == "heading" && !visible_text(node) {
+        return Err("PDF/UA-1 error: heading title is empty")
+    }
+    let decorated = node.kind == "underline" || node.kind == "overline" || node.kind == "strike";
+    if decorated && decoration != "" && decoration != node.kind {
+        return Err("PDF/UA-1 error: cannot combine underline, overline, or strike")
+    }
+    for child in node.children {
+        check_structure(
+            child,
+            artifact,
+            if decorated {
+                node.kind
+            } else {
+                decoration
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn check_headings(pages: Vec[layout::Page]) -> Result[(), string] {
+    let mut previous = 0;
+    for page in pages {
+        for block in page.blocks {
+            if block.role != "H" {
+                continue
+            }
+            if previous == 0 && block.level != 1 {
+                return Err("PDF/UA-1 error: the first heading must be of level 1")
+            }
+            if block.level > previous + 1 {
+                return Err(
+                    f"PDF/UA-1 error: skipped from heading level {previous} to {block.level}",
+                )
+            }
+            previous = block.level;
+        }
+    }
+    Ok(())
+}
+
+fn check_fonts(resources: Resources, profile: pdfformat::Standards) -> Result[(), string] {
+    let label = if profile.accessible {
+        "PDF/UA-1"
+    } else {
+        pdfformat::display(profile.archival)
+    };
+    for font in resources.faces {
+        if font.face.data.is_empty() {
+            return Err(f"{label} error: the font `{font.name}` could not be embedded")
+        }
+        if profile.accessible || profile.archival.ends_with("a") || profile.archival.ends_with("u") {
+            for c in font.characters {
+                if c.glyph == 0 && c.text != "" {
+                    return Err(
+                        f"{label} error: the text `\"{c.text}\"` could not be displayed with font `\"{font.name}\"`",
+                    )
+                }
+            }
+        }
+    }
+    Ok(())
+}

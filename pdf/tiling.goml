@@ -1,0 +1,73 @@
+package pdf;
+
+use module::layout;
+use module::paintgradient::{Area};
+use std::bytes;
+use std::math;
+use std::text;
+
+fn tiling_pattern(
+    writer: Writer,
+    resources: Resources,
+    page: layout::Page,
+    key: string,
+    area: Area,
+    tile: layout::Tile,
+    on_text: bool,
+) -> Result[isize, string] {
+    let parent = tile.relative == "parent" || (on_text && tile.relative != "self");
+    let left = if parent {
+        0.0
+    } else {
+        area.x
+    };
+    let top = if parent {
+        0.0
+    } else {
+        area.y
+    };
+    let cache = f"{resources.page.get()}/{key}/{left}/{top}";
+    if let Some(id) = resources.tiles.get(cache) {
+        return Ok(id)
+    }
+    if resources.depth >= 32 {
+        return Err("tiling patterns are nested too deeply")
+    }
+    let frame = tile.frame.get();
+    let width = tile.width;
+    let height = tile.height;
+    let sx = width + tile.gap_x;
+    let sy = height + tile.gap_y;
+    if width <= 0.0 || height <= 0.0 || sx <= 0.0 || sy <= 0.0 {
+        return Err("tiling cell and repetition step must be positive")
+    }
+    let inner = Resources::new(resources.book, resources.depth + 1);
+    let commands = text::StringBuilder::new();
+    let content = PageContent {
+        writer,
+        resources: inner,
+        tags: Tags::new(writer, false),
+        page: frame,
+        id: 0,
+        commands,
+        annotations: text::StringBuilder::new(),
+        mcids: Vec::new(),
+        graphics: graphics(writer, inner, frame)?,
+        targets: HashMap::new(),
+    };
+    let _ = content.render(Vec::new());
+    if let Some(err) = inner.failure.get() {
+        return Err(err)
+    }
+    let dict = writer.reserve();
+    inner.emit(writer, dict);
+    let c = math::cos(tile.angle);
+    let s = math::sin(tile.angle);
+    let x = left + tile.offset_x - height * s;
+    let y = page.height - top - tile.offset_y - height * c;
+    let fields = f"/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {real(width)} {real(height)}] /XStep {real(sx)} /YStep {real(sy)} /Matrix [{real(c)} {real(-s)} {real(s)} {real(c)} {real(x)} {real(y)}] /Resources {dict} 0 R";
+    let id = writer.stream(fields, bytes::Bytes::from_string(commands.finish()));
+    resources.tiles.set(cache, id);
+    resources.patterns.ids.push(Pattern { id, mask: 0 });
+    Ok(id)
+}

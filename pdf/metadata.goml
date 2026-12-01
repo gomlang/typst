@@ -101,7 +101,15 @@ fn metadata(writer: Writer, attrs: HashMap[string, string], profile: pdfformat::
             fields.write_string(f" /{key} {pdf_text(value)}");
         }
     }
-    let date = creation_date(attrs);
+    let date = creation_date(attrs).map(
+        |when| {
+            if profile.archival.starts_with("a-1") && when.0.len() == 10 {
+                (when.0 + "000000Z", when.1 + "T00:00:00Z")
+            } else {
+                when
+            }
+        },
+    );
     if let Some((when, _)) = date {
         fields.write_string(f" /CreationDate ({when})");
     }
@@ -143,6 +151,9 @@ fn metadata(writer: Writer, attrs: HashMap[string, string], profile: pdfformat::
     xmp.write_string(alternative("description", description));
     xmp.write_string(list_property("creator", "Seq", authors));
     xmp.write_string(list_property("subject", "Bag", keywords));
+    if !keywords.is_empty() {
+        xmp.write_string(f"<pdf:Keywords>{xml(keywords.join(", "))}</pdf:Keywords>");
+    }
     xmp.write_string(list_property("language", "Bag", Vec::from_array([language(attrs)])));
     xmp.write_string(
         f"<dc:format>application/pdf</dc:format><xmp:CreatorTool>{creator}</xmp:CreatorTool><pdf:Producer>{producer}</pdf:Producer>",

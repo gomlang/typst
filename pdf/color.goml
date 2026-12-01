@@ -1,0 +1,62 @@
+package pdf;
+
+use module::values;
+
+fn process_color(writer: Writer, c: values::Color, stroke: bool) -> string {
+    if c.space == "cmyk" && writer.archival == "" {
+        let op = if stroke {
+            "K"
+        } else {
+            "k"
+        };
+        return f"{real(c.x)} {real(c.y)} {real(c.z)} {real(c.w)} {op}"
+    }
+    let rgb = values::color_to_srgb_floats(c).unwrap_or((0.0, 0.0, 0.0, 1.0));
+    let op = if stroke {
+        "RG"
+    } else {
+        "rg"
+    };
+    f"{real(rgb.0)} {real(rgb.1)} {real(rgb.2)} {op}"
+}
+
+fn separation(writer: Writer, resources: Resources, c: values::Color, stroke: bool) -> string {
+    let Some(ref_) = c.colorant else {
+        return process_color(writer, c, stroke)
+    };
+    let colorant = ref_.get();
+    let name = colorant.name.unwrap_or("None");
+    let key = values::repr(values::Value::Spot(ref_));
+    let id = match resources.colorants.get(key) {
+        Some(id) => id,
+        None => {
+            let fallback = colorant.fallback;
+            let (space, white, ink) = if fallback.space == "cmyk" && writer.archival == "" {
+                (
+                    "DeviceCMYK",
+                    "0 0 0 0",
+                    f"{real(fallback.x)} {real(fallback.y)} {real(fallback.z)} {real(fallback.w)}",
+                )
+            } else {
+                let rgb = values::color_to_srgb_floats(fallback).unwrap_or((0.0, 0.0, 0.0, 1.0));
+                ("DeviceRGB", "1 1 1", f"{real(rgb.0)} {real(rgb.1)} {real(rgb.2)}")
+            };
+            let encoded = if name == "None" || name == "All" {
+                name
+            } else {
+                pdf_name(name)
+            };
+            let result = writer.object(
+                f"[/Separation /{encoded} /{space} << /FunctionType 2 /Domain [0 1] /C0 [{white}] /C1 [{ink}] /N 1 >>]",
+            );
+            resources.colorants.set(key, result);
+            resources.spots.push(result);
+            result
+        },
+    };
+    if stroke {
+        f"/C{id} CS {real(c.x)} SCN"
+    } else {
+        f"/C{id} cs {real(c.x)} scn"
+    }
+}

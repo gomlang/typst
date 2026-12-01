@@ -161,6 +161,13 @@ fn painted(
     stroke: bool,
     on_text: bool,
 ) -> string {
+    if let Some(tile)=page.tiles.get(key) {
+        match tiling_pattern(writer,resources,page,key,area,tile,on_text) {
+            Ok(id)=>return if stroke {f"/Pattern CS /P{id} SCN"} else {f"/Pattern cs /P{id} scn"},
+            Err(e)=>{resources.failure.set(Some(e));return color_operator(paint(""),stroke)},
+        }
+    }
+    if let Some(color)=page.colors.get(key) {return separation(writer,resources,color,stroke)}
     let Some(g) = page.paints.get(key) else {
         return color_operator(paint(key), stroke)
     };

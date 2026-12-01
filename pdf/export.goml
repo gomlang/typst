@@ -11,15 +11,38 @@ use std::encoding::hex;
 use std::text;
 
 struct Resources {
+    depth: isize,
+    page: Ref[isize],
+    tiles: HashMap[string, isize],
+    failure: Ref[Option[string]],
     book: fonts::FontBook,
     faces: Vec[PdfFont],
     indices: HashMap[string, isize],
     alpha: HashMap[isize, bool],
     images: ImageBank,
+    colorants: HashMap[string, isize],
+    spots: Vec[isize],
     patterns: Patterns,
 }
 
 impl Resources {
+    fn new(book: fonts::FontBook, depth: isize) -> Resources {
+        Resources {
+            depth,
+            page: Ref::new(0),
+            tiles: HashMap::new(),
+            failure: Ref::new(None),
+            book,
+            faces: Vec::new(),
+            indices: HashMap::new(),
+            alpha: HashMap::new(),
+            images: ImageBank::new(),
+            colorants: HashMap::new(),
+            spots: Vec::new(),
+            patterns: Patterns::new(),
+        }
+    }
+
     fn index(self: Resources, run: layout::TextRun, face: fonts::Face, key: string) -> isize {
         let name = if face.data.is_empty() {
             base_font_name(run.bold, run.italic, run.mono)
@@ -57,6 +80,10 @@ impl Resources {
             );
             states.write_string(f" /A{key} {id} 0 R");
         }
+        let spaces = text::StringBuilder::new();
+        for id in self.spots {
+            spaces.write_string(f" /C{id} {id} 0 R");
+        }
         let patterns = text::StringBuilder::new();
         for pattern in self.patterns.ids {
             patterns.write_string(f" /P{pattern.id} {pattern.id} 0 R");
@@ -66,7 +93,7 @@ impl Resources {
         }
         writer.define(
             resource_id,
-            f"<< /Pattern <<{patterns.finish()} >> /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
+            f"<< /ColorSpace <<{spaces.finish()} >> /Pattern <<{patterns.finish()} >> /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
         )
     }
 }
@@ -237,6 +264,9 @@ fn export_with_settings(
         }
         chosen
     };
+    if profile.accessible {
+        check_headings(pages)?;
+    }
     let writer = Writer {
         objects: Vec::new(),
         archival: profile.archival,
@@ -247,14 +277,7 @@ fn export_with_settings(
     let tree = writer.reserve();
     let resources_id = writer.reserve();
     let kids = text::StringBuilder::new();
-    let resources = Resources {
-        book,
-        faces: Vec::new(),
-        indices: HashMap::new(),
-        alpha: HashMap::new(),
-        images: ImageBank::new(),
-        patterns: Patterns::new(),
-    };
+    let resources = Resources::new(book, 0);
     let tags = Tags::new(writer, tagged);
     let bookmarks: Vec[Bookmark] = Vec::new();
     let ids: Vec[isize] = Vec::new();
@@ -267,6 +290,13 @@ fn export_with_settings(
         let id = ids[i];
         if profile.accessible && profile.version == "1.4" {
             for block in page.blocks {
+                if let Some(cell) = block.cell {
+                    if cell.header {
+                        return Err(
+                            "PDF/UA-1 error: table header cell cannot be accessibly tagged in PDF 1.4 files",
+                        )
+                    }
+                }
                 if block.role == "Header" || block.role == "Footer" {
                     return Err(
                         "PDF/UA-1 error: headers and footers cannot be made accessible in PDF 1.4 files",
@@ -281,6 +311,7 @@ fn export_with_settings(
                 }
             }
         }
+        resources.page.set(id);
         let commands = text::StringBuilder::new();
         let annotations = text::StringBuilder::new();
         let content = PageContent {
@@ -308,6 +339,9 @@ fn export_with_settings(
         );
         kids.write_string(f" {id} 0 R");
     }
+    if let Some(err) = resources.failure.get() {
+        return Err(err)
+    }
     if profile.archival.starts_with("a-1") && resources.alpha.len() > 0 {
         return Err(f"{pdfformat::display(profile.archival)} error: transparency is not allowed")
     }
@@ -319,6 +353,9 @@ fn export_with_settings(
                 )
             }
         }
+    }
+    if profile.archival != "" || profile.accessible {
+        check_fonts(resources, profile)?;
     }
     resources.emit(writer, resources_id);
     writer.define(tree, f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] >>");

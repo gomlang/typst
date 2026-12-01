@@ -1,0 +1,152 @@
+package pdf;
+
+use module::layout;
+use std::text;
+
+struct TaggedCell {
+    id: isize,
+    page: isize,
+    children: text::StringBuilder,
+    tag: layout::CellTag,
+}
+
+struct TableTree {
+    id: isize,
+    cells: HashMap[isize, TaggedCell],
+    headers: Vec[TaggedCell],
+    tag: layout::CellTag,
+}
+
+fn header_name(id: isize) -> string {
+    "TH" + hex_number(id, 8)
+}
+
+impl PageContent {
+    fn table_cell(self: PageContent, tag: layout::CellTag, span: layout::BlockSpan) {
+        let table = match self.tags.tables.get(tag.table) {
+            Some(t) => t,
+            None => {
+                let id = self.writer.reserve();
+                let table = TableTree { id, cells: HashMap::new(), headers: Vec::new(), tag };
+                self.tags.tables.set(tag.table, table);
+                self.tags.table_order.push(tag.table);
+                self.tags.children.write_string(f" {id} 0 R");
+                table
+            },
+        };
+        let pos = tag.row * tag.columns + tag.col;
+        let cell = match table.cells.get(pos) {
+            Some(c) => c,
+            None => {
+                let c = TaggedCell {
+                    id: self.writer.reserve(),
+                    page: self.id,
+                    children: text::StringBuilder::new(),
+                    tag,
+                };
+                table.cells.set(pos, c);
+                if tag.header {
+                    table.headers.push(c);
+                }
+                c
+            },
+        };
+        self.block(span.start, span.end, "P", cell.id, cell.children);
+    }
+}
+
+fn cell_headers(table: TableTree, cell: TaggedCell) -> string {
+    let c = cell.tag;
+    let ids = Vec::new();
+    for header in table.headers {
+        let h = header.tag;
+        if h.row == c.row && h.col == c.col {
+            continue
+        }
+        if c.header && h.level >= c.level {
+            continue
+        }
+        let above = h.row < c.row && h.col < c.col + c.cols && c.col < h.col + h.cols
+            && h.scope != "row";
+        let left = h.col < c.col && h.row < c.row + c.rows && c.row < h.row + h.rows
+            && h.scope != "column";
+        if above || left {
+            ids.push("(" + header_name(header.id) + ")");
+        }
+    }
+    if ids.is_empty() {
+        ""
+    } else {
+        f"/Headers [{ids.join(" ")}]"
+    }
+}
+
+impl TableTree {
+    fn emit(self: TableTree, writer: Writer, tags: Tags) {
+        let tag = self.tag;
+        let kids = text::StringBuilder::new();
+        let covered: HashMap[isize, bool] = HashMap::new();
+        for row in 0..tag.table_rows {
+            let row_id = writer.reserve();
+            let entries = text::StringBuilder::new();
+            for col in 0..tag.columns {
+                let pos = row * tag.columns + col;
+                if covered.contains(pos) {
+                    continue
+                }
+                if let Some(cell) = self.cells.get(pos) {
+                    let c = cell.tag;
+                    for dy in 0..c.rows {
+                        for dx in 0..c.cols {
+                            covered.set(pos + dy * tag.columns + dx, true);
+                        }
+                    }
+                    let (kind, identity, scope) = if c.header {
+                        let name = header_name(cell.id);
+                        tags.ids.set(name, cell.id);
+                        let scope = if c.scope == "row" {
+                            "Row"
+                        } else if c.scope == "both" {
+                            "Both"
+                        } else {
+                            "Column"
+                        };
+                        ("TH", f"/ID ({name})", f"/Scope /{scope}")
+                    } else {
+                        ("TD", "", "")
+                    };
+                    let spans = if c.rows == 1 && c.cols == 1 {
+                        ""
+                    } else {
+                        f"/RowSpan {c.rows} /ColSpan {c.cols}"
+                    };
+                    let attributes = f"/A << /O /Table {scope} {spans} {cell_headers(self,cell)} >>";
+                    writer.define(
+                        cell.id,
+                        f"<< /Type /StructElem /S /{kind} /P {row_id} 0 R /Pg {cell.page} 0 R {identity} {attributes} /K [{cell.children.finish()}] >>",
+                    );
+                    entries.write_string(f" {cell.id} 0 R");
+                } else {
+                    let empty = writer.object(
+                        f"<< /Type /StructElem /S /TD /P {row_id} 0 R /K [] >>",
+                    );
+                    entries.write_string(f" {empty} 0 R");
+                }
+            }
+            writer.define(
+                row_id,
+                f"<< /Type /StructElem /S /TR /P {self.id} 0 R /K [{entries.finish()}] >>",
+            );
+            kids.write_string(f" {row_id} 0 R");
+        }
+        let summary = if tag.summary == "" {
+            ""
+        } else {
+            f"/A << /O /Table /Summary {pdf_text(tag.summary)} >>"
+        };
+        writer.define(
+            self.id,
+            f"<< /Type /StructElem /S /Table /P {tags.document} 0 R {summary} /K [{kids.finish()}] >>",
+        );
+    }
+}

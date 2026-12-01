@@ -132,6 +132,10 @@ pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged
     bytes::Bytes,
     string,
 ] {
+    let standards = document::attribute(doc.body, "pdf.standard", "");
+    if standards.split(",").contains("ua-1") {
+        check_structure(doc.body, false, "")?;
+    }
     let files = HashMap::new();
     collect_files(doc.body, files)?;
     export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files)

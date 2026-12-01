@@ -1,6 +1,7 @@
 package main;
 
 use module::bundle;
+use module::library;
 use module::preview;
 use module::cli;
 use module::clock;
@@ -55,6 +56,8 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     if opts.pdf_standard!="" {doc.body.attrs.set("pdf.standard",opts.pdf_standard);}
     if opts.pretty_explicit {doc.body.attrs.set("pdf.pretty",opts.pretty.to_string());}
     if opts.tagged_explicit {doc.body.attrs.set("pdf.tagged",opts.tagged.to_string());}
+    let pretty=if opts.pretty_explicit {opts.pretty} else {doc.body.attrs.get(opts.format+".pretty").unwrap_or("false")=="true"};
+    let ppi=if opts.ppi_explicit {opts.ppi} else {num::parse_float64_structured(doc.body.attrs.get("png.ppi").unwrap_or("")).unwrap_or(opts.ppi)};
     if opts.format=="bundle" {
         if opts.output=="-" {return Err("cannot write bundle to standard output")}
         let files=bundle::export(doc,opts.pretty,opts.tagged,opts.ppi,snapshot)?;
@@ -73,7 +76,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     bundle::reject_nested(doc.body)?;
     if opts.format=="html" {
         outputs.push(opts.output);
-        let data=bytes::Bytes::from_string(html::export(doc,opts.pretty)?);
+        let data=bytes::Bytes::from_string(html::export(doc,pretty)?);
         write_output(opts.output,data)?;
         if let Some(s)=server {s.publish(Vec::from_array([preview::File{route:"/",data:data,html:true}]));}
         return Ok(())
@@ -96,8 +99,8 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     if selected.len()>1 && !cli::indexable(opts.output) {return Err("cannot export multiple images without a page number template in the output path")}
     for i in 0..selected.len() {
         let dest=cli::image_path(opts.output,indices[i],pages.len());
-        let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render_checked(selected[i])?)}
-            else {svg::render_png(selected[i],opts.ppi/72.0)?};
+        let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render_formatted(selected[i],pretty)?)}
+            else {svg::render_png(selected[i],ppi/72.0)?};
         write_output(dest,data)?;
         outputs.push(dest);
     }
@@ -256,6 +259,7 @@ fn run() -> Result[(),string] {
             } else {packages[if key=="--package-path" {0} else {1}]=dir;}
         } else {unfiltered.push(arg);}
     }
+    library::configure_pdf_features(features);
     let parsed=cli::font_args(unfiltered)?;
     fonts::configure(parsed.options);
     let args=parsed.rest;

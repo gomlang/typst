@@ -41,67 +41,111 @@ fn pdf_attach(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
 
 static PDF_EXTRAS: OnceCell[bool] = OnceCell::new();
 
-fn extras_enabled(features:string)->bool {
-    for name in features.split(",") {if name.trim()=="a11y-extras" {return true}}
-    false
-}
-
-pub fn configure_pdf_features(features:string) {let _=PDF_EXTRAS.get_or_init(||extras_enabled(features));}
-
-pub fn pdf_extra(name:string)->bool {
-    has("pdf.table-summary pdf.header-cell pdf.data-cell",name)
-}
-
-pub fn pdf_extra_disabled(receiver:Value,key:string)->bool {
-    if let Value::Builtin(name)=receiver {
-        if name=="pdf" && pdf_extra(name+"."+key) {
-            return !PDF_EXTRAS.get_or_init(||extras_enabled(env::var_structured("TYPST_FEATURES").unwrap_or("")))
+fn extras_enabled(features: string) -> bool {
+    for name in features.split(",") {
+        if name.trim() == "a11y-extras" {
+            return true
         }
     }
     false
 }
 
-fn pdf_table_element(name:string,args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
-    arity(args,1,1)?;
-    let content=children_of(args[0])?;
-    if name=="pdf.table-summary" {
-        named_keys(named,"summary")?;
-        if content.len()!=1 || content[0].name!="table" {return Err("expected table")}
-        let fields=content[0].fields.copy();
-        if let Some(summary)=values::lookup(named,"summary") {
-            let Value::Str(_)=summary else {return Err("expected string")};
-            values::insert_entry(fields,"pdf-summary",summary);
+pub fn configure_pdf_features(features: string) {
+    let _ = PDF_EXTRAS.get_or_init(|| extras_enabled(features));
+}
+
+pub fn pdf_extra(name: string) -> bool {
+    has("pdf.table-summary pdf.header-cell pdf.data-cell", name)
+}
+
+pub fn pdf_extra_disabled(receiver: Value, key: string) -> bool {
+    if let Value::Builtin(name) = receiver {
+        if name == "pdf" && pdf_extra(name + "." + key) {
+            return !PDF_EXTRAS.get_or_init(
+                || extras_enabled(env::var_structured("TYPST_FEATURES").unwrap_or("")),
+            )
         }
-        return Ok(Value::Content(Vec::from_array([Element{fields,..content[0]}])))
     }
-    let cell=if content.len()==1 && content[0].name=="table.cell" {content[0]} else {
-        Element{name:"table.cell",text:"",fields:Vec::new(),children:content}
+    false
+}
+
+fn pdf_table_element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    arity(args, 1, 1)?;
+    let content = children_of(args[0])?;
+    if name == "pdf.table-summary" {
+        named_keys(named, "summary")?;
+        if content.len() != 1 || content[0].name != "table" {
+            return Err("expected table")
+        }
+        let fields = content[0].fields.copy();
+        if let Some(summary) = values::lookup(named, "summary") {
+            let Value::Str(_) = summary else {
+                return Err("expected string")
+            };
+            values::insert_entry(fields, "pdf-summary", summary);
+        }
+        return Ok(Value::Content(Vec::from_array([Element { fields, ..content[0] }])))
+    }
+    let cell = if content.len() == 1 && content[0].name == "table.cell" {
+        content[0]
+    } else {
+        Element { name: "table.cell", text: "", fields: Vec::new(), children: content }
     };
-    let fields=cell.fields.copy();
-    let header=name=="pdf.header-cell";
-    named_keys(named,if header {"level scope"} else {""})?;
-    values::insert_entry(fields,"pdf-kind",Value::Str(if header {"header"} else {"data"}));
-    if let Some(scope)=values::lookup(named,"scope") {
-        let Value::Str(s)=scope else {return Err("expected row, column, or both")};
-        if !has("row column both",s) {return Err("expected row, column, or both")}
-        values::insert_entry(fields,"pdf-scope",scope);
+    let fields = cell.fields.copy();
+    let header = name == "pdf.header-cell";
+    named_keys(
+        named,
+        if header {
+            "level scope"
+        } else {
+            ""
+        },
+    )?;
+    values::insert_entry(
+        fields,
+        "pdf-kind",
+        Value::Str(
+            if header {
+                "header"
+            } else {
+                "data"
+            },
+        ),
+    );
+    if let Some(scope) = values::lookup(named, "scope") {
+        let Value::Str(s) = scope else {
+            return Err("expected row, column, or both")
+        };
+        if !has("row column both", s) {
+            return Err("expected row, column, or both")
+        }
+        values::insert_entry(fields, "pdf-scope", scope);
     }
-    if let Some(level)=values::lookup(named,"level") {
-        let Value::Int(n)=level else {return Err("expected positive integer")};
-        if n<=0 {return Err("number must be positive")}
-        values::insert_entry(fields,"pdf-level",level);
+    if let Some(level) = values::lookup(named, "level") {
+        let Value::Int(n) = level else {
+            return Err("expected positive integer")
+        };
+        if n <= 0 {
+            return Err("number must be positive")
+        }
+        values::insert_entry(fields, "pdf-level", level);
     }
-    Ok(Value::Content(Vec::from_array([Element{fields,..cell}])))
+    Ok(Value::Content(Vec::from_array([Element { fields, ..cell }])))
 }
 
-fn pdf_artifact(args:Vec[Value],named:Vec[Entry])->Result[Value,string] {
-    arity(args,1,1)?;
-    named_keys(named,"kind")?;
-    if let Some(kind)=values::lookup(named,"kind") {
-        let Value::Str(s)=kind else {return Err("expected artifact kind")};
-        if !has("header footer watermark page-number line-number redaction bates page pagination-other layout background other",s) {
+fn pdf_artifact(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    arity(args, 1, 1)?;
+    named_keys(named, "kind")?;
+    if let Some(kind) = values::lookup(named, "kind") {
+        let Value::Str(s) = kind else {
+            return Err("expected artifact kind")
+        };
+        if !has(
+            "header footer watermark page-number line-number redaction bates page pagination-other layout background other",
+            s,
+        ) {
             return Err("unknown artifact kind")
         }
     }
-    element("pdf.artifact",args,named)
+    element("pdf.artifact", args, named)
 }
