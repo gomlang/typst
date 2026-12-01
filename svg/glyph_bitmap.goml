@@ -157,30 +157,10 @@ impl Canvas {
     }
 }
 
-// A subpixel horizontal stroke uses a one-pixel hairline attenuated by
-// its width. Device pixels sample this hairline about their centers.
 impl Canvas {
     fn horizontal_hairline(self: Canvas, x: f64, y: f64, width: f64, thickness: f64) -> () {
-        let left=((x+self.origin_x)*64.0).try_to_isize().unwrap_or(0);
-        let right=((x+self.origin_x+width)*64.0).try_to_isize().unwrap_or(0);
-        let center=((y+self.origin_y+thickness*0.5)*64.0).try_to_isize().unwrap_or(0)+32;
-        let lower=center>>6;
-        let weight=(center & 63)*4;
-        let alpha=(255*clamp_coordinate(thickness*256.0,256))>>8;
-        let start=cmp::max(0,left>>6);
-        let stop=cmp::min(self.width,(right+63)>>6);
-        for (row,amount) in [(lower,weight),(lower-1,255-weight)] {
-            if row<0 || row>=self.height {continue;}
-            for col in start..stop {
-                let span=cmp::min(right,(col+1)*64)-cmp::max(left,col*64);
-                let mask=(span*amount)>>6;
-                let opacity=(mask*alpha).to_f64()/65025.0;
-                let pixel=row*self.width+col;
-                self.cover(pixel,opacity);
-                self.mix(3*pixel,0,opacity);
-                self.mix(3*pixel+1,0,opacity);
-                self.mix(3*pixel+2,0,opacity);
-            }
-        }
+        let center=y+thickness*0.5;
+        self.hair_segment(vertex(x,center),vertex(x+width,center),thickness,
+            Brush {solid:paint("black"),ramp:None,tile:None,scale:1.0});
     }
 }

@@ -132,7 +132,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             settings.set("text.top-edge",style.top_edge);
             settings.set("text.bottom-edge",style.bottom_edge);
             settings.set("par.leading",style.leading_rule);
-            let f = math::equation_styled(book.math_face(),node.text,style.size,attr(node,"block","false") == "true",settings);
+            let f = math::equation_book(book,style.families,node.text,style.size,attr(node,"block","false") == "true",settings);
             output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
             return
         },
