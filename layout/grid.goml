@@ -260,9 +260,12 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let basis = flow.span()-indent;
     let tracks = track_list(property(node,"columns","1"));
     let row_tracks = track_list(property(node,"rows","auto"));
-    let gutter = property(node,"gutter","0pt");
-    let col_gutters=track_list(property(node,"column-gutter",gutter));
-    let row_gutters=track_list(property(node,"row-gutter",gutter));
+    let gutter=property(node,"gutter","()");
+    let col_spec=property(node,"column-gutter",gutter);
+    let row_spec=property(node,"row-gutter",gutter);
+    let col_gutters=track_list(col_spec);
+    let row_gutters=track_list(row_spec);
+    let has_gutter=col_spec!="()" || row_spec!="()";
     let gx=grid_gutters(col_gutters,tracks.len(),s.size,basis);
     let cells = resolve_grid(node);
     if cells.is_empty() {
@@ -375,7 +378,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
         let fill=paint(fg,"none");
         if fill!="none" {decoration_rect(layers.get().fills,flow.left()+x,y,w,h,fill);}
-        cell_strokes(layers.get().strokes,c,flow.left()+x,y,w,h,widths,heights,gx,gy,stroke,s.size,s.rtl);
+        cell_strokes(layers.get().strokes,c,flow.left()+x,y,w,h,widths,heights,stroke,s.size,s.rtl,has_gutter);
         let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
         flow.cursor.set(y+padding.top+valign);
         let page = flow.page.get();
@@ -416,7 +419,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 paint_cell(entry,y,span_width(sizes,c.row,c.rows,gy),repeated);
             }
         } else {queue.push(GridDrawRow { row:r, y, height:sizes[r], repeated, entries });}
-        explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);
+        explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl,has_gutter);
         flow.used.set(true);
         flow.cursor.set(y+sizes[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));

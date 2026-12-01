@@ -16,6 +16,9 @@ struct GridPen {
 struct GridStroke {
     horizontal: bool,
     axis: f64,
+    boundary: isize,
+    start_side: isize,
+    end_side: isize,
     start: f64,
     end: f64,
     pen: GridPen,
@@ -94,6 +97,9 @@ fn grid_stroke(
     y: f64,
     length: f64,
     pen: GridPen,
+    boundary: isize,
+    start_side: isize,
+    end_side: isize,
 ) {
     if length <= 0.0 || (pen.color == "none" && pen.priority < 2) {
         return
@@ -105,7 +111,7 @@ fn grid_stroke(
     };
     strokes.push(
         GridStroke {
-            horizontal,
+            horizontal, boundary, start_side, end_side,
             axis: if horizontal {
                 y
             } else {
@@ -141,6 +147,8 @@ struct GridLineEvent {
     axis: f64,
     horizontal: bool,
     offset: f64,
+    boundary: isize,
+    side: isize,
     start: bool,
 }
 
@@ -158,7 +166,10 @@ fn grid_event_order(a: GridLineEvent, b: GridLineEvent) -> isize {
         math::floor(b.axis * 1e8 + 0.5),
     );
     if axis != 0 { return axis }
-    compare_grid_coord(a.offset, b.offset)
+    if a.boundary != b.boundary {return a.boundary-b.boundary}
+    let offset=compare_grid_coord(a.offset, b.offset);
+    if offset != 0 {return offset}
+    a.side-b.side
 }
 
 // On each line, fold all overlapping borders from the grid, its cells and
@@ -171,17 +182,22 @@ fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
             index: i,
             horizontal: s.horizontal,
             axis: s.axis,
-            offset: s.start,
+            offset: s.start, boundary:s.boundary, side:s.start_side,
             start: true,
         };
         events.push(event);
-        events.push(GridLineEvent { offset: s.end, start: false, ..event });
+        events.push(GridLineEvent { offset: s.end, side:s.end_side, start: false, ..event });
     }
     collections::stable_sort_by(events, grid_event_order);
     let lines: Vec[GridStroke] = Vec::new();
     let active: Vec[isize] = Vec::new();
     let mut prev = 0.0;
+    let mut prev_side = 0;
+    let mut interrupted = false;
     for e in events {
+        if active.is_empty() && same_grid_coord(e.offset,prev) && prev_side<e.side {
+            interrupted=true;
+        }
         if !active.is_empty() && e.offset > prev && !same_grid_coord(e.offset, prev) {
             let mut pen = strokes[active[0]].pen;
             for i in 1..active.len() {
@@ -189,10 +205,10 @@ fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
             }
             if pen.color != "none" && pen.width > 0.0 {
                 let mut append = true;
-                if !lines.is_empty() {
+                if !interrupted && !lines.is_empty() {
                     let last = lines.len() - 1;
                     let other = lines[last];
-                    if other.horizontal == e.horizontal && same_grid_coord(other.axis, e.axis)
+                    if other.horizontal == e.horizontal && other.boundary==e.boundary && same_grid_coord(other.axis, e.axis)
                         && same_grid_coord(other.end, prev)
                         && other.pen.width == pen.width
                         && other.pen.color == pen.color
@@ -208,13 +224,14 @@ fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
                             start: prev,
                             end: e.offset,
                             axis: e.axis,
-                            horizontal: e.horizontal,
+                            horizontal: e.horizontal, boundary:e.boundary, start_side:0, end_side:0,
                             pen,
                         },
                     );
                 }
             }
         }
+        if e.offset>prev && !active.is_empty() {interrupted=false;}
         if e.start {
             let mut i = 0;
             while i < active.len() {
@@ -235,6 +252,7 @@ fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
             }
         }
         prev = e.offset;
+        prev_side=e.side;
     }
     lines
 }

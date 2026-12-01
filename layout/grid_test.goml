@@ -224,3 +224,24 @@ fn grid_rowspan_continues_between_repeated_header_and_footer() {
     }
     testing::assert(total>79.99 && total<80.01);
 }
+
+#[test]
+fn grid_keeps_both_edges_of_zero_height_gutter() {
+    let left = cell("A");
+    left.attrs.set("rowspan","2");
+    let grid = document::content("table","",Vec::from_array([left,cell("B"),cell("C")]),0,0);
+    grid.attrs.set("columns","(20pt,20pt)");
+    grid.attrs.set("column-gutter","5pt");
+    grid.attrs.set("rows","10pt");
+    grid.attrs.set("stroke","0.5pt");
+    let page=paginate(body(Vec::from_array([grid]),"80pt","auto"))[0];
+    let mut shared=0;
+    let mut vertical=0;
+    for shape in page.shapes {
+        if shape.kind!="line" {continue}
+        if shape.height==0.0 && shape.y==13.0 {shared+=1;}
+        if shape.width==0.0 && shape.x==27.0 {vertical+=1;}
+    }
+    testing::assert_eq(shared,2);
+    testing::assert_eq(vertical,2);
+}

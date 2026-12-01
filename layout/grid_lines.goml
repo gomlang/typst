@@ -112,6 +112,13 @@ fn start_track(tracks: Vec[f64], i: isize, gap: Vec[f64]) -> f64 {
     span_width(tracks, 0, i, gap) + gap_before(gap,i)
 }
 
+// When a grid has gutter tracks, the two edges of a zero-width gutter
+// remain distinct lines, even if they have the same physical coordinate.
+fn grid_edge(index:isize,count:isize,after:bool,gutter:bool)->isize {
+    if !gutter {return 0}
+    2*index-(if after && index>0 && index<count {1} else {0})
+}
+
 fn cell_strokes(
     strokes: Vec[GridStroke],
     c: Cell,
@@ -121,11 +128,10 @@ fn cell_strokes(
     h: f64,
     cols: Vec[f64],
     rows: Vec[f64],
-    gx:Vec[f64],
-    gy:Vec[f64],
     spec: string,
     size: f64,
     rtl:bool,
+    gutter:bool,
 ) {
     for side in["top", "bottom", "left", "right"] {
         let horizontal = side == "top" || side == "bottom";
@@ -152,44 +158,12 @@ fn cell_strokes(
         };
         let priority=if attr(c.node,"stroke-override."+side,"false")=="true" {1} else {0};
         let pen=grid_pen(spec,side_value,size,priority);
-        let tracks = if horizontal {
-            cols
+        let boundary=grid_edge(edge,if horizontal {rows.len()} else {cols.len()},after,gutter);
+        let rank=if gutter {1} else {0};
+        if horizontal {
+            grid_stroke(strokes,true,x,y+(if after {h} else {0.0}),w,pen,boundary,rank,-rank);
         } else {
-            rows
-        };
-        let first = if horizontal {
-            c.col
-        } else {
-            c.row
-        };
-        let count = if horizontal {
-            c.cols
-        } else {
-            c.rows
-        };
-        let gap = if horizontal {
-            gx
-        } else {
-            gy
-        };
-        if !horizontal && h!=span_width(rows,c.row,c.rows,gy) {
-            grid_stroke(strokes,false,x+(if side=="right" {w} else {0.0}),y,h,pen);
-            continue;
-        }
-        for k in first..first + count {
-            let delta = start_track(tracks, k, gap) - start_track(tracks, first, gap);
-            let length = tracks[k]
-                + (if k + 1 < first + count {
-                    gap_before(gap,k+1)
-                } else {
-                    0.0
-                });
-            if horizontal {
-                grid_stroke(strokes,true,x+(if rtl {w-delta-length} else {delta}),
-                    y+(if after {h} else {0.0}),length,pen);
-            } else {
-                grid_stroke(strokes,false,x+(if side=="right" {w} else {0.0}),y+delta,length,pen);
-            }
+            grid_stroke(strokes,false,x+(if side=="right" {w} else {0.0}),y,h,pen,boundary,rank,-rank);
         }
     }
 }
@@ -222,7 +196,9 @@ fn explicit_strokes(
     lines: Vec[GridLine],
     size: f64,
     rtl:bool,
+    gutter:bool,
 ) {
+    let rank=if gutter {1} else {0};
     let width=span_width(cols,0,cols.len(),gx);
     for i in 0..lines.len() {
         let l = lines[i];
@@ -242,13 +218,22 @@ fn explicit_strokes(
             if a >= b {
                 continue;
             }
-            for k in a..b {
-                let slot = l.boundary * cols.len() + k;
-                if merged.get(slot).unwrap_or(slot) / cols.len() < l.boundary { continue }
-                let length=cols[k]+(if k+1<b {gap_before(gx,k+1)} else {0.0});
-                let start=start_track(cols,k,gx);
-                grid_stroke(strokes,true,x+(if rtl {width-start-length} else {start}),
-                    y+(if bottom {rows[r]} else {0.0}),length,pen);
+            let mut k=a;
+            while k<b {
+                let slot=l.boundary*cols.len()+k;
+                if merged.get(slot).unwrap_or(slot)/cols.len()<l.boundary {k+=1;continue;}
+                let start=k;
+                k+=1;
+                while k<b {
+                    let next=l.boundary*cols.len()+k;
+                    if merged.get(next).unwrap_or(next)/cols.len()<l.boundary {break;}
+                    k+=1;
+                }
+                let offset=start_track(cols,start,gx);
+                let length=span_width(cols,start,k-start,gx);
+                let boundary=grid_edge(l.boundary,rows.len(),bottom,gutter);
+                grid_stroke(strokes,true,x+(if rtl {width-offset-length} else {offset}),
+                    y+(if bottom {rows[r]} else {0.0}),length,pen,boundary,rank,-rank);
             }
         } else if r >= l.start && r < l.end && l.boundary >= 0 && l.boundary <= cols.len() {
             if l.boundary < cols.len() {
@@ -262,7 +247,7 @@ fn explicit_strokes(
                     0.0
                 });
             let length=rows[r]+(if r+1<l.end && r+1<rows.len() {gap_before(gy,r+1)} else {0.0});
-            grid_stroke(strokes,false,x+(if rtl {width-left} else {left}),y,length,pen);
+            grid_stroke(strokes,false,x+(if rtl {width-left} else {left}),y,length,pen,grid_edge(l.boundary,cols.len(),l.after,gutter),rank,if r+1<l.end {rank} else {-rank});
         }
     }
 }
