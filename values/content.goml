@@ -8,10 +8,18 @@ fn content_name(nodes: Vec[Element]) -> string {
     }
 }
 
+fn visible_element_fields(fields:Vec[Entry]) -> Vec[Entry] {
+    let visible = Vec::new();
+    for field in fields {
+        if field.key != "__location" {visible.push(field);}
+    }
+    visible
+}
+
 fn content_fields(nodes: Vec[Element]) -> Vec[Entry] {
     if nodes.len() == 1 {
         let e = nodes[0];
-        let fields = append(e.fields, Vec::new());
+        let fields = visible_element_fields(e.fields);
         if (e.name == "text" || e.name == "symbol") && lookup(fields, "text").is_none() {
             fields.push(Entry { key: "text", value: Value::Str(e.text) });
         } else if e.children.len() > 0 && lookup(fields, "body").is_none()

@@ -39,7 +39,7 @@ fn arguments_repr(items: Vec[Argument]) -> string {
         };
         out.push(name + repr(arg.value));
     }
-    "arguments(" + out.join(", ") + ")"
+    "arguments" + pretty(out,false)
 }
 
 fn join_arguments(left: Vec[Argument], right: Vec[Argument]) -> Value {

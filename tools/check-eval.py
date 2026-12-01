@@ -36,7 +36,7 @@ def run(case, binary, root, upstream):
     target.write_text(PRELUDE + body)
     try:
         result = subprocess.run(
-            [binary, "compile", "--creation-timestamp", "43200", "--root", root, "--creation-timestamp", "43200", "-f", "html", target, "-"],
+            [binary, "compile", "--creation-timestamp", "43200", "--root", root, "-f", "html", target, "-"],
             text=True, capture_output=True, cwd=root,
             env={**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages")},
             timeout=10, check=False,
