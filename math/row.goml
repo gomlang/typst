@@ -65,11 +65,26 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
             }
         }
     }
-    if f.items.len()>0 && f.items[0].text!="" {return class(f.items[0].text.get(0))}
+    if f.items.len()>0 && f.items[0].text!="" {return default_class(f.items[0].text.get(0))}
     "n"
 }
 
+fn fence_edge(src:string,n:parser::Node,first:bool)->string {
+    if n.kind=="MathDelimited" {return if first {"o"} else {"c"}}
+    if n.kind!="MathCall" || n.children.len()<2 {return ""}
+    let name=lexeme(src,n.children[0]);
+    match name {
+        "mat" | "vec" | "abs" | "norm" | "floor" | "ceil" | "round" | "binom" => if first {"o"} else {"c"},
+        "cases" => if first {"o"} else {"n"},
+        _ => "",
+    }
+}
+
 fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
+    align_rows(row_parts(src,nodes,s,false),s)
+}
+
+fn row_parts(src:string,nodes:Vec[parser::Node],s:Style,strip_breaks:bool)->Vec[Vec[Formula]] {
     let rows:Vec[Vec[Formula]]=Vec::new();
     let mut cells:Vec[Formula]=Vec::new();
     let mut cell=empty();
@@ -77,6 +92,7 @@ fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
     let mut had_space=false;
     let mut previous_text=false;
     for n in nodes {
+        if strip_breaks && n.kind=="Linebreak" {continue;}
         if n.kind=="Linebreak" || n.kind=="MathAlignPoint" {
             cells.push(cell);
             cell=empty();
@@ -92,7 +108,8 @@ fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
         }
         let f=render(src,n,s);
         if f.items.is_empty() && f.width==0.0 {continue;}
-        let mut c=node_class(src,n,f);
+        let edges=fence_edge(src,n,true);
+        let mut c=if edges!="" {edges} else {node_class(src,n,f)};
         if c=="v" && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
         let mut gap=spacing(previous,c,s);
         let text=n.kind=="Str";
@@ -107,12 +124,12 @@ fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
             gap=0.0;
         }
         cell=place(cell,f,cell.width+gap,0.0);
-        previous=c;
+        previous=if edges!="" {fence_edge(src,n,false)} else {c};
         previous_text=text;had_space=false;
     }
     if rows.is_empty() || !cell.items.is_empty() || cell.width!=0.0 || !cells.is_empty() {
         cells.push(cell);
         rows.push(cells);
     }
-    align_rows(rows,s)
+    rows
 }

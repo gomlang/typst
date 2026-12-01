@@ -72,13 +72,14 @@ fn ignored(kind: string) -> bool {
 }
 
 fn spacing(left: string, right: string, s: Style) -> f64 {
-    if left == "" || right == "p" || left == "o" || right == "c" {
+    if left == "" || right == "p" {
         return 0.0
     }
     let size = points(s);
     if left == "p" && s.level < 2 {
         return size / 6.0
     }
+    if left=="o" || right=="c" {return 0.0}
     if left == "r" && right == "r" {
         return 0.0
     }

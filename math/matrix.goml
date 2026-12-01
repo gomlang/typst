@@ -5,8 +5,9 @@ use std::num;
 
 fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     let size = points(s);
-    let rows: Vec[Vec[Formula]] = Vec::new();
-    let mut row: Vec[Formula] = Vec::new();
+    let raw_rows: Vec[Vec[Vec[Formula]]] = Vec::new();
+    let mut row: Vec[Vec[Formula]] = Vec::new();
+    let subwidths: Vec[Vec[f64]] = Vec::new();
     let widths: Vec[f64] = Vec::new();
     let default_delim = if name == "cases" {
         "{"
@@ -52,25 +53,54 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
         }
         if child.kind == "Semicolon" || (child.kind == "Comma" && name != "mat") {
             if row.len() > 0 {
-                rows.push(row);
+                raw_rows.push(row);
                 row = Vec::new();
             }
         } else if child.kind != "Comma" {
-            let f = render(src, child, cell_style);
-            let col = row.len();
-            if col == widths.len() {
-                widths.push(f.width);
+            let pieces = if child.kind=="Math" {
+                row_parts(src,child.children,cell_style,true)[0]
             } else {
-                widths[col] = maximum(widths[col], f.width);
+                Vec::from_array([render(src,child,cell_style)])
+            };
+            let col=row.len();
+            if col==subwidths.len() {subwidths.push(Vec::new());}
+            let sub=subwidths[col];
+            for i in 0..pieces.len() {
+                if sub.len()==i {sub.push(pieces[i].width);}
+                else {sub[i]=maximum(sub[i],pieces[i].width);}
             }
-            row.push(f);
+            row.push(pieces);
         }
     }
     if row.len() > 0 {
-        rows.push(row);
+        raw_rows.push(row);
+    }
+    let rows: Vec[Vec[Formula]]=Vec::new();
+    for sub in subwidths {
+        let mut w=0.0;
+        for v in sub {w+=v;}
+        widths.push(w);
+    }
+    for raw in raw_rows {
+        let cells: Vec[Formula]=Vec::new();
+        for col in 0..raw.len() {
+            let parts=raw[col];
+            let sub=subwidths[col];
+            if sub.len()==1 {cells.push(parts[0]);continue;}
+            let mut cell=empty();
+            let mut x=0.0;
+            for i in 0..parts.len() {
+                let f=parts[i];
+                let shift=if name!="cases" && i%2==0 {sub[i]-f.width} else {0.0};
+                cell=place(cell,f,x+shift,0.0);
+                x+=sub[i];
+            }
+            cells.push(with_width(cell,widths[col]));
+        }
+        rows.push(cells);
     }
     if rows.is_empty() || widths.is_empty() {
-        return empty()
+        return sized_fence(empty(),left,right,0.0,s)
     }
     let augment = named_node(src, args, "augment");
     let settings = |key: string, fallback: string| {

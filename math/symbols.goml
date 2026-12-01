@@ -32,3 +32,15 @@ pub fn accent_mark(glyph: string) -> string {
 pub fn bottom_accent(glyph: string) -> bool {
     symbols::bottom_accent(glyph)
 }
+
+pub fn default_class(ch: char) -> string {
+    match ch {
+        ':' => "r",
+        '⋯' | '⋱' | '⋰' | '⋮' | '.' | '/' | '⊥' => "n",
+        '⅋' | '⟇' => "b",
+        '⎰' | '⟅' => "o",
+        '⎱' | '⟆' => "c",
+        '،' => "p",
+        _ => class(ch),
+    }
+}
