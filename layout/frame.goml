@@ -2,9 +2,11 @@ package layout;
 
 use std::bytes;
 use module::values;
+use module::fonts;
 
 // Coordinates use PostScript points, with the origin at the page's top left.
 pub struct TextRun {
+    pub tracking: f64,
     pub link_position: Option[values::PagedPosition],
     pub link_alt: string,
     pub link_above: f64,
@@ -29,6 +31,14 @@ pub struct TextRun {
     pub math_glyph: isize,
     pub fill: string,
     pub link: string,
+}
+
+impl TextRun {
+    pub fn shape(self: TextRun, book: fonts::FontBook) -> Vec[fonts::ShapedGlyph] {
+        if self.math { return book.shape_math_with(self.families, self.text, self.size, self.math_glyph) }
+        let glyphs = book.shape_with(self.families, self.text, self.size, self.bold, self.italic, self.mono, self.rtl);
+        fonts::track_glyphs(glyphs, self.text, self.rtl, self.tracking)
+    }
 }
 
 pub struct Rule {

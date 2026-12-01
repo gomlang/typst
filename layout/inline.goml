@@ -40,8 +40,14 @@ fn vertical_edge(face:fonts::Face,rule:string,size:f64,glyph_bound:f64)->f64 {
     dimension(rule,size,size,0.0)
 }
 
+fn glyph_tracking(style: Style) -> f64 {
+    if style.tracking_rule == "" { return 0.0 }
+    dimension(style.tracking_rule, style.size, style.size, 0.0)
+}
+
 fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
     let glyphs=book.shape_with(style.families,value,style.size,style.bold,style.italic,style.mono,style.level%2==1);
+    let glyphs = fonts::track_glyphs(glyphs, value, style.level % 2 == 1, glyph_tracking(style));
     let mut width=0.0;
     let mut ascent=0.0;
     let mut descent=0.0;
@@ -304,6 +310,41 @@ fn opportunities(book:fonts::FontBook,items:Vec[Inline],rtl:bool) -> Vec[Inline]
     embedding_runs(book,discretionaries(book,out,urls),rtl)
 }
 
+// Word splitting introduces internal run boundaries that were absent during
+// shaping. Apply their tracking only while both clusters occupy the same line.
+fn boundary_tracking(items: Vec[Inline]) -> Vec[f64] {
+    let gaps: Vec[f64] = Vec::new();
+    let mut tracked = false;
+    for item in items {
+        if item.style.tracking_rule != "" { tracked = true; break; }
+    }
+    if !tracked { return gaps }
+    let mut previous = -1;
+    for i in 0..items.len() {
+        gaps.push(0.0);
+        let item = items[i];
+        match item.kind {
+            InlineKind::Space => {},
+            InlineKind::Text(s) if s != "" => {},
+            InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) | InlineKind::Anchor(_) => continue,
+            _ => { previous = -1; continue; },
+        }
+        if previous >= 0 {
+            let a = items[previous].style;
+            let b = item.style;
+            if a.tracking_rule != "" && a.tracking_rule == b.tracking_rule
+                && a.level == b.level && a.size == b.size && a.shift == b.shift
+                && a.bold == b.bold && a.italic == b.italic && a.mono == b.mono
+                && a.fill == b.fill && a.semantic == b.semantic && a.link == b.link
+                && a.families == b.families {
+                gaps[previous] = glyph_tracking(a);
+            }
+        }
+        previous = i;
+    }
+    gaps
+}
+
 // Legally break only at spaces, explicit opportunities, or mandatory breaks.
 // A word spanning multiple styled nodes stays on one line.
 struct Line {
@@ -399,6 +440,12 @@ fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isiz
     for item in visible {levels.push(item.style.level);}
     let ordered:Vec[Inline]=Vec::new();
     for i in bidi::reorder(levels) {ordered.push(visible[i]);}
+    let gaps = boundary_tracking(ordered);
+    for i in 0..gaps.len() {
+        let item = ordered[i];
+        ordered[i] = Inline { width: item.width + gaps[i], ..item };
+        width += gaps[i];
+    }
     Line {items:ordered,width,ascent,descent,justify,force_justify}
 }
 

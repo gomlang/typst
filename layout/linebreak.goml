@@ -106,12 +106,15 @@ fn cuts_for(book: fonts::FontBook, items: Vec[Inline], a: isize, b: isize) -> Ve
 
 struct Estimates {
     width: Vec[f64],
+    trailing_tracking: Vec[f64],
     spaces: Vec[isize],
     space_width: Vec[f64],
     negative: bool,
 }
 
 fn estimate(items: Vec[Inline]) -> Estimates {
+    let gaps = boundary_tracking(items);
+    let trailing_tracking: Vec[f64] = Vec::new();
     let width = Vec::from_array([0.0]);
     let spaces = Vec::from_array([0]);
     let space_width = Vec::from_array([0.0]);
@@ -122,6 +125,14 @@ fn estimate(items: Vec[Inline]) -> Estimates {
             InlineKind::Hyphen(_, _, _) => 0.0,
             _ => item.width,
         };
+        let gap: f64 = if gaps.is_empty() { 0.0 } else { gaps[i] };
+        if !gaps.is_empty() {
+            trailing_tracking.push(match item.kind {
+                InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_tracking[i-1],
+                _ => gap,
+            });
+        }
+        let w = w + gap;
         width.push(width[i] + w);
         if w < 0.0 {
             negative = true;
@@ -134,7 +145,14 @@ fn estimate(items: Vec[Inline]) -> Estimates {
             spaces.push(spaces[i]);
         }
     }
-    Estimates { width, spaces, space_width, negative }
+    Estimates { width, trailing_tracking, spaces, space_width, negative }
+}
+
+fn estimated_width(e: Estimates, start: isize, end: isize) -> f64 {
+    let gap = if end > start && !e.trailing_tracking.is_empty() {
+        e.trailing_tracking[end - 1]
+    } else { 0.0 };
+    e.width[end] - e.width[start] - gap
 }
 
 fn cost(
@@ -214,7 +232,7 @@ fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: 
         for j in active..k {
             let a = cuts[j].next;
             let prefix = cuts[j].repeated.map(|v| v.width).unwrap_or(0.0);
-            let available = width - (prefix + e.width[stop.end] - e.width[a] + stop.extra);
+            let available = width - (prefix + estimated_width(e, a, stop.end) + stop.extra);
             let stretch = e.space_width[stop.end] - e.space_width[a];
             let spaces = e.spaces[stop.end] - e.spaces[a];
             let last = k == cuts.len() - 1;
@@ -266,7 +284,7 @@ fn greedy_cuts(cuts: Vec[Cut], e: Estimates, width: f64) -> Vec[isize] {
         let prefix = cuts[start].repeated.map(|v| v.width).unwrap_or(0.0);
         while next + 1 < cuts.len() {
             let c = cuts[next + 1];
-            if prefix + e.width[c.end] - e.width[cuts[start].next] + c.extra > width {
+            if prefix + estimated_width(e, cuts[start].next, c.end) + c.extra > width {
                 break;
             }
             next += 1;

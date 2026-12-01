@@ -62,6 +62,7 @@ fn coordinates_and_unicode_scalars() -> () {
 #[test]
 fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
+        tracking: 0.0,
         link_position: None,
         link_alt: "",
         link_above: 8.0,
@@ -385,6 +386,7 @@ fn transformed_links_target_outer_page_and_keep_form_structure() {
     let child = empty_page();
     child.runs.push(
         layout::TextRun {
+            tracking: 0.0,
             link_position: None,
             link_alt: "",
             link_above: 8.0,

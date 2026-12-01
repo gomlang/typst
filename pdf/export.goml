@@ -113,19 +113,7 @@ fn write_run(
         return
     }
     let size = real(run.size);
-    let shaped = if run.math {
-        fonts_used.book.shape_math_with(run.families, run.text, run.size, run.math_glyph)
-    } else {
-        fonts_used.book.shape_with(
-            run.families,
-            run.text,
-            run.size,
-            run.bold,
-            run.italic,
-            run.mono,
-            run.rtl,
-        )
-    };
+    let shaped = run.shape(fonts_used.book);
     let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
     if styled {
         let fill = paint(run.fill);

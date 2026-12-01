@@ -85,15 +85,7 @@ fn offset(book: fonts::FontBook, src: source::Source, run: layout::TextRun, x: f
         start
     };
     let mut left = run.x;
-    for glyph in book.shape_with(
-        run.families,
-        run.text,
-        run.size,
-        run.bold,
-        run.italic,
-        run.mono,
-        run.rtl,
-    ) {
+    for glyph in run.shape(book) {
         let length = glyph.text.byte_len();
         let right = left + glyph.advance;
         let next = if run.rtl {

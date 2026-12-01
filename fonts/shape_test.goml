@@ -56,3 +56,20 @@ fn variation_sequences_shape_as_single_source_clusters() {
     testing::assert_eq(unchanged.len(), 1);
     testing::assert_eq(unchanged[0].glyph, face.glyph_id(120));
 }
+
+#[test]
+fn tracking_preserves_ligatures_and_attached_marks() {
+    let book = FontBook::system();
+    let word = book.shape("office", 10.0, false, false, false);
+    let ffi_advance = word[1].advance;
+    let tracked = track_glyphs(word, "office", false, 2.0);
+    testing::assert_eq(tracked[1].advance, ffi_advance + 2.0);
+
+    let marked = book.shape("x\u0301y", 10.0, false, false, false);
+    let base_advance = marked[0].advance;
+    let mark_offset = marked[1].x_offset;
+    let spaced = track_glyphs(marked, "x\u0301y", false, 2.0);
+    testing::assert_eq(spaced[0].advance, base_advance);
+    testing::assert_eq(spaced[1].x_offset, mark_offset);
+    testing::assert_eq(spaced[1].advance, 2.0);
+}

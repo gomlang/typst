@@ -302,6 +302,7 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
+                                    tracking: 0.0,
                                     link_above: item.ascent + half_leading,
                                     link_below: item.descent + half_leading,
                                     semantic: item.style.semantic,
@@ -334,6 +335,7 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
+                                tracking: glyph_tracking(item.style),
                                 link_above: item.ascent + half_leading,
                                 link_below: item.descent + half_leading,
                                 semantic: item.style.semantic,
@@ -365,6 +367,7 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
+                            tracking: glyph_tracking(item.style),
                             link_above: item.ascent + half_leading,
                             link_below: item.descent + half_leading,
                             semantic: item.style.semantic,
@@ -641,6 +644,7 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
+                    tracking: glyph_tracking(style),
                     link_above: line.ascent+p.leading*0.5,
                     link_below: line.descent+p.leading*0.5,
                     semantic: if role == "LI" {"/Lbl"} else {style.semantic},

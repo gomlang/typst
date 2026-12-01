@@ -98,8 +98,7 @@ impl VectorOutput {
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(solid_key(page,run.fill)) + "\" aria-label=\"" + xml(run.text) + "\">");
             let ramp=selected_ramp(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true);
             let mut x = run.x;
-            let shaped_run = if run.math { self.book.shape_math_with(run.families,run.text, run.size, run.math_glyph) }
-                else { self.book.shape_with(run.families,run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
+            let shaped_run = run.shape(self.book);
             for shaped in shaped_run {
                 let face = shaped.face;
                 let px = x + shaped.x_offset;

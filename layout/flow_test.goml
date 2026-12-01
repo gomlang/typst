@@ -472,3 +472,34 @@ fn repeated_compound_hyphen_follows_the_next_run_style() {
     testing::assert_eq(page.runs[1].fill, page.runs[2].fill);
     testing::assert_eq(page.runs[1].y, page.runs[2].y);
 }
+
+#[test]
+fn tracking_spans_spaces_and_ends_at_line_breaks() {
+    let item = leaf("text", "A B");
+    let doc = body(Vec::from_array([item]), "100pt", "auto");
+    let plain = paginate(doc)[0].runs;
+    item.attrs.set("tracking", "2pt");
+    let tracked = paginate(doc)[0].runs;
+    testing::assert_eq(tracked[2].x, plain[2].x + 4.0);
+    testing::assert_eq(tracked[2].width, plain[2].width);
+}
+
+#[test]
+fn paragraph_line_functions_count_in_column_order_and_reset_by_page() {
+    let source = "#set page(width: 120pt, height: auto, margin: 12pt, columns: 2)\n"
+        + "#set par.line(numbering: n => [L#n], numbering-scope: \"page\")\n"
+        + "A #colbreak() B #pagebreak() C";
+    let doc = testing::expect_ok(document::compile(source), "paragraph line numbering");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 2);
+    let labels = Vec::new();
+    for page in pages {
+        let mut numbers = "";
+        for run in page.runs {
+            if run.artifact == "line-number" { numbers += run.text; }
+        }
+        labels.push(numbers);
+    }
+    testing::assert_eq(labels[0], "L1L2");
+    testing::assert_eq(labels[1], "L1");
+}
