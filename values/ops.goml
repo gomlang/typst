@@ -268,7 +268,7 @@ pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
     if op=="+" {
         match (a,b) {
             (Value::Alignment(x,y),Value::Alignment(u,v))=>return combine_align(x,y,u,v),
-            (Value::Gradient(_),Value::Length(_,_))|(Value::Length(_,_),Value::Gradient(_))|(Value::Color(_),Value::Length(_,_))|(Value::Length(_,_),Value::Color(_))=>{
+            (Value::Tiling(_),Value::Length(_,_))|(Value::Length(_,_),Value::Tiling(_))|(Value::Gradient(_),Value::Length(_,_))|(Value::Length(_,_),Value::Gradient(_))|(Value::Color(_),Value::Length(_,_))|(Value::Length(_,_),Value::Color(_))=>{
                 let color_first=type_name(a)!="length";
                 return Ok(Value::Stroke(Vec::from_array([Entry{key:"paint",value:if color_first {a} else {b}},Entry{key:"thickness",value:if color_first {b} else {a}}])))
             },

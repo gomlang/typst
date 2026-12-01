@@ -1,0 +1,19 @@
+package eval;
+
+use module::values;
+use module::values::{Entry,Value};
+
+impl Vm {
+    fn tile(self:Vm,args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
+        let t=values::construct_tiling(args,named)?;
+        if t.size.is_some() {return Ok(Value::Tiling(t))}
+        if let Some(measure)=self.frame_measurer {
+            let frame=measure(t.body,Vec::new(),Value::Auto,Value::Auto)?;
+            let Value::Length(width,_)=values::field(frame,"width")? else {return Err("invalid measured width")};
+            let Value::Length(height,_)=values::field(frame,"height")? else {return Err("invalid measured height")};
+            if width==0.0 || height==0.0 {return Err("tile size must be non-zero")}
+            return Ok(Value::Tiling(values::Tiling{size:Some((width,height)),..t}))
+        }
+        Ok(Value::Tiling(t))
+    }
+}

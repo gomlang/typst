@@ -56,6 +56,7 @@ pub fn equal(a: Value, b: Value) -> bool {
         (Value::Stroke(x), Value::Stroke(y)) => entries_equal(x, y),
         (Value::Alignment(x, y), Value::Alignment(u, v)) => x == u && y == v,
         (Value::Direction(x), Value::Direction(y)) => x == y,
+        (Value::Tiling(a),Value::Tiling(b))=>tiling_equal(a,b),
         (Value::Gradient(a), Value::Gradient(b)) => gradient_equal(a,b),
         (Value::Spot(a),Value::Spot(b))=>same_colorant(a,b),
         (Value::Color(a), Value::Color(b)) => color_equal(a, b),

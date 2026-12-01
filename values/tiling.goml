@@ -1,0 +1,101 @@
+package values;
+
+use std::math;
+
+pub struct Tiling {
+    pub body: Vec[Element],
+    pub size: Option[(f64,f64)],
+    pub spacing: (f64,f64),
+    pub offset: (f64,f64),
+    pub offset_ratio: (f64,f64),
+    pub relative: string,
+    pub angle: f64,
+}
+
+pub fn tile_offset(t:Tiling, size:(f64,f64)) -> (f64,f64) {
+    (t.offset.0+t.offset_ratio.0*(size.0+t.spacing.0),t.offset.1+t.offset_ratio.1*(size.1+t.spacing.1))
+}
+
+fn tile_component(v:Value,key:string) -> Result[(f64,f64),string] {
+    let (pt,em,ratio)=match v {
+        Value::Length(p,e)=>(p,e,0.0),
+        Value::Ratio(r) if key=="offset"=>(0.0,0.0,r),
+        Value::Relative(r,p,e) if key=="offset"=>(p,e,r),
+        _=>return Err("expected "+(if key=="offset" {"relative length"} else {"length"})+", found "+describe_type(v)),
+    };
+    if em!=0.0 {return Err(if key=="offset" {"tile offset must not be font-relative"} else {"tile "+key+" must be absolute"})}
+    if key=="size" && (pt==0.0 || !math::is_finite(pt)) {return Err("tile size must be non-zero and non-infinite")}
+    if !math::is_finite(pt) || !math::is_finite(ratio) {return Err("tile "+key+" must be finite")}
+    Ok((pt,ratio))
+}
+
+fn tile_axes(v:Value,key:string) -> Result[((f64,f64),(f64,f64)),string] {
+    let Value::Array(pair)=v else {return Err("expected array, found "+describe_type(v))};
+    if pair.len()!=2 {return Err("array must contain exactly two items")}
+    let (x,rx)=tile_component(pair[0],key)?;
+    let (y,ry)=tile_component(pair[1],key)?;
+    Ok(((x,y),(rx,ry)))
+}
+
+pub fn construct_tiling(args:Vec[Value],named:Vec[Entry]) -> Result[Tiling,string] {
+    if args.is_empty() {return Err("missing argument: body")}
+    Call{args,named}.check(1,1," size spacing offset angle relative ")?;
+    let mut size=Option::None;
+    let mut spacing=(0.0,0.0);
+    let mut offset=(0.0,0.0);
+    let mut offset_ratio=(0.0,0.0);
+    let mut angle=0.0;
+    let mut relative="auto";
+    for e in named {
+        match (e.key,e.value) {
+            ("size",Value::Auto)=>(),
+            ("size",v)=>{size=Some(tile_axes(v,"size")?.0);},
+            ("spacing",v)=>{spacing=tile_axes(v,"spacing")?.0;},
+            ("offset",v)=>{
+                let axes=tile_axes(v,"offset")?;
+                offset=axes.0;
+                offset_ratio=axes.1;
+            },
+            ("angle",Value::Angle(a))=>{
+                if !math::is_finite(a) {return Err("tile angle must be finite")}
+                angle=a;
+            },
+            ("angle",v)=>return Err("expected angle, found "+describe_type(v)),
+            ("relative",Value::Auto)=>(),
+            ("relative",Value::Str(s)) if s=="self" || s=="parent"=>{relative=s;},
+            _=>return Err("expected \"self\", \"parent\", or auto"),
+        }
+    }
+    let body=match args[0] {
+        Value::Content(items)=>items,
+        Value::None=>Vec::new(),
+        Value::Str(s)=>Vec::from_array([text_element(s)]),
+        Value::Symbol(s)=>Vec::from_array([symbol_element(s.text)]),
+        v=>return Err("expected content, found "+describe_type(v)),
+    };
+    if size.is_none() && body.is_empty() {return Err("tile size must be non-zero")}
+    Ok(Tiling{body,size,spacing,offset,offset_ratio,angle,relative})
+}
+
+fn tiling_equal(a:Tiling,b:Tiling) -> bool {
+    if a.size!=b.size || a.spacing!=b.spacing || a.angle!=b.angle || a.relative!=b.relative {return false}
+    let offsets_match=match a.size {
+        Some(size)=>tile_offset(a,size)==tile_offset(b,size),
+        Option::None=>a.offset==b.offset && a.offset_ratio==b.offset_ratio,
+    };
+    offsets_match && elements_equal(a.body,b.body)
+}
+
+fn tile_pair_repr(p:(f64,f64)) -> string {
+    "("+repr(Value::Length(p.0,0.0))+", "+repr(Value::Length(p.1,0.0))+")"
+}
+
+fn tiling_repr(t:Tiling) -> string {
+    let size=t.size.unwrap_or((0.0,0.0));
+    let offset=tile_offset(t,size);
+    let mut s="tiling("+t.size.map(|p|tile_pair_repr(p)).unwrap_or("auto");
+    if t.spacing!=(0.0,0.0) {s+=", spacing: "+tile_pair_repr(t.spacing);}
+    if offset!=(0.0,0.0) {s+=", offset: "+tile_pair_repr(offset);}
+    if t.angle!=0.0 {s+=", angle: "+repr(Value::Angle(t.angle));}
+    s+", ..)"
+}

@@ -1,0 +1,28 @@
+package values;
+
+use std::testing;
+
+#[test]
+fn tiling_preserves_the_tile_body_and_resolves_offset_against_cell_pitch() {
+    let body=Vec::from_array([text_element("tile")]);
+    let args=Vec::from_array([Value::Content(body)]);
+    let pair=|x,y| Value::Array(Vec::from_array([x,y]));
+    let pt=|x| Value::Length(x,0.0);
+    let fields=Vec::from_array([
+        Entry{key:"size",value:pair(pt(30.0),pt(20.0))},
+        Entry{key:"spacing",value:pair(pt(10.0),pt(-4.0))},
+        Entry{key:"offset",value:pair(Value::Ratio(0.5),Value::Relative(-0.5,1.0,0.0))},
+    ]);
+    let t=testing::expect_ok(construct_tiling(args,fields),"tiling");
+    testing::assert_eq(tiling_repr(t),"tiling((30pt, 20pt), spacing: (10pt, -4pt), offset: (20pt, -7pt), ..)");
+    testing::assert_eq(t.body[0].text,"tile");
+    fields[2]=Entry{key:"offset",value:pair(pt(20.0),pt(-7.0))};
+    let t2=testing::expect_ok(construct_tiling(args,fields),"absolute offset");
+    testing::assert(tiling_equal(t,t2));
+    let stroke=testing::expect_ok(binary("+",pt(2.0),Value::Tiling(t)),"tiling stroke");
+    testing::assert(equal(testing::expect_ok(field(stroke,"paint"),"stroke paint"),Value::Tiling(t)));
+    fields[0]=Entry{key:"size",value:pair(pt(0.0),pt(20.0))};
+    testing::assert_eq(testing::expect_err(construct_tiling(args,fields),"zero width"),"tile size must be non-zero and non-infinite");
+    fields[0]=Entry{key:"size",value:pair(Value::Length(0.0,1.0),pt(20.0))};
+    testing::assert_eq(testing::expect_err(construct_tiling(args,fields),"em width"),"tile size must be absolute");
+}
