@@ -1,0 +1,24 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn evaluate_grid_cell_callbacks_at_their_resolved_coordinates() {
+    let src = "#table(columns:2,fill:(x,y)=>if x==1 and y==0 {red},inset:(x,y)=>if y==0 {1pt} else {3pt},[A],[B],[C])";
+    let doc = testing::expect_ok(document::compile(src), "table callbacks");
+    let table = doc.body.children[0];
+    let cells = resolve_grid(table);
+    testing::assert_eq(cells[1].node.attrs.get("fill").unwrap_or(""), "#ff4136");
+    testing::assert_eq(cells[2].node.attrs.get("inset").unwrap_or(""), "3pt");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.shapes[0].fill, "#ff4136");
+}
+
+#[test]
+fn rtl_grid_positions_the_first_cell_at_the_right_edge() {
+    let doc=testing::expect_ok(document::compile("#set text(dir:rtl)\n#grid(columns:(30pt,20pt),gutter:2pt,align:left,[A],[B])"),"RTL grid");
+    let page=paginate(doc)[0];
+    testing::assert_eq(page.runs[0].text,"A");
+    testing::assert_eq(page.runs[0].x-page.runs[1].x,22.0);
+}

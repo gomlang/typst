@@ -1,0 +1,286 @@
+package document;
+
+use std::num;
+use std::text;
+
+fn greater_index(a: isize, b: isize) -> isize {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+fn lesser_index(a: isize, b: isize) -> isize {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+pub struct GridCell {
+    pub node: Content,
+    pub row: isize,
+    pub col: isize,
+    pub rows: isize,
+    pub cols: isize,
+    pub header: bool,
+    pub group: isize,
+    pub level: isize,
+    pub footer: bool,
+    pub repeat: bool,
+}
+
+struct InputCell {
+    node: Content,
+    group: isize,
+    level: isize,
+    header: bool,
+    footer: bool,
+    repeat: bool,
+}
+
+fn collect_cells(node: Content, state: InputCell, group: Ref[isize], nodes: Vec[InputCell]) {
+    for c in node.children {
+        if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
+            group.set(group.get() + 1);
+            let h = c.kind.ends_with(".header");
+            let grouped = InputCell {
+                group: group.get(),
+                header: h,
+                footer: !h,
+                level: grid_coord(c, "level", 1),
+                repeat: node_property(c, "repeat", "true") != "false",
+                ..state,
+            };
+            let before = nodes.len();
+            collect_cells(c, grouped, group, nodes);
+            if nodes.len() == before {
+                let empty = content(
+                    if c.kind.starts_with("table") {
+                        "table.cell"
+                    } else {
+                        "grid.cell"
+                    },
+                    "",
+                    Vec::new(),
+                    c.start,
+                    c.end,
+                );
+                nodes.push(InputCell { node: empty, ..grouped });
+            }
+        } else if !c.kind.ends_with(".hline") && !c.kind.ends_with(".vline") {
+            nodes.push(InputCell { node: c, ..state });
+        }
+    }
+}
+
+fn grid_coord(c: Content, key: string, fallback: isize) -> isize {
+    num::parse_int_structured(attribute(c, key, "")).unwrap_or(fallback)
+}
+
+pub fn grid_column_count(node: Content) -> isize {
+    let spec = node_property(node, "columns", "1");
+    if let Ok(count) = num::parse_int_structured(spec) {
+        return greater_index(1, count)
+    }
+    let mut count = 0;
+    for item in text::split(text::trim_chars(spec, "()"), ",") {
+        if item.trim() != "" {
+            count += 1;
+        }
+    }
+    greater_index(count, 1)
+}
+
+pub fn grid_cells(node: Content) -> Result[Vec[GridCell], string] {
+    let count = grid_column_count(node);
+    let nodes: Vec[InputCell] = Vec::new();
+    collect_cells(
+        node,
+        InputCell { node, group: 0, level: 0, header: false, footer: false, repeat: false },
+        Ref::new(0),
+        nodes,
+    );
+    let cells: Vec[GridCell] = Vec::new();
+    let occupied: HashMap[isize, bool] = HashMap::new();
+    let taken_rows: HashMap[isize, isize] = HashMap::new();
+    let reserved: HashMap[isize, string] = HashMap::new();
+    let mut next = 0;
+    let mut local = 0;
+    let mut current = 0;
+    let mut first = 0;
+    let mut start = 0;
+    let mut end = 0;
+    let mut automatic = false;
+    let mut group_name = "";
+    let mut footer_end = -1;
+    let mut max_row = 0;
+    for i in 0..nodes.len() + 1 {
+        let group = if i < nodes.len() {
+            nodes[i].group
+        } else {
+            0
+        };
+        if current != group {
+            if current != 0 {
+                for r in start..end {
+                    reserved.set(r, group_name);
+                }
+                if automatic {
+                    next = end * count;
+                }
+                if group_name == "footer" {
+                    footer_end = end;
+                }
+            }
+            current = group;
+            local = next;
+            first = 0;
+            start = -1;
+            end = 0;
+            automatic = false;
+            if group != 0 {
+                group_name = if nodes[i].header {
+                    "header"
+                } else {
+                    "footer"
+                };
+                if nodes[i].footer && footer_end >= 0 {
+                    return Err("cannot have more than one footer")
+                }
+                first = (next + count - 1) / count;
+                while taken_rows.contains(first) || reserved.contains(first) {
+                    first += 1;
+                }
+                local = first * count;
+            }
+        }
+        if i == nodes.len() {
+            break;
+        }
+        let entry = nodes[i];
+        let child = entry.node;
+        let cols = grid_coord(child, "colspan", 1);
+        let rows = grid_coord(child, "rowspan", 1);
+        if cols <= 0 || rows <= 0 {
+            return Err("cell spans must be positive")
+        }
+        let x = grid_coord(child, "x", -1);
+        let y = grid_coord(child, "y", -1);
+        if x >= count {
+            return Err(f"cell could not be placed at invalid column {x}")
+        }
+        if y > (9223372036854775807 - count) / count {
+            return Err("cell position too large")
+        }
+        if y >= 0 && rows > (9223372036854775807 - y * count - count) / count {
+            return Err("cell would span an exceedingly large position")
+        }
+        if group == 0 && y >= 0 {
+            for r in y..y + rows {
+                if let Some(name) = reserved.get(r) {
+                    return Err(f"cell would conflict with {name} also spanning row {r}")
+                }
+            }
+        }
+        let mut pos = if y >= 0 {
+            y * count + greater_index(x, 0)
+        } else if x >= 0 {
+            first * count + x
+        } else {
+            if group == 0 {
+                next
+            } else {
+                local
+            }
+        };
+        if x < 0 || y < 0 {
+            while occupied.contains(pos) || (y < 0 && reserved.contains(pos / count)) {
+                pos += if x < 0 {
+                    1
+                } else {
+                    count
+                };
+                if y >= 0 && pos / count != y {
+                    return Err(f"cell could not be placed in row {y} because it was full")
+                }
+            }
+        }
+        let row = pos / count;
+        let col = pos % count;
+        if cols > count - col {
+            return Err("cell's colspan would cause it to exceed the available column(s)")
+        }
+        if rows > (9223372036854775807 - pos - count) / count {
+            return Err("cell would span an exceedingly large position")
+        }
+        if group != 0 {
+            let head = if start < 0 {
+                row
+            } else {
+                lesser_index(start, row)
+            };
+            let foot = greater_index(end, row + rows);
+            if head < first {
+                let conflict = first - 1;
+                return Err(f"cell would cause {group_name} to expand to non-empty row {conflict}")
+            }
+            for r in head..foot {
+                if (r < start || r >= end || start < 0)
+                    && (taken_rows.contains(r) || reserved.contains(r)) {
+                    return Err(f"cell would cause {group_name} to expand to non-empty row {r}")
+                }
+            }
+            start = head;
+            end = foot;
+        }
+        for r in row..row + rows {
+            for c in col..col + cols {
+                let ix = r * count + c;
+                if occupied.contains(ix) {
+                    if r == row && c == col {
+                        return Err(f"attempted to place a second cell at column {c}, row {r}")
+                    }
+                    return Err(f"cell would span a previously placed cell at column {c}, row {r}")
+                }
+                occupied.set(ix, true);
+            }
+            taken_rows.set(r, group);
+        }
+        cells.push(
+            GridCell {
+                node: child,
+                row,
+                col,
+                rows,
+                cols,
+                header: entry.header,
+                footer: entry.footer,
+                repeat: entry.repeat,
+                level: entry.level,
+                group,
+            },
+        );
+        max_row = greater_index(max_row, row + rows);
+        if x < 0 && y < 0 {
+            local = pos
+                + cols
+                    * (if cols == count {
+                        rows
+                    } else {
+                        1
+                    });
+            if group == 0 {
+                next = local;
+            } else {
+                automatic = true;
+            }
+        }
+    }
+    if footer_end >= 0 && footer_end != max_row {
+        return Err("footer must end at the last row")
+    }
+    Ok(cells)
+}

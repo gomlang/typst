@@ -33,95 +33,23 @@ fn span_width(tracks: Vec[f64], start:isize, count:isize, gutter:f64) -> f64 {
     size
 }
 
-pub struct Cell {
-    pub node:document::Content,
-    pub row:isize,
-    pub col:isize,
-    pub rows:isize,
-    pub cols:isize,
-    pub header:bool,
-    pub group:isize,
-    pub level:isize,
-    pub footer:bool,
-    pub repeat:bool,
-}
+pub type Cell = document::GridCell;
 
-struct InputCell {node:document::Content,group:isize,level:isize,header:bool,footer:bool,repeat:bool}
-
-fn collect_cells(node:document::Content,state:InputCell,group:Ref[isize],nodes:Vec[InputCell]) {
-    for c in node.children {
-        if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
-            group.set(group.get()+1);
-            let h=c.kind.ends_with(".header");
-            collect_cells(c,InputCell{group:group.get(),header:h,footer:!h,level:coordinate(c,"level",1),repeat:property(c,"repeat","true")!="false",..state},group,nodes);
-        } else if !c.kind.ends_with(".hline") && !c.kind.ends_with(".vline") {
-            nodes.push(InputCell{node:c,..state});
-        }
-    }
-}
-
-fn coordinate(c:document::Content, key:string, fallback:isize) -> isize {
+fn coordinate(c:document::Content,key:string,fallback:isize)->isize {
     num::parse_int_structured(attr(c,key,"")).unwrap_or(fallback)
 }
 
-pub fn resolve_grid(node:document::Content) -> Vec[Cell] {
+pub fn resolve_grid(node:document::Content)->Vec[Cell] {
     resolve_grid_checked(node).unwrap_or(Vec::new())
 }
 
-pub fn grid_column_count(node:document::Content)->isize {
-    track_list(property(node,"columns","1")).len()
-}
+pub fn grid_column_count(node:document::Content)->isize {document::grid_column_count(node)}
 
-pub fn resolve_grid_checked(node:document::Content) -> Result[Vec[Cell],string] {
-    let count = grid_column_count(node);
-    let nodes:Vec[InputCell] = Vec::new();
-    collect_cells(node,InputCell{node,group:0,level:0,header:false,footer:false,repeat:false},Ref::new(0),nodes);
-    let cells:Vec[Cell] = Vec::new();
-    let occupied:HashMap[isize,bool] = HashMap::new();
-    let mut auto_pos = 0;
-    let mut current_group=0;
-    let mut group_end=0;
-    let mut group_start=0;
-    let reserved:HashMap[isize,isize]=HashMap::new();
-    for entry in nodes {
-        let child=entry.node;
-        if current_group!=entry.group {
-            if current_group!=0 {
-                for r in group_start..group_end {reserved.set(r,current_group);}
-                auto_pos=max_index(auto_pos,group_end*count);
-            }
-            if entry.group!=0 && auto_pos%count!=0 {auto_pos+=count-auto_pos%count;}
-            current_group=entry.group;group_start=9223372036854775807;group_end=0;
-        }
-        let cols = coordinate(child,"colspan",1);
-        let rows = coordinate(child,"rowspan",1);
-        if cols <= 0 || rows <= 0 { return Err("cell spans must be positive") }
-        let x = coordinate(child,"x",-1);
-        let y = coordinate(child,"y",-1);
-        if x>=count { return Err(f"cell could not be placed at invalid column {x}") }
-        if y > (9223372036854775807-count)/count { return Err("cell position too large") }
-        let mut pos = if y>=0 { y*count + (if x>=0 {x} else {0}) } else if x>=0 { x } else {auto_pos};
-        if x < 0 || y < 0 {
-            while occupied.contains(pos) || (reserved.contains(pos/count) && reserved.get(pos/count).unwrap_or(0)!=entry.group) {
-                pos += if x<0 {1} else {count};
-                if y>=0 && pos/count != y { return Err(f"cell could not be placed in row {y} because it was full") }
-            }
-        }
-        let row = pos/count;
-        let col = pos%count;
-        if cols > count-col { return Err("cell's colspan exceeds the number of available columns") }
-        if rows > (9223372036854775807-pos-count)/count {return Err("cell position too large")}
-        for r in row..row+rows {
-            for c in col..col+cols {
-                let ix = r*count+c;
-                if occupied.contains(ix) { return Err(f"attempted to place a second cell at column {c}, row {r}") }
-                occupied.set(ix,true);
-            }
-        }
-        if entry.group!=0 {group_start=min_index(group_start,row);group_end=max_index(group_end,row+rows);}
-        cells.push(Cell{node:child,row,col,rows,cols,header:entry.header,footer:entry.footer,repeat:entry.repeat,level:entry.level,group:entry.group});
-        if x<0 && y<0 { auto_pos = pos+cols; }
-    }
+pub fn resolve_grid_checked(node:document::Content)->Result[Vec[Cell],string] {
+    let cells=document::grid_cells(node)?;
+    let mut rows=0;
+    for cell in cells {rows=max_index(rows,cell.row+cell.rows);}
+    check_grid_lines(node,cells,rows,grid_column_count(node))?;
     Ok(cells)
 }
 
@@ -256,7 +184,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         }
     }
     let full = span_width(widths,0,widths.len(),gx);
-    let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && p.align.contains("right") { basis-full } else { 0.0 };
+    let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (p.align.contains("right") || (s.rtl && p.align=="start") || (!s.rtl && p.align=="end")) { basis-full } else { 0.0 };
     let start_x = indent+offset;
     let table_id=f"{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}/{flow.cursor.get()}";
     let explicit:Vec[GridLine]=Vec::new();
@@ -271,17 +199,21 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             let c = entry.prepared.cell;
             if c.row != r {continue;}
             let padding = entry.prepared.inset;
-            let x = if c.col==0 {start_x} else {start_x+span_width(widths,0,c.col,gx)+gx};
+            let logical_x=start_track(widths,c.col,gx);
             let w=span_width(widths,c.col,c.cols,gx);
+            let x=start_x+(if s.rtl {full-logical_x-w} else {logical_x});
             let h=span_width(heights,c.row,c.rows,gy);
-            let mut align = attr(c.node,"align",property(node,"align","left"));
+            let mut align = attr(c.node,"align",property(node,"align","auto"));
             if align.starts_with("(") {align=track_at(track_list(align),c.col);}
+            if align=="auto" {align=p.align;}
+            if align.contains("start") {align=align.replace("start",if s.rtl {"right"} else {"left"});}
+            if align.contains("end") {align=align.replace("end",if s.rtl {"left"} else {"right"});}
             let stroke = attr(c.node,"stroke",property(node,"stroke",if node.kind=="table" {"1pt"} else {"none"}));
             let mut fg=attr(c.node,"fill",property(node,"fill","none"));
             if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
             let fill=paint(fg,"none");
             if fill!="none" {decoration_rect(flow.page.get(),flow.left()+x,y,w,h,fill);}
-            cell_strokes(flow.page.get(),c,flow.left()+x,y,w,h,widths,heights,gx,gy,explicit,stroke,s.size);
+            cell_strokes(flow.page.get(),c,flow.left()+x,y,w,h,widths,heights,gx,gy,explicit,stroke,s.size,s.rtl);
             let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
             flow.cursor.set(y+padding.top+valign);
             let page = flow.page.get();
@@ -302,7 +234,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 page.blocks.push(BlockSpan {list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
             }
         }
-        explicit_strokes(flow.page.get(),flow.left()+start_x,y,r,widths,heights,gx,gy,explicit,s.size);
+        explicit_strokes(flow.page.get(),flow.left()+start_x,y,r,widths,heights,gx,gy,explicit,s.size,s.rtl);
         flow.used.set(true);
         flow.cursor.set(y+heights[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));

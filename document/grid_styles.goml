@@ -1,0 +1,163 @@
+package document;
+
+use module::eval;
+use module::parser;
+use module::values;
+use module::values::{Value};
+use std::math;
+
+fn infinite_track(value: Value) -> bool {
+    match value {
+        Value::Length(pt, em) => !math::is_finite(pt) || !math::is_finite(em),
+        Value::Relative(r, pt, em) => !math::is_finite(r) || !math::is_finite(pt)
+            || !math::is_finite(em),
+        Value::Array(parts) => {
+            for part in parts {
+                if infinite_track(part) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn grid_field(node: Content, key: string) -> Option[Value] {
+    if let Some(v) = values::lookup(node.fields, key) {
+        return Some(v)
+    }
+    values::lookup(node.fields, node.kind + "." + key)
+}
+
+fn grid_setting_site(node: Content, key: string) -> parser::Node {
+    let site = span_for(node);
+    if let Some(Value::Array(parts)) = values::lookup(
+        node.fields,
+        "__site." + node.kind + "." + key,
+    ) {
+        if parts.len() >= 3 {
+            if let (Value::Int(a), Value::Int(b)) = (parts[1], parts[2]) {
+                return parser::Node { start: a.to_isize(), end: b.to_isize(), ..site }
+            }
+        }
+    }
+    site
+}
+
+fn grid_cell_value(vm: eval::Vm, node: Content, cell: GridCell, key: string, setting: Value) -> Result[
+    Value,
+    eval::Error,
+] {
+    let site = grid_setting_site(node, key);
+    let trace = |e: eval::Error| vm.trace_error(
+        e,
+        span_for(node),
+        "while processing " + node.kind + " element",
+    );
+    let value = match setting {
+        Value::Array(parts) => if parts.is_empty() {
+            return Ok(Value::Auto)
+        } else {
+            parts[cell.col % parts.len()]
+        },
+        Value::Func(_) | Value::Builtin(_) => vm.invoke(
+            site,
+            setting,
+            Vec::from_array([Value::Int(cell.col.to_i64()), Value::Int(cell.row.to_i64())]),
+            Vec::new(),
+        ).map_err(trace)?,
+        _ => setting,
+    };
+    let expected = match key {
+        "inset" => match value {
+            Value::Length(_, _) | Value::Ratio(_) | Value::Relative(_, _, _) | Value::Dict(_) => "",
+            _ => "relative length or dictionary",
+        },
+        "fill" => match value {
+            Value::Color(_) | Value::Gradient(_) | Value::Tiling(_) | Value::None => "",
+            _ => "color, gradient, tiling, or none",
+        },
+        "align" => match value {
+            Value::Auto | Value::Alignment(_, _) => "",
+            _ => "auto or alignment",
+        },
+        "stroke" => match value {
+            Value::Length(_, _) | Value::Stroke(_) | Value::Color(_) | Value::Gradient(_) | Value::Tiling(_) | Value::Dict(_) | Value::None => "",
+            _ => "stroke or dictionary",
+        },
+        _ => "",
+    };
+    if expected != "" {
+        return Err(
+            trace(
+                eval::diagnostic(
+                    site.start,
+                    site.end,
+                    "expected " + expected + ", found " + values::describe_type(value),
+                ),
+            ),
+        )
+    }
+    Ok(value)
+}
+
+fn copy_grid_cells(nodes: Vec[Content]) -> Vec[Content] {
+    let out = Vec::new();
+    for node in nodes {
+        let attrs = HashMap::new();
+        for (key, value) in node.attrs.entries() {
+            attrs.set(key, value);
+        }
+        let kids = if node.kind.ends_with(".header") || node.kind.ends_with(".footer") {
+            copy_grid_cells(node.children)
+        } else {
+            node.children
+        };
+        out.push(Content { attrs, children: kids, fields: node.fields.copy(), ..node });
+    }
+    out
+}
+
+fn resolve_grid_settings(vm: eval::Vm, node: Content) -> Result[Content, eval::Error] {
+    for key in["columns", "rows", "gutter", "column-gutter", "row-gutter"] {
+        if let Some(v) = grid_field(node, key) {
+            if infinite_track(v) {
+                let message = if key == "columns" {
+                    "cannot expand into infinite width"
+                } else if key == "rows" || key == "row-gutter" {
+                    "cannot create grid with infinite height"
+                } else {
+                    "cannot create grid with infinite width"
+                };
+                return Err(at(node, message))
+            }
+        }
+    }
+    let settings = Vec::new();
+    for key in["fill", "align", "inset", "stroke"] {
+        if let Some(v) = grid_field(node, key) {
+            match v {
+                Value::Array(_) | Value::Func(_) | Value::Builtin(_) => settings.push((key, v)),
+                _ => (),
+            }
+        }
+    }
+    if settings.is_empty() {
+        return Ok(node)
+    }
+    let output = Content { children: copy_grid_cells(node.children), ..node };
+    for cell in grid_cells(output).map_err(|msg| at(node, msg))? {
+        for (key, setting) in settings {
+            if let Some(v) = grid_field(cell.node, key) {
+                if !values::equal(v, Value::Auto) {
+                    continue;
+                }
+            }
+            let resolved = grid_cell_value(vm, node, cell, key, setting)?;
+            cell.node.attrs.set(key, scalar(resolved));
+            values::insert_entry(cell.node.fields, key, resolved);
+        }
+    }
+    Ok(output)
+}

@@ -22,7 +22,9 @@ fn collect_grid_lines(
 ) {
     for c in n.children {
         if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
+            let before=pos.get();
             collect_grid_lines(c, cells, pos, previous, out, rows, cols);
+            if before==pos.get() && before<cells.len() {pos.set(before+1);}
             continue;
         }
         let h = c.kind.ends_with(".hline");
@@ -31,7 +33,7 @@ fn collect_grid_lines(
             let after = if h {
                 aligned == "bottom"
             } else {
-                aligned == "end" || aligned == "right"
+                aligned == "end" || (aligned == "right" && attr(n,"text.dir","ltr")!="rtl") || (aligned=="left" && attr(n,"text.dir","ltr")=="rtl")
             };
             let idx = coordinate(
                 c,
@@ -77,6 +79,23 @@ fn collect_grid_lines(
             pos.set(pos.get() + 1);
         }
     }
+}
+
+fn check_grid_lines(node:document::Content,cells:Vec[Cell],rows:isize,cols:isize)->Result[(),string] {
+    let lines=Vec::new();
+    collect_grid_lines(node,cells,Ref::new(0),Ref::new((0,0)),lines,rows,cols);
+    for line in lines {
+        if line.end<line.start {return Err("line cannot end before it starts")}
+        let index=line.boundary-(if line.after {1} else {0});
+        if line.horizontal {
+            if index>rows {return Err(f"cannot place horizontal line at invalid row {index}")}
+            if index==rows && line.after {return Err(f"cannot place horizontal line at the 'bottom' position of the bottom border (y = {index})")}
+        } else {
+            if index>cols {return Err(f"cannot place vertical line at invalid column {index}")}
+            if index==cols && line.after {return Err(f"cannot place vertical line at the 'end' position of the end border (x = {index})")}
+        }
+    }
+    Ok(())
 }
 
 fn overridden(
@@ -137,10 +156,11 @@ fn cell_strokes(
     lines: Vec[GridLine],
     spec: string,
     size: f64,
+    rtl:bool,
 ) {
     for side in["top", "bottom", "left", "right"] {
         let horizontal = side == "top" || side == "bottom";
-        let after = side == "bottom" || side == "right";
+        let after = side == "bottom" || side == (if rtl {"left"} else {"right"});
         let edge = if horizontal {
             c.row
                 + (if after {
@@ -237,7 +257,7 @@ fn cell_strokes(
             if horizontal {
                 grid_stroke(
                     page,
-                    x + delta,
+                    x + (if rtl {w-delta-length} else {delta}),
                     y
                         + (if after {
                             h
@@ -253,7 +273,7 @@ fn cell_strokes(
                 grid_stroke(
                     page,
                     x
-                        + (if after {
+                        + (if side=="right" {
                             w
                         } else {
                             0.0
@@ -280,7 +300,9 @@ fn explicit_strokes(
     gy: f64,
     lines: Vec[GridLine],
     size: f64,
+    rtl:bool,
 ) {
+    let width=span_width(cols,0,cols.len(),gx);
     for i in 0..lines.len() {
         let l = lines[i];
         if l.horizontal {
@@ -310,21 +332,18 @@ fn explicit_strokes(
                     }
                 }
                 if !covered {
+                    let length=cols[k]+(if k+1<b {gx} else {0.0});
+                    let start=start_track(cols,k,gx);
                     grid_stroke(
                         page,
-                        x + start_track(cols, k, gx),
+                        x + (if rtl {width-start-length} else {start}),
                         y
                             + (if bottom {
                                 rows[r]
                             } else {
                                 0.0
                             }),
-                        cols[k]
-                            + (if k + 1 < b {
-                                gx
-                            } else {
-                                0.0
-                            }),
+                        length,
                         0.0,
                         l.stroke,
                         size,
@@ -353,7 +372,7 @@ fn explicit_strokes(
                 });
             grid_stroke(
                 page,
-                x + left,
+                x + (if rtl {width-left} else {left}),
                 y,
                 0.0,
                 rows[r]

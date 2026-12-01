@@ -73,3 +73,28 @@ fn table_head_and_foot_repeat_around_body_rows() {
     testing::assert_eq(pages.len(),2);
     for page in pages {testing::assert_eq(page.runs[0].text,"Head");testing::assert_eq(page.runs[page.runs.len()-1].text,"Foot");}
 }
+
+#[test]
+fn fixed_cells_leave_the_automatic_table_cursor_in_place() {
+    let positioned=cell("Y");
+    positioned.attrs.set("y","3");
+    let header=document::content("table.header","",Vec::from_array([positioned]),0,0);
+    let table=document::content("table","",Vec::from_array([header,cell("A")]),0,0);
+    let cells=testing::expect_ok(resolve_grid_checked(table),"positioned header");
+    testing::assert_eq(cells[1].row,0);
+    let collision=cell("X");
+    collision.attrs.set("y","2");collision.attrs.set("rowspan","2");
+    table.children.push(collision);
+    testing::assert_eq(match resolve_grid_checked(table) {Err(e)=>e,Ok(_)=>""},"cell would conflict with header also spanning row 3");
+}
+
+#[test]
+fn grid_checks_lines_and_empty_footer_rows() {
+    let rule=leaf("grid.vline","");
+    rule.attrs.set("x","1");rule.attrs.set("position","end");
+    let grid=document::content("grid","",Vec::from_array([rule,cell("A")]),0,0);
+    testing::assert_eq(match resolve_grid_checked(grid) {Err(e)=>e,Ok(_)=>""},"cannot place vertical line at the 'end' position of the end border (x = 1)");
+    let footer=leaf("grid.footer","");
+    let bad=document::content("grid","",Vec::from_array([footer,cell("A")]),0,0);
+    testing::assert_eq(match resolve_grid_checked(bad) {Err(e)=>e,Ok(_)=>""},"footer must end at the last row");
+}

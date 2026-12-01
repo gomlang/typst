@@ -23,7 +23,6 @@ fn expand(
         let n = traced(nodes[i], path);
         if vm.target_name()=="bundle" && n.kind=="document" {result.push(detached_member(n));continue;}
         let fields=contextual_fields(n,inherited);
-        if n.kind=="grid" || n.kind=="table" {resolve_grid_insets(vm.contextual().styled(fields),n)?;}
         if n.kind=="equation" {
             let ctx=MathContext{vm,styles:fields,origin:n,depth,timeline,reads:readings,errors};
             result.push(expand_equation(ctx,path)?);
@@ -133,22 +132,23 @@ fn expand(
             for (k, v) in n.attrs.entries() {
                 attrs.set(k, v);
             }
-            result.push(
-                Content {
-                    attrs,
-                    children: expand(
-                        vm,
-                        n.children,
-                        fields,
-                        depth,
-                        path,
-                        timeline,
-                        readings,
-                        errors,
-                    )?,
-                    ..n,
-                },
-            );
+            let expanded=Content{
+                attrs,children:expand(vm,n.children,fields,depth,path,timeline,readings,errors)?,..n
+            };
+            if n.kind=="grid" || n.kind=="table" {
+                let ctx=vm.contextual().styled(fields).introspecting(|method,receiver,args,named| {
+                    if method=="measure" {
+                        return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named).map_err(|s| at(n,s))
+                    }
+                    let actual=introspect(timeline,path,method,receiver,args,named)?;
+                    readings.push(Reading{method,receiver,args,named,path,actual});
+                    Ok(actual)
+                });
+                match resolve_grid_settings(ctx,expanded) {
+                    Ok(resolved)=>result.push(resolved),
+                    Err(e)=>{errors.push(e);result.push(expanded);},
+                }
+            } else {result.push(expanded);}
         }
     }
     Ok(result)
@@ -186,7 +186,7 @@ fn contextual_document(
         let expanded = expand(contextual, nodes, Vec::new(), 0, prefix, timeline, readings, errors)?;
         let points = Vec::new();
         let configured=collect_configuration(expanded,shell,target,false,Ref::new(false))?;
-        let blocks = paragraphs(styled_grid_nodes(contextual,configured)?);
+        let blocks = paragraphs(configured);
         prepare_citations(blocks)?;
 
         let index = RefIndex {
