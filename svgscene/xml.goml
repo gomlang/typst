@@ -1,0 +1,256 @@
+package svgscene;
+
+use ecosystem::xml;
+use std::bytes;
+use std::text;
+use std::math;
+use std::num;
+
+struct Node {
+    tag: string,
+    attrs: HashMap[string, string],
+    children: Vec[isize],
+    text: string,
+}
+
+fn empty_attrs() -> HashMap[string, string] {
+    HashMap::new()
+}
+
+fn attr(n: Node, key: string, fallback: string) -> string {
+    n.attrs[key].unwrap_or(fallback)
+}
+
+struct Selector {
+    s: string,
+    decl: HashMap[string, string],
+    priority: isize,
+}
+
+struct Tree {
+    nodes: Vec[Node],
+    ids: HashMap[string, isize],
+    rules: Vec[Selector],
+}
+
+fn declarations(raw: string) -> HashMap[string, string] {
+    let out = empty_attrs();
+    for part in text::split(raw, ";") {
+        if let Some((k, v)) = text::split_once(part, ":") {
+            out[k.trim()] = v.trim();
+        }
+    }
+    out
+}
+
+fn css_rules(raw: string, out: Vec[Selector]) -> () {
+    for block in text::split(raw, "}") {
+        if let Some((names, body)) = text::split_once(block, "{") {
+            let decl = declarations(body);
+            for token in text::split(names, ",") {
+                let s = token.trim();
+                let priority = if s.starts_with("#") {
+                    100
+                } else if s.contains(".") {
+                    10
+                } else {
+                    1
+                };
+                if s != "" {
+                    out.push(Selector { s, decl, priority });
+                }
+            }
+        }
+    }
+}
+
+fn parse_xml(data: bytes::Bytes) -> Result[Tree, string] {
+    let tokens = xml::read_all(data.as_slice(), xml::Limits::standard()).map_err(|e| e.to_string())?;
+    let nodes: Vec[Node] = Vec::new();
+    let ids: HashMap[string, isize] = HashMap::new();
+    let open: Vec[isize] = Vec::new();
+    let rules = Vec::new();
+    for token in tokens {
+        match token {
+            Start(el) => {
+                let attrs = empty_attrs();
+                for a in el.attributes {
+                    attrs[a.name.local] = a.value;
+                }
+                let idx = nodes.len();
+                if let Some(id) = attrs["id"] {
+                    ids[id] = idx;
+                }
+                if !open.is_empty() {
+                    nodes[open[open.len() - 1]].children.push(idx);
+                }
+                nodes.push(Node { tag: el.name.local, attrs, children: Vec::new(), text: "" });
+                open.push(idx);
+            },
+            End(_) => {
+                let _ = open.pop();
+            },
+            Text(s) | CData(s) => {
+                if !open.is_empty() {
+                    let parent = nodes[open[open.len() - 1]];
+                    if parent.tag == "style" {
+                        css_rules(s, rules);
+                    } else if parent.tag == "text" || parent.tag == "tspan" {
+                        parent.children.push(nodes.len());
+                        nodes.push(
+                            Node {
+                                tag: "#text",
+                                attrs: empty_attrs(),
+                                children: Vec::new(),
+                                text: s,
+                            },
+                        );
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    if nodes.is_empty() || nodes[0].tag != "svg" {
+        return Err("expected SVG root")
+    }
+    Ok(Tree { nodes, ids, rules })
+}
+
+fn selector_matches(n: Node, s: string) -> bool {
+    if s == "*" || s == n.tag {
+        return true
+    }
+    if s.starts_with("#") {
+        return attr(n, "id", "") == s.byte_slice(1, s.byte_len())
+    }
+    if let Some((tag, cls)) = text::split_once(s, ".") {
+        if tag != "" && tag != n.tag {
+            return false
+        }
+        for item in text::fields(attr(n, "class", ""), 4096).unwrap_or(Vec::new()) {
+            if item == cls {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn styles(tree: Tree, n: Node, parent: HashMap[string, string]) -> HashMap[string, string] {
+    let out = empty_attrs();
+    for (k, v) in parent.entries() {
+        if k != "opacity" && k != "display" && k != "transform" && k != "clip-path" && k != "filter"
+            && k != "mask" {
+            out[k] = v;
+        }
+    }
+    let keys = " fill fill-rule fill-opacity stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset marker-start marker-mid marker-end font-family font-size font-weight font-style font-variation-settings text-anchor dominant-baseline letter-spacing color opacity display visibility transform clip-path filter mask stop-color stop-opacity ";
+    for (k, v) in n.attrs.entries() {
+        if keys.contains(" " + k + " ") {
+            out[k] = v;
+        }
+    }
+    for pr in[1, 10, 100] {
+        for rule in tree.rules {
+            if rule.priority == pr && selector_matches(n, rule.s) {
+                for (k, v) in rule.decl.entries() {
+                    out[k] = v;
+                }
+            }
+        }
+    }
+    for (k, v) in declarations(attr(n, "style", "")).entries() {
+        out[k] = v;
+    }
+    out
+}
+
+fn number(s: string, d: f64) -> f64 {
+    num::parse_float64_structured(s.trim()).unwrap_or(d)
+}
+
+fn length(s: string, base: f64, em: f64, d: f64) -> f64 {
+    if s == "" {
+        return d
+    }
+    let sc = scanner(s);
+    let Some(x) = sc.number() else {
+        return d
+    };
+    let unit = s.byte_slice(sc.pos.get(), s.byte_len()).trim();
+    x
+        * match unit {
+            "%" => base / 100.0,
+            "em" => em,
+            "ex" => em * 0.5,
+            "pt" => 96.0 / 72.0,
+            "pc" => 16.0,
+            "in" => 96.0,
+            "cm" => 96.0 / 2.54,
+            "mm" => 96.0 / 25.4,
+            _ => 1.0,
+        }
+}
+
+struct Matrix {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+fn matrix(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Matrix {
+    Matrix { a, b, c, d, e, f }
+}
+
+fn identity() -> Matrix {
+    matrix(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+}
+
+fn product(l: Matrix, r: Matrix) -> Matrix {
+    matrix(
+        l.a * r.a + l.c * r.b,
+        l.b * r.a + l.d * r.b,
+        l.a * r.c + l.c * r.d,
+        l.b * r.c + l.d * r.d,
+        l.a * r.e + l.c * r.f + l.e,
+        l.b * r.e + l.d * r.f + l.f,
+    )
+}
+
+fn transform(s: string) -> Matrix {
+    let mut m = identity();
+    for piece in text::split(s, ")") {
+        let Some((name, args)) = text::split_once(piece, "(") else {
+            continue
+        };
+        let v = numbers(args);
+        let a = |i: isize, d: f64| if i < v.len() {
+            v[i]
+        } else {
+            d
+        };
+        let x = a(0, 0.0);
+        let y = a(1, 0.0);
+        let angle = x * math::PI / 180.0;
+        let local = match text::trim_chars(name, " ,\n\t\r") {
+            "matrix" => matrix(x, y, a(2, 0.0), a(3, 1.0), a(4, 0.0), a(5, 0.0)),
+            "translate" => matrix(1.0, 0.0, 0.0, 1.0, x, y),
+            "scale" => matrix(x, 0.0, 0.0, a(1, x), 0.0, 0.0),
+            "rotate" => {
+                let z = a(2, 0.0);
+                let cs = math::cos(angle);
+                let sn = math::sin(angle);
+                matrix(cs, sn, -sn, cs, y - y * cs + z * sn, z - y * sn - z * cs)
+            },
+            "skewX" => matrix(1.0, 0.0, math::sin(angle) / math::cos(angle), 1.0, 0.0, 0.0),
+            "skewY" => matrix(1.0, math::sin(angle) / math::cos(angle), 0.0, 1.0, 0.0, 0.0),
+            _ => identity(),
+        };
+        m = product(m, local);
+    }
+    m
+}

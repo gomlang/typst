@@ -1,0 +1,330 @@
+package svgscene;
+
+use module::layout::{Segment};
+use std::math;
+use std::math::complex;
+use std::num;
+use std::num::{TryToInt, ToFloat};
+
+struct Scanner {
+    s: string,
+    pos: Ref[isize],
+}
+
+fn scanner(s: string) -> Scanner {
+    Scanner { s, pos: Ref::new(0) }
+}
+
+fn digit(c: u8) -> bool {
+    c >= b'0' && c <= b'9'
+}
+
+fn letter(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z')
+}
+
+impl Scanner {
+    fn peek(self: Scanner) -> u8 {
+        let p = self.pos.get();
+        if p >= self.s.byte_len() {
+            0
+        } else {
+            self.s.byte_get(p)
+        }
+    }
+
+    fn next(self: Scanner) -> u8 {
+        let c = self.peek();
+        self.pos.set(self.pos.get() + 1);
+        c
+    }
+
+    fn skip(self: Scanner) -> () {
+        while self.peek() != 0 && (self.peek() <= 32 || self.peek() == b',') {
+            let _ = self.next();
+        }
+    }
+
+    fn number(self: Scanner) -> Option[f64] {
+        self.skip();
+        let start = self.pos.get();
+        if self.peek() == b'+' || self.peek() == b'-' {
+            let _ = self.next();
+        }
+        let a = self.pos.get();
+        while digit(self.peek()) {
+            let _ = self.next();
+        }
+        let mut digits = self.pos.get() - a;
+        if self.peek() == b'.' {
+            let _ = self.next();
+            let p = self.pos.get();
+            while digit(self.peek()) {
+                let _ = self.next();
+            }
+            digits += self.pos.get() - p;
+        }
+        if digits == 0 {
+            return None
+        }
+        if self.peek() == b'e' || self.peek() == b'E' {
+            let mark = self.pos.get();
+            let _ = self.next();
+            if self.peek() == b'+' || self.peek() == b'-' {
+                let _ = self.next();
+            }
+            if !digit(self.peek()) {
+                self.pos.set(mark);
+            } else {
+                while digit(self.peek()) {
+                    let _ = self.next();
+                }
+            }
+        }
+        match num::parse_float64_structured(self.s.byte_slice(start, self.pos.get())) {
+            Ok(x) if math::is_finite(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn flag(self: Scanner) -> Option[bool] {
+        self.skip();
+        match self.next() {
+            b'0' => Some(false),
+            b'1' => Some(true),
+            _ => None,
+        }
+    }
+}
+
+fn numbers(s: string) -> Vec[f64] {
+    let sc = scanner(s);
+    let out = Vec::new();
+    while let Some(n) = sc.number() {
+        out.push(n);
+    }
+    out
+}
+
+fn ellipse_arc(
+    path: Vec[Segment],
+    x: f64,
+    y: f64,
+    input_rx: f64,
+    input_ry: f64,
+    angle: f64,
+    large: bool,
+    sweep: bool,
+    endx: f64,
+    endy: f64,
+) -> () {
+    if x == endx && y == endy {
+        return
+    }
+    let mut rx = if input_rx < 0.0 {
+        -input_rx
+    } else {
+        input_rx
+    };
+    let mut ry = if input_ry < 0.0 {
+        -input_ry
+    } else {
+        input_ry
+    };
+    if rx == 0.0 || ry == 0.0 {
+        path.push(Segment::Line(endx, endy));
+        return
+    }
+    let phi = angle * math::PI / 180.0;
+    let cs = math::cos(phi);
+    let sn = math::sin(phi);
+    let dx = (x - endx) * 0.5;
+    let dy = (y - endy) * 0.5;
+    let u = cs * dx + sn * dy;
+    let v = -sn * dx + cs * dy;
+    let large_scale = u * u / (rx * rx) + v * v / (ry * ry);
+    if large_scale > 1.0 {
+        let k = math::sqrt(large_scale);
+        rx *= k;
+        ry *= k;
+    }
+    let norm = rx * rx * v * v + ry * ry * u * u;
+    let f = if norm > 0.0 {
+        (rx * rx * ry * ry - norm) / norm
+    } else {
+        0.0
+    };
+    let k = math::sqrt(
+        if f > 0.0 {
+            f
+        } else {
+            0.0
+        },
+    )
+        * (if large == sweep {
+            -1.0
+        } else {
+            1.0
+        });
+    let cu = k * rx * v / ry;
+    let cv = -k * ry * u / rx;
+    let cx = cs * cu - sn * cv + (x + endx) * 0.5;
+    let cy = sn * cu + cs * cv + (y + endy) * 0.5;
+    let start = complex::atan2((v - cv) / ry, (u - cu) / rx);
+    let mut delta = complex::atan2((-v - cv) / ry, (-u - cu) / rx) - start;
+    if sweep && delta < 0.0 {
+        delta += math::TAU;
+    } else if !sweep && delta > 0.0 {
+        delta -= math::TAU;
+    }
+    let count = math::ceil(
+        (if delta < 0.0 {
+            -delta
+        } else {
+            delta
+        })
+            / (math::PI * 0.5),
+    ).try_to_isize().unwrap_or(1);
+    if count <= 0 {
+        return
+    }
+    let step = delta / count.to_f64();
+    let map = |a: f64, b: f64| (cx + cs * rx * a - sn * ry * b, cy + sn * rx * a + cs * ry * b);
+    for i in 0..count {
+        let a = start + i.to_f64() * step;
+        let b = a + step;
+        let k = 4.0 / 3.0 * math::sin(step / 4.0) / math::cos(step / 4.0);
+        let (ax, ay) = map(math::cos(a) - k * math::sin(a), math::sin(a) + k * math::cos(a));
+        let (bx, by) = map(math::cos(b) + k * math::sin(b), math::sin(b) - k * math::cos(b));
+        let (ex, ey) = if i + 1 == count {
+            (endx, endy)
+        } else {
+            map(math::cos(b), math::sin(b))
+        };
+        path.push(Segment::Cubic(ax, ay, bx, by, ex, ey));
+    }
+}
+
+fn path_data(raw: string) -> Option[Vec[Segment]] {
+    let sc = scanner(raw);
+    let path: Vec[Segment] = Vec::new();
+    let mut op: u8 = 0;
+    let mut previous: u8 = 0;
+    let mut x = 0.0;
+    let mut y = 0.0;
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    loop {
+        sc.skip();
+        if sc.peek() == 0 {
+            break
+        }
+        if letter(sc.peek()) {
+            op = sc.next();
+        }
+        let relative = op >= b'a';
+        let cmd = if relative {
+            op - 32
+        } else {
+            op
+        };
+        let ox = if relative {
+            x
+        } else {
+            0.0
+        };
+        let oy = if relative {
+            y
+        } else {
+            0.0
+        };
+        match cmd {
+            b'M' | b'L' => {
+                x = ox + sc.number()?;
+                y = oy + sc.number()?;
+                if cmd == b'M' {
+                    sx = x;
+                    sy = y;
+                    path.push(Segment::Move(x, y));
+                    op = if relative {
+                        b'l'
+                    } else {
+                        b'L'
+                    };
+                } else {
+                    path.push(Segment::Line(x, y));
+                }
+            },
+            b'H' => {
+                x = ox + sc.number()?;
+                path.push(Segment::Line(x, y));
+            },
+            b'V' => {
+                y = oy + sc.number()?;
+                path.push(Segment::Line(x, y));
+            },
+            b'C' | b'S' => {
+                let (a, b) = if cmd == b'C' {
+                    (ox + sc.number()?, oy + sc.number()?)
+                } else if previous == b'C' || previous == b'S' {
+                    (2.0 * x - cx, 2.0 * y - cy)
+                } else {
+                    (x, y)
+                };
+                cx = ox + sc.number()?;
+                cy = oy + sc.number()?;
+                x = ox + sc.number()?;
+                y = oy + sc.number()?;
+                path.push(Segment::Cubic(a, b, cx, cy, x, y));
+            },
+            b'Q' | b'T' => {
+                let (a, b) = if cmd == b'Q' {
+                    (ox + sc.number()?, oy + sc.number()?)
+                } else if previous == b'Q' || previous == b'T' {
+                    (2.0 * x - cx, 2.0 * y - cy)
+                } else {
+                    (x, y)
+                };
+                let ex = ox + sc.number()?;
+                let ey = oy + sc.number()?;
+                path.push(
+                    Segment::Cubic(
+                        (x + 2.0 * a) / 3.0,
+                        (y + 2.0 * b) / 3.0,
+                        (ex + 2.0 * a) / 3.0,
+                        (ey + 2.0 * b) / 3.0,
+                        ex,
+                        ey,
+                    ),
+                );
+                x = ex;
+                y = ey;
+                cx = a;
+                cy = b;
+            },
+            b'A' => {
+                let rx = sc.number()?;
+                let ry = sc.number()?;
+                let angle = sc.number()?;
+                let large = sc.flag()?;
+                let sweep = sc.flag()?;
+                let ex = ox + sc.number()?;
+                let ey = oy + sc.number()?;
+                ellipse_arc(path, x, y, rx, ry, angle, large, sweep, ex, ey);
+                x = ex;
+                y = ey;
+            },
+            b'Z' => {
+                path.push(Segment::Close);
+                x = sx;
+                y = sy;
+                op = 0;
+            },
+            _ => return None,
+        }
+        previous = cmd;
+    }
+    Some(path)
+}

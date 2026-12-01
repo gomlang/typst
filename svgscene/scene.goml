@@ -1,0 +1,419 @@
+package svgscene;
+
+use module::layout;
+use module::fonts;
+use module::media;
+use std::bytes;
+use std::text;
+use std::math;
+use std::encoding::base64;
+
+struct Scene {
+    tree: Tree,
+    remaining: Ref[isize],
+    serial: Ref[isize],
+    stack: HashMap[string, bool],
+    fonts: fonts::FontBook,
+}
+
+fn opacity(s: string) -> f64 {
+    min(1.0, max(0.0, length(s, 1.0, 1.0, 1.0)))
+}
+
+fn first_number(s: string, default: f64) -> f64 {
+    scanner(s).number().unwrap_or(default)
+}
+
+fn image_bytes(href: string) -> Option[(bytes::Bytes, string)] {
+    let raw = text::cut_prefix(href, "data:")?;
+    let (head, body) = text::split_once(raw, ",")?;
+    let m = text::split(head, ";")[0];
+    if !head.contains(";base64") {
+        return None
+    }
+    match base64::decode(body) {
+        Ok(data) => Some((data, m)),
+        Err(_) => None,
+    }
+}
+
+impl Scene {
+    fn draw_text(
+        self: Scene,
+        page: layout::Page,
+        n: Node,
+        style: HashMap[string, string],
+        view: Box,
+        alpha: f64,
+        cursor: Ref[(f64, f64)],
+    ) -> Result[(), string] {
+        let em = length(style["font-size"].unwrap_or("16"), 16.0, 16.0, 16.0);
+        let px = first_number(attr(n, "x", ""), cursor.get().0)
+            + first_number(attr(n, "dx", ""), 0.0);
+        let py = first_number(attr(n, "y", ""), cursor.get().1)
+            + first_number(attr(n, "dy", ""), 0.0);
+        cursor.set((px, py));
+        for idx in n.children {
+            let child = self.tree.nodes[idx];
+            if child.tag == "tspan" {
+                self.draw_text(page, child, styles(self.tree, child, style), view, alpha, cursor)?;
+                continue
+            }
+            if child.tag != "#text" {
+                continue
+            }
+            let text = text::fields(child.text, 100000).unwrap_or(Vec::new()).join(" ");
+            if text == "" {
+                continue
+            }
+            let families: Vec[string] = Vec::new();
+            for name in style["font-family"].unwrap_or("Libertinus Serif").split(",") {
+                families.push(text::trim_chars(name, " '\""));
+            }
+            let weight = style["font-weight"].unwrap_or("400");
+            let variation = style["font-variation-settings"].unwrap_or("");
+            let bold = weight == "bold" || number(weight, 400.0) >= 600.0
+                || (variation.contains("wght")
+                    && first_number(variation.split(" ").last().unwrap_or(""), 400.0) >= 600.0);
+            let italic = style["font-style"].unwrap_or("normal") != "normal";
+            let mut width = 0.0;
+            for g in self.fonts.shape_with(families, text, em, bold, italic, false, false) {
+                width += g.advance;
+            }
+            let (x, y) = cursor.get();
+            let start = match style["text-anchor"].unwrap_or("start") {
+                "middle" => x - width * 0.5,
+                "end" => x - width,
+                _ => x,
+            };
+            let fill = self.paint(
+                page,
+                style["fill"].unwrap_or("black"),
+                style["color"].unwrap_or("black"),
+                alpha * opacity(style["fill-opacity"].unwrap_or("1")),
+                box(start, y - em, width, em),
+                view,
+            )?;
+            page.runs.push(
+                layout::TextRun {
+                    semantic: "",
+                    language_tag: "",
+                    artifact: "",
+                    families,
+                    source_start: 0,
+                    source_end: 0,
+                    text,
+                    x: start,
+                    y,
+                    width,
+                    size: em,
+                    bold,
+                    italic,
+                    mono: false,
+                    math: false,
+                    rtl: false,
+                    math_glyph: 0,
+                    fill,
+                    link: "",
+                    link_above: 0.0,
+                    link_below: 0.0,
+                },
+            );
+            cursor.set((x + width, y));
+        }
+        Ok(())
+    }
+
+    fn draw(
+        self: Scene,
+        p: layout::Page,
+        idx: isize,
+        parent: HashMap[string, string],
+        view: Box,
+        inherited_alpha: f64,
+    ) -> Result[(), string] {
+        if self.remaining.get() <= 0 {
+            return Err("SVG instance limit exceeded")
+        }
+        self.remaining.set(self.remaining.get() - 1);
+        let n = self.tree.nodes[idx];
+        let st = styles(self.tree, n, parent);
+        if st["display"].unwrap_or("") == "none" || st["visibility"].unwrap_or("") == "hidden" {
+            return Ok(())
+        }
+        if Vec::from_array(
+            [
+                "defs",
+                "style",
+                "title",
+                "desc",
+                "metadata",
+                "filter",
+                "mask",
+                "clipPath",
+                "symbol",
+                "pattern",
+                "radialGradient",
+                "linearGradient",
+                "foreignObject",
+            ],
+        ).contains(n.tag) {
+            return Ok(())
+        }
+        if st["filter"].unwrap_or("none") != "none" || st["mask"].unwrap_or("none") != "none" {
+            return Err("SVG filter or mask requires extended rendering")
+        }
+        if st["marker-start"].is_some() || st["marker-mid"].is_some() || st["marker-end"].is_some() {
+            return Err("SVG markers require extended rendering")
+        }
+        if (n.tag == "g" || n.tag == "svg") && n.children.len() > 1
+            && opacity(st["opacity"].unwrap_or("1")) < 1.0 {
+            return Err("isolated SVG opacity group requires extended rendering")
+        }
+        let alpha = inherited_alpha * opacity(st["opacity"].unwrap_or("1"));
+        let mut m = transform(st["transform"].unwrap_or(""));
+        let layer = empty(view.w, view.h);
+        let mut clipw = -1.0;
+        let mut cliph = -1.0;
+        if let Some(clip) = self.def_node(paint_id(st["clip-path"].unwrap_or(""))) {
+            if clip.children.len() != 1 {
+                return Err("complex SVG clip path")
+            }
+            let mask = self.tree.nodes[clip.children[0]];
+            if mask.tag != "rect" || attr(mask, "x", "0") != "0" || attr(mask, "y", "0") != "0" {
+                return Err("nonrectangular SVG clip path")
+            }
+            clipw = length(attr(mask, "width", "0"), view.w, 16.0, 0.0);
+            cliph = length(attr(mask, "height", "0"), view.h, 16.0, 0.0);
+        }
+        match n.tag {
+            "g" | "a" | "switch" => {
+                for child in n.children {
+                    self.draw(layer, child, st, view, alpha)?;
+                    if n.tag == "switch" {
+                        break
+                    }
+                }
+            },
+            "svg" => {
+                let vb = numbers(attr(n, "viewBox", ""));
+                let w = length(attr(n, "width", "100%"), view.w, 16.0, view.w);
+                let h = length(attr(n, "height", "100%"), view.h, 16.0, view.h);
+                let v = if vb.len() == 4 {
+                    box(vb[0], vb[1], vb[2], vb[3])
+                } else {
+                    box(0.0, 0.0, w, h)
+                };
+                let content = empty(v.w, v.h);
+                for child in n.children {
+                    self.draw(content, child, st, v, alpha)?;
+                }
+                group(
+                    layer,
+                    content,
+                    view_transform(vb, w, h, attr(n, "preserveAspectRatio", "")),
+                    -1.0,
+                    -1.0,
+                );
+                m = product(
+                    m,
+                    matrix(
+                        1.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        length(attr(n, "x", "0"), view.w, 16.0, 0.0),
+                        length(attr(n, "y", "0"), view.h, 16.0, 0.0),
+                    ),
+                );
+                if n.attrs["overflow"].unwrap_or("") != "visible" {
+                    clipw = w;
+                    cliph = h;
+                }
+            },
+            "use" => {
+                let href = attr(n, "href", "");
+                if href.starts_with("#") {
+                    let id = href.byte_slice(1, href.byte_len());
+                    if self.stack.contains(id) {
+                        return Ok(())
+                    }
+                    if let Some(target) = self.tree.ids[id] {
+                        self.stack[id] = true;
+                        let def = self.tree.nodes[target];
+                        let result: Result[(), string] = if def.tag == "symbol" {
+                            let vb = numbers(attr(def, "viewBox", ""));
+                            let size = if vb.len() == 4 {
+                                box(vb[0], vb[1], vb[2], vb[3])
+                            } else {
+                                view
+                            };
+                            let body = empty(size.w, size.h);
+                            let def_style = styles(self.tree, def, st);
+                            for child in def.children {
+                                self.draw(body, child, def_style, size, alpha)?;
+                            }
+                            group(
+                                layer,
+                                body,
+                                view_transform(
+                                    vb,
+                                    length(attr(n, "width", "100%"), view.w, 16.0, view.w),
+                                    length(attr(n, "height", "100%"), view.h, 16.0, view.h),
+                                    attr(def, "preserveAspectRatio", ""),
+                                ),
+                                -1.0,
+                                -1.0,
+                            );
+                            Ok(())
+                        } else {
+                            self.draw(layer, target, st, view, alpha)
+                        };
+                        self.stack.remove(id);
+                        result?;
+                    }
+                    m = product(
+                        m,
+                        matrix(
+                            1.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                            length(attr(n, "x", "0"), view.w, 16.0, 0.0),
+                            length(attr(n, "y", "0"), view.h, 16.0, 0.0),
+                        ),
+                    );
+                }
+            },
+            "text" => self.draw_text(layer, n, st, view, alpha, Ref::new((0.0, 0.0)))?,
+            "image" => {
+                if let Some((data, mime)) = image_bytes(attr(n, "href", "")) {
+                    let info = media::identify(data)?;
+                    let x = length(attr(n, "x", "0"), view.w, 16.0, 0.0);
+                    let y = length(attr(n, "y", "0"), view.h, 16.0, 0.0);
+                    let w = length(attr(n, "width", ""), view.w, 16.0, info.width);
+                    let h = length(attr(n, "height", ""), view.h, 16.0, info.height);
+                    let pos = view_transform(
+                        Vec::from_array([0.0, 0.0, info.width, info.height]),
+                        w,
+                        h,
+                        attr(n, "preserveAspectRatio", ""),
+                    );
+                    layer.images.push(
+                        layout::Image {
+                            language_tag: "",
+                            page: 1,
+                            alt: "",
+                            before: 0,
+                            x: x + pos.e,
+                            y: y + pos.f,
+                            width: info.width * pos.a,
+                            height: info.height * pos.d,
+                            clip_x: x,
+                            clip_y: y,
+                            clip_width: w,
+                            clip_height: h,
+                            scaling: "auto",
+                            mime: if mime == "" {
+                                info.mime
+                            } else {
+                                mime
+                            },
+                            data,
+                        },
+                    );
+                }
+            },
+            "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
+                let em = length(st["font-size"].unwrap_or("16"), 16.0, 16.0, 16.0);
+                let (kind, b, path) = shape_geometry(n, view.w, view.h, em);
+                if kind != "path" && (b.w <= 0.0 || b.h <= 0.0) {
+                    return Ok(())
+                }
+                let current = st["color"].unwrap_or("black");
+                let fill = self.paint(
+                    layer,
+                    st["fill"].unwrap_or("black"),
+                    current,
+                    alpha * opacity(st["fill-opacity"].unwrap_or("1")),
+                    b,
+                    view,
+                )?;
+                let stroke = self.paint(
+                    layer,
+                    st["stroke"].unwrap_or("none"),
+                    current,
+                    alpha * opacity(st["stroke-opacity"].unwrap_or("1")),
+                    b,
+                    view,
+                )?;
+                let norm = math::sqrt((view.w * view.w + view.h * view.h) * 0.5);
+                let pen: Option[layout::PathStroke] = if stroke == "none" {
+                    None
+                } else {
+                    Some(
+                        layout::PathStroke {
+                            cap: st["stroke-linecap"].unwrap_or("butt"),
+                            join: st["stroke-linejoin"].unwrap_or("miter"),
+                            miter: number(st["stroke-miterlimit"].unwrap_or("4"), 4.0),
+                            dash: numbers(st["stroke-dasharray"].unwrap_or("")),
+                            phase: length(st["stroke-dashoffset"].unwrap_or("0"), norm, em, 0.0),
+                        },
+                    )
+                };
+                layer.shapes.push(
+                    layout::Shape {
+                        kind,
+                        path,
+                        pen,
+                        even_odd: st["fill-rule"].unwrap_or("nonzero") == "evenodd",
+                        before: 0,
+                        x: b.x,
+                        y: b.y,
+                        width: b.w,
+                        height: b.h,
+                        fill,
+                        stroke,
+                        thickness: length(st["stroke-width"].unwrap_or("1"), norm, em, 1.0),
+                    },
+                );
+            },
+            _ => return Ok(()),
+        }
+        group(p, layer, m, clipw, cliph);
+        Ok(())
+    }
+}
+
+pub fn read(data: bytes::Bytes) -> Result[layout::Page, string] {
+    let tree = parse_xml(data)?;
+    let root = tree.nodes[0];
+    let vb = numbers(attr(root, "viewBox", ""));
+    let info = media::identify(data)?;
+    let page = empty(info.width, info.height);
+    let view = if vb.len() == 4 {
+        box(vb[0], vb[1], vb[2], vb[3])
+    } else {
+        box(0.0, 0.0, info.width, info.height)
+    };
+    let child = empty(view.w, view.h);
+    let scene = Scene {
+        tree,
+        remaining: Ref::new(100000),
+        fonts: fonts::FontBook::system(),
+        serial: Ref::new(0),
+        stack: HashMap::new(),
+    };
+    let st = styles(tree, root, empty_attrs());
+    for idx in root.children {
+        scene.draw(child, idx, st, view, opacity(st["opacity"].unwrap_or("1")))?;
+    }
+    group(
+        page,
+        child,
+        view_transform(vb, page.width, page.height, attr(root, "preserveAspectRatio", "")),
+        -1.0,
+        -1.0,
+    );
+    Ok(page)
+}

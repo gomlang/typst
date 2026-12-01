@@ -24,7 +24,7 @@ fn cubic_at(p:f64,c1:f64,c2:f64,e:f64,t:f64)->f64 {
     let u=1.0-t;
     u*u*u*p+3.0*u*u*t*c1+3.0*u*t*t*c2+t*t*t*e
 }
-fn cubic_max(p:f64,c1:f64,c2:f64,e:f64)->f64 {
+pub fn cubic_max(p:f64,c1:f64,c2:f64,e:f64)->f64 {
     let a= -p+3.0*c1-3.0*c2+e;
     let b=2.0*(p-2.0*c1+c2);
     let c=c1-p;

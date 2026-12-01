@@ -1,0 +1,335 @@
+package svgscene;
+
+use module::values;
+use module::layout;
+use ecosystem::color;
+use std::math;
+use std::math::complex;
+use std::text;
+
+fn color_value(raw: string, alpha: f64, current: string) -> values::Color {
+    let v = if raw == "currentColor" {
+        current
+    } else {
+        raw
+    };
+    let rgb = match color::parse(v) {
+        Ok(c) => c,
+        Err(_) => color::named(v).unwrap_or(color::Srgb::black()),
+    };
+    values::Color {
+        space: "rgb",
+        colorant: None,
+        x: rgb.red(),
+        y: rgb.green(),
+        z: rgb.blue(),
+        w: rgb.alpha() * min(1.0, max(0.0, alpha)),
+    }
+}
+
+fn paint_id(raw: string) -> string {
+    if !raw.starts_with("url(") {
+        return ""
+    }
+    let Some((value, _)) = text::split_once(raw.byte_slice(4, raw.byte_len()), ")") else {
+        return ""
+    };
+    text::trim_chars(value, " #'\"")
+}
+
+impl Scene {
+    fn def_node(self: Scene, id: string) -> Option[Node] {
+        self.tree.ids[id].map(|i| self.tree.nodes[i])
+    }
+
+    fn gradient(self: Scene, n: Node, shape: Box, view: Box, opacity: f64) -> Result[
+        values::Gradient,
+        string,
+    ] {
+        let nodes = Vec::from_array([n]);
+        let mut last = n;
+        for _ in 0..32 {
+            let href = attr(last, "href", "");
+            if !href.starts_with("#") {
+                break
+            }
+            let Some(next) = self.def_node(href.byte_slice(1, href.byte_len())) else {
+                break
+            };
+            nodes.push(next);
+            last = next;
+        }
+        let merged = empty_attrs();
+        for i in 0..nodes.len() {
+            for (k, v) in nodes[nodes.len() - 1 - i].attrs.entries() {
+                merged[k] = v;
+            }
+        }
+        let get = |k: string, d: string| merged[k].unwrap_or(d);
+        let stops: Vec[values::GradientStop] = Vec::new();
+        let mut previous = 0.0;
+        for def in nodes {
+            for idx in def.children {
+                let stop = self.tree.nodes[idx];
+                if stop.tag != "stop" {
+                    continue
+                }
+                let props = styles(self.tree, stop, empty_attrs());
+                let pos = max(previous, min(1.0, length(attr(stop, "offset", "0"), 1.0, 1.0, 0.0)));
+                let c = color_value(
+                    props["stop-color"].unwrap_or("black"),
+                    opacity * number(props["stop-opacity"].unwrap_or("1"), 1.0),
+                    props["color"].unwrap_or("black"),
+                );
+                stops.push(values::GradientStop { offset: pos, color: c });
+                previous = pos;
+            }
+            if !stops.is_empty() {
+                break
+            }
+        }
+        if stops.is_empty() {
+            stops.push(
+                values::GradientStop { offset: 0.0, color: color_value("black", 0.0, "black") },
+            );
+        }
+        let first = stops[0];
+        if first.offset > 0.0 {
+            stops.insert(0, values::GradientStop { offset: 0.0, ..first });
+        }
+        let final = stops[stops.len() - 1];
+        if final.offset < 1.0 {
+            stops.push(values::GradientStop { offset: 1.0, ..final });
+        }
+        let user = get("gradientUnits", "objectBoundingBox") == "userSpaceOnUse";
+        let bw = if user {
+            view.w
+        } else {
+            1.0
+        };
+        let bh = if user {
+            view.h
+        } else {
+            1.0
+        };
+        let t = transform(get("gradientTransform", ""));
+        let determinant = t.a * t.d - t.b * t.c;
+        if determinant == 0.0 {
+            return Err("singular SVG gradient transform")
+        }
+        let coord = |u: f64, v: f64| {
+            let x = (if user {
+                shape.x + shape.w * u
+            } else {
+                u
+            })
+                - t.e;
+            let y = (if user {
+                shape.y + shape.h * v
+            } else {
+                v
+            })
+                - t.f;
+            ((t.d * x - t.c * y) / determinant, (t.a * y - t.b * x) / determinant)
+        };
+        let base = values::Gradient {
+            kind: "linear",
+            space: "rgb",
+            relative: "self",
+            angle: 0.0,
+            center: (0.5, 0.5),
+            focal_center: (0.5, 0.5),
+            radius: 0.5,
+            focal_radius: 0.0,
+            smooth: true,
+            stops,
+        };
+        if n.tag == "radialGradient" {
+            let cx = length(get("cx", "50%"), bw, 1.0, 0.5);
+            let cy = length(get("cy", "50%"), bh, 1.0, 0.5);
+            let fx = length(get("fx", ""), bw, 1.0, cx);
+            let fy = length(get("fy", ""), bh, 1.0, cy);
+            let point = |x: f64, y: f64| {
+                let u = t.a * x + t.c * y + t.e;
+                let v = t.b * x + t.d * y + t.f;
+                if user {
+                    ((u - shape.x) / max(shape.w, 0.000001), (v - shape.y) / max(shape.h, 0.000001))
+                } else {
+                    (u, v)
+                }
+            };
+            let scale = math::sqrt(t.a * t.a + t.b * t.b)
+                / (if user {
+                    max(shape.w, 0.000001)
+                } else {
+                    1.0
+                });
+            return Ok(
+                values::Gradient {
+                    kind: "radial",
+                    center: point(cx, cy),
+                    focal_center: point(fx, fy),
+                    radius: length(get("r", "50%"), math::sqrt((bw * bw + bh * bh) * 0.5), 1.0, 0.5)
+                        * scale,
+                    focal_radius: length(get("fr", "0"), bw, 1.0, 0.0) * scale,
+                    ..base,
+                },
+            )
+        }
+        let x = length(get("x1", "0"), bw, 1.0, 0.0);
+        let y = length(get("y1", "0"), bh, 1.0, 0.0);
+        let dx = length(get("x2", "100%"), bw, 1.0, 1.0) - x;
+        let dy = length(get("y2", "0"), bh, 1.0, 0.0) - y;
+        let dist = dx * dx + dy * dy;
+        if dist == 0.0 {
+            return Ok(
+                values::Gradient {
+                    stops: Vec::from_array(
+                        [
+                            values::GradientStop { offset: 0.0, ..final },
+                            values::GradientStop { offset: 1.0, ..final },
+                        ],
+                    ),
+                    ..base,
+                },
+            )
+        }
+        let at = |u: f64, v: f64| {
+            let (xx, yy) = coord(u, v);
+            ((xx - x) * dx + (yy - y) * dy) / dist
+        };
+        let c = at(0.0, 0.0);
+        let a = at(1.0, 0.0) - c;
+        let b = at(0.0, 1.0) - c;
+        let low = c + min(0.0, a) + min(0.0, b);
+        let high = c + max(0.0, a) + max(0.0, b);
+        if high <= low {
+            return Ok(base)
+        }
+        let projected: Vec[values::GradientStop] = Vec::new();
+        projected.push(
+            values::GradientStop { offset: 0.0, color: values::gradient_sample(base, low)? },
+        );
+        for stop in stops {
+            if stop.offset > low && stop.offset < high {
+                projected.push(
+                    values::GradientStop { offset: (stop.offset - low) / (high - low), ..stop },
+                );
+            }
+        }
+        projected.push(
+            values::GradientStop { offset: 1.0, color: values::gradient_sample(base, high)? },
+        );
+        Ok(
+            values::Gradient {
+                angle: complex::atan2(b * max(shape.w, 0.000001), a * max(shape.h, 0.000001)),
+                stops: projected,
+                ..base,
+            },
+        )
+    }
+
+    fn paint(
+        self: Scene,
+        owner: layout::Page,
+        raw: string,
+        current: string,
+        opacity: f64,
+        shape: Box,
+        view: Box,
+    ) -> Result[string, string] {
+        if raw == "none" {
+            return Ok("none")
+        }
+        let id = paint_id(raw);
+        if id != "" {
+            let Some(def) = self.def_node(id) else {
+                return Ok("none")
+            };
+            let serial = self.serial.get();
+            self.serial.set(serial + 1);
+            if def.tag == "linearGradient" || def.tag == "radialGradient" {
+                let key = f"@gradient/svg-{serial}";
+                owner.paints[key] = self.gradient(def, shape, view, opacity)?;
+                return Ok(key)
+            }
+            if def.tag == "pattern" {
+                if self.stack.contains(id) {
+                    return Ok("none")
+                }
+                self.stack[id] = true;
+                let built = self.pattern(def, shape, view, opacity);
+                self.stack.remove(id);
+                let key = f"@tile/svg-{serial}";
+                owner.tiles[key] = built?;
+                return Ok(key)
+            }
+            return Ok("none")
+        }
+        values::color_hex(values::Value::Color(color_value(raw, opacity, current)))
+    }
+
+    fn pattern(self: Scene, n: Node, shape: Box, view: Box, opacity: f64) -> Result[
+        layout::Tile,
+        string,
+    ] {
+        let user = attr(n, "patternUnits", "objectBoundingBox") == "userSpaceOnUse";
+        let unit = |k: string, b: f64, side: f64| {
+            let val = attr(n, k, "0");
+            if user {
+                length(val, b, 1.0, 0.0)
+            } else {
+                length(val, 1.0, 1.0, 0.0) * side
+            }
+        };
+        let w = unit("width", view.w, shape.w);
+        let h = unit("height", view.h, shape.h);
+        let px = unit("x", view.w, shape.w);
+        let py = unit("y", view.h, shape.h);
+        let page = empty(w, h);
+        let vb = numbers(attr(n, "viewBox", ""));
+        let content = empty(
+            if vb.len() == 4 {
+                vb[2]
+            } else {
+                w
+            },
+            if vb.len() == 4 {
+                vb[3]
+            } else {
+                h
+            },
+        );
+        let props = styles(self.tree, n, empty_attrs());
+        for idx in n.children {
+            self.draw(content, idx, props, box(0.0, 0.0, content.width, content.height), opacity)?;
+        }
+        let m = if vb.len() == 4 {
+            view_transform(vb, w, h, attr(n, "preserveAspectRatio", ""))
+        } else if attr(n, "patternContentUnits", "") == "objectBoundingBox" {
+            matrix(shape.w, 0.0, 0.0, shape.h, 0.0, 0.0)
+        } else {
+            identity()
+        };
+        group(page, content, m, -1.0, -1.0);
+        let t = transform(attr(n, "patternTransform", ""));
+        let angle = complex::atan2(t.b, t.a);
+        Ok(
+            layout::Tile {
+                frame: Ref::new(page),
+                width: w,
+                height: h,
+                gap_x: 0.0,
+                gap_y: 0.0,
+                offset_x: px + t.e,
+                offset_y: py + t.f,
+                angle,
+                relative: if user {
+                    "parent"
+                } else {
+                    "self"
+                },
+            },
+        )
+    }
+}

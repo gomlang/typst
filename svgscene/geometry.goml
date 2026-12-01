@@ -1,0 +1,256 @@
+package svgscene;
+
+use module::layout;
+use module::layout::{Segment};
+use std::math;
+
+struct Box {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+fn box(x: f64, y: f64, w: f64, h: f64) -> Box {
+    Box { x, y, w, h }
+}
+
+fn min(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn max(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+fn empty(w: f64, h: f64) -> layout::Page {
+    layout::Page {
+        width: w,
+        height: h,
+        transparent: true,
+        tiles: HashMap::new(),
+        paints: HashMap::new(),
+        colors: HashMap::new(),
+        shapes: Vec::new(),
+        groups: Vec::new(),
+        images: Vec::new(),
+        anchors: Vec::new(),
+        rules: Vec::new(),
+        runs: Vec::new(),
+        blocks: Vec::new(),
+    }
+}
+
+fn group(parent: layout::Page, child: layout::Page, m: Matrix, clipw: f64, cliph: f64) -> () {
+    parent.groups.push(
+        layout::Group {
+            before: parent.runs.len(),
+            frame: Ref::new(child),
+            a: m.a,
+            b: m.b,
+            c: m.c,
+            d: m.d,
+            e: m.e,
+            f: m.f,
+            clip_width: clipw,
+            clip_height: cliph,
+        },
+    );
+}
+
+fn bounds(path: Vec[Segment]) -> Box {
+    let mut x = 0.0;
+    let mut y = 0.0;
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    let lo = Ref::new((1e100, 1e100));
+    let hi = Ref::new((-1e100, -1e100));
+    let add = |x: f64, y: f64| {
+        lo.set((min(lo.get().0, x), min(lo.get().1, y)));
+        hi.set((max(hi.get().0, x), max(hi.get().1, y)));
+    };
+    for s in path {
+        match s {
+            Move(a, b) => {
+                x = a;
+                y = b;
+                sx = a;
+                sy = b;
+                add(x, y);
+            },
+            Line(a, b) => {
+                x = a;
+                y = b;
+                add(x, y);
+            },
+            Cubic(a, b, c, d, e, f) => {
+                let ex = layout::cubic_max(x, a, c, e);
+                let ey = layout::cubic_max(y, b, d, f);
+                add(ex, ey);
+                add(-layout::cubic_max(-x, -a, -c, -e), -layout::cubic_max(-y, -b, -d, -f));
+                x = e;
+                y = f;
+            },
+            Close => {
+                x = sx;
+                y = sy;
+            },
+        }
+    }
+    if path.is_empty() {
+        return box(0.0, 0.0, 0.0, 0.0)
+    }
+    box(lo.get().0, lo.get().1, hi.get().0 - lo.get().0, hi.get().1 - lo.get().1)
+}
+
+fn shift_path(path: Vec[Segment], x: f64, y: f64) -> Vec[Segment] {
+    let out = Vec::new();
+    for s in path {
+        out.push(
+            match s {
+                Move(a, b) => Segment::Move(a + x, b + y),
+                Line(a, b) => Segment::Line(a + x, b + y),
+                Cubic(a, b, c, d, e, f) => Segment::Cubic(a + x, b + y, c + x, d + y, e + x, f + y),
+                Close => Segment::Close,
+            },
+        );
+    }
+    out
+}
+
+fn rect_path(b: Box, rx0: f64, ry0: f64) -> Vec[Segment] {
+    let x = b.x;
+    let y = b.y;
+    let w = b.w;
+    let h = b.h;
+    let rx = min(rx0, w * 0.5);
+    let ry = min(ry0, h * 0.5);
+    if rx <= 0.0 || ry <= 0.0 {
+        return Vec::from_array(
+            [
+                Segment::Move(x, y),
+                Segment::Line(x + w, y),
+                Segment::Line(x + w, y + h),
+                Segment::Line(x, y + h),
+                Segment::Close,
+            ],
+        )
+    }
+    let k = 0.5522847498307936;
+    Vec::from_array(
+        [
+            Segment::Move(x + rx, y),
+            Segment::Line(x + w - rx, y),
+            Segment::Cubic(x + w - rx + k * rx, y, x + w, y + ry - k * ry, x + w, y + ry),
+            Segment::Line(x + w, y + h - ry),
+            Segment::Cubic(
+                x + w,
+                y + h - ry + k * ry,
+                x + w - rx + k * rx,
+                y + h,
+                x + w - rx,
+                y + h,
+            ),
+            Segment::Line(x + rx, y + h),
+            Segment::Cubic(x + rx - k * rx, y + h, x, y + h - ry + k * ry, x, y + h - ry),
+            Segment::Line(x, y + ry),
+            Segment::Cubic(x, y + ry - k * ry, x + rx - k * rx, y, x + rx, y),
+            Segment::Close,
+        ],
+    )
+}
+
+fn shape_geometry(n: Node, w: f64, h: f64, em: f64) -> (string, Box, Vec[Segment]) {
+    let get = |k: string, base: f64, d: f64| length(attr(n, k, ""), base, em, d);
+    let mut path: Vec[Segment] = Vec::new();
+    match n.tag {
+        "rect" => {
+            let b = box(
+                get("x", w, 0.0),
+                get("y", h, 0.0),
+                get("width", w, 0.0),
+                get("height", h, 0.0),
+            );
+            let rx = get("rx", w, get("ry", h, 0.0));
+            let ry = get("ry", h, rx);
+            if rx == 0.0 && ry == 0.0 {
+                return ("rect", b, path)
+            }
+            path = rect_path(b, rx, ry);
+        },
+        "circle" | "ellipse" => {
+            let r = get("r", math::sqrt((w * w + h * h) * 0.5), 0.0);
+            let rx = get("rx", w, r);
+            let ry = get("ry", h, r);
+            return (
+                "ellipse",
+                box(get("cx", w, 0.0) - rx, get("cy", h, 0.0) - ry, rx * 2.0, ry * 2.0),
+                path,
+            )
+        },
+        "line" => {
+            path.push(Segment::Move(get("x1", w, 0.0), get("y1", h, 0.0)));
+            path.push(Segment::Line(get("x2", w, 0.0), get("y2", h, 0.0)));
+        },
+        "polygon" | "polyline" => {
+            let coords = numbers(attr(n, "points", ""));
+            for i in 0..coords.len() / 2 {
+                path.push(
+                    if i == 0 {
+                        Segment::Move(coords[0], coords[1])
+                    } else {
+                        Segment::Line(coords[2 * i], coords[2 * i + 1])
+                    },
+                );
+            }
+            if n.tag == "polygon" {
+                path.push(Segment::Close);
+            }
+        },
+        "path" => {
+            path = path_data(attr(n, "d", "")).unwrap_or(Vec::new());
+        },
+        _ => {},
+    }
+    let b = bounds(path);
+    return ("path", b, shift_path(path, -b.x, -b.y))
+}
+
+fn view_transform(v: Vec[f64], w: f64, h: f64, aspect: string) -> Matrix {
+    if v.len() != 4 || v[2] <= 0.0 || v[3] <= 0.0 {
+        return identity()
+    }
+    let mut x = w / v[2];
+    let mut y = h / v[3];
+    if !aspect.contains("none") {
+        x = if aspect.contains("slice") {
+            max(x, y)
+        } else {
+            min(x, y)
+        };
+        y = x;
+    }
+    let mx = if aspect.contains("xMin") {
+        0.0
+    } else if aspect.contains("xMax") {
+        1.0
+    } else {
+        0.5
+    };
+    let my = if aspect.contains("YMin") {
+        0.0
+    } else if aspect.contains("YMax") {
+        1.0
+    } else {
+        0.5
+    };
+    matrix(x, 0.0, 0.0, y, (w - v[2] * x) * mx - v[0] * x, (h - v[3] * y) * my - v[1] * y)
+}
