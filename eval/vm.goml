@@ -27,7 +27,7 @@ fn significant(node: Node) -> Vec[Node] {
     let out: Vec[Node] = Vec::new();
     for child in node.children {
         match child.kind {
-            "Space" | "Parbreak" | "LineComment" | "BlockComment" | "Semicolon" | "Comma" | "LeftBrace" | "RightBrace" | "LeftParen" | "RightParen" | "LeftBracket" | "RightBracket" | "Hash" | "End" => (),
+            "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" | "LineComment" | "BlockComment" | "Semicolon" | "Comma" | "LeftBrace" | "RightBrace" | "LeftParen" | "RightParen" | "LeftBracket" | "RightBracket" | "Hash" | "End" => (),
             _ => out.push(child),
         }
     }
