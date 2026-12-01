@@ -2,6 +2,7 @@ package math;
 
 use ecosystem::typst::parser;
 use std::num;
+use std::text;
 use std::math;
 use std::num::{ToFloat};
 
@@ -43,6 +44,16 @@ fn named_text(src: string, group: parser::Node, key: string, fallback: string) -
 }
 
 fn measure(text: string, em: f64, relative: f64, fallback: f64) -> f64 {
+    let raw=text.trim();
+    if raw.starts_with("#") {return measure(raw.byte_slice(1,raw.byte_len()),em,relative,fallback)}
+    if raw.starts_with("(") && raw.ends_with(")") {return measure(raw.byte_slice(1,raw.byte_len()-1),em,relative,fallback)}
+    for sign in [" + "," - "] {
+        if let Some((a,b))=text::split_once(raw,sign) {
+            let left=measure(a,em,relative,0.0);
+            let right=measure(b,em,relative,0.0);
+            return if sign==" + " {left+right} else {left-right}
+        }
+    }
     for (unit, scale) in[
         ("em", em),
         ("pt", 1.0),
@@ -75,21 +86,27 @@ fn takes_limits(src: string, n: parser::Node, s: Style) -> bool {
                 return lexeme(src, limits) == "true" && s.level == 0
             }
         }
-        return false
-    }
-    if s.level != 0 {
+        if name=="class" {let cls=node_class(src,n,empty());return cls=="r" || cls=="l" && s.level==0}
+        match name {
+            "lr" | "stretch" | "serif" | "sans" | "bold" | "italic" | "upright" | "cal" | "frak" | "bb" | "mono" => {
+                for child in n.children[1].children {
+                    if !ignored(child.kind) && child.kind!="Named" {return takes_limits(src,child,s)}
+                }
+            },
+            _=>{},
+        }
         return false
     }
     let name = lexeme(src, n);
     match name {
-        "lim" | "liminf" | "limsup" | "min" | "max" | "sup" | "inf" | "det" | "gcd" => true,
+        "lim" | "liminf" | "limsup" | "min" | "max" | "sup" | "inf" | "det" | "gcd" => s.level==0,
         _ => {
             let value = symbol(name);
             if value == "" {
                 return false
             }
             let cp = value.get(0).to_u32();
-            class(value.get(0)) == "l" && !(cp >= 0x222b && cp <= 0x2233)
+            default_class(value.get(0))=="r" || s.level==0 && class(value.get(0)) == "l" && !(cp >= 0x222b && cp <= 0x2233)
                 && !(cp >= 0x2a0b && cp <= 0x2a1c)
         },
     }
@@ -156,7 +173,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
         },
         "root" | "sqrt" => {
             let index = if name == "root" {
-                arg(src, args, 0, at_level(s, 3))
+                arg(src, args, 0, cramped(at_level(s, 3)))
             } else {
                 empty()
             };
@@ -288,7 +305,6 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             raw
         },
         "attach" if args.len() > 0 => {
-            let base = arg(src, args, 0, s);
             let sup = script(s);
             let sub = cramped(sup);
             let mut t = named_script(src, group, "t", sup);
@@ -305,6 +321,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                     b = empty();
                 }
             }
+            let base=arg(src,args,0,Style{relative_width:Some(maximum(t.width,b.width)),..s});
             six_scripts(
                 base,
                 t,
@@ -335,18 +352,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
         "cancel" => cancelled(arg(src, args, 0, s), src, group, s),
         "stretch" if !args.is_empty() => {
             let body = arg(src, args, 0, s);
-            if body.items.len() != 1 {
-                return body
-            }
-            let item = body.items[0];
-            let horizontal = s.font.construction(item.glyph, false).is_some();
-            let natural = if horizontal {
-                body.width
-            } else {
-                body.ascent + body.descent
-            };
-            let target = measure(named_text(src, group, "size", ""), size, natural, natural);
-            stretch_glyph(s, item.text, size, target, 0.0, !horizontal)
+            explicit_stretch(src,args[0],named_text(src,group,"size","100%"),false,s).unwrap_or(body)
         },
         "op" | "limits" | "scripts" => arg(src, args, 0, s),
         _ => {

@@ -5,6 +5,7 @@ use module::fonts;
 
 struct Style {
     book: fonts::FontBook,
+    relative_width: Option[f64],
     mid_height: Option[f64],
     dotless: bool,
     flat: bool,
@@ -176,7 +177,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             }
         },
         "MathAttach" => {
-            let base = render(src, n.children[0], s);
+            let mut prime=empty();
             let mut top = empty();
             let mut bottom = empty();
             let mut position = "";
@@ -190,11 +191,11 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                         position = child.kind;
                     },
                     "MathPrimes" => {
-                        top = primes(lexeme(src, child).byte_len(), script(s));
+                        prime = primes(lexeme(src, child).byte_len(), script(s));
                     },
                     _ if position == "Hat" => {
                         let f = render(src, child, script(s));
-                        top = place(top, f, top.width, 0.0);
+                        top = f;
                     },
                     _ if position == "Underscore" => {
                         bottom = render(src, child, cramped(script(s)));
@@ -203,7 +204,12 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                 }
             }
             let limits = takes_limits(src, n.children[0], s);
-            attachments(base, top, bottom, s, limits)
+            let base=render(src,n.children[0],Style{relative_width:Some(if limits {maximum(top.width,bottom.width)} else {0.0}),..s});
+            if limits {return six_scripts(base,top,bottom,empty(),empty(),prime,empty(),s)}
+            if !prime.items.is_empty() {
+                top=if top.items.is_empty() {prime} else {place(prime,top,prime.width,0.0)};
+            }
+            attachments(base, top, bottom, s, false)
         },
         "MathRoot" => {
             let mut degree = empty();
@@ -212,14 +218,15 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                 if child.kind == "Root" {
                     let root = lexeme(src, child);
                     if root == "∛" || root == "∜" {
+                        let style=cramped(at_level(s,3));
                         degree = glyphs(
-                            s,
+                            style,
                             if root == "∛" {
                                 "3"
                             } else {
                                 "4"
                             },
-                            0.5 * s.em,
+                            points(style),
                         );
                     }
                 } else if !ignored(child.kind) {
@@ -312,6 +319,7 @@ fn styled_in(
     };
     let style = Style {
         book,
+        relative_width: None,
         mid_height: None,
         dotless: false,
         flat: false,

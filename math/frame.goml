@@ -155,6 +155,13 @@ fn script_kern(base:Formula,script:Formula,s:Style,corner:isize,shift:f64)->f64 
             kern_value(base,s,corner,lo)+kern_value(script,s,3-corner,lo))
 }
 
+fn center_axis(frame:Formula,s:Style)->Formula {
+    let height=frame.ascent+frame.descent;
+    let axis=s.font.factor(5,0.25)*points(s);
+    let centered=place(empty(),frame,0.0,frame.ascent-height/2.0-axis);
+    Formula{ascent:height/2.0+axis,descent:height/2.0-axis,..centered}
+}
+
 fn attachments(base:Formula,t:Formula,b:Formula,s:Style,limits:bool)->Formula {
     if limits {six_scripts(base,t,b,empty(),empty(),empty(),empty(),s)}
     else {six_scripts(base,empty(),empty(),empty(),empty(),t,b,s)}
@@ -204,12 +211,17 @@ fn six_scripts(base:Formula,t:Formula,b:Formula,tl:Formula,bl:Formula,tr:Formula
     for (f,x,y) in [(tl,pos[0],-up),(bl,pos[1],down),(tr,pos[2],-up),(br,pos[3],down)] {
         if !f.items.is_empty() {out=place(out,f,pre+x,y);}
     }
+    let mut stretchy=false;
+    if (t.items.len()>0 || b.items.len()>0) && base.items.len()>0 && base.items[0].text!="" {
+        let glyph=s.font.face.glyph_id(base.items[0].text.get(0).to_u32().to_isize());
+        stretchy=s.font.construction(glyph,false).is_some();
+    }
     if !t.items.is_empty() {
-        let rise=base.ascent+maximum(s.font.factor(19,0.111)*size,s.font.factor(18,0.2)*size+t.descent);
+        let rise=if stretchy {maximum(s.font.factor(28,0.0)*size,base.ascent+t.descent+s.font.factor(30,0.0)*size)} else {base.ascent+maximum(s.font.factor(19,0.111)*size,s.font.factor(18,0.2)*size+t.descent)};
         out=place(out,t,pre+tx,-rise);
     }
     if !b.items.is_empty() {
-        let drop=base.descent+maximum(s.font.factor(21,0.6)*size,s.font.factor(20,0.167)*size+b.ascent);
+        let drop=if stretchy {maximum(s.font.factor(29,0.0)*size,base.descent+b.ascent+s.font.factor(31,0.0)*size)} else {base.descent+maximum(s.font.factor(21,0.6)*size,s.font.factor(20,0.167)*size+b.ascent)};
         out=place(out,b,pre+bx,drop);
     }
     with_width(out,pre+base.width+post)

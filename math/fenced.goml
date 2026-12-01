@@ -29,18 +29,11 @@ fn marked_group(src:string,raw:Vec[parser::Node],requested:string,s:Style)->Form
         close=fence_character(src,nodes[end-1]);
         if open!="" {first+=1;}
         if close!="" {end-=1;}
-    } else if requested!="" {
+    } else {
         let n=nodes[first];
         if n.kind=="MathDelimited" {return marked_group(src,n.children,requested,s)}
-        let f=render(src,n,s);
-        if f.items.len()==1 {
-            let h=f.ascent+f.descent;
-            let size=points(s);
-            let target=measure(requested,size,h,h);
-            let mark=stretch_glyph(s,f.items[0].text,size,target,0.1*size,true);
-            return place(empty(),mark,0.0,(mark.ascent-mark.descent)/2.0-s.font.factor(5,0.25)*size)
-        }
-        return f
+        if let Some(mark)=explicit_stretch(src,n,requested,true,s) {return mark}
+        return render(src,n,s)
     }
     let inner=Vec::new();
     let mut mid=false;

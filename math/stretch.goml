@@ -1,6 +1,7 @@
 package math;
 
 use module::fonts;
+use module::parser;
 use std::num::{ToFloat};
 
 fn fixed_glyph(s: Style, value: string, id: isize, size: f64) -> Formula {
@@ -75,4 +76,53 @@ fn stretch_glyph(s: Style, value: string, size: f64, target: f64, shortfall: f64
     }
     if required<=advance || c.parts.is_empty() { fixed_glyph(s,value,best,size) }
     else { assembled(s,value,size,target,vertical,c) }
+}
+
+fn explicit_stretch(src:string,body:parser::Node,requested:string,lr:bool,s:Style)->Option[Formula] {
+    let mut node=body;
+    let sizes=Vec::from_array([(requested,lr)]);
+    while node.kind=="MathCall" && node.children.len()==2 {
+        let name=lexeme(src,node.children[0]);
+        if name!="stretch" && name!="lr" {break;}
+        let args=node.children[1];
+        let parts:Vec[parser::Node]=Vec::new();
+        for n in args.children {
+            if !ignored(n.kind) && n.kind!="Comma" && n.kind!="Named" {parts.push(n);}
+        }
+        if parts.len()!=1 {break;}
+        sizes.push((named_text(src,args,"size","100%"),name=="lr"));
+        node=parts[0];
+    }
+    let raw=render(src,node,Style{relative_width:None,..s});
+    if raw.items.len()!=1 {return None}
+    let value=raw.items[0].text;
+    if value=="" {return None}
+    let size=points(s);
+    let base=glyphs(s,value,size);
+    let id=base.items[0].glyph;
+    let horizontal=s.font.construction(id,false).is_some();
+    if !horizontal && s.font.construction(id,true).is_none() {return Some(raw)}
+    let mut target=if horizontal {base.width}
+        else if default_class(value.get(0))=="l" && s.level==0 {s.font.factor(3,1.3)*size}
+        else {base.ascent+base.descent};
+    let mut active=false;
+    let mut shortfall=0.0;
+    let mut i=sizes.len();
+    while i>0 {
+        i-=1;
+        let (amount,fenced)=sizes[i];
+        if fenced {
+            if horizontal {continue;}
+            target=measure(amount,size,0.0,0.0);
+            shortfall=0.1*size;
+        } else {
+            let relative=if horizontal && i==0 {s.relative_width.unwrap_or(target)} else {target};
+            target=measure(amount,size,relative,relative);
+            shortfall=0.0;
+        }
+        active=true;
+    }
+    if !active {return Some(raw)}
+    let mark=stretch_glyph(s,value,size,target,shortfall,!horizontal);
+    Some(if horizontal {mark} else {center_axis(mark,s)})
 }
