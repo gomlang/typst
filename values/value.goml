@@ -3,7 +3,7 @@ package values;
 use ecosystem::regexp;
 use ecosystem::decimal::{Decimal};
 use std::math;
-use std::num;
+use std::unicode;
 use std::text;
 
 pub enum Value {
@@ -23,7 +23,7 @@ pub enum Value {
     Func(isize),
     Builtin(string),
     Selector(string, Vec[Entry]),
-    Module(string, Vec[Entry]),
+    Module(Ref[Module]),
     Args(Vec[Argument]),
     Type(string),
     Length(f64, f64),
@@ -31,7 +31,7 @@ pub enum Value {
     Relative(f64, f64, f64),
     Angle(f64),
     Color(Color),
-    Alignment(string,string),
+    Alignment(string, string),
     Direction(string),
     Stroke(Vec[Entry]),
     Fraction(f64),
@@ -56,7 +56,9 @@ pub struct Element {
 
 pub fn type_name(v: Value) -> string {
     match v {
-        Value::Alignment(_,_)=>"alignment",Value::Direction(_)=>"direction",Value::Stroke(_)=>"stroke",
+        Value::Alignment(_, _) => "alignment",
+        Value::Direction(_) => "direction",
+        Value::Stroke(_) => "stroke",
         Value::None => "none",
         Value::Auto => "auto",
         Value::Bool(_) => "bool",
@@ -74,14 +76,14 @@ pub fn type_name(v: Value) -> string {
         Value::Builtin(_) => "function",
         Value::Selector(_, _) => "selector",
         Value::Type(_) => "type",
-        Value::Module(_, _) => "module",
+        Value::Module(_) => "module",
         Value::Args(_) => "arguments",
         Value::Length(_, _) => "length",
         Value::Ratio(_) => "ratio",
         Value::Relative(_, _, _) => "relative",
         Value::Angle(_) => "angle",
         Value::Fraction(_) => "fraction",
-        Value::Color(_)=>"color",
+        Value::Color(_) => "color",
         Value::Duration(_) => "duration",
         Value::Datetime(_) => "datetime",
         Value::Bytes(_) => "bytes",
@@ -118,31 +120,39 @@ pub fn lookup(entries: Vec[Entry], key: string) -> Option[Value] {
 
 pub fn field(v: Value, key: string) -> Result[Value, string] {
     let found = match v {
-        Value::Stroke(es) if has_stroke_field(key)=>Option::Some(lookup(es,key).unwrap_or(Value::Auto)),
-        Value::Alignment(x,y) if key=="x" || key=="y"=>Option::Some(style_constant(if key=="x" {x} else {y}).unwrap_or(Value::None)),
+        Value::Stroke(es) if has_stroke_field(key) => Option::Some(
+            lookup(es, key).unwrap_or(Value::Auto),
+        ),
+        Value::Alignment(x, y) if key == "x" || key == "y" => Option::Some(
+            style_constant(
+                if key == "x" {
+                    x
+                } else {
+                    y
+                },
+            ).unwrap_or(Value::None),
+        ),
         Value::Version(parts) => match key {
             "major" => Option::Some(Value::Int(version_at(parts, 0))),
             "minor" => Option::Some(Value::Int(version_at(parts, 1))),
             "patch" => Option::Some(Value::Int(version_at(parts, 2))),
             _ => Option::None,
         },
-        Value::Symbol(s)=>return s.field(key),
-        Value::Args(items)=>{
+        Value::Symbol(s) => return s.field(key),
+        Value::Args(items) => {
             for i in 0..items.len() {
-                let item=items[items.len()-1-i];
-                if let Some(name)=item.key {if name==key {return Ok(item.value)}}
+                let item = items[items.len() - 1 - i];
+                if let Some(name) = item.key {
+                    if name == key {
+                        return Ok(item.value)
+                    }
+                }
             }
             return Err(f"no named argument {repr(Value::Str(key))}")
         },
         Value::Dict(entries) => lookup(entries, key),
-        Value::Module(_, entries) => lookup(entries, key),
-        Value::Content(nodes) => {
-            if nodes.len() == 1 {
-                lookup(nodes[0].fields, key)
-            } else {
-                Option::None
-            }
-        },
+        Value::Module(m) => lookup(m.get().fields,key),
+        Value::Content(nodes) => lookup(content_fields(nodes), key),
         Value::Relative(r, p, e) => match key {
             "ratio" => Option::Some(Value::Ratio(r)),
             "length" => Option::Some(Value::Length(p, e)),
@@ -179,24 +189,38 @@ pub fn text_element(s: string) -> Element {
     }
 }
 
-fn number(v: f64) -> string {
-    num::format_float64_shortest(v, num::FloatNotation::General, 512).unwrap_or(f"{v}")
-}
-
 fn length_repr(pt: f64, em: f64) -> string {
     if em == 0.0 {
-        f"{number(pt)}pt"
+        unit_repr(pt, "pt", 100.0)
     } else if pt == 0.0 {
-        f"{number(em)}em"
+        unit_repr(em, "em", 100.0)
     } else {
-        f"{number(pt)}pt + {number(em)}em"
+        unit_repr(pt, "pt", 100.0) + " + " + unit_repr(em, "em", 100.0)
     }
+}
+
+fn valid_key(key: string) -> bool {
+    if key == "" {
+        return false
+    }
+    for (i, ch) in text::char_indices(key) {
+        if ch != '_' && !unicode::is_letter(ch)
+            && !(i > 0 && (ch == '-' || unicode::is_number(ch) || unicode::is_mark(ch))) {
+            return false
+        }
+    }
+    true
 }
 
 fn entries_repr(entries: Vec[Entry]) -> Vec[string] {
     let parts = Vec::new();
     for entry in entries {
-        parts.push(f"{entry.key}: {repr(entry.value)}");
+        let key = if valid_key(entry.key) {
+            entry.key
+        } else {
+            repr(Value::Str(entry.key))
+        };
+        parts.push(f"{key}: {repr(entry.value)}");
     }
     parts
 }
@@ -204,24 +228,33 @@ fn entries_repr(entries: Vec[Entry]) -> Vec[string] {
 fn content_repr(nodes: Vec[Element]) -> string {
     let parts = Vec::new();
     for node in nodes {
-        if node.name == "text" || node.name=="symbol" {
+        if node.name == "text" || node.name == "symbol" {
             parts.push(f"[{node.text}]");
         } else {
-            let body = entries_repr(node.fields).join(", ");
-            parts.push(f"{node.name}({body})");
+            if node.name == "space" {
+                parts.push("[ ]");
+                continue;
+            }
+            let es = content_fields(Vec::from_array([node]));
+            parts.push(node.name + pretty(entries_repr(es), false));
         }
     }
     if parts.len() == 1 {
         parts[0]
     } else {
-        let body = parts.join(", ");
-        f"sequence({body})"
+        "sequence" + pretty(parts, false)
     }
 }
 
 pub fn repr(v: Value) -> string {
     match v {
-        Value::Alignment(x,y)=>if x=="" || y=="" {x+y} else {x+" + "+y}, Value::Direction(d)=>d,Value::Stroke(es)=>stroke_repr(es),
+        Value::Alignment(x, y) => if x == "" || y == "" {
+            x + y
+        } else {
+            x + " + " + y
+        },
+        Value::Direction(d) => d,
+        Value::Stroke(es) => stroke_repr(es),
         Value::None => "none",
         Value::Auto => "auto",
         Value::Bool(b) => if b {
@@ -231,28 +264,25 @@ pub fn repr(v: Value) -> string {
         },
         Value::Int(i) => f"{i}",
         Value::Decimal(d) => f"decimal({repr(Value::Str(d.to_fixed()))})",
-        Value::Float(x) => {
-            let s = number(x);
-            if math::is_finite(x) && !s.contains(".") && !s.contains("e") {
-                f"{s}.0"
-            } else {
-                s
-            }
-        },
-        Value::Symbol(s)=>symbol_repr(s),
+        Value::Float(x) => repr_float(x),
+        Value::Symbol(s) => symbol_repr(s),
         Value::Path(_, path) => f"path({repr(Value::Str(path))})",
         Value::Str(s) => text::quote(s, 9223372036854775807).unwrap_or(s),
         Value::Label(s) => f"<{s}>",
-        Value::Type(s) => if s=="none" || s=="auto" {f"type({s})"} else {s},
+        Value::Type(s) => if s == "none" || s == "auto" {
+            f"type({s})"
+        } else {
+            s
+        },
         Value::Builtin(s) => s,
         Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
-        Value::Module(name, _) => f"<module {name}>",
-        Value::Args(items)=>arguments_repr(items),
+        Value::Module(m) => "<module "+m.get().name+">",
+        Value::Args(items) => arguments_repr(items),
         Value::Func(_) => "(..) => ..",
         Value::Length(p, e) => length_repr(p, e),
-        Value::Relative(r, p, e) => f"{number(100.0*r)}% + {length_repr(p,e)}",
-        Value::Ratio(r) => f"{number(100.0*r)}%",
-        Value::Angle(a) => f"{number(a*180.0/math::PI)}deg",
+        Value::Relative(r, p, e) => unit_repr(r * 100.0, "%", 100.0) + " + " + length_repr(p, e),
+        Value::Ratio(r) => unit_repr(r * 100.0, "%", 100.0),
+        Value::Angle(a) => unit_repr(a * 180.0 / math::PI, "deg", 100.0),
         Value::Bytes(bs) => f"bytes({bs.len()})",
         Value::Regex(s, _) => f"regex({repr(Value::Str(s))})",
         Value::Version(parts) => {
@@ -261,28 +291,39 @@ pub fn repr(v: Value) -> string {
         },
         Value::Duration(s) => duration_repr(s),
         Value::Datetime(c) => date_repr(c),
-        Value::Color(c)=>color_repr(c),
-        Value::Fraction(fr) => f"{number(fr)}fr",
+        Value::Color(c) => color_repr(c),
+        Value::Fraction(fr) => unit_repr(fr, "fr", 100.0),
         Value::Content(nodes) => content_repr(nodes),
         Value::Dict(entries) => {
             if entries.len() == 0 {
                 "(:)"
             } else {
-                let body = entries_repr(entries).join(", ");
-                f"({body})"
+                let visible = Vec::new();
+                for i in 0..entries.len() {
+                    if i == 40 {
+                        break;
+                    }
+                    visible.push(entries[i]);
+                }
+                let parts = entries_repr(visible);
+                if entries.len() > 40 {
+                    parts.push(f".. ({entries.len()-40} pairs omitted)");
+                }
+                pretty(parts, false)
             }
         },
         Value::Array(items) => {
             let parts = Vec::new();
-            for item in items {
-                parts.push(repr(item));
+            for i in 0..items.len() {
+                if i == 40 {
+                    break;
+                }
+                parts.push(repr(items[i]));
             }
-            let body = parts.join(", ");
-            if parts.len() == 1 {
-                f"({body},)"
-            } else {
-                f"({body})"
+            if items.len() > 40 {
+                parts.push(f".. ({items.len()-40} items omitted)");
             }
+            pretty(parts, items.len() == 1)
         },
     }
 }

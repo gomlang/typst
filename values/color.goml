@@ -298,8 +298,12 @@ fn color_repr(c: Color) -> string {
         return f"rgb(\"{hex}\")"
     }
     let parts = Vec::new();
-    for v in color_components(c, c.w != 1.0 || c.space == "oklab" || c.space == "oklch") {
-        parts.push(repr(v));
+    for v in color_components(c, c.w != 1.0) {
+        if let Value::Float(n) = v {
+            parts.push(unit_repr(n, "", 1000.0));
+        } else {
+            parts.push(repr(v));
+        }
     }
     let body = parts.join(", ");
     f"{c.space}({body})"

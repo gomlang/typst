@@ -69,7 +69,7 @@ pub fn equal(a: Value, b: Value) -> bool {
         },
         (Value::Dict(x), Value::Dict(y)) => entries_equal(x, y),
         (Value::Args(a),Value::Args(b))=>{let (ax,an)=argument_parts(a);let (bx,bn)=argument_parts(b); equal(Value::Array(ax),Value::Array(bx)) && entries_equal(an,bn)},
-        (Value::Module(a, x), Value::Module(b, y)) => a == b && entries_equal(x, y),
+        (Value::Module(a), Value::Module(b)) => ptr_eq(a,b),
         _ => match (quantity(a), quantity(b)) {
             (Option::Some(x), Option::Some(y)) => {
                 let compatible = x.kind == y.kind || (scalar(x.kind) && scalar(y.kind))

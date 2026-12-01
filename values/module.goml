@@ -1,0 +1,15 @@
+package values;
+
+pub struct Module {
+    pub name:string,
+    pub fields:Vec[Entry],
+    pub body:Vec[Element],
+}
+
+pub fn builtin_module(name:string,fields:Vec[Entry])->Value {
+    Value::Module(Ref::new(Module{name,fields,body:Vec::new()}))
+}
+
+pub fn file_module(name:string,fields:Vec[Entry],body:Vec[Element])->Value {
+    Value::Module(Ref::new(Module{name,fields,body}))
+}

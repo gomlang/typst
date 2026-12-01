@@ -1,0 +1,79 @@
+package values;
+
+fn content_name(nodes: Vec[Element]) -> string {
+    if nodes.len() == 1 {
+        nodes[0].name
+    } else {
+        "sequence"
+    }
+}
+
+fn content_fields(nodes: Vec[Element]) -> Vec[Entry] {
+    if nodes.len() == 1 {
+        let e = nodes[0];
+        let fields = append(e.fields, Vec::new());
+        if (e.name == "text" || e.name == "symbol") && lookup(fields, "text").is_none() {
+            fields.push(Entry { key: "text", value: Value::Str(e.text) });
+        } else if e.children.len() > 0 && lookup(fields, "body").is_none()
+            && lookup(fields, "children").is_none() {
+            fields.push(Entry { key: "body", value: Value::Content(e.children) });
+        }
+        return fields
+    }
+    let children = Vec::new();
+    for e in nodes {
+        children.push(Value::Content(Vec::from_array([e])));
+    }
+    Vec::from_array([Entry { key: "children", value: Value::Array(children) }])
+}
+
+fn content_method(nodes: Vec[Element], name: string, c: Call) -> Result[Value, string] {
+    if name == "func" {
+        c.check(0, 0, "")?;
+        return Ok(Value::Builtin(content_name(nodes)))
+    }
+    let es = content_fields(nodes);
+    if name == "fields" {
+        c.check(0, 0, "")?;
+        return Ok(Value::Dict(es))
+    }
+    if name == "at" || name == "has" {
+        c.check(
+            1,
+            1,
+            if name == "at" {
+                " default "
+            } else {
+                ""
+            },
+        )?;
+        let key = string_value(c.args[0])?;
+        let result = lookup(es, key);
+        if name == "has" {
+            return Ok(Value::Bool(result.is_some()))
+        }
+        if let Some(v) = result {
+            return Ok(v)
+        }
+        return c.fallback(f"{content_name(nodes)} does not have field {repr(Value::Str(key))}")
+    }
+    Err(f"content does not have method {name}")
+}
+
+fn pretty(parts: Vec[string], trailing: bool) -> string {
+    let body = parts.join(", ");
+    if body.byte_len() <= 50 && !body.contains("\n") {
+        return "(" + body
+            + (if trailing {
+                ","
+            } else {
+                ""
+            })
+            + ")"
+    }
+    let rows = Vec::new();
+    for part in parts {
+        rows.push(std::text::replace(part, "\n", "\n  "));
+    }
+    "(\n  " + rows.join(",\n  ") + ",\n)"
+}

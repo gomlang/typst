@@ -1,0 +1,43 @@
+package values;
+
+use std::testing;
+
+#[test]
+fn numbers_round_trip_with_explicit_width_and_endianness() -> () {
+    let big = Entry { key: "endian", value: Value::Str("big") };
+    let be = Vec::from_array([big]);
+    let encoded = testing::expect_ok(
+        method(
+            Value::Int(-1000),
+            "to-bytes",
+            Vec::new(),
+            Vec::from_array([big, Entry { key: "size", value: Value::Int(5) }]),
+        ),
+        "encode",
+    );
+    testing::assert_eq(
+        equal(
+            testing::expect_ok(from_bytes("int", Vec::from_array([encoded]), be), "decode"),
+            Value::Int(-1000),
+        ),
+        true,
+    );
+    let f = testing::expect_ok(
+        method(
+            Value::Float(2.5),
+            "to-bytes",
+            Vec::new(),
+            Vec::from_array([Entry { key: "size", value: Value::Int(4) }]),
+        ),
+        "encode",
+    );
+    testing::assert_eq(
+        equal(
+            testing::expect_ok(from_bytes("float", Vec::from_array([f]), Vec::new()), "decode"),
+            Value::Float(2.5),
+        ),
+        true,
+    );
+    testing::assert_eq(repr(Value::Float(1234567890.0)), "1234567890.0");
+    testing::assert_eq(repr(Value::Float(float64_from_bits(0x8000000000000000))), "-0.0");
+}

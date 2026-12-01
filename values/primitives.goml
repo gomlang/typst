@@ -1,0 +1,263 @@
+package values;
+
+use std::math;
+use std::num;
+use std::utf8;
+use std::text;
+
+fn little_endian(c: Call) -> Result[bool, string] {
+    let endian = string_value(lookup(c.named, "endian").unwrap_or(Value::Str("little")))?;
+    if endian != "little" && endian != "big" {
+        return Err("expected little or big endian")
+    }
+    Ok(endian == "little")
+}
+
+pub fn from_bytes(ty: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let c = Call { args, named };
+    c.check(
+        1,
+        1,
+        if ty == "int" {
+            " endian signed "
+        } else {
+            " endian "
+        },
+    )?;
+    let data = match args[0] {
+        Value::Bytes(bs) => bs,
+        _ => return Err("expected bytes"),
+    };
+    let len = data.len();
+    if ty == "float" && len != 4 && len != 8 {
+        return Err("bytes must have a length of 4 or 8")
+    }
+    if len > 8 {
+        return Err("too many bytes to convert to a 64 bit number")
+    }
+    let little = little_endian(c)?;
+    let signed = ty == "int" && c.named_bool("signed", true)?;
+    let mut bits: u64 = 0;
+    for i in 0..len {
+        let byte = data[if little {
+            len - 1 - i
+        } else {
+            i
+        }].to_u64();
+        if i == 0 && signed && byte >= 128 {
+            bits = 0xffffffffffffffff;
+        }
+        bits = (bits << 8) | byte;
+    }
+    if ty == "int" {
+        return Ok(Value::Int(bits.to_i64()))
+    }
+    Ok(
+        Value::Float(
+            if len == 4 {
+                float32_to_float64(float32_from_bits(bits.to_u32()))
+            } else {
+                float64_from_bits(bits)
+            },
+        ),
+    )
+}
+
+fn to_bytes(v: Value, c: Call) -> Result[Value, string] {
+    c.check(0, 0, " endian size ")?;
+    let little = little_endian(c)?;
+    let size = integer(lookup(c.named, "size").unwrap_or(Value::Int(8)))?.to_isize();
+    if size < 0 {
+        return Err("size must not be negative")
+    }
+    let bits = match v {
+        Value::Int(i) => i.to_u64(),
+        Value::Float(f) => match size {
+            8 => float64_to_bits(f),
+            4 => float32_to_bits(float64_to_float32(f)).to_u64(),
+            _ => return Err("size must be 4 or 8"),
+        },
+        _ => return Err("expected integer or float"),
+    };
+    let bs = Vec::new();
+    for i in 0..size {
+        let k = if little {
+            i
+        } else {
+            size - 1 - i
+        };
+        bs.push(
+            if k < 8 {
+                ((bits >> (8 * k).to_u64()) & 255).to_u8()
+            } else {
+                0
+            },
+        );
+    }
+    Ok(Value::Bytes(bs))
+}
+
+fn int_method(v: i64, name: string, c: Call) -> Result[Value, string] {
+    if name == "to-bytes" {
+        return to_bytes(Value::Int(v), c)
+    }
+    if name == "signum" || name == "bit-not" {
+        c.check(0, 0, "")?;
+        if name == "bit-not" {
+            return Ok(Value::Int(-1 ^ v))
+        }
+        return Ok(
+            Value::Int(
+                if v > 0 {
+                    1
+                } else if v < 0 {
+                    -1
+                } else {
+                    0
+                },
+            ),
+        )
+    }
+    c.check(
+        1,
+        1,
+        if name == "bit-rshift" {
+            " logical "
+        } else {
+            ""
+        },
+    )?;
+    let rhs = integer(c.args[0])?;
+    Ok(
+        Value::Int(
+            match name {
+                "bit-and" => v & rhs,
+                "bit-or" => v | rhs,
+                "bit-xor" => v ^ rhs,
+                "bit-lshift" | "bit-rshift" => {
+                    if rhs < 0 || rhs > 4294967295 {
+                        return Err("shift out of range")
+                    }
+                    if name == "bit-lshift" {
+                        if rhs >= 64 {
+                            return Err("the result is too large")
+                        }
+                        v << rhs.to_u64()
+                    } else if c.named_bool("logical", false)? {
+                        if rhs >= 64 {
+                            0
+                        } else {
+                            (v.to_u64() >> rhs.to_u64()).to_i64()
+                        }
+                    } else {
+                        v
+                            >> (if rhs >= 64 {
+                                63
+                            } else {
+                                rhs
+                            }).to_u64()
+                    }
+                },
+                _ => return Err(f"int does not have method {name}"),
+            },
+        ),
+    )
+}
+
+fn float_method(v: f64, name: string, c: Call) -> Result[Value, string] {
+    if name == "to-bytes" {
+        return to_bytes(Value::Float(v), c)
+    }
+    c.check(0, 0, "")?;
+    Ok(
+        match name {
+            "is-nan" => Value::Bool(math::is_nan(v)),
+            "is-infinite" => Value::Bool(math::is_infinite(v)),
+            "signum" => Value::Float(
+                if math::is_nan(v) {
+                    v
+                } else if float64_to_bits(v) >> 63 == 1 {
+                    -1.0
+                } else {
+                    1.0
+                },
+            ),
+            _ => return Err(f"float does not have method {name}"),
+        },
+    )
+}
+
+pub fn from_unicode(v: Value) -> Result[Value, string] {
+    let i = integer(v)?;
+    if i < 0 || i > 0x10ffff || !utf8::valid_scalar(i.to_u32()) {
+        return Err("invalid Unicode codepoint")
+    }
+    Ok(Value::Str(char_from_u32(i.to_u32()).ok_or("invalid Unicode scalar")?.to_string()))
+}
+
+fn repr_float(v: f64) -> string {
+    if math::is_nan(v) {
+        return "float.nan"
+    }
+    if math::is_infinite(v) {
+        return if v < 0.0 {
+            "-float.inf"
+        } else {
+            "float.inf"
+        }
+    }
+    let abs = if v < 0.0 {
+        -v
+    } else {
+        v
+    };
+    if abs != 0.0 && (abs < 0.0001 || abs >= 1e16) {
+        let sci = num::format_float64_shortest(v, num::FloatNotation::Scientific, 512).unwrap_or(
+            f"{v}",
+        );
+        if let Some((m, e)) = text::cut(sci, "e") {
+            let exponent = num::parse_int_bits(e, 10, 32).unwrap_or(0);
+            return f"{m}e{exponent}"
+        }
+        return sci
+    }
+    let digits = num::format_float64_shortest(v, num::FloatNotation::Fixed, 512).unwrap_or(f"{v}");
+    if digits.contains(".") {
+        digits
+    } else {
+        digits + ".0"
+    }
+}
+
+pub fn display_float(v: f64) -> string {
+    if math::is_nan(v) {
+        return "NaN"
+    }
+    if math::is_infinite(v) {
+        return if v < 0.0 {
+            "−∞"
+        } else {
+            "∞"
+        }
+    }
+    if v == 0.0 {
+        return "0"
+    }
+    text::replace(
+        num::format_float64_shortest(v, num::FloatNotation::Fixed, 1024).unwrap_or(f"{v}"),
+        "-",
+        "−",
+    )
+}
+
+fn unit_repr(v: f64, unit: string, precision: f64) -> string {
+    if !math::is_finite(v) {
+        return repr_float(v) + " * 1" + unit
+    }
+    let rounded = if v < -9007199254740992.0 || v > 9007199254740992.0 {
+        v
+    } else {
+        math::round(v * precision) / precision
+    };
+    num::format_float64_shortest(rounded, num::FloatNotation::Fixed, 1024).unwrap_or(f"{v}") + unit
+}
