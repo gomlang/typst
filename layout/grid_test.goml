@@ -205,3 +205,22 @@ fn grid_splits_a_fixed_height_block_above_repeating_footers() {
     }
     testing::assert(height>49.99 && height<50.01);
 }
+
+#[test]
+fn grid_rowspan_continues_between_repeated_header_and_footer() {
+    let doc=testing::expect_ok(document::compile("#set page(width:100pt,height:62pt,margin:4pt)\n#grid(columns:2,rows:(10pt,10pt,auto,10pt),grid.header[H],grid.cell(rowspan:2,block(width:6pt,height:80pt,fill:red)),[A],[B],grid.footer[F])"),"split rowspan");
+    let pages=paginate(doc);
+    testing::assert(pages.len()>1);
+    let mut total=0.0;
+    for page in pages {
+        testing::assert_eq(page.runs[0].text,"H");
+        testing::assert_eq(page.runs[page.runs.len()-1].text,"F");
+        for shape in page.shapes {
+            if shape.fill=="#ff4136" {
+                testing::assert(shape.y>=14.0 && shape.y+shape.height<=48.000001);
+                total+=shape.height;
+            }
+        }
+    }
+    testing::assert(total>79.99 && total<80.01);
+}

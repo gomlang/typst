@@ -1,0 +1,323 @@
+package layout;
+
+use module::fonts;
+
+struct GridDrawRow {
+    row: isize,
+    y: f64,
+    height: f64,
+    repeated: bool,
+    entries: Vec[LaidCell],
+}
+
+struct GridSpans {
+    remaining: Vec[LaidCell],
+    by_origin: HashMap[isize, isize],
+    across: Vec[Vec[isize]],
+    growing: Vec[Vec[isize]],
+    columns: isize,
+}
+
+// Header and footer groups stay intact. Each breakable body cell contributes
+// to the size of its last auto row, and is visible through every row it spans.
+
+fn grid_spans(cells: Vec[LaidCell], tracks: Vec[string], rows: isize, columns: isize) -> GridSpans {
+    let spans = GridSpans {
+        remaining: Vec::new(),
+        by_origin: HashMap::new(),
+        across: Vec::new(),
+        growing: Vec::new(),
+        columns,
+    };
+    for _ in 0..rows {
+        spans.across.push(Vec::new());
+        spans.growing.push(Vec::new());
+    }
+    for entry in cells {
+        let c = entry.prepared.cell;
+        if c.rows <= 1 || c.group != 0 {
+            continue
+        }
+        let auto = last_auto_track(tracks, c.row, c.rows);
+        let enabled = property(
+            c.node,
+            "breakable",
+            if auto.is_some() {
+                "true"
+            } else {
+                "false"
+            },
+        );
+        if enabled != "true" {
+            continue
+        }
+        let i = spans.remaining.len();
+        spans.remaining.push(entry);
+        spans.by_origin.set(c.row * columns + c.col, i);
+        for row in c.row..c.row + c.rows {
+            spans.across[row].push(i);
+        }
+        if let Some(target) = auto {
+            spans.growing[target].push(i);
+        }
+    }
+    spans
+}
+
+fn span_part(book: fonts::FontBook, entry: LaidCell, height: f64, par: Paragraph, force: bool) -> (
+    LaidCell,
+    LaidCell,
+) {
+    let empty = LaidCell { lines: Vec::new(), natural: 0.0, ..entry };
+    if entry.natural <= height || entry.lines.is_empty() {
+        return (entry, empty)
+    }
+    let piece = RowPiece { cells: Vec::from_array([entry]), height: entry.natural };
+    if let Some((first, rest)) = split_row(book, piece, height, par, false) {
+        return (first.cells[0], rest.cells[0])
+    }
+    if !force {
+        return (empty, entry)
+    }
+    // An indivisible line taller than the entire body still makes progress.
+    let head = row_piece(
+        Vec::from_array([LaidCell { lines: Vec::from_array([entry.lines[0]]), ..entry }]),
+        par.leading,
+    );
+    let tail = Vec::new();
+    for i in 1..entry.lines.len() {
+        tail.push(entry.lines[i]);
+    }
+    let rest = if tail.is_empty() {
+        empty
+    } else {
+        row_piece(Vec::from_array([LaidCell { lines: tail, ..entry }]), par.leading).cells[0]
+    };
+    (head.cells[0], rest)
+}
+
+struct SpanRegion {
+    first: isize,
+    last: isize,
+    y: f64,
+    bottom: f64,
+}
+
+// The height of a spanning cell is known once the region ends. Paint one
+// fragment at its first covered row, retaining the remaining lines for the
+// next region. Keep the cell in column order with the other tagged cells.
+
+fn paint_grid_rows(
+    book: fonts::FontBook,
+    queue: Vec[GridDrawRow],
+    spans: GridSpans,
+    par: Paragraph,
+    heights: Vec[f64],
+    gutters: Vec[f64],
+    continuing: isize,
+    paint: (LaidCell, f64, f64, bool) -> (),
+) {
+    let regions: HashMap[isize, SpanRegion] = HashMap::new();
+    for n in 0..queue.len() {
+        let row = queue[n];
+        if row.repeated {
+            continue
+        }
+        for i in spans.across[row.row] {
+            let first = regions.get(i).unwrap_or(
+                SpanRegion { first: n, last: n, y: row.y, bottom: row.y },
+            );
+            regions.set(i, SpanRegion { bottom: row.y + row.height, last: n, ..first });
+        }
+    }
+    for n in 0..queue.len() {
+        let row = queue[n];
+        let additions: Vec[LaidCell] = Vec::new();
+        let sizes: Vec[f64] = Vec::new();
+        for entry in row.entries {
+            let c = entry.prepared.cell;
+            if spans.by_origin.get(c.row * spans.columns + c.col).is_some() {
+                continue
+            }
+            additions.push(entry);
+            sizes.push(
+                if c.rows == 1 {
+                    row.height
+                } else {
+                    span_width(heights, c.row, c.rows, gutters)
+                },
+            );
+        }
+        if !row.repeated {
+            for i in spans.across[row.row] {
+                let Some(region) = regions.get(i) else {
+                    continue
+                };
+                if region.first != n {
+                    continue
+                }
+                let entry = spans.remaining[i];
+                let cell = entry.prepared.cell;
+                let height = region.bottom - region.y;
+                let last = queue[region.last].row;
+                let done = last == cell.row + cell.rows - 1 && last != continuing;
+                let head = if done {
+                    entry
+                } else {
+                    let (part, rest) = span_part(
+                        book,
+                        entry,
+                        height,
+                        par,
+                        continuing == last && spans.growing[last].contains(i),
+                    );
+                    spans.remaining[i] = rest;
+                    part
+                };
+                let mut pos = 0;
+                while pos < additions.len() && additions[pos].prepared.cell.col < cell.col {
+                    pos += 1;
+                }
+                additions.insert(pos, head);
+                sizes.insert(pos, height);
+            }
+        }
+        for i in 0..additions.len() {
+            paint(additions[i], row.y, sizes[i], row.repeated);
+        }
+    }
+}
+
+fn span_prefix(queue: Vec[GridDrawRow], cell: Cell, y: f64, tracks: Vec[string]) -> f64 {
+    let mut first: Option[f64] = None;
+    let mut fractions = 0.0;
+    for part in queue {
+        if !part.repeated && part.row >= cell.row && part.row < cell.row + cell.rows {
+            if first.is_none() {
+                first = Some(part.y);
+            }
+            if track_at(tracks, part.row).ends_with("fr") {
+                fractions += part.height;
+            }
+        }
+    }
+    y - first.unwrap_or(y) - fractions
+}
+
+// Recompute the auto track after each break. Rows already covered in this
+// region and fixed tracks after this auto row also provide space for the cell.
+
+fn draw_spanned_auto(
+    flow: Flow,
+    row: isize,
+    entries: Vec[LaidCell],
+    queue: Vec[GridDrawRow],
+    spans: GridSpans,
+    base: f64,
+    heights: Vec[f64],
+    gutters: Vec[f64],
+    tracks: Vec[string],
+    par: Paragraph,
+    gap: f64,
+    reserve: f64,
+    draw: (isize, f64, bool, Vec[LaidCell], Vec[f64]) -> (),
+    next_region: (isize, bool) -> f64,
+    drawn: bool,
+) -> bool {
+    let single: Vec[LaidCell] = Vec::new();
+    for entry in entries {
+        if entry.prepared.cell.rows == 1 {
+            single.push(entry);
+        }
+    }
+    let mut unbreakable = false;
+    for entry in single {
+        if property(entry.prepared.cell.node, "breakable", "true") == "false" {
+            unbreakable = true;
+        }
+    }
+    let mut cells = single;
+    let mut top = gap;
+    let mut first = true;
+    while true {
+        let margin = if flow.used.get() {
+            top
+        } else {
+            0.0
+        };
+        let y = flow.cursor.get() + margin;
+        let mut need = if first {
+            base
+        } else {
+            0.0
+        };
+        if !first {
+            for entry in cells {
+                need = max_length(need, entry.natural);
+            }
+        }
+        for i in spans.growing[row] {
+            let entry = spans.remaining[i];
+            let cell = entry.prepared.cell;
+            let end = cell.row + cell.rows;
+            let mut suffix = 0.0;
+            for j in row + 1..end {
+                suffix += gap_before(gutters, j);
+                // Fractional track heights are assigned after measuring auto tracks.
+                if !track_at(tracks, j).ends_with("fr") {
+                    suffix += heights[j];
+                }
+            }
+            need = max_length(need, entry.natural - span_prefix(queue, cell, y, tracks) - suffix);
+        }
+        heights[row] = need;
+        let available = flow.room() - margin - reserve;
+        if need <= 0.000001 || need <= available + 0.000001 {
+            if first {
+                return false
+            }
+            draw(row, top, false, cells, heights);
+            return true
+        }
+        if flow.geometry.fit_height || unbreakable {
+            return false
+        }
+        if first && available <= 0.000001 && drawn {
+            top = next_region(row, true);
+            first = false;
+            continue;
+        }
+        let current = Vec::new();
+        let rest = Vec::new();
+        for entry in cells {
+            let (head, tail) = span_part(flow.book, entry, available, par, true);
+            current.push(head);
+            rest.push(tail);
+        }
+        let mut height = max_length(0.0, available);
+        // When the repeated bands leave no room, allow one line to overflow.
+        if height <= 0.000001 {
+            for i in spans.growing[row] {
+                let entry = spans.remaining[i];
+                if entry.lines.len() > 0 {
+                    height = max_length(
+                        height,
+                        entry.prepared.inset.top + entry.lines[0].ascent + entry.lines[0].descent
+                            + entry.prepared.inset.bottom,
+                    );
+                }
+            }
+            if height <= 0.000001 {
+                draw(row, top, false, current, heights);
+                return true
+            }
+        }
+        let sizes = heights.copy();
+        sizes[row] = height;
+        draw(row, top, false, current, sizes);
+        top = next_region(row, true);
+        cells = rest;
+        first = false;
+    }
+    false
+}

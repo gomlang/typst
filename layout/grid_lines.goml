@@ -172,6 +172,10 @@ fn cell_strokes(
         } else {
             gy
         };
+        if !horizontal && h!=span_width(rows,c.row,c.rows,gy) {
+            grid_stroke(strokes,false,x+(if side=="right" {w} else {0.0}),y,h,pen);
+            continue;
+        }
         for k in first..first + count {
             let delta = start_track(tracks, k, gap) - start_track(tracks, first, gap);
             let length = tracks[k]
