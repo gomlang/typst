@@ -164,7 +164,7 @@ fn inline_line(node: document::Content, style: Style) -> Page {
     );
     let (color, thickness) = stroke(property(node, "stroke", "auto"), "#000000", style.size);
     page.shapes.push(
-        Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,style.size,thickness),
+        Shape { figure: None,path:Vec::new(),even_odd:false,pen:shape_pen(node,style.size,thickness),
             kind: "line",
             before: 0,
             x,
@@ -336,7 +336,7 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
         local.page.get()
     };
     if fill != "none" || color != "none" {
-        let shape = Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
+        let shape = Shape { figure: None,path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
                 before: 0,
                 kind: if round {
                     "ellipse"
@@ -391,7 +391,7 @@ fn shape_body_size(lines: Vec[Line], leading: f64) -> (f64, f64) {
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {
     page.shapes.push(
-        Shape {path:Vec::new(),even_odd:false,pen:None,
+        Shape { figure: None,path:Vec::new(),even_odd:false,pen:None,
             kind: "rect",
             x,
             y,

@@ -270,6 +270,7 @@ fn finish_grid_layers(page: Page, layers: GridPaint) {
         let length = line.end - line.start + line.pen.width;
         page.shapes.push(
             Shape {
+                figure: None,
                 kind: "line",
                 before: layers.first_run,
                 path: Vec::new(),

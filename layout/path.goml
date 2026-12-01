@@ -162,7 +162,7 @@ fn inline_path(n:document::Content,s:Style)->Page {
     if !builder.path.is_empty() {
         let fill=paint(property(n,"fill","none"),"none");
         let (color,width)=stroke(property(n,"stroke","auto"),if fill=="none" {"#000000"} else {"none"},s.size);
-        frame.shapes.push(Shape{path:builder.path,even_odd:property(n,"fill-rule","non-zero")=="even-odd",
+        frame.shapes.push(Shape{ figure: None,path:builder.path,even_odd:property(n,"fill-rule","non-zero")=="even-odd",
             kind:"path",pen:shape_pen(n,s.size,width),x:0.0,y:0.0,width:dim.x,height:dim.y,
             before:0,fill,stroke:color,thickness:width});
     }

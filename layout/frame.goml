@@ -105,7 +105,13 @@ pub enum Segment {
     Move(f64,f64), Line(f64,f64), Cubic(f64,f64,f64,f64,f64,f64), Close,
 }
 pub struct PathStroke {pub cap:string,pub join:string,pub miter:f64,pub dash:Vec[f64],pub phase:f64}
+pub struct ShapeFigure {
+    pub alt: string,
+    pub first: bool,
+}
+
 pub struct Shape {
+    pub figure: Option[ShapeFigure],
     pub path:Vec[Segment],
     pub even_odd:bool,
     pub pen:Option[PathStroke],

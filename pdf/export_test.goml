@@ -340,6 +340,7 @@ fn tiling_cell_uses_native_path_and_spot_colorant() {
         },
     );
     let path = layout::Shape {
+        figure: None,
         before: 0,
         kind: "path",
         x: 0.0,

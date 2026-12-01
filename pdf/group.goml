@@ -119,6 +119,7 @@ impl PageContent {
             self.tags
         };
         let content = PageContent {
+            block_owner: None,
             page: child,
             commands,
             coordinates,
@@ -149,6 +150,7 @@ fn frame_stream(writer: Writer, inner: Resources, frame: layout::Page) -> Result
 ] {
     let commands = text::StringBuilder::new();
     let content = PageContent {
+        block_owner: None,
         stream: 0,
         bookmarks: Vec::new(),
         coordinates: Coordinates::page(frame.width, frame.height),

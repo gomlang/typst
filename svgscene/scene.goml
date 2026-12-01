@@ -159,6 +159,7 @@ impl Scene {
                         let (pos, thick) = fonts::decoration_metrics(face, kind);
                         page.shapes.push(
                             layout::Shape {
+                                figure: None,
                                 kind: "rect",
                                 x: start,
                                 y: y + em * (pos - thick * 0.5),
@@ -432,6 +433,7 @@ impl Scene {
                 };
                 layer.shapes.push(
                     layout::Shape {
+                        figure: None,
                         kind,
                         path,
                         pen,

@@ -83,6 +83,7 @@ impl Flow {
             page.shapes.insert(
                 0,
                 Shape {
+                    figure: None,
                     path: Vec::new(),
                     even_odd: false,
                     pen: None,
@@ -295,6 +296,7 @@ impl Flow {
                         } else if glyph.kind == "line" {
                             page.shapes.push(
                                 Shape {
+                                    figure: None,
                                     path: Vec::new(),
                                     even_odd: false,
                                     pen: None,

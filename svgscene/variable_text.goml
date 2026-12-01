@@ -76,6 +76,7 @@ fn variable_glyphs(
     let b = bounds(path);
     page.shapes.push(
         layout::Shape {
+            figure: None,
             kind: "path",
             x: b.x,
             y: b.y,

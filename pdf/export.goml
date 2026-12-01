@@ -346,6 +346,7 @@ fn export_with_settings(
         let commands = text::StringBuilder::new();
         let annotations = text::StringBuilder::new();
         let content = PageContent {
+            block_owner: None,
             stream: 0,
             bookmarks,
             coordinates: Coordinates::page(page.width, page.height),

@@ -1,6 +1,7 @@
 package pdf;
 
 use module::layout;
+use module::svgscene;
 use module::paintgradient::{Area};
 use std::num;
 use std::num::{ToFloat};
@@ -173,7 +174,14 @@ fn draw(
     );
 }
 
+struct VectorFigure {
+    alt: string,
+    points: Vec[(f64, f64)],
+    commands: Vec[string],
+}
+
 struct Graphic {
+    figure: Option[VectorFigure],
     group: Option[layout::Group],
     commands: string,
     image: Option[layout::Image],
@@ -184,8 +192,9 @@ fn add_graphic(
     index: isize,
     commands: string,
     image: Option[layout::Image],
+    figure: Option[VectorFigure],
 ) {
-    if commands == "" {
+    if commands == "" && figure.is_none() {
         return
     }
     let group = match batches.get(index) {
@@ -196,7 +205,7 @@ fn add_graphic(
             list
         },
     };
-    group.push(Graphic { group: None, commands, image });
+    group.push(Graphic { group: None, commands, image, figure });
 }
 
 fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
@@ -204,22 +213,54 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
     string,
 ] {
     let batches = HashMap::new();
+    let mut current: Option[VectorFigure] = None;
     for shape in page.shapes {
         let command = text::StringBuilder::new();
         draw(writer, page, resources, command, shape, page.height);
-        add_graphic(batches, shape.before, command.finish(), None);
+        let painted = command.finish();
+        if let Some(mark) = shape.figure {
+            if mark.first { current = None; }
+            let figure = match current {
+                Some(value) => value,
+                None => {
+                    let value = VectorFigure { alt: mark.alt, points: Vec::new(), commands: Vec::new() };
+                    current = Some(value);
+                    add_graphic(batches, shape.before, "", None, Some(value));
+                    value
+                },
+            };
+            figure.commands.push(painted);
+            let half = if shape.stroke == "none" { 0.0 } else { shape.thickness * 0.5 };
+            let (x, y, w, h) = if shape.path.is_empty() {
+                (shape.x, shape.y, shape.width, shape.height)
+            } else {
+                let area = svgscene::bounds(shape.path);
+                (shape.x + area.x, shape.y + area.y, area.w, area.h)
+            };
+            let left = (if w < 0.0 { x + w } else { x }) - half;
+            let top = (if h < 0.0 { y + h } else { y }) - half;
+            let right = (if w < 0.0 { x } else { x + w }) + half;
+            let bottom = (if h < 0.0 { y } else { y + h }) + half;
+            figure.points.push((left, top));
+            figure.points.push((right, top));
+            figure.points.push((left, bottom));
+            figure.points.push((right, bottom));
+        } else {
+            current = None;
+            add_graphic(batches, shape.before, painted, None, None);
+        }
     }
     for image in page.images {
         let command = text::StringBuilder::new();
         resources.images.place(writer, resources, image, page.height, command)?;
-        add_graphic(batches, image.before, command.finish(), Some(image));
+        add_graphic(batches, image.before, command.finish(), Some(image), None);
     }
     for rule in page.rules {
         let command = f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f\n";
-        add_graphic(batches, rule.before, command, None);
+        add_graphic(batches, rule.before, command, None, None);
     }
     for group in page.groups {
-        let entry = Graphic { group: Some(group), commands: "", image: None };
+        let entry = Graphic { figure: None, group: Some(group), commands: "", image: None };
         if let Some(batch) = batches.get(group.before) {
             batch.push(entry);
         } else {

@@ -131,6 +131,7 @@ impl Tags {
 }
 
 struct PageContent {
+    block_owner: Option[(isize, text::StringBuilder)],
     stream: isize,
     bookmarks: Vec[Bookmark],
     coordinates: Coordinates,
@@ -148,6 +149,41 @@ struct PageContent {
 }
 
 impl PageContent {
+    fn vector_figure(self: PageContent, figure: VectorFigure, parent: isize, siblings: text::StringBuilder) {
+        let tagged = self.tags.enabled && parent != 0;
+        let id = if tagged { self.writer.reserve() } else { 0 };
+        let children = text::StringBuilder::new();
+        for command in figure.commands {
+            if self.tags.enabled {
+                if tagged && figure.alt != "" {
+                    let mcid = self.mcids.len();
+                    self.mcids.push(id);
+                    children.write_string(" " + self.reference(mcid));
+                    self.commands.write_line(f"/Figure << /MCID {mcid} >> BDC");
+                } else {
+                    self.commands.write_line("/Artifact BMC");
+                }
+            }
+            self.commands.write_string(command);
+            if self.tags.enabled { self.commands.write_line("EMC"); }
+        }
+        if tagged {
+            let alt = if figure.alt == "" { "" } else { f"/Alt {pdf_text(figure.alt)}" };
+            let bbox = if self.writer.accessible {
+                let points = Vec::new();
+                for (x, y) in figure.points { points.push(self.coordinates.point(x, y)); }
+                f"/BBox [{bounds(points)}]"
+            } else {
+                ""
+            };
+            self.writer.define(
+                id,
+                f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R {alt} /A [<< /O /Layout /Placement /Block {bbox} >>] /K [{children.finish()}] >>",
+            );
+            siblings.write_string(f" {id} 0 R");
+        }
+    }
+
     fn reference(self: PageContent, mcid: isize) -> string {
         if self.stream == 0 {
             return f"<< /Type /MCR /Pg {self.id} 0 R /MCID {mcid} >>"
@@ -158,6 +194,11 @@ impl PageContent {
     fn draw_before(self: PageContent, index: isize, parent: isize, kids: text::StringBuilder) {
         if let Some(batch) = self.graphics.get(index) {
             for graphic in batch {
+                if let Some(figure) = graphic.figure {
+                    let owner = self.block_owner.unwrap_or((parent, kids));
+                    self.vector_figure(figure, if parent == 0 { 0 } else { owner.0 }, owner.1);
+                    continue
+                }
                 if let Some(group) = graphic.group {
                     if let Err(err) = self.group(group, parent, kids) {
                         self.resources.failure.set(Some(err));
@@ -494,7 +535,12 @@ impl PageContent {
         } else {
             ""
         };
-        let children = self.runs(start, end, body, actual, block_lang);
+        let content = if role == "P" {
+            PageContent { block_owner: Some((parent, siblings)), ..self }
+        } else {
+            self
+        };
+        let children = content.runs(start, end, body, actual, block_lang);
         if role == "BlockQuote" {
             self.writer.define(
                 body,

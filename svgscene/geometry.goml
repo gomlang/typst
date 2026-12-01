@@ -4,11 +4,11 @@ use module::layout;
 use module::layout::{Segment};
 use std::math;
 
-struct Box {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+pub struct Box {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 fn box(x: f64, y: f64, w: f64, h: f64) -> Box {
@@ -68,7 +68,7 @@ fn group(parent: layout::Page, child: layout::Page, m: Matrix, clipw: f64, cliph
     );
 }
 
-fn bounds(path: Vec[Segment]) -> Box {
+pub fn bounds(path: Vec[Segment]) -> Box {
     let mut x = 0.0;
     let mut y = 0.0;
     let mut sx = 0.0;
