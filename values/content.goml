@@ -33,6 +33,21 @@ fn content_fields(nodes: Vec[Element]) -> Vec[Entry] {
             && lookup(fields, "children").is_none() {
             fields.push(Entry { key: "body", value: Value::Content(e.children) });
         }
+        if fields.len() <= 1 { return fields }
+        if let Some(order) = element_fields(e.name) {
+            let ordered: Vec[Entry] = Vec::new();
+            for key in order.split(" ") {
+                if let Some(value) = lookup(fields, key) {
+                    ordered.push(Entry { key, value });
+                }
+            }
+            for entry in fields {
+                if lookup(ordered, entry.key).is_none() {
+                    ordered.push(entry);
+                }
+            }
+            return ordered
+        }
         return fields
     }
     let children = Vec::new();
@@ -70,7 +85,7 @@ fn content_method(nodes: Vec[Element], name: string, c: Call) -> Result[Value, s
         if let Some(v) = result {
             return Ok(v)
         }
-        return c.fallback(f"{content_name(nodes)} does not have field {repr(Value::Str(key))}")
+        return c.fallback(missing_element_field(content_name(nodes), key) + " and no default was specified")
     }
     Err(f"content does not have method {name}")
 }

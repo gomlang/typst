@@ -40,6 +40,11 @@ impl Vm {
                     if args.pos.len() != 0 {
                         return Err(error(node, "unexpected argument"))
                     }
+                    for field in args.named {
+                        if field.key != "label" && !values::field_is_declared(elem, field.key).unwrap_or(true) {
+                            return Err(error(node, f"element `{elem}` does not have field `{field.key}`"))
+                        }
+                    }
                     return Ok(Value::Selector(elem, args.named))
                 }
             }

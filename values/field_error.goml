@@ -13,11 +13,27 @@ fn missing_field(value: Value, key: string) -> string {
         Value::Func(_) | Value::PluginFunc(_) => "cannot access fields on user-defined functions",
         Value::Builtin(name) => "function `" + name + "` does not contain field `" + key + "`",
         Value::Type(name) => "type " + long_name(name) + " does not contain field `" + key + "`",
-        Value::Content(nodes) => content_name(nodes) + " does not have field " + quoted,
+        Value::Content(nodes) => missing_element_field(content_name(nodes), key),
         Value::Version(_) => "unknown version component",
         Value::Alignment(_, _) | Value::Stroke(_) | Value::Length(_, _) | Value::Relative(_, _, _) => ty
             + " does not contain field "
             + quoted,
         _ => "cannot access fields on type " + ty,
     }
+}
+
+fn missing_element_field(elem: string, key: string) -> string {
+    let quoted = repr(Value::Str(key));
+    if field_is_declared(elem, key).unwrap_or(false) {
+        return f"field {quoted} in {elem} is not known at this point"
+    }
+    elem + " does not have field " + quoted
+}
+
+pub fn field_is_declared(elem: string, key: string) -> Option[bool] {
+    let Some(list) = element_fields(elem) else { return Option::None };
+    for field in list.split(" ") {
+        if key == field && key != "" { return Some(true) }
+    }
+    Some(false)
 }
