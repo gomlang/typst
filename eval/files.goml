@@ -90,7 +90,7 @@ impl Vm {
         Error,
     ] {
         if pos.len() == 0 || (name == "pdf.attach" && pos.len() != 1) {
-            return at(node, library::call(name, pos, named));
+            return library::call(name, pos, named).map_err(|msg| self.argument_error(node, name, make_arguments(values::argument_list(pos, named)), msg));
         }
         let (origin, path) = match pos[0] {
             Value::Str(path) => (self.origin, path),
@@ -131,13 +131,16 @@ impl Vm {
                 self.data_error(node, message)
             })
         }
-        at(node, library::call(name, args, named))
+        library::call(name, args, named).map_err(|msg| self.argument_error(node, name, make_arguments(values::argument_list(pos, named)), msg))
     }
 }
 
 impl Vm {
     fn image_at(self:Vm,node:Node,args:Vec[Value],named:Vec[Entry],origin:string,file:string,data:Vec[byte])->Result[Value,Error] {
-        let value=library::call("image",args,named).map_err(|e|{
+        let site = Ref::new(node);
+        let value=library::image_call_spanned(args,named,|key| {
+            site.set(if key == "" { node } else { self.named_site(node, key) });
+        }).map_err(|e|{
             if file!="" && e.starts_with("failed to parse SVG") {
                 if let Err(reason)=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()) {
                     if let Ok(source)=utf8::decode(data) {
@@ -149,7 +152,7 @@ impl Vm {
                 let page=text::cut_prefix(e,"PDF does not have page ").unwrap_or("");
                 return error(node,"failed to load PDF (page "+page+" does not exist in "+text::cut_prefix(file,"/").unwrap_or(file)+")")
             }
-            error(node,e)
+            error(site.get(),e)
         })?;
         if let Some(Value::Dict(_))=values::lookup(named,"format") {return Ok(value)}
         let raw=at(node,media::inflate_svg(bytes::Bytes::from_vec(data)))?;

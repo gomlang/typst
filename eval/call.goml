@@ -224,7 +224,11 @@ impl Vm {
             "raw" => at(node,library::call(name,pos,self.prepare_raw(node,named)?)),
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
             "layout" => layout_callback(node, pos, named),
-            "tiling" => at(node, self.tile(pos, named)),
+            "tiling" => self.tile(pos, named).map_err(|msg| {
+                let err = error(node, msg);
+                if msg == "tile size must be non-zero" { return err.with_hint("try setting the size manually") }
+                err
+            }),
             "rgb" | "luma" | "oklab" | "oklch" | "cmyk" | "color.hsl" | "color.hsv" | "color.linear-rgb" => {
                 let site: Ref[isize] = Ref::new(-1);
                 values::construct_color_spanned(name, pos, named, site).map_err(|msg| {

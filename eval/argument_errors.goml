@@ -119,6 +119,18 @@ impl Vm {
             return err
         }
         match name {
+            "pdf.attach" if msg.starts_with("expected bytes,") => return error(positional_site(node, 1), msg),
+            "pdf.attach" if msg.starts_with("expected \"source\"") => return error(self.named_site(node, "relationship"), msg),
+            "upper" | "lower" if msg.starts_with("expected string or content") => return error(positional_site(node, 0), msg),
+            "document" | "asset" if msg.starts_with("path ") || msg == "expected bundle path string" => return error(positional_site(node, 0), msg),
+            "document" if msg.starts_with("expected \"pdf\"") => return error(self.named_site(node, "format"), msg),
+            "numbering" if msg == "number must be at least zero" => {
+                for i in 1..args.pos.len() {
+                    if let Value::Int(n) = args.pos[i] {
+                        if n < 0 { return error(positional_site(node, i), msg) }
+                    }
+                }
+            },
             "color.spot" if msg.starts_with("expected color, found") || msg == "spot color found where process color is required" => return error(positional_site(node, 1), msg),
             "color.spot" if msg == "expected string or none" => return error(positional_site(node, 0), msg),
             "direction.to" | "direction.from" | "link" if !args.pos.is_empty() => return error(positional_site(node, 0), msg),

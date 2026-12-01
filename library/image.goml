@@ -6,6 +6,10 @@ use module::values::{Value, Entry, Element};
 use std::bytes;
 
 fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    image_call_spanned(args, named, |_| ())
+}
+
+pub fn image_call_spanned(args: Vec[Value], named: Vec[Entry], field: (string) -> ()) -> Result[Value, string] {
     arity(args, 1, 1)?;
     named_keys(named, "format width height alt page fit scaling icc")?;
     let Value::Bytes(raw) = args[0] else { return Err("expected image path or bytes") };
@@ -13,6 +17,7 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let mut data = bytes::Bytes::from_vec(raw);
     let mut packed = false;
     if let Some(Value::Dict(format)) = values::lookup(named,"format") {
+        field("format");
         dict_keys(format,"encoding width height")?;
         let width = integer(values::lookup(format,"width").ok_or("missing image width")?)?;
         let height = integer(values::lookup(format,"height").ok_or("missing image height")?)?;
@@ -20,9 +25,12 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
         data = media::raw_png(data,width.to_isize(),height.to_isize(),encoding)?;
         packed = true;
     }
+    field("");
     if !packed {data=media::inflate_svg(data)?;}
+    field("page");
     let page=integer(values::lookup(named,"page").unwrap_or(Value::Int(1)))?;
     if page<=0 {return Err("page number must be positive")}
+    field("");
     let format=values::lookup(named,"format");
     if let Some(Value::Str("png"))=format {
         if data.len()<8 || data.get(0)!=137 || data.get(1)!=80 || data.get(2)!=78 || data.get(3)!=71 {return Err("failed to decode image (Format error decoding Png: Invalid PNG signature.)")}
@@ -32,6 +40,7 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
         e
     })?;
     for e in named {
+        field(e.key);
         match e.key {
             "fit" => {
                 let Value::Str(mode) = e.value else { return Err("expected fit mode") };
