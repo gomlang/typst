@@ -46,3 +46,39 @@ fn footer_band(bands: Vec[GridBand], rows: isize) -> Option[GridBand] {
     }
     None
 }
+
+// A header directly before its replacement or the final footer never needs
+// orphan protection. Walk backwards so chains of replacements agree.
+fn short_lived_headers(bands: Vec[GridBand], rows: isize) -> HashMap[isize, bool] {
+    let at: HashMap[isize, GridBand] = HashMap::new();
+    let short: HashMap[isize, bool] = HashMap::new();
+    let mut end = rows;
+    let mut level = 0;
+    for band in bands {
+        if band.header { at.set(band.start, band); }
+        else if band.end == rows { end = band.start; }
+    }
+    for i in 0..rows {
+        if let Some(band) = at.get(rows - 1 - i) {
+            if band.end == end && band.level >= level {
+                short.set(band.start, true);
+            } else { level = band.level; }
+            end = band.start;
+        }
+    }
+    short
+}
+
+fn first_row_height(cells: Vec[LaidCell], height: f64, breakable: bool) -> f64 {
+    if !breakable { return height }
+    let mut first = 0.0;
+    for entry in cells {
+        let inset = entry.prepared.inset;
+        let mut h = inset.top + inset.bottom;
+        if entry.lines.len() > 0 && breakable_cell_block(entry).is_none() {
+            h += entry.lines[0].ascent + entry.lines[0].descent;
+        }
+        first = max_length(first, h);
+    }
+    first
+}

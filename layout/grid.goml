@@ -410,6 +410,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     };
     let bands=grid_bands(cells);
     let footer=footer_band(bands,rows);
+    let short=short_lived_headers(bands,rows);
+    let headers:HashMap[isize,GridBand]=HashMap::new();
+    for b in bands {if b.header {headers.set(b.start,b);}}
     let active:Vec[GridBand]=Vec::new();
     let next_region=|r:isize,drawn:bool|{
         if drawn {
@@ -418,39 +421,68 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         finish_grid_layers(flow.page.get(),layers.get());
         flow.next_region();
         layers.set(grid_layers(flow.page.get()));
+        let mut trailing=0.0;
         for b in active {
             if b.repeat && !(b.start<=r && r<b.end) {
-                for j in b.start..b.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}
+                for j in b.start..b.end {
+                    draw(j,trailing,true,rows_to_draw[j],heights);
+                    trailing=gap_before(gy,j+1);
+                }
             }
         }
+        trailing
     };
     let mut group_until=0;
     let mut drawn=false;
     for r in 0..rows {
-        let gap=if r==0 {max_length(flow.gap.get(),p.spacing)} else {gap_before(gy,r)};
+        let mut gap=if r==0 {max_length(flow.gap.get(),p.spacing)} else {gap_before(gy,r)};
         if r>=group_until {
             group_until=r+1;
+            let mut keep_body=false;
+            if let Some(header)=headers.get(r) {
+                while active.len()>0 && active[active.len()-1].level>=header.level {let _=active.pop();}
+                group_until=header.end;
+                if short.get(r).is_none() {
+                    while let Some(next)=headers.get(group_until) {
+                        if !short.get(next.start).is_none() {break;}
+                        group_until=next.end;
+                    }
+                    keep_body=group_until<rows;
+                }
+            }
             for b in bands {if b.start==r {group_until=max_index(group_until,b.end);}}
             for c in cells {if c.row>=r && c.row<group_until {group_until=max_index(group_until,c.row+c.rows);}}
             let mut reserve=0.0;
             if let Some(f)=footer {
                 if group_until<=f.start {reserve=gap_before(gy,f.start)+span_width(heights,f.start,f.end-f.start,gy);}
             }
-            let need=span_width(heights,r,group_until-r,gy)+reserve;
-            if need+(if flow.used.get() {gap} else {0.0})>flow.room() {
+            let mut need=span_width(heights,r,group_until-r,gy)+reserve;
+            if keep_body && group_until<rows {
+                let body=group_until;
+                let can_split=track_at(row_tracks,body)=="auto" && breakable_row(laid,body);
+                need+=gap_before(gy,body)+first_row_height(rows_to_draw[body],heights[body],can_split);
+            }
+            // Body rows already reserved the final repeating footer. Even an
+            // overflowing body keeps this footer in the same region.
+            let reserved_footer=drawn && match footer {Some(f)=>r==f.start,None=>false};
+            if !reserved_footer && need+(if flow.used.get() {gap} else {0.0})>flow.room() {
+                let mut fresh_room=flow.geometry.height-flow.geometry.bottom-flow.geometry.top;
+                for b in active {
+                    fresh_room-=span_width(heights,b.start,b.end-b.start,gy)+gap_before(gy,b.end);
+                }
+                let may_progress=flow.used.get() && fresh_room>flow.room()-gap+0.000001;
                 if group_until==r+1 && track_at(row_tracks,r)=="auto" && breakable_row(laid,r) {
-                    draw_row_pieces(flow,r,rows_to_draw[r],heights,p.leading,gap,reserve,draw,next_region,drawn);
+                    draw_row_pieces(flow,r,rows_to_draw[r],heights,p,gap,reserve,draw,next_region,drawn,may_progress);
                     drawn=true;
                     continue;
                 }
-                if flow.used.get() {next_region(r,drawn);drawn=false;}
+                if may_progress {gap=next_region(r,drawn);drawn=false;}
             }
         }
         draw(r,gap,false,rows_to_draw[r],heights);drawn=true;
         for b in bands {
             if b.header && b.end==r+1 {
-                while active.len()>0 && active[active.len()-1].level>=b.level {let _=active.pop();}
-                active.push(b);
+                if b.repeat && short.get(b.start).is_none() {active.push(b);}
             }
         }
     }

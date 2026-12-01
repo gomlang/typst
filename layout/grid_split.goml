@@ -1,5 +1,8 @@
 package layout;
 
+use module::document;
+use module::fonts;
+
 struct RowPiece {
     cells: Vec[LaidCell],
     height: f64,
@@ -20,9 +23,33 @@ fn row_piece(cells: Vec[LaidCell], leading: f64) -> RowPiece {
     RowPiece { cells: out, height }
 }
 
+// An empty fixed-height block may occupy part of each region. Paint each
+// fragment using the same container decoration as a top-level block.
+fn breakable_cell_block(cell: LaidCell) -> Option[document::Content] {
+    if cell.lines.len() != 1 || cell.lines[0].items.len() != 1 { return None }
+    let InlineKind::Frame(_) = cell.lines[0].items[0].kind else { return None };
+    let mut node = cell.prepared.cell.node;
+    while node.kind == "grid.cell" || node.kind == "table.cell" || node.kind == "sequence" || node.kind == "par" {
+        if node.children.len() != 1 { return None }
+        node = node.children[0];
+    }
+    if node.kind == "block" && node.children.is_empty()
+        && property(node, "height", "auto") != "auto" && property(node, "breakable", "true") != "false" {
+        return Some(node)
+    }
+    None
+}
+
+fn block_fragment(book: fonts::FontBook, node: document::Content, line: Line, height: f64, par: Paragraph) -> Line {
+    let item = line.items[0];
+    let frame = sized_container_frame(book, node, item.style, par, Some(height));
+    let items = Vec::from_array([Inline { kind: InlineKind::Frame(frame), ascent: height, descent: 0.0, ..item }]);
+    Line { items, ascent: height, descent: 0.0, ..line }
+}
+
 // Each column starts its own line sequence in the next region. Keep the
 // original track widths and cell insets on every fragment.
-fn split_row(row: RowPiece, space: f64, leading: f64) -> Option[(RowPiece, RowPiece)] {
+fn split_row(book: fonts::FontBook, row: RowPiece, space: f64, par: Paragraph, can_skip: bool) -> Option[(RowPiece, RowPiece)] {
     let head = Vec::new();
     let tail = Vec::new();
     let mut progress = false;
@@ -32,10 +59,23 @@ fn split_row(row: RowPiece, space: f64, leading: f64) -> Option[(RowPiece, RowPi
         let mut height = inset.top + inset.bottom;
         let before = Vec::new();
         let after = Vec::new();
+        let inner = space - height;
+        if let Some(node) = breakable_cell_block(cell) {
+            let line = cell.lines[0];
+            if inner > 0.000001 && line.ascent > inner {
+                before.push(block_fragment(book, node, line, inner, par));
+                after.push(block_fragment(book, node, line, line.ascent - inner, par));
+                head.push(LaidCell { lines: before, ..cell });
+                tail.push(LaidCell { lines: after, ..cell });
+                progress = true;
+                remaining = true;
+                continue;
+            }
+        }
         for i in 0..cell.lines.len() {
             let line = cell.lines[i];
             height += line.ascent + line.descent;
-            if i > 0 { height += leading; }
+            if i > 0 { height += par.leading; }
             if height <= space {
                 before.push(line);
                 progress = true;
@@ -44,11 +84,12 @@ fn split_row(row: RowPiece, space: f64, leading: f64) -> Option[(RowPiece, RowPi
                 remaining = true;
             }
         }
+        if can_skip && before.is_empty() && !after.is_empty() { return None }
         head.push(LaidCell { lines: before, ..cell });
         tail.push(LaidCell { lines: after, ..cell });
     }
     if !progress || !remaining { return None }
-    Some((row_piece(head, leading), row_piece(tail, leading)))
+    Some((row_piece(head, par.leading), row_piece(tail, par.leading)))
 }
 
 fn breakable_row(cells: Vec[LaidCell], row: isize) -> bool {
@@ -59,7 +100,7 @@ fn breakable_row(cells: Vec[LaidCell], row: isize) -> bool {
         if cell.rows != 1 || cell.group != 0 || property(cell.node, "breakable", "true") == "false" {
             return false
         }
-        if entry.lines.len() > 1 { multiple = true; }
+        if entry.lines.len() > 1 || !breakable_cell_block(entry).is_none() { multiple = true; }
     }
     multiple
 }
@@ -69,32 +110,31 @@ fn draw_row_pieces(
     row: isize,
     cells: Vec[LaidCell],
     heights: Vec[f64],
-    leading: f64,
+    par: Paragraph,
     gap: f64,
     reserve: f64,
     draw: (isize, f64, bool, Vec[LaidCell], Vec[f64]) -> (),
-    next_region: (isize, bool) -> (),
+    next_region: (isize, bool) -> f64,
     drawn: bool,
+    may_progress: bool,
 ) {
-    let mut piece = row_piece(cells, leading);
+    let mut piece = row_piece(cells, par.leading);
     let mut top = gap;
     let mut fresh = false;
     while true {
         let available = flow.room() - reserve - (if flow.used.get() { top } else { 0.0 });
         if piece.height > available {
-            if let Some((front, rest)) = split_row(piece, available, leading) {
+            if let Some((front, rest)) = split_row(flow.book, piece, available, par, !fresh && may_progress) {
                 let sizes = heights.copy();
-                sizes[row] = front.height;
+                sizes[row] = available;
                 draw(row, top, false, front.cells, sizes);
-                next_region(row, true);
+                top = next_region(row, true);
                 piece = rest;
-                top = 0.0;
                 fresh = true;
                 continue;
             }
-            if !fresh && flow.used.get() {
-                next_region(row, drawn);
-                top = 0.0;
+            if !fresh && may_progress {
+                top = next_region(row, drawn);
                 fresh = true;
                 continue;
             }

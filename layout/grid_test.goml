@@ -178,3 +178,30 @@ fn explicit_grid_lines_stop_at_merged_cells() {
     }
     testing::assert_eq(segments,1);
 }
+
+#[test]
+fn grid_replaces_headers_before_testing_for_an_orphan() {
+    let previous=document::content("table.header","",Vec::from_array([cell("Old")]),0,0);
+    let next=document::content("table.header","",Vec::from_array([cell("New")]),0,0);
+    let grid=document::content("table","",Vec::from_array([previous,cell("A"),next,cell("B")]),0,0);
+    grid.attrs.set("rows","10pt");
+    let pages=paginate(body(Vec::from_array([grid]),"100pt","36pt"));
+    testing::assert_eq(pages.len(),2);
+    testing::assert_eq(pages[0].runs.len(),2);
+    testing::assert_eq(pages[1].runs[0].text,"New");
+    testing::assert_eq(pages[1].runs[1].text,"B");
+}
+
+#[test]
+fn grid_splits_a_fixed_height_block_above_repeating_footers() {
+    let doc=testing::expect_ok(document::compile("#set page(width:100pt,height:50pt,margin:5pt)\n#grid(grid.header[H],block(width:8pt,height:50pt,fill:red),grid.footer[F])"),"paginated grid block");
+    let pages=paginate(doc);
+    testing::assert(pages.len()>1);
+    let mut height=0.0;
+    for page in pages {
+        for shape in page.shapes {if shape.fill=="#ff4136" {height+=shape.height;}}
+        testing::assert_eq(page.runs[0].text,"H");
+        testing::assert_eq(page.runs[page.runs.len()-1].text,"F");
+    }
+    testing::assert(height>49.99 && height<50.01);
+}
