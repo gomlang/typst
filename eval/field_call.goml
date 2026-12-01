@@ -12,6 +12,9 @@ fn callable(node: Node, value: Value) -> Result[Value, Error] {
         } else {
             Err(error(node, "symbol " + sym.text + " is not callable"))
         },
+        Value::Type(name) if !library::has_constructor(name) => Err(
+            error(node, "type " + values::long_name(name) + " does not have a constructor"),
+        ),
         Value::Func(_) | Value::PluginFunc(_) | Value::Builtin(_) | Value::Type(_) => Ok(value),
         _ => Err(error(node, "expected function, found " + values::describe_type(value))),
     }
@@ -40,6 +43,18 @@ fn field_callee(vm: Vm, access: Node, field: Node, target: Value, name: string) 
         Value::Module(_) | Value::Symbol(_) => {
             let member = at(field, values::field(target, name))?;
             Ok(Some(callable(access, member)?))
+        },
+        Value::Type(type_name) => Err(
+            error(
+                field,
+                "type " + values::long_name(type_name) + " does not contain field `" + name + "`",
+            ),
+        ),
+        Value::Func(_) | Value::PluginFunc(_) => {
+            if name == "with" || name == "where" {
+                return Ok(None)
+            }
+            Err(error(field, "cannot access fields on user-defined functions"))
         },
         Value::Builtin(_) => {
             if name == "where" || name == "with" {
