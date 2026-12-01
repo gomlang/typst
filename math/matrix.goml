@@ -232,6 +232,9 @@ fn augmentation_offsets(text: string, n: isize) -> Vec[isize] {
 
 fn delimiter_text(raw: string) -> string {
     let mut text = raw.trim();
+    if text.starts_with("#") {
+        text = text.byte_slice(1, text.byte_len());
+    }
     if text.starts_with("sym.") {
         text = text.byte_slice(4, text.byte_len());
     }
@@ -245,7 +248,11 @@ fn delimiter_text(raw: string) -> string {
     }
 }
 
-fn delimiter_pair(raw: string) -> (string, string) {
+pub fn delimiter_pair(source: string) -> (string, string) {
+    let mut raw = source.trim();
+    if raw.starts_with("#") {
+        raw = raw.byte_slice(1, raw.byte_len());
+    }
     if raw.len() > 1 && raw.starts_with("(") && raw.ends_with(")") {
         let pair = raw.byte_slice(1, raw.byte_len() - 1).split(",");
         if pair.len() >= 2 {
