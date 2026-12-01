@@ -69,6 +69,17 @@ fn grow_axis(inner: f64, start: string, end: string, em: f64, geometric: f64) ->
     if relative == 1.0 { 0.0 } else { (inner + absolute) / (1.0 - relative) }
 }
 
+fn figure_alt(node: document::Content) -> Option[string] {
+    match values::lookup(node.fields, "alt") {
+        Some(values::Value::Str(value)) => Some(value),
+        Some(values::Value::None) => None,
+        _ => {
+            let value = property(node, "alt", "");
+            if value == "" || value == "none" { None } else { Some(value) }
+        },
+    }
+}
+
 fn figure_parts(node: document::Content, s: Style) -> (Vec[document::Content], Option[isize]) {
     let Some(values::Value::Content(elems)) = values::lookup(node.fields, "caption") else {
         return (node.children, None);
@@ -199,9 +210,12 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     }
     finish_notes(local);
     let child = local.page.get();
-    if figure && child.images.len() == 1 && child.shapes.is_empty() && child.groups.is_empty()
-        && caption_start >= 0 && caption_end > caption_start
-        && caption_end - caption_start == child.runs.len() {
+    let single_image = figure && child.images.len() == 1 && child.shapes.is_empty()
+        && child.groups.is_empty() && caption_end - caption_start == child.runs.len();
+    if single_image {
+        child.images[0] = Image { figure_alt: figure_alt(node), ..child.images[0] };
+    }
+    if single_image && caption_start >= 0 && caption_end > caption_start {
         for i in 0..child.blocks.len() {
             let span = child.blocks[i];
             if span.start == caption_start && span.end == caption_end {
@@ -214,7 +228,7 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     }
     if figure && child.runs.is_empty() && child.images.is_empty() && child.groups.is_empty()
         && !child.shapes.is_empty() {
-        let alt = property(node, "alt", "");
+        let alt = figure_alt(node).unwrap_or("");
         for i in 0..child.shapes.len() {
             child.shapes[i] = Shape { figure: Some(ShapeFigure { alt, first: i == 0 }), ..child.shapes[i] };
         }

@@ -128,6 +128,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub figure_alt: Option[string],
     pub caption_group: Option[Ref[bool]],
     pub families: Vec[string],
     pub language_tag: string,

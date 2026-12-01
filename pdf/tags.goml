@@ -243,7 +243,8 @@ impl PageContent {
                 if self.tags.enabled {
                     let mut marked = false;
                     if let Some(im) = graphic.image {
-                        if im.alt != "" && parent != 0 {
+                        let description = im.figure_alt.unwrap_or(im.alt);
+                        if description != "" && parent != 0 {
                             let bbox = if self.writer.accessible {
                                 let x = im.clip_x;
                                 let y = im.clip_y;
@@ -278,14 +279,15 @@ impl PageContent {
                                 },
                                 None => (parent, kids),
                             };
-                            let alt = pdf_text(im.alt);
+                            let alt = pdf_text(description);
+                            let image_alt = if im.alt == "" { "" } else { f"/Alt {pdf_text(im.alt)}" };
                             let mcid = self.mcids.len();
                             let fig = self.writer.object(
                                 f"<< /Type /StructElem /S /Figure /P {figure_parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {alt} {attr} {lang} >>",
                             );
                             self.mcids.push(fig);
                             figure_kids.write_string(f" {fig} 0 R");
-                            self.commands.write_line(f"/Figure << /MCID {mcid} /Alt {alt} >> BDC");
+                            self.commands.write_line(f"/Figure << /MCID {mcid} {image_alt} >> BDC");
                             marked = true;
                         }
                     }

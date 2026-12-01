@@ -159,6 +159,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         "decode fixture",
     );
     let image = layout::Image {
+        figure_alt: None,
         caption_group: None,
         families: Vec::new(),
         language_tag: "en",
@@ -456,6 +457,7 @@ fn embeds_svg_paths_as_vector_forms() {
     );
     page.images.push(
         layout::Image {
+            figure_alt: None,
             caption_group: None,
             families: Vec::new(),
             language_tag: "en",

@@ -370,6 +370,7 @@ impl Scene {
                     );
                     layer.images.push(
                         layout::Image {
+                            figure_alt: None,
                             caption_group: None,
                             families: self.families,
                             language_tag: "",

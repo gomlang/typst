@@ -45,6 +45,7 @@ fn image_frame(node: document::Content, style: Style) -> Result[Page, string] {
     let page = blank_page(canvas(width, height));
     page.images.push(
         Image {
+            figure_alt: None,
             caption_group: None,
             families: style.families,
             language_tag: language_tag(style),
