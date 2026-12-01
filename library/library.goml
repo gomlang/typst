@@ -50,6 +50,7 @@ pub fn lookup(name: string) -> Option[Value] {
     if name == "math" {
         return Some(math_module())
     }
+    if name=="emoji" {return Some(symbol_module("emoji"))}
     if name == "sym" {
         return Some(symbol_module(""))
     }

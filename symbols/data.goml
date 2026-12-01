@@ -2,6 +2,7 @@ package symbols;
 
 // General symbols from typst/codex 2e43ab9, src/modules/sym.txt.
 fn variants(base: string) -> string {
+    if base.starts_with("emoji.") {return emoji_variants(base.byte_slice(6,base.byte_len()))}
     match base {
         "wj" => "\t⁠",
         "zwj" => "\t‍",

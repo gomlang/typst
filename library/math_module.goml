@@ -66,7 +66,7 @@ pub fn math_binding(name: string) -> Option[Value] {
     if has(MATH_OPERATORS, name) || has(MATH_SPACING, name) {
         return Some(math_fragment("math.fragment", name, Vec::new()))
     }
-    if symbols::keys(name).len() > 0 {
+    if name!="emoji" && symbols::keys(name).len() > 0 {
         return Some(symbol_module(name))
     }
     None

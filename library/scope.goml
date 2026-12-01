@@ -3,7 +3,7 @@ package library;
 use module::values;
 use module::values::{Entry, Value};
 
-const GLOBALS: string = "calc math sym pdf html symbol image rgb luma oklab oklch cmyk black gray silver white navy blue aqua teal eastern purple fuchsia maroon red orange yellow olive green lime left right center start end top bottom horizon ltr rtl ttb btt";
+const GLOBALS: string = "calc math sym emoji pdf html symbol image rgb luma oklab oklch cmyk black gray silver white navy blue aqua teal eastern purple fuchsia maroon red orange yellow olive green lime left right center start end top bottom horizon ltr rtl ttb btt";
 
 pub fn standard(globals: HashMap[string, Value]) -> Value {
     let fields = Vec::new();
