@@ -178,6 +178,22 @@ impl Vm {
         Vm { target, ..self }
     }
 
+    pub fn target_name(self: Vm) -> string {
+        self.target
+    }
+
+    pub fn fresh_scope(self: Vm) -> Vm {
+        Vm {
+            scopes: Vec::from_array([Scope::new()]),
+            flow: Ref::new(Flow::Normal),
+            route: Vec::new(),
+            loops: 0,
+            depth: 0,
+            context_body: false,
+            ..self,
+        }
+    }
+
     pub fn querying(self: Vm, callback: Query) -> Vm {
         Vm { query: Some(callback), ..self }
     }
@@ -217,6 +233,15 @@ impl Vm {
 
     pub fn with_rules(self: Vm, handler: RuleHandler) -> Vm {
         Vm { rules: Some(handler), ..self }
+    }
+
+    // An outer break or return remains pending while a nested sequence
+    // evaluates subsequent operands of the current expression.
+    fn sequence_vm(self: Vm) -> Vm {
+        if self.in_flow() {
+            return Vm { flow: Ref::new(Flow::Normal), ..self }
+        }
+        self
     }
 
     pub fn in_flow(self: Vm) -> bool {

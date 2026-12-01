@@ -22,41 +22,14 @@ impl Vm {
             "CodeBlock" => self.local(false).expr(source, significant(node)[0]),
             "ContentBlock" => self.local(false).expr(source, significant(node)[0]),
             "Markup" | "Raw" | "Equation" | "Math" => match self.markup {
-                Some(handler) => handler(self, source, node),
+                Some(handler) => handler(self.sequence_vm(), source, node),
                 None => Result::Err(error(node, "markup evaluation requires a document context")),
             },
-            "Code" => {
-                let mut result = Value::None;
-                let parts = significant(node);
-                for i in 0..parts.len() {
-                    let child = parts[i];
-                    let v = if child.kind == "SetRule" || child.kind == "ShowRule" {
-                        let Some(handler) = self.rules else {
-                            return Err(error(child, "style evaluation requires a document context"))
-                        };
-                        let start = if i + 1 < parts.len() {
-                            parts[i + 1].start
-                        } else {
-                            child.end
-                        };
-                        let tail = Node {
-                            start,
-                            children: parts.slice(i + 1, parts.len()).to_vec(),
-                            ..node,
-                        };
-                        let styled = handler(self, source, child, tail)?;
-                        return at(child, values::join(result, styled))
-                    } else {
-                        self.expr(source, child)?
-                    };
-                    result = at(child, values::join(result, v))?;
-                    match self.flow.get() {
-                        Flow::Normal => (),
-                        _ => break,
-                    }
-                }
-                Result::Ok(result)
-            },
+            "Code" => self.sequence_vm().eval_sequence(source, node),
+            "SetRule" => Err(error(node, "set is only allowed directly in code and content blocks")),
+            "ShowRule" => Err(
+                error(node, "show is only allowed directly in code and content blocks"),
+            ),
             "Unary" => {
                 let parts = significant(node);
                 let op = spelling(source, parts[0]);
@@ -110,14 +83,19 @@ impl Vm {
                 let binding = parts[1];
                 if binding.kind == "Closure" {
                     let name = spelling(source, significant(binding)[0]);
-                    self.define(name, self.closure(source, binding)?);
+                    let value = self.closure(source, binding)?;
+                    if !self.in_flow() {
+                        self.define(name, value)
+                    }
                 } else {
                     let value = if parts.len() > 2 {
                         self.expr(source, parts[parts.len() - 1])?
                     } else {
                         Value::None
                     };
-                    self.bind(source, binding, value)?;
+                    if !self.in_flow() {
+                        self.bind(source, binding, value)?;
+                    }
                 }
                 Result::Ok(Value::None)
             },
@@ -149,23 +127,25 @@ impl Vm {
                     Result::Ok(Value::None)
                 }
             },
-            "WhileLoop" | "ForLoop" => self.loop_expr(source, node),
+            "WhileLoop" | "ForLoop" => self.sequence_vm().loop_expr(source, node),
             "LoopBreak" | "LoopContinue" => {
                 if self.loops == 0 {
-                    return Result::Err(error(node, f"cannot {text} outside of a loop"))
+                    return Result::Err(error(node, f"cannot {text} outside of loop"))
                 }
-                self.flow.set(
-                    if node.kind == "LoopBreak" {
-                        Flow::Break
-                    } else {
-                        Flow::Continue
-                    },
-                );
+                if !self.in_flow() {
+                    self.flow.set(
+                        if node.kind == "LoopBreak" {
+                            Flow::Break
+                        } else {
+                            Flow::Continue
+                        },
+                    );
+                }
                 Result::Ok(Value::None)
             },
             "FuncReturn" => {
                 if self.depth == 0 {
-                    return Result::Err(error(node, "cannot return outside of a function"))
+                    return Result::Err(error(node, "cannot return outside of function"))
                 }
                 let parts = significant(node);
                 let v = if parts.len() > 1 {
@@ -173,11 +153,46 @@ impl Vm {
                 } else {
                     Option::None
                 };
-                self.flow.set(Flow::Return(v));
+                if !self.in_flow() {
+                    self.flow.set(Flow::Return(v));
+                }
                 Result::Ok(Value::None)
             },
             _ => Result::Err(error(node, "unsupported expression: " + node.kind)),
         }
+    }
+
+    fn eval_sequence(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let mut result = Value::None;
+        let parts = significant(node);
+        for i in 0..parts.len() {
+            let child = parts[i];
+            let v = if child.kind == "SetRule" || child.kind == "ShowRule" {
+                let Some(handler) = self.rules else {
+                    return Err(error(child, "style evaluation requires a document context"))
+                };
+                let start = if i + 1 < parts.len() {
+                    parts[i + 1].start
+                } else {
+                    child.end
+                };
+                let tail = Node {
+                    start,
+                    children: parts.slice(i + 1, parts.len()).to_vec(),
+                    ..node,
+                };
+                let styled = handler(self, source, child, tail)?;
+                return at(child, values::join(result, styled))
+            } else {
+                self.expr(source, child)?
+            };
+            result = at(child, values::join(result, v))?;
+            match self.flow.get() {
+                Flow::Normal => (),
+                _ => break,
+            }
+        }
+        Result::Ok(result)
     }
 
     fn condition(self: Vm, source: string, node: Node) -> Result[bool, Error] {

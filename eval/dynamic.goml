@@ -38,6 +38,7 @@ impl Vm {
             loops: 0,
             depth: 0,
             query: None,
+            inspect: None,
             has_context: false,
             styles: HashMap::new(),
             ..self,

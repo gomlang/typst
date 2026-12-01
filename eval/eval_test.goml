@@ -94,3 +94,12 @@ fn literal_collection_diagnostics() {
     testing::assert_eq(empty.message, "cannot spread dictionary into array");
     expect("(sym.alpha: 1).at(\"α\")", "1");
 }
+
+#[test]
+fn flow_finishes_the_enclosing_expression() {
+    expect("let f()={ let (x,y) = {return 5}; 4 }; f()", "5");
+    expect(
+        "let collect(..xs)=xs.pos(); let f()={ collect(..return, { let x=2; x+3 }, for _ in range(2) {\"B\"}); 0 }; f()",
+        "(5, \"BB\")",
+    );
+}
