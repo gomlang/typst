@@ -315,6 +315,16 @@ fn render_bibliography(node: Content, w: Works) -> Content {
                 node.start,
                 node.end,
             );
+            for (k, v) in node.attrs.entries() {
+                if k.starts_with("heading.") || k.starts_with("text.") {
+                    h.attrs.set(k, v);
+                }
+            }
+            for field in node.fields {
+                if field.key.starts_with("heading.") || field.key.starts_with("text.") {
+                    h.fields.push(field);
+                }
+            }
             h.attrs.set("depth", "1");
             children.push(h);
         }

@@ -92,8 +92,15 @@ fn variable(cx: CitationContext, key: string) -> string {
             }
         },
         "container-title-short" => bib_field(cx.work, "shortjournal"),
-        "collection-title" => bib_field(cx.work, "series"),
-        "page" => text::replace(bib_field(cx.work, "pages"), "-", "–"),
+        "collection-title" => {
+            let series = bib_field(cx.work, "series");
+            if series != "" {
+                series
+            } else {
+                bib_field(cx.work, "maintitle")
+            }
+        },
+        "page" => csl_pages(cx),
         "page-first" => variable(cx, "page").split("–")[0],
         "issue" => bib_field(cx.work, "number"),
         "number" if csl_type(cx.work) == "article-journal" => bib_field(cx.work, "eid"),
@@ -101,6 +108,31 @@ fn variable(cx: CitationContext, key: string) -> string {
         "DOI" | "URL" | "ISBN" | "ISSN" => bib_field(cx.work, text::to_ascii_lowercase(key)),
         _ => bib_field(cx.work, key),
     }
+}
+
+fn csl_pages(cx: CitationContext) -> string {
+    let s = text::replace(bib_field(cx.work, "pages"), "-", "–");
+    let mode = csl::attr(cx.style.root, "page-range-format", "expanded");
+    let parts = s.split("–");
+    if parts.len() != 2 || (mode != "minimal" && mode != "minimal-two") {
+        return s
+    }
+    let first = parts[0];
+    let last = parts[1];
+    if first.len() != last.len() || !num::parse_int_bits(first, 10, 64).is_ok()
+        || !num::parse_int_bits(last, 10, 64).is_ok() {
+        return s
+    }
+    let keep = if mode == "minimal" {
+        1
+    } else {
+        2
+    };
+    let mut i = 0;
+    while i + keep < last.len() && first.byte_slice(i, i + 1) == last.byte_slice(i, i + 1) {
+        i += 1;
+    }
+    first + "–" + last.byte_slice(i, last.len())
 }
 
 fn marked(cx: CitationContext, s: string) -> string {
@@ -136,7 +168,11 @@ fn csl_case(s: string, kind: string) -> string {
                         && " a an the and nor of to at in for on or ".contains(" " + w + " ") {
                         w
                     } else {
-                        titlecase_first(w)
+                        let parts = Vec::new();
+                        for part in w.split("-") {
+                            parts.push(titlecase_first(part));
+                        }
+                        parts.join("-")
                     },
                 );
             }
@@ -234,7 +270,7 @@ fn csl_names(n: csl::Node, cx: CitationContext) -> string {
         let (family, given) = author_parts(person);
         let init = csl_option(name, cx, "initialize-with", "@full");
         let mut g = given;
-        if init != "@full" && given != "" {
+        if init != "@full" && given != "" && csl_option(name, cx, "initialize", "true") != "false" {
             let builder = text::StringBuilder::new();
             for word in given.split(" ") {
                 if word != "" {
@@ -411,6 +447,9 @@ fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
                 let s = if let Some(key) = n.attrs.get("variable") {
                     marked(cx, variable(cx, key))
                 } else if let Some(term) = n.attrs.get("term") {
+                    if term == "no date" {
+                        cx.found.set(cx.found.get() + 1);
+                    }
                     csl::term(
                         cx.style,
                         term,
@@ -425,6 +464,19 @@ fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
                     items = csl_math_text(value, cx);
                 } else {
                     items = plain_csl(value, cx);
+                    let key = csl::attr(n, "variable", "");
+                    if (key == "URL" || key == "DOI") && !items.is_empty() {
+                        let link = content("link", "", items, cx.source.start, cx.source.end);
+                        link.attrs.set(
+                            "dest",
+                            if key == "DOI" {
+                                "https://doi.org/" + s
+                            } else {
+                                s
+                            },
+                        );
+                        items = Vec::from_array([link]);
+                    }
                 }
             }
         },
@@ -648,7 +700,7 @@ fn normalize_csl_punctuation(nodes: Vec[Content], src: Content) -> Vec[Content] 
                 node = Content { text: prev.text + node.text, ..node };
             }
             let mut s = node.text;
-            for pair in[("”,", ",”"), ("”.", ".”"), ("..", "."), (",,", ","), (".,", ",")] {
+            for pair in[("”,", ",”"), ("”.", ".”"), ("..", "."), (",,", ",")] {
                 s = text::replace(s, pair.0, pair.1);
             }
             node = Content { text: s, ..node };
@@ -677,6 +729,9 @@ fn group_citations(items: Vec[Content], w: Works) -> Vec[Content] {
             cite.attrs.set("citation-cluster", group);
             if node_property(cite, "form", "normal") != "none" {
                 out.push(cite);
+            } else if pos + 1 == items.len() && !out.is_empty()
+                && out[out.len() - 1].kind == "space" {
+                let _ = out.pop();
             }
             let mut next = pos + 1;
             while next < items.len() && items[next].kind == "space" {
