@@ -125,7 +125,7 @@ impl PageContent {
                     } else {
                         let mcid = self.mcids.len();
                         let fig = self.writer.object(
-                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K {self.reference(mcid)} /Alt {pdf_text(graphic.alt)} >>",
+                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {pdf_text(graphic.alt)} >>",
                         );
                         self.mcids.push(fig);
                         kids.write_string(f" {fig} 0 R");
@@ -247,6 +247,7 @@ impl PageContent {
         start: isize,
         end: isize,
         role: string,
+        title: string,
         parent: isize,
         siblings: text::StringBuilder,
     ) -> () {
@@ -306,6 +307,8 @@ impl PageContent {
                 let label = "Note" + hex_number(id, 8);
                 self.tags.ids.set(label, id);
                 f"/ID ({label})"
+            } else if title != "" {
+                f"/T {pdf_text(title)}"
             } else {
                 ""
             };
@@ -343,7 +346,7 @@ impl PageContent {
                 items.clear();
                 list = 0;
             }
-            self.block(cursor, span.start, "P", parent, siblings);
+            self.block(cursor, span.start, "P", "", parent, siblings);
             if self.tags.enabled {
                 if let Some(cell) = span.cell {
                     self.table_cell(cell, span);
@@ -378,9 +381,9 @@ impl PageContent {
                     list = self.writer.reserve();
                     siblings.write_string(f" {list} 0 R");
                 }
-                self.block(span.start, span.end, role, list, items);
+                self.block(span.start, span.end, role, "", list, items);
             } else {
-                self.block(span.start, span.end, role, parent, siblings);
+                self.block(span.start, span.end, role, if span.role == "H" {span.title} else {""}, parent, siblings);
             }
             cursor = span.end;
         }
@@ -390,7 +393,7 @@ impl PageContent {
                 f"<< /Type /StructElem /S /L /P {parent} 0 R /K [{items.finish()}] >>",
             );
         }
-        self.block(cursor, self.page.runs.len(), "P", parent, siblings);
+        self.block(cursor, self.page.runs.len(), "P", "", parent, siblings);
         self.draw_before(self.page.runs.len(), parent, siblings);
         if !self.tags.enabled {
             return ""

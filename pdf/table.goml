@@ -51,7 +51,7 @@ impl PageContent {
                 c
             },
         };
-        self.block(span.start, span.end, "P", cell.id, cell.children);
+        self.block(span.start, span.end, "P", "", cell.id, cell.children);
     }
 }
 
@@ -120,7 +120,7 @@ impl TableTree {
                     } else {
                         f"/RowSpan {c.rows} /ColSpan {c.cols}"
                     };
-                    let attributes = f"/A << /O /Table {scope} {spans} {cell_headers(self,cell)} >>";
+                    let attributes = f"/A [<< /O /Table {scope} {spans} {cell_headers(self,cell)} >>]";
                     writer.define(
                         cell.id,
                         f"<< /Type /StructElem /S /{kind} /P {row_id} 0 R /Pg {cell.page} 0 R {identity} {attributes} /K [{cell.children.finish()}] >>",
@@ -142,7 +142,7 @@ impl TableTree {
         let summary = if tag.summary == "" {
             ""
         } else {
-            f"/A << /O /Table /Summary {pdf_text(tag.summary)} >>"
+            f"/A [<< /O /Table /Summary {pdf_text(tag.summary)} >>]"
         };
         writer.define(
             self.id,

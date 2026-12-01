@@ -189,7 +189,7 @@ fn annotation(
         Some(position) => f"/Dest {position}",
         None => {
             let uri = hex::encode_upper(bytes::Bytes::from_string(run.link));
-            f"/A << /S /URI /URI <{uri}> >>"
+            f"/A << /Type /Action /S /URI /URI <{uri}> >>"
         },
     };
     writer.object(
