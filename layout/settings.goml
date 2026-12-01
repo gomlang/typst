@@ -182,6 +182,7 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    expand_layout_height:bool,
     top_edge: string,
     bottom_edge: string,
     leading_rule: string,
@@ -221,6 +222,7 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        expand_layout_height:false,
         artifact:"",
         top_edge:"cap-height",bottom_edge:"baseline",leading_rule:"",
         regions:None,

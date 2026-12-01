@@ -103,3 +103,86 @@ fn box_baseline(node: document::Content, h: f64, natural: f64, em: f64) -> f64 {
     }
     natural - dimension(values::repr(value), em, h, 0.0)
 }
+
+fn substantive_count(nodes: Vec[document::Content]) -> isize {
+    let mut count = 0;
+    for n in nodes {
+        match n.kind {
+            "context.anchor" | "metadata" | "counter.update" | "counter.step" | "state.update" | "space" | "parbreak" => (),
+            _ => {
+                count += 1;
+            },
+        }
+    }
+    count
+}
+
+fn callback_flow(
+    book: fonts::FontBook,
+    blocks: Vec[document::Content],
+    s: Style,
+    p: Paragraph,
+    h: f64,
+    fit: bool,
+) -> Flow {
+    let g = Geometry { fit_width: s.available > 1e90, fit_height: fit, ..canvas(s.available, h) };
+    let local = Flow { region_height: s.region_height, ..flow_in(g, book) };
+    let inner = Style { expand_layout_height: !fit && substantive_count(blocks) == 1, ..s };
+    for part in blocks {
+        block(local, part, inner, p, 0.0);
+    }
+    local
+}
+
+fn callback_frame(book: fonts::FontBook, parts: Vec[document::Content], s: Style, p: Paragraph) -> Page {
+    let expand = s.expand_layout_height && s.height < 1e90;
+    let mut flow = callback_flow(book, parts, s, p, s.height, !expand);
+    let height = if expand {
+        s.height
+    } else {
+        flow.extent_y.get()
+    };
+    if !expand {
+        for part in parts {
+            if part.kind == "place" {
+                flow = callback_flow(book, parts, s, p, height, false);
+                break;
+            }
+        }
+    }
+    let width = if expand && s.available < 1e90 {
+        s.available
+    } else {
+        flow.extent_x.get()
+    };
+    Page { width, height, ..flow.page.get() }
+}
+
+fn shape_block_body(book: fonts::FontBook, node: document::Content, s: Style, expand: bool) -> Inline {
+    let p = paragraph_style(
+        node,
+        s.size,
+        Paragraph {
+            align: "start",
+            linebreaks: "auto",
+            justify: false,
+            leading: s.size * 0.65,
+            spacing: s.size * 1.2,
+        },
+    );
+    let blocks = document::paragraphs(node.children);
+    let local = callback_flow(book, blocks, s, p, s.height, !expand);
+    let frame = Page {
+        width: local.extent_x.get(),
+        height: local.extent_y.get(),
+        ..local.page.get(),
+    };
+    let baseline = local.first_baseline.get().unwrap_or(frame.height);
+    Inline {
+        kind: InlineKind::Frame(frame),
+        width: frame.width,
+        ascent: baseline,
+        descent: frame.height - baseline,
+        style: s,
+    }
+}

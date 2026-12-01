@@ -34,3 +34,13 @@ fn measured_counters_match_first_occurrence_in_grid() {
     let source = "#context { let c=counter(\"n\"); let it=context c.get().first()*h(1pt); grid(columns:5,c.update(17),it,c.update(1),it,c.update(5)); metadata(measure(it).width) }\n#context assert.eq(query(metadata).first().value,17pt)";
     testing::assert_eq(compile_geometry(source).is_ok(), true);
 }
+
+#[test]
+fn lone_layout_child_expands_vertically_for_placements() {
+    let source = "#set page(width:120pt,height:auto,margin:10pt)\n#set text(size:10pt)\n#rect(width:100%,height:50pt,layout(_=>{place(top+left)[1];place(center+horizon)[2];place(bottom+right)[3]}))";
+    let doc = testing::expect_ok(compile_geometry(source), "placement document");
+    let runs = paginate(doc)[0].runs;
+    testing::assert_eq(runs.len(), 3);
+    testing::assert_eq(runs[0].x < runs[1].x && runs[1].x < runs[2].x, true);
+    testing::assert_eq(runs[0].y + 15.0 < runs[1].y && runs[1].y + 15.0 < runs[2].y, true);
+}

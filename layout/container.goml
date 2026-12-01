@@ -151,8 +151,9 @@ fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: 
     } else {
         document::paragraphs(node.children)
     };
+    let child_style=Style {expand_layout_height:height>=0.0 && substantive_count(blocks)==1,..s};
     for part in blocks {
-        block(local, part, s, par, 0.0);
+        block(local, part, child_style, par, 0.0);
     }
     finish_notes(local);
     let raw = local.page.get();

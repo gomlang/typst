@@ -363,7 +363,7 @@ fn paragraph_style(node: document::Content, size: f64, inherited: Paragraph) -> 
         align: attr(
             node,
             "align.alignment",
-            attr(node, "alignment", attr(node, "align", inherited.align)),
+            if node.kind == "place" { inherited.align } else {attr(node, "alignment", attr(node, "align", inherited.align))},
         ),
         linebreaks: attr(node, "par.linebreaks", inherited.linebreaks),
         justify: attr(node, "par.justify", inherited.justify.to_string()) == "true",
@@ -872,7 +872,18 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             || property(node, "inset", "0pt") != "0pt" => {
             container_block(flow, node, style, p, indent);
         },
-        "document" | "sequence" | "layout" | "align" | "block" | "stack" | "page" => {
+        "layout" => {
+            let parts=document::paragraphs(node.children);
+            let mut contains_placements=false;
+            for part in parts {if part.kind=="place" {contains_placements=true;break;}}
+            if style.expand_layout_height || contains_placements {
+                let frame=callback_frame(flow.book,parts,style,p);
+                place_frame(flow,node,style,p,indent,frame);
+            } else {
+                for child in parts {block(flow,child,style,p,indent);}
+            }
+        },
+        "document" | "sequence" | "align" | "block" | "stack" | "page" => {
             for child in document::paragraphs(node.children) {
                 block(flow, child, style, p, indent);
             }
