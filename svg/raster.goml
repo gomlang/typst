@@ -63,7 +63,7 @@ fn clamp_coordinate(value: f64, max: isize) -> isize {
     value.try_to_isize().unwrap_or(0)
 }
 
-struct Canvas { origin_x:f64,origin_y:f64,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],fonts:fonts::FontBook,width: isize, height: isize, pixels: bytes::Bytes, alpha:bytes::Bytes }
+struct Canvas { vector_image:bool,origin_x:f64,origin_y:f64,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],fonts:fonts::FontBook,width: isize, height: isize, pixels: bytes::Bytes, alpha:bytes::Bytes }
 
 // Scan conversion uses a 26.6 subpixel grid for the edge endpoints and
 // 16.16 for intersection stepping, as in the upstream vector renderer.
@@ -194,9 +194,9 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
 }
 
 fn render_surface(page:layout::Page,pixels_per_pt:f64,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],book:fonts::FontBook)->Result[Canvas,string] {
-    render_scene(page,pixels_per_pt,area(0.0,0.0,page.width,page.height),textures,pending_tiles,book)
+    render_scene(page,pixels_per_pt,area(0.0,0.0,page.width,page.height),textures,pending_tiles,book,false)
 }
-fn render_scene(page:layout::Page,pixels_per_pt:f64,viewport:paintgradient::Area,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],book:fonts::FontBook)->Result[Canvas,string] {
+fn render_scene(page:layout::Page,pixels_per_pt:f64,viewport:paintgradient::Area,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],book:fonts::FontBook,vector_image:bool)->Result[Canvas,string] {
     if !(pixels_per_pt > 0.0) { return Err("pixel scale must be positive") }
     let width = raster_dimension(viewport.width * pixels_per_pt)?;
     let height = raster_dimension(viewport.height * pixels_per_pt)?;
@@ -206,7 +206,7 @@ fn render_scene(page:layout::Page,pixels_per_pt:f64,viewport:paintgradient::Area
     for _ in 0..3 * width * height { pixels.push(initial); }
     let alpha=bytes::Bytes::new();
     if page.transparent {for _ in 0..width*height {alpha.push(0);}}
-    let canvas = Canvas {origin_x:-viewport.x*pixels_per_pt,origin_y:-viewport.y*pixels_per_pt,textures,pending_tiles,fonts:book,width, height, pixels,alpha };
+    let canvas = Canvas {vector_image,origin_x:-viewport.x*pixels_per_pt,origin_y:-viewport.y*pixels_per_pt,textures,pending_tiles,fonts:book,width, height, pixels,alpha };
     paint_page(canvas,page,pixels_per_pt,book)?;
     Ok(canvas)
 }
@@ -253,7 +253,7 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
             let scale = run.size * pixels_per_pt / face.units.to_f64();
             let px = x + shaped.x_offset * pixels_per_pt;
             let py = (run.y - shaped.y_offset) * pixels_per_pt;
-            if run.size * pixels_per_pt <= 100.0 {
+            if !canvas.vector_image && run.size * pixels_per_pt <= 100.0 {
                 canvas.paint_glyph(face,shaped.glyph,scale,px,py,fill);
             } else {
                 canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py), fill);

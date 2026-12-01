@@ -1,0 +1,128 @@
+package svg;
+
+use ecosystem::image::{Image, Rect};
+use ecosystem::color::{Nrgba8, Rgba8};
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+struct Weights {
+    first: isize,
+    values: Vec[f64],
+}
+
+fn kernel(offset: f64, upscale: bool) -> f64 {
+    let x = if offset < 0.0 {
+        -offset
+    } else {
+        offset
+    };
+    if upscale {
+        if x < 1.0 {
+            return ((1.5 * x - 2.5) * x) * x + 1.0
+        }
+        if x < 2.0 {
+            return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0
+        }
+        return 0.0
+    }
+    if x == 0.0 {
+        return 1.0
+    }
+    if x >= 3.0 {
+        return 0.0
+    }
+    let angle = math::PI * x;
+    3.0 * math::sin(angle) * math::sin(angle / 3.0) / (angle * angle)
+}
+
+fn weights(input: isize, output: isize, upscale: bool, nearest: bool) -> Vec[Weights] {
+    let step = input.to_f64() / output.to_f64();
+    let scale = higher(step, 1.0);
+    let support = if upscale {
+        2.0 * scale
+    } else {
+        3.0 * scale
+    };
+    let rows: Vec[Weights] = Vec::with_capacity(output);
+    for i in 0..output {
+        let center = (i.to_f64() + 0.5) * step;
+        if nearest {
+            rows.push(
+                Weights {
+                    first: clamp_coordinate(math::floor(center), input - 1),
+                    values: Vec::from_array([1.0]),
+                },
+            );
+            continue
+        }
+        let first = clamp_coordinate(math::floor(center - support), input - 1);
+        let end = clamp_coordinate(math::ceil(center + support), input);
+        let factors: Vec[f64] = Vec::with_capacity(end - first);
+        let mut total = 0.0;
+        for j in first..end {
+            let factor = kernel((j.to_f64() + 0.5 - center) / scale, upscale);
+            factors.push(factor);
+            total += factor;
+        }
+        for j in 0..factors.len() {
+            factors[j] = factors[j] / total;
+        }
+        rows.push(Weights { first, values: factors });
+    }
+    rows
+}
+
+fn texture_size(aspect: f64, width: f64, height: f64, scale: f64) -> Result[(isize, isize), string] {
+    let w = raster_dimension(math::ceil((higher(width, aspect * height) * scale).to_f32().to_f64()))?;
+    let h = raster_dimension(math::ceil((w.to_f64() / aspect).to_f32().to_f64()))?;
+    if w > 268435456 / h {
+        return Err("raster dimensions exceed pixel buffer capacity")
+    }
+    Ok((w, h))
+}
+
+fn resize_image(image: Image, w: isize, h: isize, nearest: bool) -> Result[Image, string] {
+    let sw = image.bounds().width();
+    let sh = image.bounds().height();
+    if w == sw && h == sh {
+        return Ok(image)
+    }
+    let xs = weights(sw, w, w > sw, nearest);
+    let ys = weights(sh, h, w > sw, nearest);
+    let source = image.pixels();
+    let output: Vec[Rgba8] = Vec::with_capacity(w * h);
+    let row: Vec[Sample] = Vec::with_capacity(sw);
+    let zero = Sample { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    for _ in 0..sw {
+        row.push(zero);
+    }
+    for y in ys {
+        for x in 0..sw {
+            let mut sum = zero;
+            for i in 0..y.values.len() {
+                let color = source[(y.first + i) * sw + x].to_nrgba8();
+                let f = y.values[i];
+                sum.r += f * color.red().to_f64();
+                sum.g += f * color.green().to_f64();
+                sum.b += f * color.blue().to_f64();
+                sum.a += f * color.alpha().to_f64();
+            }
+            row[x] = sum;
+        }
+        for x in xs {
+            let mut sum = zero;
+            for i in 0..x.values.len() {
+                let color = row[x.first + i];
+                let f = x.values[i];
+                sum.r += f * color.r;
+                sum.g += f * color.g;
+                sum.b += f * color.b;
+                sum.a += f * color.a;
+            }
+            let byte = |v: f64| clamp_coordinate(v + 0.5, 255).to_u8();
+            output.push(Nrgba8::new(byte(sum.r), byte(sum.g), byte(sum.b), byte(sum.a)).to_rgba8());
+        }
+    }
+    let rect = Rect::new(0, 0, w, h).map_err(|e| e.to_string())?;
+    Image::from_pixels(rect, output).map_err(|e| e.to_string())
+}

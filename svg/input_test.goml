@@ -2,6 +2,7 @@ package svg;
 
 use std::bytes;
 use std::testing;
+use module::media;
 
 #[test]
 fn native_svg_reuses_transformed_path_with_css_and_transparency() -> () {
@@ -13,4 +14,29 @@ fn native_svg_reuses_transformed_path_with_css_and_transparency() -> () {
     testing::assert_eq(filled.alpha(), 255);
     testing::assert_eq(testing::expect_some(img.at(0, 0), "pixel").alpha(), 0);
     testing::assert_eq(testing::expect_some(img.at(8, 3), "pixel").alpha(), 0);
+}
+
+#[test]
+fn image_resize_filters_reconstruct_and_reduce_the_source_samples() -> () {
+    let src = testing::expect_ok(
+        media::raw_image(
+            bytes::Bytes::from_vec(Vec::from_array([0, 0, 0, 255, 255, 255])),
+            2,
+            1,
+            "rgb8",
+        ),
+        "source",
+    );
+    let enlarged = testing::expect_ok(resize_image(src, 4, 1, false), "Catmull–Rom");
+    let expected = [0, 53, 202, 255];
+    for i in 0..4 {
+        testing::assert_eq(
+            testing::expect_some(enlarged.at(i, 0), "pixel").red().to_isize(),
+            expected[i],
+        );
+    }
+    let reduced = testing::expect_ok(resize_image(src, 1, 1, false), "Lanczos");
+    testing::assert_eq(testing::expect_some(reduced.at(0, 0), "pixel").red(), 128);
+    let nearest = testing::expect_ok(resize_image(src, 4, 1, true), "nearest");
+    testing::assert_eq(testing::expect_some(nearest.at(1, 0), "pixel").red(), 0);
 }

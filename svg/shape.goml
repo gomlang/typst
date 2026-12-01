@@ -94,7 +94,7 @@ impl Canvas {
         if fill.visible() {
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, x, y, w, h, ellipse, false);
-            self.paint_scan(edges,fill,false,ellipse);
+            self.paint_scan(edges,fill,false,ellipse || self.vector_image);
         }
         if stroke.visible() && half > 0.0 {
             let edges: Vec[Edge] = Vec::new();

@@ -41,7 +41,7 @@ impl Canvas {
                 if self.pending_tiles.contains(key) {return Err("recursive tiling")}
                 self.pending_tiles[key]=true;
                 let frame=layout::Page{width:tile.width+tile.gap_x,height:tile.height+tile.gap_y,transparent:true,..tile.frame.get()};
-                let rendered=render_surface(frame,scale,self.textures,self.pending_tiles,self.fonts);
+                let rendered=render_scene(frame,scale,area(0.0,0.0,frame.width,frame.height),self.textures,self.pending_tiles,self.fonts,self.vector_image);
                 self.pending_tiles.remove(key);
                 let c=rendered?;
                 let t=Texture{w:c.width,h:c.height,pixels:c.pixels,alpha:c.alpha};

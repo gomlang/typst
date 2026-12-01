@@ -38,31 +38,20 @@ fn sample(data: Image, x: isize, y: isize, w: isize, h: isize) -> Sample {
     Sample {r:color.red().to_f64(),g:color.green().to_f64(),b:color.blue().to_f64(),a:color.alpha().to_f64()}
 }
 
-fn lerp(a: Sample,b: Sample,t:f64) -> Sample {
-    Sample {r:a.r+(b.r-a.r)*t,g:a.g+(b.g-a.g)*t,b:a.b+(b.b-a.b)*t,a:a.a+(b.a-a.a)*t}
-}
-
-fn resample(image: Image, x: f64, y: f64, w: isize, h: isize, nearest: bool) -> Sample {
-    let px = math::floor(x).try_to_isize().unwrap_or(0);
-    let py = math::floor(y).try_to_isize().unwrap_or(0);
-    let fx = x - px.to_f64();
-    let fy = y - py.to_f64();
-    if nearest {
-        return sample(image, if fx < 0.5 {px} else {px+1}, if fy < 0.5 {py} else {py+1}, w,h)
-    }
-    lerp(lerp(sample(image,px,py,w,h),sample(image,px+1,py,w,h),fx),
-        lerp(sample(image,px,py+1,w,h),sample(image,px+1,py+1,w,h),fx),fy)
-}
-
 impl Canvas {
     fn draw_image(self: Canvas, item: layout::Image, scale: f64) -> Result[(),string] {
         if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
         let (data,mime)=media::web_data(item.data,item.mime,item.page)?;
         let img=if mime=="image/svg+xml" {
-            let width=raster_dimension(item.width*scale)?;
-            let height=raster_dimension(item.height*scale)?;
+            let info=media::identify(data)?;
+            let (width,height)=texture_size(info.width/info.height,item.width,item.height,scale)?;
             match raster_svg_with(data,width,height,item.families) {Ok(img)=>img,Err(_)=>media::render_svg(data,width,height)?}
-        } else {media::decode(data,mime)?};
+        } else {
+            let raw=media::decode(data,mime)?;
+            let aspect=raw.bounds().width().to_f64()/raw.bounds().height().to_f64();
+            let (width,height)=texture_size(aspect,item.width,item.height,scale)?;
+            resize_image(raw,width,height,item.scaling=="pixelated")?
+        };
         let w = img.bounds().width();
         let h = img.bounds().height();
         let l = self.origin_x + scale * if item.x > item.clip_x {item.x} else {item.clip_x};
@@ -73,7 +62,7 @@ impl Canvas {
             let sy = ((y.to_f64()+0.5-self.origin_y)/scale - item.y)*h.to_f64()/item.height - 0.5;
             for x in clamp_coordinate(math::ceil(l - 0.5),self.width)..clamp_coordinate(math::ceil(r - 0.5),self.width) {
                 let sx = ((x.to_f64()+0.5-self.origin_x)/scale - item.x)*w.to_f64()/item.width - 0.5;
-                let src = resample(img,sx,sy,w,h,item.scaling == "pixelated");
+                let src = sample(img,math::floor(sx+0.5).try_to_isize().unwrap_or(0),math::floor(sy+0.5).try_to_isize().unwrap_or(0),w,h);
                 let i = 3 * (y*self.width+x);
                 self.cover(i/3,src.a/255.0);
                 let keep = 1.0 - src.a/255.0;
@@ -95,7 +84,7 @@ fn raster_svg_with(data:bytes::Bytes,width:isize,height:isize,families:Vec[strin
     let frame=layout::Group{before:0,frame:Ref::new(scene),a:width.to_f64()/scene.width,b:0.0,c:0.0,
         d:height.to_f64()/scene.height,e:0.0,f:0.0,clip_width:-1.0,clip_height:-1.0};
     let page=layout::Page{width:width.to_f64(),height:height.to_f64(),groups:Vec::from_array([frame]),..scene};
-    let surface=render_surface(page,1.0,HashMap::new(),HashMap::new(),fonts::FontBook::system())?;
+    let surface=render_scene(page,1.0,area(0.0,0.0,page.width,page.height),HashMap::new(),HashMap::new(),fonts::FontBook::system(),true)?;
     let pixels:Vec[Rgba8]=Vec::with_capacity(width*height);
     for i in 0..width*height {
         let alpha=surface.alpha.get(i);

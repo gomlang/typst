@@ -88,7 +88,7 @@ impl Canvas {
         let y1=clamp_coordinate(math::ceil((device.y+device.height)*scale+self.origin_y),self.height);
         if x0>=x1 || y0>=y1 {return Ok(())}
         let density=scale*higher(math::sqrt(g.a*g.a+g.b*g.b),math::sqrt(g.c*g.c+g.d*g.d));
-        let surface=render_scene(layout::Page{transparent:true,..g.frame.get()},density,local,HashMap::new(),self.pending_tiles,self.fonts)?;
+        let surface=render_scene(layout::Page{transparent:true,..g.frame.get()},density,local,HashMap::new(),self.pending_tiles,self.fonts,self.vector_image)?;
         for y in y0..y1 {
             for x in x0..x1 {
                 let dx=(x.to_f64()+0.5-self.origin_x)/scale-g.e;
