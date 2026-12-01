@@ -11,7 +11,7 @@ fn pdf_attach(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
         return Err("expected file path")
     };
     let Value::Bytes(_) = args[1] else {
-        return Err(f"expected bytes, found {values::type_name(args[1])}")
+        return Err(f"expected bytes, found {values::describe_type(args[1])}")
     };
     let fields = Vec::from_array(
         [Entry { key: "path", value: Value::Str(path) }, Entry { key: "data", value: args[1] }],

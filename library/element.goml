@@ -1,6 +1,7 @@
 package library;
 
 use module::values;
+use std::unicode;
 use module::values::{Value, Element, Entry};
 
 fn children_of(value: Value) -> Result[Vec[Element], string] {
@@ -147,4 +148,20 @@ fn shape_stroke(value:Value) -> Result[Value,string] {
         Value::None|Value::Auto=>Ok(value),
         _=>values::make_stroke(Vec::from_array([value]),Vec::new()),
     }
+}
+
+fn case_elements(items:Vec[Element], upper:bool)->Vec[Element] {
+    let out=Vec::new();
+    for item in items {
+        let mut value=item.text;
+        let fields=item.fields.copy();
+        if item.name=="text" || item.name=="symbol" {
+            value=if upper {unicode::uppercase(value)} else {unicode::lowercase(value)};
+            values::insert_entry(fields,"text",Value::Str(value));
+        }
+        let children=case_elements(item.children,upper);
+        if values::lookup(fields,"body").is_some() {values::insert_entry(fields,"body",Value::Content(children));}
+        out.push(Element{text:value,fields,children,..item});
+    }
+    out
 }

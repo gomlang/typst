@@ -178,6 +178,8 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     arity(args, count, count)?;
     for arg in args {
         if let Value::Decimal(_) = arg {
+            if has("gcd lcm fact perm binom even odd",key) {return Err(expected("integer",arg))}
+            if has("sin cos tan",key) {return Err(expected("integer, float, or angle",arg))}
             return values::decimal_calc(key, args, named).map_err(
                 |msg| match msg {
                     "number too large" => "the result is too large",
