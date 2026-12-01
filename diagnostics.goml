@@ -9,10 +9,48 @@ use module::syntax;
 use module::values;
 use module::world;
 use std::io;
+use std::path;
 use std::env;
 use std::text;
 
 static DIAGNOSTIC_FORMAT: OnceCell[string] = OnceCell::new();
+
+fn short_diagnostics() -> bool {
+    DIAGNOSTIC_FORMAT.get_or_init(|| "human") == "short"
+}
+
+fn diagnostic_ranges() -> bool {
+    env::var_structured("TYPST_TEST_RANGES").unwrap_or("") == "1"
+}
+
+fn display_path(name: string) -> string {
+    if path::is_absolute(name) {
+        let cwd = env::current_dir_structured().unwrap_or(".");
+        return path::relative(cwd, name).unwrap_or(name)
+    }
+    name
+}
+
+fn trace_excerpt(point: eval::Tracepoint) -> Option[string] {
+    let loc = point.source;
+    let lines = syntax::Lines::new(loc.text);
+    let (line, col) = lines.byte_to_line_column(point.start)?;
+    let _ = lines.byte_to_line_column(point.end)?;
+    if point.end < point.start { return None }
+    let excerpt = loc.text.byte_slice(point.start, point.end);
+    let parts = text::lines(excerpt);
+    let mut first = if parts.is_empty() { "" } else { parts[0] };
+    if parts.len() > 1 {
+        let tail = parts[parts.len() - 1];
+        if tail != "" && text::trim_end(tail) == tail {
+            let mut last = ' ';
+            for c in tail.chars() { last = c; }
+            first += "…" + last.to_string();
+        }
+    }
+    let name = display_path(loc.name);
+    Some(f"  {point.message} at {name}:{line+1}:{col}\n    {first}")
+}
 
 fn message_at(
     name: string,
@@ -23,9 +61,10 @@ fn message_at(
     start: isize,
     end: isize,
 ) -> string {
+    let name = display_path(name);
     let (line, col) = lines.byte_to_line_column(start).unwrap_or((0, 0));
-    if DIAGNOSTIC_FORMAT.get_or_init(|| "human") == "short" {
-        if env::var_structured("TYPST_TEST_RANGES").unwrap_or("") == "1" {
+    if short_diagnostics() {
+        if diagnostic_ranges() {
             return f"{name}:{line+1}:{col}: {severity}: [{start}..{end}] {message}"
         }
         return f"{name}:{line+1}:{col}: {severity}: {message}"
@@ -48,7 +87,7 @@ fn message_at(
     let gutter = text::repeat(" ", label.len());
     let mark = text::repeat(" ", col) + text::repeat("^", width);
     let excerpt = source.byte_slice(lo, stop);
-    f"{severity}: {message}\n{gutter} ┌─ {name}:{line+1}:{col+1}\n{gutter} │\n{label} │ {excerpt}\n{gutter} │ {mark}"
+    f"{severity}: {message}\n{gutter} ┌─ {name}:{line+1}:{col}\n{gutter} │\n{label} │ {excerpt}\n{gutter} │ {mark}"
 }
 
 fn diagnostic(name: string, source: string, error: eval::Error) -> string {
@@ -62,13 +101,27 @@ fn diagnostic(name: string, source: string, error: eval::Error) -> string {
     for item in error.secondary {
         parts.push(message_at(name, source, lines, "error", item.message, item.start, item.end));
     }
-    for item in error.hints {
-        parts.push(message_at(name, source, lines, "hint", item.message, item.start, item.end));
+    if !error.hints.is_empty() && !short_diagnostics() {
+        let (line, _) = lines.byte_to_line_column(error.start).unwrap_or((0, 0));
+        parts.push(text::repeat(" ", (line + 1).to_string().len()) + " │");
     }
+    for item in error.hints {
+        if !short_diagnostics() || diagnostic_ranges() {
+            parts.push(message_at(name, source, lines, "hint", item.message, item.start, item.end));
+        }
+    }
+    if !short_diagnostics() { parts.push(""); }
     for point in error.trace {
         let loc = point.source;
-        parts.push(message_at(loc.name,loc.text,syntax::Lines::new(loc.text),"help",point.message,point.start,point.end));
+        if short_diagnostics() {
+            if diagnostic_ranges() {
+                parts.push(message_at(loc.name,loc.text,syntax::Lines::new(loc.text),"help",point.message,point.start,point.end));
+            }
+        } else if let Some(rendered) = trace_excerpt(point) {
+            parts.push(rendered);
+        }
     }
+    if !error.trace.is_empty() && !short_diagnostics() { parts.push(""); }
     for related in error.related {parts.push(diagnostic(name,source,related));}
     parts.join("\n")
 }
@@ -109,7 +162,12 @@ fn report_syntax(
                 ),
             ],
         );
+        if !d.hints.is_empty() && !short_diagnostics() {
+            let (line, _) = lines.byte_to_line_column(d.start).unwrap_or((0, 0));
+            parts.push(text::repeat(" ", (line + 1).to_string().len()) + " │");
+        }
         for h in d.hints {
+            if short_diagnostics() && !diagnostic_ranges() { break }
             parts.push(
                 message_at(
                     name,
@@ -130,6 +188,7 @@ fn report_syntax(
                 ),
             );
         }
+        if !short_diagnostics() { parts.push(""); }
         if d.is_error {
             errors.push(parts.join("\n"));
         } else {

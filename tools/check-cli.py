@@ -42,6 +42,18 @@ def check(binary, root):
     assert evaluate('lorem(4)') == "Lorem ipsum dolor sit."
     assert evaluate('numbering("1", 0)') == "0"
 
+    (root / "trace.typ").write_text('#let fail() = panic("bad")\n#fail(\n)\n')
+    for style in ("human", "short"):
+        result = subprocess.run(
+            [binary, "compile", "--diagnostic-format", style, "trace.typ"],
+            cwd=root, env=env, text=True, capture_output=True,
+        )
+        assert result.returncode != 0 and "panicked with" in result.stderr, result.stderr
+        if style == "short":
+            assert len(result.stderr.splitlines()) == 1, result.stderr
+        else:
+            assert re.search(r"  while calling `fail` at .*trace\.typ:2:1\n    fail\(…\)", result.stderr), result.stderr
+
     (root / "formats.typ").write_text("#set page(width: 72pt, height: 72pt, margin: 0pt)\n"
                                       "#set format.png(ppi: 36)\n#set format.svg(pretty: true)\n"
                                       "#set html(pretty: true)\nHi")
