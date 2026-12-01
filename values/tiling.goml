@@ -45,7 +45,7 @@ pub fn construct_tiling(args:Vec[Value],named:Vec[Entry]) -> Result[Tiling,strin
     let mut offset=(0.0,0.0);
     let mut offset_ratio=(0.0,0.0);
     let mut angle=0.0;
-    let mut relative="auto";
+    let mut relative="";
     for e in named {
         match (e.key,e.value) {
             ("size",Value::Auto)=>(),
