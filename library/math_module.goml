@@ -127,6 +127,9 @@ pub fn math_source(v: Value) -> string {
 
 fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     let fields = named.copy();
+    for field in named {
+        check_math_setting("math." + name, field.key, field.value)?;
+    }
     if name == "equation" || name == "text" {
         arity(args, 1, 1)?;
         values::insert_entry(fields, "body", args[0]);
@@ -154,6 +157,9 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
             max = 2;
         },
         _ => {},
+    }
+    if name == "binom" && args.len() == 1 {
+        return Err("missing argument: lower")
     }
     arity(args, min, max)?;
     let parts = Vec::new();
@@ -192,15 +198,7 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
         },
         "accent" => {
             fields.push(Entry { key: "base", value: arg_content(0) });
-            let mark = match args[1] {
-                Value::Symbol(sym) => sym.text,
-                Value::Str(text) => text,
-                Value::Content(items) if items.len() == 1 => items[0].text,
-                _ => return Err("expected accent, found " + values::type_name(args[1])),
-            };
-            fields.push(
-                Entry { key: "accent", value: Value::Str(combining_accent(mark).unwrap_or(mark)) },
-            );
+            fields.push(Entry { key: "accent", value: Value::Str(accent_character(args[1])?) });
         },
         "attach" => {
             fields.push(Entry { key: "base", value: arg_content(0) });
@@ -212,7 +210,7 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
                 }
             }
         },
-        "mat" => fields.push(Entry { key: "rows", value: Value::Array(args) }),
+        "mat" => fields.push(Entry { key: "rows", value: matrix_rows(args)? }),
         "vec" | "cases" => {
             let items = Vec::new();
             for v in args {

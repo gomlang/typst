@@ -1,4 +1,4 @@
-package math;
+package symbols;
 
 // Unicode mathematical classes from unicode-math-class, as pinned by Typst.
 pub fn class(ch: char) -> string {

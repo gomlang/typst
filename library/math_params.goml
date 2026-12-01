@@ -1,0 +1,113 @@
+package library;
+
+use module::symbols;
+use module::values;
+use module::values::{Value};
+
+fn check_delimiter(value: Value) -> Result[(), string] {
+    let mut symbol = false;
+    let text = match value {
+        Value::None => return Ok(()),
+        Value::Str(v) => v,
+        Value::Symbol(s) => {
+            symbol = true;
+            s.text
+        },
+        _ => return Err("expected none, string, or symbol, found " + values::type_name(value)),
+    };
+    if text.len() != 1 {
+        return Err(
+            if symbol {
+                "expected a single-codepoint symbol"
+            } else {
+                "expected exactly one character"
+            },
+        )
+    }
+    let class = symbols::class(text.get(0));
+    if class != "o" && class != "c" && class != "f" {
+        return Err("invalid delimiter: " + values::repr(Value::Str(text)))
+    }
+    Ok(())
+}
+
+pub fn check_math_setting(target: string, key: string, value: Value) -> Result[(), string] {
+    if has("math.vec math.mat math.cases", target) && key == "delim" {
+        if let Value::Array(pair) = value {
+            if pair.len() != 2 {
+                return Err("expected 2 delimiters, found " + pair.len().to_string())
+            }
+            for part in pair {
+                check_delimiter(part)?;
+            }
+        } else {
+            check_delimiter(value)?;
+        }
+    }
+    if target == "math.equation" && key == "number-align" {
+        if let Value::Alignment(x, y) = value {
+            if x == "center" {
+                return Err("expected start, end, left, or right")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn accent_character(v: Value) -> Result[string, string] {
+    let text = match v {
+        Value::Symbol(sym) => sym.text,
+        Value::Str(text) => text,
+        Value::Content(items) if items.len() == 1 && items[0].name == "symbol" => items[0].text,
+        Value::Content(_) => return Err("expected a single-codepoint symbol"),
+        _ => return Err("expected string or content, found " + values::type_name(v)),
+    };
+    if let Some(accent) = combining_accent(text) {
+        return Ok(accent)
+    }
+    if text.len() == 1 {
+        return Ok(text)
+    }
+    if let Value::Content(_) = v {
+        return Err("expected a single-codepoint symbol")
+    }
+    Err("expected exactly one character")
+}
+
+fn matrix_rows(args: Vec[Value]) -> Result[Value, string] {
+    let rows: Vec[Vec[Value]] = Vec::new();
+    let mut two_dimensional = false;
+    for v in args {
+        if let Value::Array(_) = v {
+            two_dimensional = true;
+        }
+    }
+    if two_dimensional {
+        for v in args {
+            let Value::Array(row) = v else {
+                return Err("expected array, found " + values::type_name(v))
+            };
+            rows.push(row);
+        }
+    } else {
+        rows.push(args);
+    }
+    let mut width = 0;
+    for row in rows {
+        if row.len() > width {
+            width = row.len();
+        }
+    }
+    let converted = Vec::new();
+    for row in rows {
+        let cells = Vec::new();
+        for v in row {
+            cells.push(math_content_value(v));
+        }
+        while cells.len() < width {
+            cells.push(Value::Content(Vec::new()));
+        }
+        converted.push(Value::Array(cells));
+    }
+    Ok(Value::Array(converted))
+}
