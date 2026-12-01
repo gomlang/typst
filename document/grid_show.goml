@@ -139,6 +139,15 @@ fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(str
         if key == "stroke" {
             for side in["left", "right", "top", "bottom"] {
                 cell.node.attrs.set("stroke." + side, scalar(cell_side(value, side)));
+                let custom = cell_side(explicit, side);
+                let source = if values::equal(custom, Value::Auto) {
+                    cell_side(set, side)
+                } else {
+                    custom
+                };
+                if !values::equal(source, Value::Auto) && !values::equal(source, Value::None) {
+                    cell.node.attrs.set("stroke-override." + side, "true");
+                }
             }
         }
     }

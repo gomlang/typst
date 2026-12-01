@@ -93,6 +93,15 @@ fn resolve_paints(n: document::Content, paints: Paints) -> document::Content {
         attrs.set(k, v);
     }
     for entry in n.fields {
+        if entry.key == "stroke" && (n.kind == "grid.cell" || n.kind == "table.cell") {
+            if let values::Value::Dict(sides) = entry.value {
+                for side in sides {
+                    if let Some(spec) = frame_paint(side.value, paints) {
+                        attrs.set("stroke." + side.key, spec);
+                    }
+                }
+            }
+        }
         if entry.key == "fill" || entry.key == "stroke" || entry.key.ends_with(".fill")
             || entry.key.ends_with(".stroke") {
             if let Some(value) = frame_paint(entry.value, paints) {

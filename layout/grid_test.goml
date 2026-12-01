@@ -40,7 +40,7 @@ fn tracks_spans_and_borders() {
     table.attrs.set("gutter", "2pt");
     let pages = paginate(body(Vec::from_array([table]), "100pt", "auto"));
     testing::assert_eq(pages.len(), 1);
-    testing::assert_eq(pages[0].rules.len(), 12);
+    testing::assert_eq(pages[0].shapes.len(), 12);
     testing::assert_eq(pages[0].runs[0].x, 7.0);
     testing::assert_eq(pages[0].runs[1].x, 39.0);
     testing::assert_eq(pages[0].runs[2].y > pages[0].runs[1].y, true);
@@ -56,10 +56,13 @@ fn explicit_grid_rule_replaces_the_cell_strokes_in_its_range() {
     let table=document::content("table","",Vec::from_array([cell("A"),cell("B"),row,off]),0,0);
     table.attrs.set("columns","(20pt, 20pt)");
     let page=paginate(body(Vec::from_array([table]),"80pt","auto"))[0];
-    testing::assert_eq(page.shapes.len(),2);
-    testing::assert_eq(page.shapes[0].fill,"#ff4136");
-    testing::assert_eq(page.shapes[0].height,2.0);
-    testing::assert_eq(page.rules.len(),5);
+    testing::assert_eq(page.shapes.len(),4);
+    let explicit=page.shapes[3];
+    testing::assert_eq(explicit.kind,"line");
+    testing::assert_eq(explicit.stroke,"#ff4136");
+    testing::assert_eq(explicit.thickness,2.0);
+    testing::assert_eq(explicit.height,0.0);
+    testing::assert_eq(explicit.width,42.0);
 }
 
 #[test]
@@ -167,8 +170,8 @@ fn explicit_grid_lines_stop_at_merged_cells() {
     let page = paginate(testing::expect_ok(document::compile(source),"merged grid rules"))[0];
     let mut segments = 0;
     for shape in page.shapes {
-        testing::assert(shape.fill != "#ff4136");
-        if shape.fill == "#0074d9" {
+        testing::assert(shape.stroke != "#ff4136");
+        if shape.stroke == "#0074d9" {
             testing::assert_eq(shape.width,21.0);
             segments+=1;
         }

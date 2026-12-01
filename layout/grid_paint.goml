@@ -1,0 +1,311 @@
+package layout;
+
+use std::collections;
+use std::math;
+use module::values;
+
+struct GridPen {
+    color: string,
+    width: f64,
+    fields: Vec[values::Entry],
+    em: f64,
+    key: string,
+    priority: isize,
+}
+
+struct GridStroke {
+    horizontal: bool,
+    axis: f64,
+    start: f64,
+    end: f64,
+    pen: GridPen,
+}
+
+struct GridPaint {
+    fills: Page,
+    strokes: Vec[GridStroke],
+    first_shape: isize,
+    first_run: isize,
+}
+
+fn grid_layers(page: Page) -> GridPaint {
+    GridPaint {
+        fills: blank_page(canvas(0.0, 0.0)),
+        strokes: Vec::new(),
+        first_shape: page.shapes.len(),
+        first_run: page.runs.len(),
+    }
+}
+
+// Thickness and paint are compared after resolving them to page units.
+// Only the remaining options distinguish otherwise continuous segments.
+fn grid_pen_options_key(fields: Vec[values::Entry]) -> string {
+    let options = Vec::new();
+    for field in fields {
+        if field.key != "thickness" && field.key != "paint" { options.push(field); }
+    }
+    values::repr(values::Value::Stroke(options))
+}
+
+fn grid_pen(spec: string, value: values::Value, size: f64, priority: isize) -> GridPen {
+    let (color, width) = stroke(spec, "#000000", size);
+    let fields = match values::make_stroke(Vec::from_array([value]), Vec::new()) {
+        Ok(values::Value::Stroke(entries)) => entries,
+        _ => Vec::new(),
+    };
+    GridPen {
+        color,
+        width,
+        priority,
+        fields,
+        em: size,
+        key: grid_pen_options_key(fields),
+    }
+}
+
+fn fold_grid_pen(top: GridPen, base: GridPen) -> GridPen {
+    if top.color == "none" || base.color == "none" {
+        return top
+    }
+    if top.fields.is_empty() {
+        return top
+    }
+    let fields = base.fields.copy();
+    for item in top.fields {
+        values::insert_entry(fields, item.key, item.value);
+    }
+    let width = if values::lookup(top.fields, "thickness").is_some() {
+        top.width
+    } else {
+        base.width
+    };
+    let color = if values::lookup(top.fields, "paint").is_some() {
+        top.color
+    } else {
+        base.color
+    };
+    GridPen { color, width, fields, key: grid_pen_options_key(fields), ..top }
+}
+
+fn grid_stroke(
+    strokes: Vec[GridStroke],
+    horizontal: bool,
+    x: f64,
+    y: f64,
+    length: f64,
+    pen: GridPen,
+) {
+    if length <= 0.0 || (pen.color == "none" && pen.priority < 2) {
+        return
+    }
+    let start = if horizontal {
+        x
+    } else {
+        y
+    };
+    strokes.push(
+        GridStroke {
+            horizontal,
+            axis: if horizontal {
+                y
+            } else {
+                x
+            },
+            start,
+            end: start + length,
+            pen,
+        },
+    );
+}
+
+fn grid_abs(value: f64) -> f64 {
+    if value < 0.0 {
+        -value
+    } else {
+        value
+    }
+}
+
+fn compare_grid_coord(a: f64, b: f64) -> isize {
+    if a < b {
+        -1
+    } else if a > b {
+        1
+    } else {
+        0
+    }
+}
+
+struct GridLineEvent {
+    index: isize,
+    axis: f64,
+    horizontal: bool,
+    offset: f64,
+    start: bool,
+}
+
+fn same_grid_coord(a: f64, b: f64) -> bool {
+    grid_abs(a - b) < 1e-8
+}
+
+fn grid_event_order(a: GridLineEvent, b: GridLineEvent) -> isize {
+    if a.horizontal != b.horizontal {
+        if a.horizontal { return 1 } else { return -1 }
+    }
+    // Shared edges may differ by a few ulps when placed from opposite sides.
+    let axis = compare_grid_coord(
+        math::floor(a.axis * 1e8 + 0.5),
+        math::floor(b.axis * 1e8 + 0.5),
+    );
+    if axis != 0 { return axis }
+    compare_grid_coord(a.offset, b.offset)
+}
+
+// On each line, fold all overlapping borders from the grid, its cells and
+// explicit rules over the interval for which their set is unchanged.
+fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
+    let events: Vec[GridLineEvent] = Vec::new();
+    for i in 0..strokes.len() {
+        let s = strokes[i];
+        let event = GridLineEvent {
+            index: i,
+            horizontal: s.horizontal,
+            axis: s.axis,
+            offset: s.start,
+            start: true,
+        };
+        events.push(event);
+        events.push(GridLineEvent { offset: s.end, start: false, ..event });
+    }
+    collections::stable_sort_by(events, grid_event_order);
+    let lines: Vec[GridStroke] = Vec::new();
+    let active: Vec[isize] = Vec::new();
+    let mut prev = 0.0;
+    for e in events {
+        if !active.is_empty() && e.offset > prev && !same_grid_coord(e.offset, prev) {
+            let mut pen = strokes[active[0]].pen;
+            for i in 1..active.len() {
+                pen = fold_grid_pen(strokes[active[i]].pen, pen);
+            }
+            if pen.color != "none" && pen.width > 0.0 {
+                let mut append = true;
+                if !lines.is_empty() {
+                    let last = lines.len() - 1;
+                    let other = lines[last];
+                    if other.horizontal == e.horizontal && same_grid_coord(other.axis, e.axis)
+                        && same_grid_coord(other.end, prev)
+                        && other.pen.width == pen.width
+                        && other.pen.color == pen.color
+                        && other.pen.key == pen.key
+                        && other.pen.priority == pen.priority {
+                        lines[last] = GridStroke { end: e.offset, ..other };
+                        append = false;
+                    }
+                }
+                if append {
+                    lines.push(
+                        GridStroke {
+                            start: prev,
+                            end: e.offset,
+                            axis: e.axis,
+                            horizontal: e.horizontal,
+                            pen,
+                        },
+                    );
+                }
+            }
+        }
+        if e.start {
+            let mut i = 0;
+            while i < active.len() {
+                let a = active[i];
+                if strokes[a].pen.priority > strokes[e.index].pen.priority
+                    || (strokes[a].pen.priority == strokes[e.index].pen.priority && a > e.index) {
+                    break
+                }
+                i += 1;
+            }
+            active.insert(i, e.index);
+        } else {
+            for i in 0..active.len() {
+                if active[i] == e.index {
+                    let _ = active.remove(i);
+                    break;
+                }
+            }
+        }
+        prev = e.offset;
+    }
+    lines
+}
+
+fn finish_grid_layers(page: Page, layers: GridPaint) {
+    if layers.strokes.is_empty() && layers.fills.shapes.is_empty() {
+        return
+    }
+    let foreground = Vec::new();
+    for i in layers.first_shape..page.shapes.len() {
+        foreground.push(page.shapes[i]);
+    }
+    page.shapes.truncate(layers.first_shape);
+    for fill in layers.fills.shapes {
+        page.shapes.push(Shape { before: layers.first_run, ..fill });
+    }
+    let lines = collapse_grid_strokes(layers.strokes);
+    // Paint wider and higher-priority strokes last. The stable input order
+    // places horizontal strokes above vertical strokes with the same priority.
+    collections::stable_sort_by(
+        lines,
+        |a: GridStroke, b: GridStroke| {
+            let width = compare_grid_coord(a.pen.width, b.pen.width);
+            if width != 0 {
+                width
+            } else {
+                a.pen.priority - b.pen.priority
+            }
+        },
+    );
+    for line in lines {
+        let start = line.start - line.pen.width * 0.5;
+        let length = line.end - line.start + line.pen.width;
+        page.shapes.push(
+            Shape {
+                kind: "line",
+                before: layers.first_run,
+                path: Vec::new(),
+                even_odd: false,
+                pen: stroke_options(
+                    values::Value::Stroke(line.pen.fields),
+                    line.pen.em,
+                    line.pen.width,
+                ),
+                stroke: line.pen.color,
+                fill: "none",
+                thickness: line.pen.width,
+                x: if line.horizontal {
+                    start
+                } else {
+                    line.axis
+                },
+                y: if line.horizontal {
+                    line.axis
+                } else {
+                    start
+                },
+                width: if line.horizontal {
+                    length
+                } else {
+                    0.0
+                },
+                height: if line.horizontal {
+                    0.0
+                } else {
+                    length
+                },
+            },
+        );
+    }
+    for shape in foreground {
+        page.shapes.push(shape);
+    }
+}

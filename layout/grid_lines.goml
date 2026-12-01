@@ -1,6 +1,8 @@
 package layout;
 
 use module::document;
+use module::values;
+use module::values::{Value};
 
 struct GridLine {
     horizontal: bool,
@@ -9,6 +11,7 @@ struct GridLine {
     start: isize,
     end: isize,
     stroke: string,
+    style: Value,
 }
 
 fn collect_grid_lines(
@@ -69,6 +72,7 @@ fn collect_grid_lines(
                         },
                     ),
                     stroke: property(c, "stroke", "1pt"),
+                    style: values::lookup(c.fields,"stroke").unwrap_or(Value::Auto),
                 },
             );
         } else if pos.get() < cells.len() {
@@ -98,40 +102,6 @@ fn check_grid_lines(node:document::Content,cells:Vec[Cell],rows:isize,cols:isize
     Ok(())
 }
 
-fn overridden(
-    lines: Vec[GridLine],
-    h: bool,
-    edge: isize,
-    other: isize,
-    after: bool,
-    gutter: f64,
-    limit: isize,
-) -> bool {
-    for l in lines {
-        if l.horizontal == h && l.boundary == edge && l.start <= other && l.end > other
-            && (gutter == 0.0 || edge == 0 || edge == limit || l.after == after) {
-            return true;
-        }
-    }
-    false
-}
-
-fn grid_stroke(page: Page, x: f64, y: f64, w: f64, h: f64, spec: string, em: f64) {
-    let (color, thick) = stroke(spec, "#000000", em);
-    if color == "none" || thick <= 0.0 {
-        return;
-    }
-    let a = x - thick * 0.5;
-    let b = y - thick * 0.5;
-    if color == "#000000" {
-        page.rules.push(
-            Rule { before: page.runs.len(), x: a, y: b, width: w + thick, height: h + thick },
-        );
-    } else {
-        decoration_rect(page, a, b, w + thick, h + thick, color);
-    }
-}
-
 fn start_track(tracks: Vec[f64], i: isize, gap: Vec[f64]) -> f64 {
     if i <= 0 {
         return 0.0;
@@ -143,7 +113,7 @@ fn start_track(tracks: Vec[f64], i: isize, gap: Vec[f64]) -> f64 {
 }
 
 fn cell_strokes(
-    page: Page,
+    strokes: Vec[GridStroke],
     c: Cell,
     x: f64,
     y: f64,
@@ -153,7 +123,6 @@ fn cell_strokes(
     rows: Vec[f64],
     gx:Vec[f64],
     gy:Vec[f64],
-    lines: Vec[GridLine],
     spec: string,
     size: f64,
     rtl:bool,
@@ -177,36 +146,12 @@ fn cell_strokes(
                 })
         };
         let spec = attr(c.node, "stroke." + side, spec);
-        if lines.len() == 0 {
-            grid_stroke(
-                page,
-                x
-                    + (if side == "right" {
-                        w
-                    } else {
-                        0.0
-                    }),
-                y
-                    + (if side == "bottom" {
-                        h
-                    } else {
-                        0.0
-                    }),
-                if horizontal {
-                    w
-                } else {
-                    0.0
-                },
-                if horizontal {
-                    0.0
-                } else {
-                    h
-                },
-                spec,
-                size,
-            );
-            continue;
-        }
+        let side_value=match values::lookup(c.node.fields,"stroke") {
+            Some(Value::Dict(sides))=>values::lookup(sides,side).unwrap_or(Value::Auto),
+            Some(v)=>v,None=>Value::Auto,
+        };
+        let priority=if attr(c.node,"stroke-override."+side,"false")=="true" {1} else {0};
+        let pen=grid_pen(spec,side_value,size,priority);
         let tracks = if horizontal {
             cols
         } else {
@@ -228,21 +173,6 @@ fn cell_strokes(
             gy
         };
         for k in first..first + count {
-            if overridden(
-                lines,
-                horizontal,
-                edge,
-                k,
-                after,
-                gap_before(if horizontal {gy} else {gx},edge),
-                if horizontal {
-                    rows.len()
-                } else {
-                    cols.len()
-                },
-            ) {
-                continue;
-            }
             let delta = start_track(tracks, k, gap) - start_track(tracks, first, gap);
             let length = tracks[k]
                 + (if k + 1 < first + count {
@@ -251,35 +181,10 @@ fn cell_strokes(
                     0.0
                 });
             if horizontal {
-                grid_stroke(
-                    page,
-                    x + (if rtl {w-delta-length} else {delta}),
-                    y
-                        + (if after {
-                            h
-                        } else {
-                            0.0
-                        }),
-                    length,
-                    0.0,
-                    spec,
-                    size,
-                );
+                grid_stroke(strokes,true,x+(if rtl {w-delta-length} else {delta}),
+                    y+(if after {h} else {0.0}),length,pen);
             } else {
-                grid_stroke(
-                    page,
-                    x
-                        + (if side=="right" {
-                            w
-                        } else {
-                            0.0
-                        }),
-                    y + delta,
-                    0.0,
-                    length,
-                    spec,
-                    size,
-                );
+                grid_stroke(strokes,false,x+(if side=="right" {w} else {0.0}),y+delta,length,pen);
             }
         }
     }
@@ -301,7 +206,7 @@ fn merged_slots(cells: Vec[Cell], columns: isize) -> HashMap[isize, isize] {
 }
 
 fn explicit_strokes(
-    page: Page,
+    strokes: Vec[GridStroke],
     merged: HashMap[isize, isize],
     x: f64,
     y: f64,
@@ -317,6 +222,7 @@ fn explicit_strokes(
     let width=span_width(cols,0,cols.len(),gx);
     for i in 0..lines.len() {
         let l = lines[i];
+        let pen=grid_pen(l.stroke,l.style,size,2);
         if l.horizontal {
             let bottom = l.after || l.boundary == rows.len();
             if (if bottom {
@@ -335,52 +241,15 @@ fn explicit_strokes(
             for k in a..b {
                 let slot = l.boundary * cols.len() + k;
                 if merged.get(slot).unwrap_or(slot) / cols.len() < l.boundary { continue }
-                let mut covered = false;
-                for j in i + 1..lines.len() {
-                    let other = lines[j];
-                    if other.horizontal && other.boundary == l.boundary
-                        && (gap_before(gy,l.boundary)==0.0 || other.after == l.after)
-                        && other.start <= k
-                        && other.end > k {
-                        covered = true;
-                    }
-                }
-                if !covered {
-                    let length=cols[k]+(if k+1<b {gap_before(gx,k+1)} else {0.0});
-                    let start=start_track(cols,k,gx);
-                    grid_stroke(
-                        page,
-                        x + (if rtl {width-start-length} else {start}),
-                        y
-                            + (if bottom {
-                                rows[r]
-                            } else {
-                                0.0
-                            }),
-                        length,
-                        0.0,
-                        l.stroke,
-                        size,
-                    );
-                }
+                let length=cols[k]+(if k+1<b {gap_before(gx,k+1)} else {0.0});
+                let start=start_track(cols,k,gx);
+                grid_stroke(strokes,true,x+(if rtl {width-start-length} else {start}),
+                    y+(if bottom {rows[r]} else {0.0}),length,pen);
             }
         } else if r >= l.start && r < l.end && l.boundary >= 0 && l.boundary <= cols.len() {
             if l.boundary < cols.len() {
                 let slot = r * cols.len() + l.boundary;
                 if merged.get(slot).unwrap_or(slot) % cols.len() < l.boundary { continue }
-            }
-            let mut covered = false;
-            for j in i + 1..lines.len() {
-                let other = lines[j];
-                if !other.horizontal && other.boundary == l.boundary
-                    && (gap_before(gx,l.boundary)==0.0 || other.after == l.after)
-                    && other.start <= r
-                    && other.end > r {
-                    covered = true;
-                }
-            }
-            if covered {
-                continue;
             }
             let left = start_track(cols, l.boundary, gx)
                 - (if l.after && l.boundary > 0 && l.boundary < cols.len() {
@@ -388,20 +257,8 @@ fn explicit_strokes(
                 } else {
                     0.0
                 });
-            grid_stroke(
-                page,
-                x + (if rtl {width-left} else {left}),
-                y,
-                0.0,
-                rows[r]
-                    + (if r + 1 < l.end && r + 1 < rows.len() {
-                        gap_before(gy,r+1)
-                    } else {
-                        0.0
-                    }),
-                l.stroke,
-                size,
-            );
+            let length=rows[r]+(if r+1<l.end && r+1<rows.len() {gap_before(gy,r+1)} else {0.0});
+            grid_stroke(strokes,false,x+(if rtl {width-left} else {left}),y,length,pen);
         }
     }
 }

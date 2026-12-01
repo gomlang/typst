@@ -355,6 +355,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let merged=merged_slots(cells,widths.len());
     let explicit:Vec[GridLine]=Vec::new();
     collect_grid_lines(node,cells,Ref::new(0),Ref::new((0,0)),explicit,rows,widths.len());
+    let layers=Ref::new(grid_layers(flow.page.get()));
     let draw=|r:isize,gap:f64,repeated:bool,entries:Vec[LaidCell],sizes:Vec[f64]|{
         if flow.used.get() {flow.cursor.set(flow.cursor.get()+gap);}
         let y = flow.cursor.get();
@@ -377,8 +378,8 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             let mut fg=attr(c.node,"fill",property(node,"fill","none"));
             if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
             let fill=paint(fg,"none");
-            if fill!="none" {decoration_rect(flow.page.get(),flow.left()+x,y,w,h,fill);}
-            cell_strokes(flow.page.get(),c,flow.left()+x,y,w,h,widths,sizes,gx,gy,explicit,stroke,s.size,s.rtl);
+            if fill!="none" {decoration_rect(layers.get().fills,flow.left()+x,y,w,h,fill);}
+            cell_strokes(layers.get().strokes,c,flow.left()+x,y,w,h,widths,sizes,gx,gy,stroke,s.size,s.rtl);
             let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
             flow.cursor.set(y+padding.top+valign);
             let page = flow.page.get();
@@ -401,7 +402,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 page.blocks.push(BlockSpan {list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
             }
         }
-        explicit_strokes(flow.page.get(),merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);
+        explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl);
         flow.used.set(true);
         flow.cursor.set(y+sizes[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));
@@ -414,7 +415,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if drawn {
             if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}}}
         }
+        finish_grid_layers(flow.page.get(),layers.get());
         flow.next_region();
+        layers.set(grid_layers(flow.page.get()));
         for b in active {
             if b.repeat && !(b.start<=r && r<b.end) {
                 for j in b.start..b.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}
@@ -451,6 +454,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             }
         }
     }
+    finish_grid_layers(flow.page.get(),layers.get());
     flow.gap.set(p.spacing);
     flow.block_gap.set(true);
 }
