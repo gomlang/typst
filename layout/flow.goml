@@ -502,8 +502,9 @@ fn paragraph(
     above: f64,
     below: f64,
     sticky: bool,
-    marker: string,
+    list_marker: Option[string],
 ) {
+    let marker = list_marker.unwrap_or("");
     let items: Vec[Inline] = Vec::new();
     let equation_regions: Vec[(bool, f64)] = Vec::new();
     let numbered_heading = node.kind == "heading" && node.attrs.contains("number");
@@ -892,7 +893,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 1.125 * 1.7 * style.size,
                 0.75 * 1.7 * style.size,
                 true,
-                "",
+                None,
             );
         },
         "quote" => place_quote(flow,node,style,p,indent),
@@ -983,7 +984,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     p.leading,
                     p.leading,
                     false,
-                    "",
+                    None,
                 );
             }
         },
@@ -1025,7 +1026,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 above * style.size,
                 style.size * 0.75,
                 true,
-                "",
+                None,
             );
         },
         "grid" | "table" => {
@@ -1123,18 +1124,18 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         "par" => {
             if let Some(parts) = split_scoped_paragraph(node) {
                 for part in parts {
-                    paragraph(flow, part, style, p, indent, p.spacing, p.spacing, false, "");
+                    paragraph(flow, part, style, p, indent, p.spacing, p.spacing, false, None);
                 }
             } else {
-                paragraph(flow, node, style, p, indent, p.spacing, p.spacing, false, "");
+                paragraph(flow, node, style, p, indent, p.spacing, p.spacing, false, None);
             }
         },
         "equation" => {
             let equation_style = Paragraph { align: "center", ..p };
-            paragraph(Flow { mark_lines: false, ..flow }, node, style, equation_style, indent, p.spacing, p.spacing, false, "");
+            paragraph(Flow { mark_lines: false, ..flow }, node, style, equation_style, indent, p.spacing, p.spacing, false, None);
         },
         _ => {
-            paragraph(flow, node, style, p, indent, p.spacing, p.spacing, false, "");
+            paragraph(flow, node, style, p, indent, p.spacing, p.spacing, false, None);
         },
     }
 }

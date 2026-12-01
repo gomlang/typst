@@ -104,7 +104,7 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
         for part in parts {
             if part.kind == "par" {
                 let body = document::Content { children: part.children, ..item };
-                paragraph(flow, body, inner, p, body_x, gap, gap, false, mark);
+                paragraph(flow, body, inner, p, body_x, gap, gap, false, Some(mark));
             } else {
                 block(flow, part, inner, p, body_x);
             }

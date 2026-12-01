@@ -45,9 +45,9 @@ fn bibliography_paragraphs(
             p.spacing,
             false,
             if i == 0 {
-                marker
+                Some(marker)
             } else {
-                ""
+                None
             },
         );
     }
