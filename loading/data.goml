@@ -1,0 +1,67 @@
+package loading;
+
+use module::values;
+use module::values::{Value,Entry};
+use std::json;
+use std::num;
+use std::toml;
+use std::utf8;
+use ecosystem::yaml;
+
+fn from_json(v:json::Value) -> Result[Value,string] {
+    Ok(match v {
+        json::Value::Number(s)=>{
+            if let Ok(i)=num::parse_int_bits(s,10,64) {return Ok(Value::Int(i))}
+            Value::Float(num::parse_float64_structured(s).map_err(|_| "number out of range")?)
+        },
+        json::Value::Bool(b)=>Value::Bool(b),
+        json::Value::String(s)=>Value::Str(s),
+        json::Value::Null=>Value::None,
+        json::Value::Object(fields)=>{
+            let entries=Vec::new();
+            for (key,item) in fields {values::insert_entry(entries,key,from_json(item)?);}
+            Value::Dict(entries)
+        },
+        json::Value::Array(items)=>{
+            let output=Vec::new();
+            for item in items {output.push(from_json(item)?);}
+            Value::Array(output)
+        },
+    })
+}
+
+pub fn yaml_output(value:Value) -> Result[string,string] {
+    let data=yaml::from_json(json_value(value)).map_err(|e|e.to_string())?;
+    yaml::emit(data).map_err(|e|e.to_string())
+}
+
+pub fn builtin(name:string,args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
+    if args.len()!=1 {return Err("expected one argument")}
+    let allowed=match name {"json.encode"|"toml.encode"=>" pretty ","csv"=>" delimiter row-type ","read"=>" encoding ",_=>""};
+    for e in named {if !allowed.contains(" "+e.key+" ") {return Err(f"unexpected argument: {e.key}")}}
+    let pretty=match values::lookup(named,"pretty").unwrap_or(Value::Bool(true)) {
+        Value::Bool(b)=>b, _=>return Err("expected boolean"),
+    };
+    match name {
+        "json.encode"=>return Ok(Value::Str(encode_json(json_value(args[0]),pretty,0))),
+        "yaml.encode"=>return Ok(Value::Str(yaml_output(args[0])?)),
+        "toml.encode"=>return Ok(Value::Str(toml::to_string(json_value(args[0]))?)),
+        _=>(),
+    }
+    let Value::Bytes(data)=args[0] else {return Err("expected file path or bytes")};
+    if name=="read" {
+        match values::lookup(named,"encoding") {
+            Some(Value::None)=>return Ok(args[0]), None | Some(Value::Str("utf8"))=>(), _=>return Err("expected utf8 or none"),
+        }
+    }
+    if name=="csv" {return parse_csv(data,named)}
+    if name=="xml" {return parse_xml(data)}
+    let source=utf8::decode(data).map_err(|_| "file is not valid UTF-8")?;
+    match name {
+        "read"=>Ok(Value::Str(source)),
+        "json"=>from_json(json::parse(source)?),
+        "yaml"=>from_json(yaml::to_json(yaml::parse(source).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?),
+        "toml"=>from_json(json::from_serde_value(toml::into_serde_value(toml::parse(source)?))),
+        _=>Err(f"unknown data format: {name}"),
+    }
+}

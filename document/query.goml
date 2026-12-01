@@ -1,0 +1,43 @@
+package document;
+
+use module::values;
+use module::values::{Value, Entry, Element};
+use module::eval;
+use module::parser;
+
+fn matches(node:Element,selector:Value) -> Result[bool,string] {
+    match selector {
+        Value::Label(label)=>Ok(match values::lookup(node.fields,"label") {
+            Some(Value::Label(s))|Some(Value::Str(s))=>s==label, _=>false,
+        }),
+        Value::Builtin(name)=>Ok(node.name==name),
+        Value::Selector(name,filters)=>{
+            if node.name!=name {return Ok(false)}
+            for filter in filters {
+                let Some(field)=values::lookup(node.fields,filter.key) else {return Ok(false)};
+                if !values::equal(filter.value,field) {return Ok(false)}
+            }
+            Ok(true)
+        },
+        _=>Err(f"expected selector, found {values::type_name(selector)}"),
+    }
+}
+
+fn visit(nodes:Vec[Element],selector:Value,out:Vec[Value]) -> Result[(),string] {
+    for node in nodes {
+        if matches(node,selector)? {out.push(Value::Content(Vec::from_array([node])));}
+        visit(node.children,selector,out)?;
+    }
+    Ok(())
+}
+
+pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
+    let out=Vec::new();
+    visit(to_elements(doc.body.children),selector,out)?;
+    Ok(Value::Array(out))
+}
+
+pub fn evaluate_in_world(expression:string,doc:Document,origin:string,loader:eval::Loader,reader:eval::Reader,inputs:Vec[Entry]) -> Result[Value,eval::Error] {
+    let vm=document_vm(inputs).loading(origin,loader).reading(reader).querying(|selector|query(doc,selector));
+    vm.eval(expression,parser::parse_code(expression))
+}

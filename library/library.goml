@@ -1,6 +1,8 @@
 package library;
 
 use module::values;
+use module::loading;
+use module::numbering;
 use module::values::{Value, Element, Entry};
 use std::math;
 use std::num;
@@ -8,11 +10,12 @@ use std::num::{ToFloat};
 use std::text;
 use std::unicode;
 
-const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction bytes version duration datetime";
+const TYPES: string = "bool int float str array dictionary type content function label length angle ratio relative fraction arguments bytes version duration datetime regex decimal";
 
 const ELEMENTS: string = "text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
-const FUNCTIONS: string = "type repr panic assert assert.eq assert.ne range array.range upper lower";
+const LOADERS:string="read csv json toml yaml xml json.encode toml.encode yaml.encode";
+const FUNCTIONS: string = "type repr panic assert assert.eq assert.ne range array.range upper lower numbering query";
 
 fn has(names: string, name: string) -> bool {
     for item in text::split(names, " ") {
@@ -24,10 +27,13 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if name=="pdf" {return Some(pdf_module())}
+    if name=="pdf.attach" {return Some(Value::Builtin(name))}
     if name == "html" { return Some(html_module()) }
     if let Some(key) = text::cut_prefix(name, "html.") {
         if has(HTML_TAGS,key) || key == "elem" || key == "frame" {return Some(Value::Builtin(name))}
     }
+    if has(LOADERS,name) {return Some(Value::Builtin(name))}
     if has(TYPES, name) {
         return Some(Value::Type(name))
     }
@@ -42,7 +48,7 @@ pub fn lookup(name: string) -> Option[Value] {
         for key in["pi", "tau", "e", "inf"] {
             fields.push(Entry { key: key, value: calc_constant(key) });
         }
-        return Some(Value::Dict(fields))
+        return Some(Value::Module("calc",fields))
     }
     if let Some(key) = text::cut_prefix(name, "calc.") {
         if has(CALC_NAMES, key) {
@@ -156,6 +162,11 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
     }
     Ok(
         match (name, v) {
+            ("decimal",_)=>return values::construct_decimal(v),
+            ("int",Value::Decimal(d))=>Value::Int(d.trunc().map_err(|_|"number too large")?.to_i64().map_err(|_|"number too large")?),
+            ("float",Value::Decimal(d))=>Value::Float(num::parse_float64_structured(d.to_fixed()).map_err(|_|"number too large")?),
+            ("str",Value::Decimal(d))=>Value::Str(d.to_fixed()),
+            ("regex", _) => return values::construct_regex(v),
             ("bytes", _) => return values::construct_bytes(v),
             ("array", _) => return values::as_array(v),
             ("str",Value::Bytes(bs)) => Value::Str(std::utf8::decode(bs).map_err(|_| "invalid UTF-8")?),
@@ -213,6 +224,15 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name=="pdf.attach" {return pdf_attach(args,named)}
+    if name=="numbering" {
+        if args.is_empty() {return Err("expected numbering pattern")}
+        let Value::Str(pattern)=args[0] else {return Err("expected numbering pattern")};
+        let numbers=Vec::new();
+        for i in 1..args.len() {let n=integer(args[i])?; if n<=0 {return Err("number must be positive")} numbers.push(n.to_isize());}
+        return Ok(Value::Str(numbering::format(pattern,numbers,false)?))
+    }
+    if has(LOADERS,name) {return loading::builtin(name,args,named)}
     if let Some(key) = text::cut_prefix(name, "html.") {return html_call(key,args,named)}
     if let Some(key) = text::cut_prefix(name, "calc.") {
         return calculate(key, args, named)

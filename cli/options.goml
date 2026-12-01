@@ -1,5 +1,7 @@
 package cli;
 
+use std::env;
+use module::values;
 use std::math;
 use std::num;
 use std::path;
@@ -10,7 +12,10 @@ pub struct CompileOptions {
     pub output: string,
     pub format: string,
     pub ranges: Vec[PageRange],
+    pub inputs: Vec[values::Entry],
+    pub root: string,
     pub ppi: f64,
+    pub tagged: bool,
     pub pretty: bool,
 }
 
@@ -18,7 +23,10 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let paths: Vec[string] = Vec::new();
     let mut format = "";
     let mut ranges: Vec[PageRange] = Vec::new();
+    let inputs:Vec[values::Entry]=Vec::new();
+    let mut root = env::var_structured("TYPST_ROOT").unwrap_or("");
     let mut ppi = 144.0;
+    let mut tagged:Option[bool]=None;
     let mut pretty = false;
     let mut positional = false;
     let mut i = 0;
@@ -37,13 +45,15 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             Some((key, val)) => (key, Option::Some(val)),
             None => (arg, Option::None),
         };
+        if flag == "--no-pdf-tags" {tagged=Some(false);continue}
+        if flag == "--pdf-tagged" {tagged=Some(num::parse_bool_structured(inline.unwrap_or("true")).map_err(|_| "invalid tagging option")?);continue}
         if flag == "--pretty" {
             pretty = num::parse_bool_structured(inline.unwrap_or("true")).map_err(
                 |_| "invalid value for --pretty",
             )?;
             continue
         }
-        if flag != "-f" && flag != "--format" && flag != "--pages" && flag != "--ppi" {
+        if flag != "-f" && flag != "--format" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
             return Err(f"unexpected argument '{flag}'")
         }
         let val = match inline {
@@ -57,6 +67,11 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             },
         };
         match flag {
+            "--input" => {
+                let (key,data)=text::cut(val,"=").ok_or("expected input in key=value form")?;
+                values::insert_entry(inputs,key,values::Value::Str(data));
+            },
+            "--root" => {root=val;},
             "--pages" => {
                 ranges = page_ranges(val)?;
             },
@@ -102,14 +117,18 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     if output == "" {
         return Err("output path must not be empty")
     }
+    if !ranges.is_empty() && tagged.unwrap_or(false) {return Err("cannot enable PDF tags when exporting a page range")}
     Ok(
         CompileOptions {
+            inputs:inputs,
+            root: root,
             input: input,
             output: output,
             format: format,
             ranges: ranges,
             ppi: ppi,
             pretty: pretty,
+            tagged:tagged.unwrap_or(ranges.is_empty()),
         },
     )
 }

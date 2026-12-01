@@ -1,0 +1,66 @@
+package loading;
+
+use ecosystem::csv;
+use ecosystem::xml;
+use module::values;
+use module::values::{Value,Entry};
+use std::bytes;
+use std::io;
+
+fn parse_csv(data:Vec[byte],named:Vec[Entry]) -> Result[Value,string] {
+    let delim=match values::lookup(named,"delimiter").unwrap_or(Value::Str(",")) {
+        Value::Str(s) if s.byte_len()==1=>s.byte_get(0), _=>return Err("delimiter must be an ASCII character"),
+    };
+    let dict=match values::lookup(named,"row-type").unwrap_or(Value::Type("array")) {
+        Value::Type("array")=>false, Value::Type("dictionary")=>true, _=>return Err("row-type must be array or dictionary"),
+    };
+    let options=csv::ReadOptions{delimiter:delim,skip_blank:true,strict:false,..csv::ReadOptions::new()};
+    let reader=csv::Reader::new(io::Cursor::new(bytes::Bytes::from_vec(data)),options).map_err(|e|e.to_string())?;
+    let rows=Vec::new();
+    let mut headers:Option[Vec[string]]=None;
+    loop {
+        let Some(row)=reader.next().map_err(|e|e.to_string())? else {break};
+        if dict {
+            if let Some(keys)=headers {
+                let entries=Vec::new();
+                for i in 0..row.len() {values::insert_entry(entries,keys[i],Value::Str(row.values()[i]));}
+                rows.push(Value::Dict(entries));
+            } else {headers=Some(row.values());}
+        } else {
+            let items=Vec::new();
+            for item in row.values() {items.push(Value::Str(item));}
+            rows.push(Value::Array(items));
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
+fn xml_node(name:string,uri:string,attrs:Vec[Entry],children:Vec[Value]) -> Value {
+    Value::Dict(Vec::from_array([
+        Entry{key:"namespace",value:if uri=="" {Value::None} else {Value::Str(uri)}},
+        Entry{key:"tag",value:Value::Str(name)}, Entry{key:"attrs",value:Value::Dict(attrs)},
+        Entry{key:"children",value:Value::Array(children)},
+    ]))
+}
+
+fn parse_xml(data:Vec[byte]) -> Result[Value,string] {
+    let tokens=xml::read_all(bytes::Bytes::from_vec(data).as_slice(),xml::Limits::standard()).map_err(|e|e.to_string())?;
+    let result:Vec[Value]=Vec::new();
+    let stack:Vec[Vec[Value]]=Vec::from_array([result]);
+    for token in tokens {
+        let current=stack[stack.len()-1];
+        match token {
+            xml::Token::Text(s)|xml::Token::CData(s)=>{if stack.len()>1 {current.push(Value::Str(s));}},
+            xml::Token::Start(elem)=>{
+                let attrs=Vec::new();
+                for a in elem.attributes {values::insert_entry(attrs,a.name.local,Value::Str(a.value));}
+                let kids=Vec::new();
+                current.push(xml_node(elem.name.local,elem.name.uri,attrs,kids));
+                stack.push(kids);
+            },
+            xml::Token::End(_)=>{let _=stack.pop();},
+            _=>current.push(xml_node("","",Vec::new(),Vec::new())),
+        }
+    }
+    Ok(Value::Array(result))
+}

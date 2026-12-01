@@ -86,6 +86,7 @@ fn divide_integers(key: string, a: i64, b: i64) -> Result[Value, string] {
         return Err("divisor must not be zero")
     }
     if a == -9223372036854775807 - 1 && b == -1 {
+        if key=="rem" || key=="rem-euclid" {return Ok(Value::Int(0))}
         return Err("number too large")
     }
     let q = a / b;
@@ -170,6 +171,9 @@ fn calculate(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         1
     };
     arity(args, count, count)?;
+    for arg in args {
+        if let Value::Decimal(_)=arg {return values::decimal_calc(key,args,named)}
+    }
     let v = args[0];
     if key == "abs" {
         return Ok(

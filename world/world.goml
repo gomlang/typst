@@ -1,0 +1,112 @@
+package world;
+
+use std::env;
+use std::fs;
+use std::io;
+use std::num;
+use std::path;
+use std::text;
+use std::toml;
+use module::syntax;
+
+pub struct World {
+    root: string,
+    pub main: string,
+    roots: HashMap[string,string],
+    sources: HashMap[string,string],
+}
+
+fn contained(root:string, target:string) -> Result[string,string] {
+    let relative=path::relative(root,target).map_err(|e|e.to_string())?;
+    if relative==".." || relative.starts_with(".."+path::separator()) || path::is_absolute(relative) {return Err("file must be contained in its project root")}
+    Ok(relative)
+}
+
+pub fn open(input:string, requested_root:string) -> Result[World,string] {
+    let main=if input=="" {"<empty>"} else if input=="-" {"<stdin>"} else {fs::canonicalize(input).map_err(|e|e.to_string())?};
+    let parent=if input=="-" || input=="" {"."} else {path::parent(main).unwrap_or(".")};
+    let root=fs::canonicalize(if requested_root!="" {requested_root} else {parent}).map_err(|e|e.to_string())?;
+    let origin=if input=="-" || input=="" {path::join(root,main)} else {main};
+    contained(root,origin)?;
+    let source=if input=="" {""} else if input=="-" {io::read_stdin_to_string().map_err(|e|e.to_string())?} else {fs::read_file_structured(origin).map_err(|e|e.to_string())?};
+    let w=World{root:root,main:origin,roots:HashMap::new(),sources:HashMap::new()};
+    w.roots.set(origin,root);
+    w.sources.set(origin,text::cut_prefix(source,"﻿").unwrap_or(source));
+    Ok(w)
+}
+
+impl World {
+    pub fn main_source(self:World) -> string { self.sources.get(self.main).unwrap_or("") }
+
+    fn locate(self:World, from:string, name:string) -> Result[string,string] {
+        let root=self.roots.get(from).unwrap_or(self.root);
+        let (base,virtual_path)=if name.starts_with("@") {package_entry(name)?} else {
+            let dir=path::parent(from).unwrap_or(root);
+            let parent=contained(root,dir)?;
+            (root,resolve(parent,name)?)
+        };
+        let host=fs::canonicalize(path::join(base,virtual_path)).map_err(|e|e.to_string())?;
+        contained(base,host)?;
+        self.roots.set(host,base);
+        Ok(host)
+    }
+
+    pub fn read(self:World, from:string,name:string) -> Result[Vec[byte],string] {
+        let host=self.locate(from,name)?;
+        Ok(fs::read_bytes_structured(host).map_err(|e|e.to_string())?.to_vec())
+    }
+
+    pub fn load(self:World, from:string, name:string) -> Result[(string,string),string] {
+        let host=self.locate(from,name)?;
+        if let Some(cached)=self.sources.get(host) {return Ok((host,cached))}
+        let raw=fs::read_file_structured(host).map_err(|e|e.to_string())?;
+        let source=text::cut_prefix(raw,"﻿").unwrap_or(raw);
+        self.sources.set(host,source);
+        Ok((host,source))
+    }
+}
+
+fn resolve(parent:string, name:string) -> Result[string,string] {
+    if name.contains("\\") {return Err("backslashes are not allowed in paths")}
+    let components:Vec[string]=Vec::new();
+    if !name.starts_with("/") {
+        for part in path::components(parent) {if part!="" && part!="." {components.push(part);}}
+    }
+    for part in text::split(name,"/") {
+        match part {
+            ""|"."=>(),
+            ".."=>{if components.pop().is_none() {return Err("path would escape the project root")}},
+            _=>components.push(part),
+        }
+    }
+    Ok(components.join(path::separator()))
+}
+
+fn package_entry(spec:string) -> Result[(string,string),string] {
+    let (namespace,tail)=text::cut(spec.byte_slice(1,spec.byte_len()),"/").ok_or("package specification is missing name")?;
+    let (name,version)=text::cut(tail,":").ok_or("package specification is missing version")?;
+    for id in [namespace,name] {
+        let token=syntax::next_token(id,0,"code");
+        if token.kind!="Ident" || token.end!=id.byte_len() {return Err(f"invalid package identifier: {id}")}
+    }
+    let parts=text::split(version,".");
+    if parts.len()!=3 {return Err("package version must have three components")}
+    for part in parts {num::parse_uint_bits(part,10,32).map_err(|_| "invalid package version")?;}
+    let data_dir=env::var_structured("HOME").unwrap_or("");
+    let dirs=Vec::from_array([
+        env::var_structured("TYPST_PACKAGE_PATH").unwrap_or(path::join(env::var_structured("XDG_DATA_HOME").unwrap_or(path::join(data_dir,".local/share")),"typst/packages")),
+        env::var_structured("TYPST_PACKAGE_CACHE_PATH").unwrap_or(path::join(env::var_structured("XDG_CACHE_HOME").unwrap_or(path::join(data_dir,".cache")),"typst/packages")),
+    ]);
+    for dir in dirs {
+        let base=path::join(dir,namespace+"/"+name+"/"+version);
+        let manifest=path::join(base,"typst.toml");
+        if !fs::exists(manifest) {continue}
+        let parsed=toml::parse(fs::read_file_structured(manifest).map_err(|e|e.to_string())?)?;
+        let pkg=toml::field(parsed,"package").ok_or("missing package section")?;
+        if toml::field(pkg,"name").and_then(toml::as_string).unwrap_or("")!=name {return Err("package name does not match its manifest")}
+        if toml::field(pkg,"version").and_then(toml::as_string).unwrap_or("")!=version {return Err("package version does not match its manifest")}
+        let entry=toml::field(pkg,"entrypoint").and_then(toml::as_string).ok_or("missing package entrypoint")?;
+        return Ok((fs::canonicalize(base).map_err(|e|e.to_string())?,resolve("",entry)?))
+    }
+    Err(f"package {spec} was not found in local package directories")
+}
