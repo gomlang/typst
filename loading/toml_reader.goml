@@ -33,6 +33,7 @@ impl TomlReader {
         if self.take(ch) {
             Ok(())
         } else {
+            if ch==61 {return Err(f"expected `.`, `=` at byte {self.cursor.get()}")}
             Err(f"unexpected TOML syntax at byte {self.cursor.get()}")
         }
     }
@@ -208,7 +209,7 @@ impl TomlReader {
             self.cursor.set(self.cursor.get() + 1);
         }
         let token = text::trim(self.source.byte_slice(start, self.cursor.get()));
-        return toml_atom(token)
+        return toml_atom(token).map_err(|e|e+f" at byte {start}")
     }
 }
 
@@ -252,7 +253,7 @@ fn toml_atom(token: string) -> Result[Value, string] {
             }
         }
         if integer {
-            return Err("TOML integer out of range")
+            return Err(if digits.starts_with("-") {"number too small to fit in target type"} else {"number too large to fit in target type"})
         }
     }
     let table = toml::parse("v = " + token)?;

@@ -14,12 +14,15 @@ fn parse_csv(data:Vec[byte],named:Vec[Entry]) -> Result[Value,string] {
     let dict=match values::lookup(named,"row-type").unwrap_or(Value::Type("array")) {
         Value::Type("array")=>false, Value::Type("dictionary")=>true, _=>return Err("row-type must be array or dictionary"),
     };
-    let options=csv::ReadOptions{delimiter:delim,skip_blank:true,strict:false,..csv::ReadOptions::new()};
+    let options=csv::ReadOptions{delimiter:delim,skip_blank:true,strict:false,flexible:true,..csv::ReadOptions::new()};
     let reader=csv::Reader::new(io::Cursor::new(bytes::Bytes::from_vec(data)),options).map_err(|e|e.to_string())?;
     let rows=Vec::new();
     let mut headers:Option[Vec[string]]=None;
+    let mut width:isize=-1;
     loop {
         let Some(row)=reader.next().map_err(|e|e.to_string())? else {break};
+        if width>=0 && width!=row.len() {return Err(f"failed to parse CSV (found {row.len()} instead of {width} fields in line {row.position().line})")}
+        width=row.len();
         if dict {
             if let Some(keys)=headers {
                 let entries=Vec::new();

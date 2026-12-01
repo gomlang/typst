@@ -6,6 +6,7 @@ are supplied as source bindings. Negative tests, layout/target-specific
 sections, and warnings need separate diagnostic and rendering comparisons.
 """
 import argparse
+from collections import defaultdict
 import concurrent.futures
 import pathlib
 import os
@@ -40,8 +41,13 @@ def sections(path, errors):
 
 def run(case, binary, root, upstream):
     name, body, path, notes = case
-    target = root / path.resolve().relative_to(upstream).parent / (".section-" + name + ".typ")
-    target.write_text(PRELUDE + body)
+    target = root / path.resolve().relative_to(upstream)
+    body = body.removeprefix("\n")
+    if body.startswith("#!"):
+        first, _, rest = body.partition("\n")
+        target.write_text(first + "\n" + PRELUDE + rest)
+    else:
+        target.write_text(PRELUDE + body)
     try:
         result = subprocess.run(
             [binary, "compile", "--creation-timestamp", "43200", "--root", root, "-f", "html", target, "-"],
@@ -54,8 +60,13 @@ def run(case, binary, root, upstream):
     if notes:
         if not result.returncode:
             return name, "unexpected success"
-        messages = [m.group(1) for line in result.stderr.splitlines()
-                    if (m := re.match(r"^error: .*?:\d+:\d+: (.*)$", line))]
+        messages = []
+        for line in result.stderr.rstrip("\n").splitlines():
+            match = re.match(r"^error: .*?:\d+:\d+: (.*)$", line)
+            if match:
+                messages.append(match[1])
+            elif messages and not line.startswith(("error:", "warning:", "hint:")):
+                messages[-1] += r"\n" + line
         if sorted(messages) != sorted(notes):
             return name, f"expected {notes!r}, got {messages!r}"
         return name, None
@@ -85,11 +96,23 @@ def main():
         module.write_text('#let conifer = rgb("#9feb52")\n' + module.read_text())
         for pkg in (upstream / "tests/packages").iterdir():
             name, version = pkg.name.rsplit("-", 1)
-            shutil.copytree(pkg, root / "packages/test" / name / version)
+            fixture = root / "tests/packages" / pkg.name
+            shutil.copytree(pkg, fixture)
+            alias = root / "packages/test" / name / version
+            alias.parent.mkdir(parents=True, exist_ok=True)
+            alias.symlink_to(fixture, target_is_directory=True)
         if args.assets:
             shutil.copytree(args.assets, root / "assets")
+        grouped = defaultdict(list)
+        for case in cases:
+            grouped[case[2]].append(case)
+        binary = args.binary.resolve()
+
+        def run_file(group):
+            return [run(case, binary, root, upstream) for case in group]
+
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            results = list(pool.map(lambda c: run(c, args.binary.resolve(), root, upstream), cases))
+            results = [result for batch in pool.map(run_file, grouped.values()) for result in batch]
     failures = [(n, msg) for n, msg in results if msg is not None]
     for name, reason in failures:
         print(f"{name}\t{reason}")

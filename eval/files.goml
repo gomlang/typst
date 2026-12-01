@@ -4,6 +4,8 @@ use module::parser::{Node};
 use module::values;
 use module::values::{Value, Entry};
 use module::library;
+use module::loading;
+use std::text;
 use std::utf8;
 
 fn file_function(name: string) -> bool {
@@ -64,6 +66,11 @@ impl Vm {
             args.push(Value::Bytes(bytes));
         } else {
             args[0] = Value::Bytes(bytes);
+        }
+        if name!="image" && name!="pdf.attach" {
+            let mut file=path;
+            if let Some(resolve)=self.resolver {if let Ok((_,absolute))=resolve(origin,path) {file=absolute;}}
+            return at(node,loading::builtin_at(name,args,named,text::cut_prefix(file,"/").unwrap_or(file)))
         }
         at(node, library::call(name, args, named))
     }
