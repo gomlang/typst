@@ -1,0 +1,14 @@
+package cmyk;
+use std::testing;
+
+#[test]
+fn perceptual_conversion_interpolates_profile_grid() {
+    let a=rgb(0.04,0.05,0.06,0.07);
+    testing::assert_eq(a.0,226);
+    testing::assert_eq(a.1,220);
+    testing::assert_eq(a.2,218);
+    let b=rgb(0.1,0.2,0.3,0.4);
+    testing::assert_eq(b.0,150);
+    testing::assert_eq(b.1,134);
+    testing::assert_eq(b.2,119);
+}

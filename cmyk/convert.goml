@@ -1,0 +1,63 @@
+package cmyk;
+
+use std::num;
+use std::math;
+
+fn base64digit(i: isize) -> isize {
+    let n = GRID.byte_get(i).to_isize();
+    if n >= 97 {
+        n - 71
+    } else if n >= 65 {
+        n - 65
+    } else if n >= 48 {
+        n + 4
+    } else if n == 43 {
+        62
+    } else {
+        63
+    }
+}
+
+fn point(index: isize) -> (isize, isize, isize) {
+    let i = index * 4;
+    let a = base64digit(i);
+    let b = base64digit(i + 1);
+    let c = base64digit(i + 2);
+    let d = base64digit(i + 3);
+    (a * 4 + b / 16, b % 16 * 16 + c / 4, c % 4 * 64 + d)
+}
+
+fn blend(a: isize, b: isize, w: isize) -> isize {
+    (a * (32767 - w) + 16384) / 32768 + (b * w + 16384) / 32768
+}
+
+fn interpolate(axis: isize, index: isize, base: Vec[isize], weights: Vec[isize]) -> (
+    isize,
+    isize,
+    isize,
+) {
+    if axis < 0 {
+        return point(index)
+    }
+    let low = base[axis];
+    let first = interpolate(axis - 1, index * 17 + low, base, weights);
+    if low == 16 || weights[axis] == 0 {
+        return first
+    }
+    let second = interpolate(axis - 1, index * 17 + low + 1, base, weights);
+    let w = weights[axis];
+    (blend(first.0, second.0, w), blend(first.1, second.1, w), blend(first.2, second.2, w))
+}
+
+pub fn rgb(c: f64, m: f64, y: f64, k: f64) -> (byte, byte, byte) {
+    let base = Vec::new();
+    let weights = Vec::new();
+    for v in[c, m, y, k] {
+        let n = num::float_to_i64(math::round(v * 255.0), num::Rounding::TowardZero).unwrap_or(0).to_isize()
+            * 16;
+        base.push(n / 255);
+        weights.push((n % 255 * 32767 + 127) / 255);
+    }
+    let result = interpolate(3, 0, base, weights);
+    (result.0.to_u8(), result.1.to_u8(), result.2.to_u8())
+}

@@ -1,6 +1,7 @@
 package values;
 
 use ecosystem::color;
+use module::cmyk;
 use std::math;
 use std::num::{ToFloat};
 use std::text;
@@ -59,14 +60,17 @@ fn srgb(c: Color) -> Result[color::Srgb, string] {
         "color.hsv" => color::Hsv::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb()),
         "oklab" => color::Oklab::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb(gamut)),
         "oklch" => color::Oklch::new(c.x, c.y, c.z, c.w).map(|v| v.to_srgb(gamut)),
-        "cmyk" => color::Srgb::new(
-            (1.0 - c.x) * (1.0 - c.w),
-            (1.0 - c.y) * (1.0 - c.w),
-            (1.0 - c.z) * (1.0 - c.w),
-            1.0,
-        ),
+        "cmyk" => {
+            let (r,g,b) = cmyk::rgb(c.x,c.y,c.z,c.w);
+            return Ok(color::Srgb::from_rgb8(r,g,b))
+        },
         _ => return Err("unknown color space"),
     }.map_err(|e| e.to_string())
+}
+
+pub fn color_to_srgb_floats(c:Color)->Result[(f64,f64,f64,f64),string] {
+    let rgb=srgb(c)?;
+    Ok((rgb.red(),rgb.green(),rgb.blue(),rgb.alpha()))
 }
 
 pub fn color_hex(v: Value) -> Result[string, string] {
@@ -115,7 +119,7 @@ fn chroma(v: Value) -> Result[f64, string] {
     }
 }
 
-fn convert_color(c: Color, space: string) -> Result[Color, string] {
+pub fn convert_color(c: Color, space: string) -> Result[Color, string] {
     if c.space == space {
         return Ok(c)
     }
