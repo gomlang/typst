@@ -71,6 +71,8 @@ enum Flow {
     Return(Option[Value]),
 }
 
+pub type RuleHandler = (Vm, string, Node, Node) -> Result[Value, Error];
+
 pub type MarkupHandler = (Vm, string, Node) -> Result[Value, Error];
 
 pub type Reader = (string, string) -> Result[Vec[byte], string];
@@ -95,6 +97,7 @@ pub struct Vm {
     loops: isize,
     depth: isize,
     markup: Option[MarkupHandler],
+    rules: Option[RuleHandler],
 }
 
 impl Vm {
@@ -112,6 +115,7 @@ impl Vm {
             loops: 0,
             depth: 0,
             markup: Option::None,
+            rules: Option::None,
         }
     }
 
@@ -131,6 +135,17 @@ impl Vm {
             imports: HashMap::new(),
             route: Vec::from_array([origin]),
             ..self,
+        }
+    }
+
+    pub fn with_rules(self: Vm, handler: RuleHandler) -> Vm {
+        Vm { rules: Some(handler), ..self }
+    }
+
+    pub fn in_flow(self: Vm) -> bool {
+        match self.flow.get() {
+            Flow::Normal => false,
+            _ => true,
         }
     }
 

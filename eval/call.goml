@@ -162,7 +162,9 @@ impl Vm {
             Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(pos, named)),
             Value::Type(name) | Value::Builtin(name) => {
                 match name {
-                    "read" | "json" | "csv" | "toml" | "yaml" | "xml" if pos.len() > 0 => {
+                    "read" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
+                        > 0
+                        && (name != "pdf.attach" || pos.len() == 1) => {
                         if let Value::Str(path) = pos[0] {
                             let bytes = if let Some(reader) = self.reader {
                                 at(node, reader(self.origin, path))?
@@ -173,7 +175,11 @@ impl Vm {
                                 utf8::encode(at(node, loader(self.origin, path))?.1)
                             };
                             let args = pos.slice(0, pos.len()).to_vec();
-                            args[0] = Value::Bytes(bytes);
+                            if name == "pdf.attach" {
+                                args.push(Value::Bytes(bytes));
+                            } else {
+                                args[0] = Value::Bytes(bytes);
+                            }
                             return at(node, library::call(name, args, named))
                         }
                     },

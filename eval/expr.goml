@@ -27,8 +27,28 @@ impl Vm {
             },
             "Code" => {
                 let mut result = Value::None;
-                for child in significant(node) {
-                    let v = self.expr(source, child)?;
+                let parts = significant(node);
+                for i in 0..parts.len() {
+                    let child = parts[i];
+                    let v = if child.kind == "SetRule" || child.kind == "ShowRule" {
+                        let Some(handler) = self.rules else {
+                            return Err(error(child, "style evaluation requires a document context"))
+                        };
+                        let start = if i + 1 < parts.len() {
+                            parts[i + 1].start
+                        } else {
+                            child.end
+                        };
+                        let tail = Node {
+                            start,
+                            children: parts.slice(i + 1, parts.len()).to_vec(),
+                            ..node,
+                        };
+                        let styled = handler(self, source, child, tail)?;
+                        return at(child, values::join(result, styled))
+                    } else {
+                        self.expr(source, child)?
+                    };
                     result = at(child, values::join(result, v))?;
                     match self.flow.get() {
                         Flow::Normal => (),
