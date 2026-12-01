@@ -95,7 +95,12 @@ impl Tags {
             self.root,
             f"<< /Type /StructTreeRoot {ids} /RoleMap << /Em /Span /Strong /Span >> /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
         );
-        f"/MarkInfo << /Marked true >> /StructTreeRoot {self.root} 0 R"
+        let suspects = if writer.version == "1.6" || writer.version == "1.7" {
+            " /Suspects false"
+        } else {
+            ""
+        };
+        f"/MarkInfo << /Marked true{suspects} >> /StructTreeRoot {self.root} 0 R"
     }
 }
 

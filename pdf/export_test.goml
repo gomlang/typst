@@ -116,11 +116,13 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     );
     let attrs: HashMap[string, string] = HashMap::new();
     attrs.set("document.title", "Notes 嗨");
+    attrs.set("text.lang", "fa");
     let tagged = testing::expect_ok(export_configured(pages, attrs, true), "tagged export").as_slice();
     for field in[
         "/S /H2",
         "/ParentTree ",
-        "/MarkInfo",
+        "/MarkInfo << /Marked true /Suspects false >>",
+        "/ViewerPreferences << /Direction /R2L >>",
         "/Type /Outlines",
         "/Title <FEFF00C9006C0061006E>",
         "/Title <FEFF004E006F007400650073002055E8>",

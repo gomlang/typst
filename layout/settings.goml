@@ -163,7 +163,7 @@ fn geometry(node: document::Content) -> Geometry {
     let inner_width = width - left - right;
     let columns = num::parse_int_structured(attr(node, "page.columns", "1")).unwrap_or(1);
     let dir=attr(node,"text.dir","auto");
-    let rtl=dir=="rtl" || (dir=="auto" && match attr(node,"text.lang","en") {"ar"|"he"|"fa"|"ur"|"yi"=>true,_=>false});
+    let rtl=dir=="rtl" || (dir=="auto" && document::rtl_language(attr(node,"text.lang","en")));
     Geometry {
         rtl_columns:columns>1 && rtl,
         background: paint(attr(node, "page.fill", "none"), "none"),
@@ -348,10 +348,7 @@ fn styled(node: document::Content, style: Style) -> Style {
     } else if lang == "" {
         style.rtl
     } else {
-        match lang {
-            "ar" | "dv" | "fa" | "he" | "ks" | "pa" | "ps" | "sd" | "ug" | "ur" | "yi" => true,
-            _ => false,
-        }
+        document::rtl_language(lang)
     };
     let baseline=text_property(node,"baseline",style.baseline_rule);
     Style {

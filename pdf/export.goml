@@ -1,5 +1,6 @@
 package pdf;
 
+use module::document;
 use module::fonts;
 use module::layout;
 use module::paintgradient::{Area};
@@ -403,11 +404,13 @@ fn export_with_settings(
     } else {
         output_intent(writer)
     };
-    let viewer = if profile.accessible {
-        "/ViewerPreferences << /DisplayDocTitle true >>"
+    let direction = if document::rtl_language(attrs.get("text.lang").unwrap_or("en")) {
+        "R2L"
     } else {
-        ""
+        "L2R"
     };
+    let title = if profile.accessible { " /DisplayDocTitle true" } else { "" };
+    let viewer = f"/ViewerPreferences << /Direction /{direction}{title} >>";
     writer.define(
         catalog,
         f"<< /Type /Catalog {output} {viewer} {names} {associated} {structure} {outlines} {labels} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",

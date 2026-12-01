@@ -1267,3 +1267,10 @@ pub fn localized_name(kind: string, lang: string, region: string) -> string {
     }
     result[index]
 }
+
+pub fn rtl_language(lang: string) -> bool {
+    match lang {
+        "ar" | "dv" | "fa" | "he" | "ks" | "pa" | "ps" | "sd" | "ug" | "ur" | "yi" => true,
+        _ => false,
+    }
+}
