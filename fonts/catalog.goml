@@ -39,7 +39,7 @@ pub fn configure(options: Options) -> () { let _ = ACTIVE.get_or_init(|| options
 
 fn active() -> Options { ACTIVE.get_or_init(|| Options::environment()) }
 
-struct Record {family:string,style:string,weight:isize,stretch:isize,file:string,index:isize,embedded:bool}
+struct Record {axes:Vec[FontAxis],family:string,style:string,weight:isize,stretch:isize,file:string,index:isize,embedded:bool}
 
 fn ot_weight(fc: isize) -> isize {
     if fc<=0 {100} else if fc<=40 {200} else if fc<=50 {300} else if fc<=55 {350}
@@ -58,19 +58,26 @@ fn records(cmd: process::Command, embedded:bool, out:Vec[Record]) -> () {
     let Ok(result)=cmd.output_structured() else {return};
     if !result.status().success() {return}
     let Ok(raw)=result.stdout().to_string_utf8() else {return};
+    let indexed:HashMap[string,isize]=HashMap::new();
     for line in text::lines(raw) {
         let parts=text::split(line,"\t");
-        if parts.len()!=7 || !font_file(parts[1]) {continue}
+        if parts.len()!=8 || !font_file(parts[1]) {continue}
         let slant=num::parse_int_structured(parts[5]).unwrap_or(0);
         let style=if slant>=110 {"Oblique"} else if slant>0 {"Italic"} else {"Normal"};
+        let index=num::parse_int_structured(parts[2]).unwrap_or(0);
+        if index>=65536 {continue}
+        let axes=if parts[7]=="True" {file_axes(parts[1],index)} else {Vec::new()};
         let family=text::replace(parts[0],"NewComputerModern","New Computer Modern");
-        out.push(corrected_record(parts[6], Record{family,file:parts[1],index:num::parse_int_structured(parts[2]).unwrap_or(0),
+        let record=corrected_record(parts[6], Record{axes,family,file:parts[1],index,
             weight:ot_weight(num::parse_int_structured(parts[3]).unwrap_or(80)),
-            stretch:num::parse_int_structured(parts[4]).unwrap_or(100)*10,style,embedded}));
+            stretch:num::parse_int_structured(parts[4]).unwrap_or(100)*10,style,embedded});
+        let key=f"{parts[1]}/{index}";
+        if let Some(existing)=indexed[key] {if !axes.is_empty() {out[existing]=record;}}
+        else {indexed[key]=out.len();out.push(record);}
     }
 }
 
-const FONT_FIELDS:string="%{family[0]}\t%{file}\t%{index}\t%{weight}\t%{width}\t%{slant}\t%{postscriptname}\n";
+const FONT_FIELDS:string="%{family[0]}\t%{file}\t%{index}\t%{weight}\t%{width}\t%{slant}\t%{postscriptname}\t%{variable}\n";
 
 fn scan_tree(dir:string, found:Vec[string], seen:HashMap[string,bool]) -> () {
     if fs::is_file(dir) {if font_file(dir) {found.push(dir);} return}
@@ -96,25 +103,25 @@ fn scan_paths(paths:Vec[string], embedded:bool) -> Vec[Record] {
 fn embedded_records(dir:string)->Vec[Record] {
     let found:Vec[Record]=Vec::new();
     let add=|file:string,family:string,style:string,weight:isize| {
-        found.push(Record{family,style,weight,stretch:1000,file:path::join(dir,file),index:0,embedded:true});
+        found.push(Record{axes:Vec::new(),family,style,weight,stretch:1000,file:path::join(dir,file),index:0,embedded:true});
     };
+    add("LibertinusSerif-Regular.otf","Libertinus Serif","Normal",400);
+    add("LibertinusSerif-Bold.otf","Libertinus Serif","Normal",700);
+    add("LibertinusSerif-Italic.otf","Libertinus Serif","Italic",400);
+    add("LibertinusSerif-BoldItalic.otf","Libertinus Serif","Italic",700);
+    add("LibertinusSerif-Semibold.otf","Libertinus Serif","Normal",600);
+    add("LibertinusSerif-SemiboldItalic.otf","Libertinus Serif","Italic",600);
+    add("NewCMMath-Bold.otf","New Computer Modern Math","Normal",700);
+    add("NewCMMath-Book.otf","New Computer Modern Math","Normal",450);
+    add("NewCMMath-Regular.otf","New Computer Modern Math","Normal",400);
+    add("NewCM10-Regular.otf","New Computer Modern","Normal",400);
+    add("NewCM10-Bold.otf","New Computer Modern","Normal",700);
+    add("NewCM10-Italic.otf","New Computer Modern","Italic",400);
+    add("NewCM10-BoldItalic.otf","New Computer Modern","Italic",700);
     add("DejaVuSansMono-Bold.ttf","DejaVu Sans Mono","Normal",700);
     add("DejaVuSansMono-BoldOblique.ttf","DejaVu Sans Mono","Oblique",700);
     add("DejaVuSansMono-Oblique.ttf","DejaVu Sans Mono","Oblique",400);
     add("DejaVuSansMono.ttf","DejaVu Sans Mono","Normal",400);
-    add("LibertinusSerif-Bold.otf","Libertinus Serif","Normal",700);
-    add("LibertinusSerif-BoldItalic.otf","Libertinus Serif","Italic",700);
-    add("LibertinusSerif-Italic.otf","Libertinus Serif","Italic",400);
-    add("LibertinusSerif-Regular.otf","Libertinus Serif","Normal",400);
-    add("LibertinusSerif-Semibold.otf","Libertinus Serif","Normal",600);
-    add("LibertinusSerif-SemiboldItalic.otf","Libertinus Serif","Italic",600);
-    add("NewCM10-Bold.otf","New Computer Modern","Normal",700);
-    add("NewCM10-BoldItalic.otf","New Computer Modern","Italic",700);
-    add("NewCM10-Italic.otf","New Computer Modern","Italic",400);
-    add("NewCM10-Regular.otf","New Computer Modern","Normal",400);
-    add("NewCMMath-Bold.otf","New Computer Modern Math","Normal",700);
-    add("NewCMMath-Book.otf","New Computer Modern Math","Normal",450);
-    add("NewCMMath-Regular.otf","New Computer Modern Math","Normal",400);
     found
 }
 
@@ -141,9 +148,7 @@ pub fn listing(options:Options, variants:bool) -> string {
                 let last=i+1==group.len();
                 let mark=if last {"└"} else {"├"};
                 let pad=if last {"     "} else {"  │  "};
-                out.write_line("  "+mark+" "+(if rec.embedded {"(Embedded)"} else {rec.file}));
-                let stretch = if rec.stretch%10==0 {(rec.stretch/10).to_string()} else {f"{rec.stretch/10}.{rec.stretch%10}"};
-                out.write_line(f"{pad} Style: {rec.style}, Weight: {rec.weight}, Stretch: {stretch}%");
+                write_variant(out,rec,mark,pad);
             }
             out.write_line("");
         }

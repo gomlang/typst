@@ -1,0 +1,71 @@
+package fonts;
+
+use std::bytes;
+use std::fs;
+use std::math;
+use std::num::{ToFloat,TryToInt};
+use std::text;
+
+struct FontAxis {tag:string,min:f64,default:f64,max:f64}
+
+fn axes_at(data:bytes::Bytes,directory:isize)->Vec[FontAxis] {
+    let axes:Vec[FontAxis]=Vec::new();
+    let fvar=table_at(data,directory,"fvar");
+    if fvar==0 {return axes}
+    let array=fvar+unsigned16(data,fvar+4);
+    let count=unsigned16(data,fvar+8);
+    let stride=unsigned16(data,fvar+10);
+    if stride<20 || array+count*stride>data.len() {return axes}
+    let fixed=|p:isize|unsigned32(data,p).to_i32().to_f64()/65536.0;
+    for i in 0..count {
+        let p=array+i*stride;
+        let tag=text::StringBuilder::new();
+        for j in p..p+4 {tag.write_char(char_from_u32(data.get(j).to_u32()).unwrap_or(' '));}
+        axes.push(FontAxis{tag:tag.finish(),min:fixed(p+4),default:fixed(p+8),max:fixed(p+12)});
+    }
+    axes
+}
+
+fn file_axes(file:string,index:isize)->Vec[FontAxis] {
+    let Ok(data)=fs::read_bytes_structured(file) else {return Vec::new()};
+    let dir=if unsigned32(data,0)==0x74746366 {unsigned32(data,12+4*index)} else {0};
+    axes_at(data,dir)
+}
+
+fn stretch_string(per_mille:isize)->string {
+    if per_mille%10==0 {f"{per_mille/10}%"} else {f"{per_mille/10}.{per_mille%10}%"}
+}
+
+fn axis_value(tag:string,n:f64)->string {
+    match tag {
+        "wght"=>n.try_to_isize().unwrap_or(400).to_string(),
+        "wdth"=>stretch_string(math::round(n*10.0).try_to_isize().unwrap_or(1000)),
+        "opsz"=>f"{math::round(n*100.0)/100.0}pt",
+        _=>(math::round(n*100.0)/100.0).to_string(),
+    }
+}
+
+fn write_variant(out:text::StringBuilder,rec:Record,mark:string,pad:string)->() {
+    let file=if rec.embedded {"(Embedded)"} else {rec.file};
+    let stretch=stretch_string(rec.stretch);
+    if rec.axes.is_empty() {
+        out.write_line("  "+mark+" "+file);
+        out.write_line(f"{pad} Style: {rec.style}, Weight: {rec.weight}, Stretch: {stretch}");
+        return
+    }
+    out.write_line("  "+mark+" "+file+" (Variable)");
+    let tags:HashMap[string,bool]=HashMap::new();
+    for axis in rec.axes {tags[axis.tag]=true;}
+    if !tags.contains("ital") && !tags.contains("slnt") {out.write_line(f"{pad} Style: {rec.style}");}
+    if !tags.contains("wght") {out.write_line(f"{pad} Weight: {rec.weight}");}
+    if !tags.contains("wdth") {out.write_line(f"{pad} Stretch: {stretch}");}
+    let emit=|axis:FontAxis|{
+        let name=match axis.tag {"ital"=>"Italic","slnt"=>"Slant","wght"=>"Weight","wdth"=>"Stretch","opsz"=>"Optical Size",_=>axis.tag};
+        out.write_line(f"{pad} {name}: {axis_value(axis.tag,axis.min)}-{axis_value(axis.tag,axis.max)} (Default: {axis_value(axis.tag,axis.default)})");
+    };
+    for tag in ["ital","slnt","wght","wdth","opsz"] {
+        for axis in rec.axes {if axis.tag==tag {emit(axis);}}
+        tags.remove(tag);
+    }
+    for axis in rec.axes {if tags.contains(axis.tag) {emit(axis);}}
+}

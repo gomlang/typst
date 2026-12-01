@@ -80,6 +80,6 @@ fn scan_font_file(file:string,data:bytes::Bytes,embedded:bool,out:Vec[Record])->
         let width=if os2!=0 {unsigned16(data,os2+6)} else {5};
         let widths=[1000,500,625,750,875,1000,1125,1250,1500,2000];
         let stretch=if width>0 && width<10 {widths[width]} else {1000};
-        out.push(corrected_record(ps,Record{family,style,weight,stretch,file,index,embedded}));
+        out.push(corrected_record(ps,Record{axes:axes_at(data,directory),family,style,weight,stretch,file,index,embedded}));
     }
 }
