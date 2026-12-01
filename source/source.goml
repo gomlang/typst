@@ -22,7 +22,6 @@ pub struct Source {
     pub reparsed_range: (isize, isize),
     pub entries: Vec[Entry],
     lookup: HashMap[isize, isize],
-    fresh: isize,
 }
 
 fn key(kind: string, start: isize, end: isize) -> string {
@@ -34,7 +33,6 @@ struct Builder {
     entries: Vec[Entry],
     lookup: HashMap[isize, isize],
     previous: HashMap[string, isize],
-    fresh: Ref[isize],
 }
 
 fn add_node(b: Builder, n: parser::Node, parent: isize) -> () {
@@ -44,15 +42,10 @@ fn add_node(b: Builder, n: parser::Node, parent: isize) -> () {
             b.previous.remove(name);
             existing
         },
-        None => {
-            let num = b.fresh.get();
-            b.fresh.set(num + 1);
-            num
-        },
+        None => 0,
     };
     let index = b.entries.len();
     let span = Span { file: b.id, number };
-    b.lookup.insert(number, index);
     b.entries.push(Entry { node: n, parent, span, after: index + 1 });
     for child in n.children {
         add_node(b, child, index);
@@ -60,28 +53,61 @@ fn add_node(b: Builder, n: parser::Node, parent: isize) -> () {
     b.entries[index] = Entry { node: n, parent, span, after: b.entries.len() };
 }
 
+fn number_entries(b: Builder, preserve: bool) -> bool {
+    // Fill gaps between retained nodes in preorder. This keeps all of a
+    // subtree's spans before its following siblings, including after edits.
+    let mut prev = 1;
+    let mut index = 0;
+    while index < b.entries.len() {
+        let mut anchor = index;
+        while anchor < b.entries.len() {
+            if preserve && b.entries[anchor].span.number != 0 {
+                break;
+            }
+            anchor += 1;
+        }
+        let next = if anchor < b.entries.len() {
+            b.entries[anchor].span.number
+        } else {
+            140737488355328
+        };
+        let count = anchor - index + 1;
+        let step = (next - prev) / count;
+        if step < 1 {
+            return false;
+        }
+        for pos in index..anchor {
+            let num = prev + (pos - index + 1) * step;
+            let entry = b.entries[pos];
+            b.entries[pos] = Entry { span: Span { file: b.id, number: num }, ..entry };
+        }
+        index = anchor + 1;
+        prev = next;
+    }
+    true
+}
+
 fn assemble(
     id: string,
     lines: syntax::Lines,
     root: parser::Node,
     previous: HashMap[string, isize],
-    next: isize,
     reparsed_range: (isize, isize),
 ) -> Source {
-    let b = Builder {
-        id,
-        entries: Vec::new(),
-        lookup: HashMap::new(),
-        previous,
-        fresh: Ref::new(next),
-    };
+    let b = Builder { id, entries: Vec::new(), lookup: HashMap::new(), previous };
     add_node(b, root, -1);
-    Source { id, lines, reparsed_range, entries: b.entries, lookup: b.lookup, fresh: b.fresh.get() }
+    if !number_entries(b, true) {
+        let _ = number_entries(b, false);
+    }
+    for i in 0..b.entries.len() {
+        b.lookup.set(b.entries[i].span.number, i);
+    }
+    Source { id, lines, reparsed_range, entries: b.entries, lookup: b.lookup }
 }
 
 impl Source {
     pub fn with_root(id: string, text: string, root: parser::Node) -> Source {
-        assemble(id, syntax::Lines::new(text), root, HashMap::new(), 1, (0, text.byte_len()))
+        assemble(id, syntax::Lines::new(text), root, HashMap::new(), (0, text.byte_len()))
     }
 
     pub fn new(id: string, text: string) -> Source {
@@ -120,7 +146,7 @@ impl Source {
             }
         }
         let parsed = reparse(self, lines.text(), start, end, delta);
-        assemble(self.id, lines, parsed.root, previous, self.fresh, parsed.range)
+        assemble(self.id, lines, parsed.root, previous, parsed.range)
     }
 
     pub fn replace(self: Source, text: string) -> Source {

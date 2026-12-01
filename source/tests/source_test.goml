@@ -60,3 +60,16 @@ fn reparse_markup_leaf_and_fall_back_on_delimiter_change() -> () {
     let rebuilt = src.edit(2, 3, "#let ");
     testing::assert(rebuilt.reparsed_range == (0, rebuilt.text().byte_len()));
 }
+
+#[test]
+fn span_numbers_remain_in_preorder_after_insertions() -> () {
+    let mut src = source::Source::new("a", "A\n\n= Heading\n\nB");
+    for step in 0..64 {
+        src = src.edit(0, 0, "*x* ");
+        let mut prev = 1;
+        for item in src.entries {
+            testing::assert(item.span.number > prev);
+            prev = item.span.number;
+        }
+    }
+}
