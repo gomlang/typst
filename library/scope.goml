@@ -1,0 +1,50 @@
+package library;
+
+use module::values;
+use module::values::{Entry, Value};
+
+const GLOBALS: string = "calc math sym pdf html symbol image rgb luma oklab oklch cmyk black gray silver white navy blue aqua teal eastern purple fuchsia maroon red orange yellow olive green lime left right center start end top bottom horizon ltr rtl ttb btt";
+
+pub fn standard(globals: HashMap[string, Value]) -> Value {
+    let fields = Vec::new();
+    let seen: HashMap[string, bool] = HashMap::new();
+    for list in[TYPES, ELEMENTS, FUNCTIONS, LOADERS, GLOBALS, "sys"] {
+        for key in list.split(" ") {
+            if key == "" || key.contains(".") || seen.contains(key) {
+                continue;
+            }
+            seen.set(key, true);
+            let binding = match globals.get(key) {
+                Some(v) => Option::Some(v),
+                None => lookup(key),
+            };
+            if let Some(value) = binding {
+                globals.set(key, value);
+                fields.push(Entry { key, value });
+            }
+        }
+    }
+    values::builtin_module("global", fields)
+}
+
+pub fn scope_of(name: string) -> Vec[Entry] {
+    let fields = Vec::new();
+    let prefix = name + ".";
+    for list in[
+        FUNCTIONS,
+        LOADERS,
+        ELEMENTS,
+        "int.min int.max int.from-bytes float.inf float.nan float.from-bytes str.from-unicode pdf.attach color.hsl color.hsv color.linear-rgb color.mix",
+    ] {
+        for key in list.split(" ") {
+            if key.starts_with(prefix) {
+                if let Some(v) = lookup(key) {
+                    fields.push(
+                        Entry { key: key.byte_slice(prefix.byte_len(), key.byte_len()), value: v },
+                    );
+                }
+            }
+        }
+    }
+    fields
+}

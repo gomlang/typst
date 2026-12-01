@@ -230,6 +230,11 @@ impl Vm {
         if let Some(v) = self.globals.get(name) {
             return Ok(v)
         }
+        if name == "std" {
+            let global = library::standard(self.globals);
+            self.globals.set(name, global);
+            return Ok(global)
+        }
         if let Some(v) = library::lookup(name) {
             self.globals.set(name, v);
             return Ok(v)

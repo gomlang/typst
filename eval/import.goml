@@ -2,6 +2,8 @@ package eval;
 
 use module::parser::{Node, parse};
 use module::values;
+use module::library;
+use module::syntax;
 use module::values::{Value, Entry};
 use std::path;
 
@@ -35,7 +37,16 @@ impl Vm {
         };
         let content = child.eval(text, parse(text))?;
         let fields = child.scopes[0].entries();
-        let name = path::file_stem(canonical).unwrap_or("");
+        let name = if path_name.starts_with("@") {
+            let parts = path_name.split("/");
+            if parts.len() == 2 {
+                parts[1].split(":")[0]
+            } else {
+                path::file_stem(canonical).unwrap_or("")
+            }
+        } else {
+            path::file_stem(canonical).unwrap_or("")
+        };
         let Value::Content(body) = content else {
             return Err(error(node, "module must produce content"))
         };
@@ -87,6 +98,10 @@ impl Vm {
                     error(expression, "dynamic import requires an explicit name"),
                 ),
             };
+            let ident = syntax::next_token(name, 0, "code");
+            if ident.kind != "Ident" || ident.end != name.byte_len() {
+                return Err(error(expression, "module name would not be a valid identifier"))
+            }
             self.define(name, module);
         }
         for i in 2..parts.len() {
@@ -94,10 +109,26 @@ impl Vm {
             match item.kind {
                 "As" => self.define(spelling(source, parts[i + 1]), module),
                 "Star" => {
-                    let Value::Module(m) = module else {
-                        return Result::Err(error(item, "cannot enumerate this scope"))
+                    let fields = match module {
+                        Value::Module(m) => m.get().fields,
+                        Value::Type(name) => {
+                            let out = library::scope_of(name);
+                            for method in method_names(name).trim().split(" ") {
+                                if method != "" {
+                                    out.push(
+                                        Entry {
+                                            key: method,
+                                            value: Value::Builtin(name + "." + method),
+                                        },
+                                    );
+                                }
+                            }
+                            out
+                        },
+                        Value::Builtin(name) => library::scope_of(name),
+                        _ => return Err(error(item, "cannot enumerate this scope")),
                     };
-                    for field in m.get().fields {
+                    for field in fields {
                         self.define(field.key, field.value);
                     }
                 },

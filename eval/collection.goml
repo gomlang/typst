@@ -4,10 +4,10 @@ use module::parser::{Node};
 use module::values;
 use module::values::{Value, Entry, Argument};
 
-fn static_method(ty: string, name: string) -> bool {
-    let methods = match ty {
-        "array" => " len at first last contains slice rev flatten dedup sorted intersperse split enumerate chunks windows zip sum product join to-dict map filter any all find position fold reduce ",
-        "dictionary" => " len at contains keys values pairs map filter ",
+fn method_names(ty: string) -> string {
+    match ty {
+        "array" => " push pop insert remove len at first last contains slice rev flatten dedup sorted intersperse split enumerate chunks windows zip sum product join to-dict map filter any all find position fold reduce ",
+        "dictionary" => " insert remove len at contains keys values pairs map filter ",
         "arguments" => " len at pos named filter map ",
         "int" => " signum bit-not bit-and bit-or bit-xor bit-lshift bit-rshift to-bytes ",
         "float" => " signum is-nan is-infinite to-bytes ",
@@ -16,8 +16,11 @@ fn static_method(ty: string, name: string) -> bool {
         "length" => " pt mm cm inches ",
         "angle" => " rad deg ",
         _ => "",
-    };
-    methods.contains(" " + name + " ")
+    }
+}
+
+fn static_method(ty: string, name: string) -> bool {
+    method_names(ty).contains(" " + name + " ")
 }
 
 struct Keyed {

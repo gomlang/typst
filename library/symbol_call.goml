@@ -1,0 +1,92 @@
+package library;
+
+use module::values;
+use module::values::{Value, Symbol, Entry};
+
+fn combining_accent(symbol: string) -> Option[string] {
+    match symbol {
+        "̀" | "`" => Some("̀"),
+        "́" | "´" => Some("́"),
+        "̂" | "^" | "ˆ" => Some("̂"),
+        "̃" | "~" | "∼" | "˜" => Some("̃"),
+        "̄" | "¯" => Some("̄"),
+        "̅" | "-" | "–" | "‾" | "−" => Some("̅"),
+        "̆" | "˘" => Some("̆"),
+        "̇" | "." | "˙" | "⋅" => Some("̇"),
+        "̈" | "¨" => Some("̈"),
+        "⃛" => Some("⃛"),
+        "⃜" => Some("⃜"),
+        "̊" | "∘" | "○" => Some("̊"),
+        "̋" | "˝" => Some("̋"),
+        "̌" | "ˇ" => Some("̌"),
+        "⃖" | "←" => Some("⃖"),
+        "⃗" | "→" | "⟶" => Some("⃗"),
+        "⃡" | "↔" | "↔︎" | "⟷" => Some("⃡"),
+        "⃐" | "↼" => Some("⃐"),
+        "⃑" | "⇀" => Some("⃑"),
+        _ => None,
+    }
+}
+
+fn paired_delimiter(symbol: string) -> Option[string] {
+    match symbol {
+        "(" => Some(")"),
+        "⟮" => Some("⟯"),
+        "⦇" => Some("⦈"),
+        "⦅" => Some("⦆"),
+        "⦓" => Some("⦔"),
+        "⦕" => Some("⦖"),
+        "{" => Some("}"),
+        "⦃" => Some("⦄"),
+        "[" => Some("]"),
+        "⦍" => Some("⦐"),
+        "⦏" => Some("⦎"),
+        "⟦" => Some("⟧"),
+        "⦋" => Some("⦌"),
+        "❲" => Some("❳"),
+        "⟬" => Some("⟭"),
+        "⦗" => Some("⦘"),
+        "⟅" => Some("⟆"),
+        "⎰" => Some("⎱"),
+        "⎱" => Some("⎰"),
+        "⧘" => Some("⧙"),
+        "⧚" => Some("⧛"),
+        "⟨" => Some("⟩"),
+        "⧼" => Some("⧽"),
+        "⦑" => Some("⦒"),
+        "⦉" => Some("⦊"),
+        "⟪" => Some("⟫"),
+        "⌜" => Some("⌝"),
+        "⌞" => Some("⌟"),
+        "|" => Some("|"),
+        "‖" => Some("‖"),
+        "⦀" => Some("⦀"),
+        "⦙" => Some("⦙"),
+        "⦚" => Some("⦚"),
+        "⌈" => Some("⌉"),
+        "⌊" => Some("⌋"),
+        _ => None,
+    }
+}
+
+pub fn callable_symbol(sym: Symbol) -> bool {
+    combining_accent(sym.text).is_some() || paired_delimiter(sym.text).is_some()
+}
+
+pub fn symbol_call(sym: Symbol, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if let Some(accent) = combining_accent(sym.text) {
+        arity(args, 1, 1)?;
+        named_keys(named, "size dotless")?;
+        return math_builtin("accent", Vec::from_array([args[0], values::symbol("", accent)]), named)
+    }
+    if let Some(right) = paired_delimiter(sym.text) {
+        arity(args, 1, 1)?;
+        named_keys(named, "size")?;
+        return math_builtin(
+            "lr",
+            Vec::from_array([values::symbol("", sym.text), args[0], values::symbol("", right)]),
+            named,
+        )
+    }
+    Err("symbol " + sym.text + " is not callable")
+}

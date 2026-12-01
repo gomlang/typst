@@ -152,10 +152,14 @@ impl Vm {
             if let Some(v) = builtin_field(receiver, name) {
                 return self.invoke_args(node, v, args)
             }
+            if let Value::Symbol(_) = receiver {
+                let member = at(field[2], values::field(receiver, name))?;
+                return self.invoke_args(node, member, args)
+            }
             if let Value::Module(_) = receiver {
                 let v = at(field[2], values::field(receiver, name))?;
                 match v {
-                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
+                    Value::Symbol(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
                         node,
                         v,
                         args,
@@ -179,6 +183,7 @@ impl Vm {
 
     fn invoke_args(self: Vm, node: Node, callee: Value, args: Arguments) -> Result[Value, Error] {
         match callee {
+            Value::Symbol(sym) => at(node, library::symbol_call(sym, args.pos, args.named)),
             Value::Type(name) => self.invoke_native(node, name, args),
             Value::Builtin(name) => self.invoke_native(node, name, args),
             Value::Func(id) if id < 0 => self.invoke_partial(node, id, args),
@@ -261,6 +266,15 @@ impl Vm {
             }
             if values::type_name(pos[0]) != parts[0] {
                 return Err(error(node, "expected " + parts[0]))
+            }
+            if parts[1] == "push" || parts[1] == "pop" || parts[1] == "insert"
+                || parts[1] == "remove" {
+                let args = make_arguments(
+                    values::argument_list(pos.slice(1, pos.len()).to_vec(), named),
+                );
+                if let Some(pair) = mutating(node, pos[0], parts[1], args)? {
+                    return Ok(pair.1)
+                }
             }
             return self.method_call(
                 node,
