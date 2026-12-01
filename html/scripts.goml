@@ -31,17 +31,34 @@ fn scripted(base: Node, lower: Option[Node], upper: Option[Node], center: bool) 
     node
 }
 
-fn uses_limits(source: string, block: bool) -> bool {
+fn uses_limits(base: Node, source: string, block: bool) -> bool {
     if source.starts_with("limits(") {
-        return !source.contains("inline: false") || block
+        return !source.contains("false") || block
+    }
+    if source.starts_with("scripts(") {
+        return false
+    }
+    let kind = math_class(base);
+    if kind == "r" {
+        return true
     }
     if !block {
         return false
     }
-    let sym = math::symbol(source);
-    "∑∏∐⋃⋂⋁⋀".contains(sym)
-        || " lim max min sup inf limsup liminf det gcd lcm Pr ".contains(" " + source + " ")
-        || source.starts_with("op(") && source.contains("true")
+    if source.starts_with("op(") {
+        return source.contains("true")
+    }
+    if source.starts_with("class(") {
+        return kind == "l"
+    }
+    if let Some(op) = core_operator(base) {
+        let glyph = op.children[0].value;
+        if glyph.char_count() == 1 && kind == "l" {
+            let c = glyph.get(0);
+            return !(c >= '∫' && c <= '∳' || c >= '⨋' && c <= '⨜')
+        }
+    }
+    " lim max min sup inf limsup liminf det gcd lcm Pr ".contains(" " + source + " ")
 }
 
 fn explicit_scripts(base: Node, fields: HashMap[string, Node], limits: bool) -> Node {

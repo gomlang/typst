@@ -164,7 +164,7 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     if op.stretch_size!="" && op.stretch_size!="auto" {op.attrs.push(("minsize",op.stretch_size));}
     let large_default=cat=="H" || cat=="J";
     // Named operators like sin are represented by <mo> but aren't large glyphs.
-    let large_glyph=kind=="l" && glyph.char_count()==1 && math::class(glyph.decode_at(0).unwrap_or((' ',1)).0)=="l";
+    let large_glyph=kind=="l" && glyph.char_count()==1 && (op.operator_kind=="l" || math::class(glyph.decode_at(0).unwrap_or((' ',1)).0)=="l");
     if large_glyph!=large_default {op.attrs.push(("largeop",large_glyph.to_string()));}
 }
 

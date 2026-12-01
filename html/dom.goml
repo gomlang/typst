@@ -7,6 +7,7 @@ pub struct Node {
     display: string,
     operator_kind: string,
     stretch_size: string,
+    flatten_math: bool,
     pub source_start: isize,
     pub source_end: isize,
     pub tag: string,
@@ -19,6 +20,7 @@ pub fn element(tag: string) -> Node {
     Node {
         operator_kind: "",
         stretch_size: "",
+        flatten_math: false,
         display: "",
         source_start: -1,
         source_end: -1,
@@ -34,6 +36,7 @@ pub fn characters(value: string) -> Node {
     Node {
         operator_kind: "",
         stretch_size: "",
+        flatten_math: false,
         display: "",
         source_start: -1,
         source_end: -1,

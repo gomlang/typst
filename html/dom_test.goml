@@ -161,3 +161,14 @@ fn html_outline_uses_visible_hierarchy() {
     testing::assert_eq(list.children[0].children[1].tag, "ol");
     testing::assert_eq(list.children[0].children[1].children.len(), 1);
 }
+
+#[test]
+fn html_inline_fraction_style() {
+    let settings = HashMap::new();
+    settings.set("math.frac.style", "horizontal");
+    let root = styled_equation("a / b", false, settings);
+    testing::assert_eq(
+        encode(root, false).unwrap_or("error"),
+        "<!DOCTYPE html><math><mi>𝑎</mi><mo lspace=\"0em\" rspace=\"0em\">/</mo><mi>𝑏</mi></math>",
+    );
+}

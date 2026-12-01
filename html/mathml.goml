@@ -32,6 +32,16 @@ fn grouped(nodes: Vec[Node]) -> Node {
     Node { children: nodes, ..element("mrow") }
 }
 
+fn math_auto_italic(value: string) -> bool {
+    if value.char_count() != 1 {
+        return false
+    }
+    let c = value.get(0);
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        || c >= 'Α' && c <= 'Ρ' || c >= 'Σ' && c <= 'Ω'
+        || c >= 'α' && c <= 'ω' || "ıȷϴ∇∂ϵϑϰϕϱϖ".contains(value)
+}
+
 fn symbol_node(style: MathStyle, value: string) -> Node {
     if " arccos arcsin arctan arg cos cosh cot coth csc csch ctg deg det dim exp gcd lcm hom id im inf ker lg lim liminf limsup ln log max min mod Pr sec sech sin sinc sinh sup tan tanh tg tr ".contains(
         " " + value + " ",
@@ -48,19 +58,25 @@ fn symbol_node(style: MathStyle, value: string) -> Node {
     let name = math::symbol(value);
     let ch = name.decode_at(0).unwrap_or((' ', 1)).0;
     let cls = math::class(ch);
+    if name == "/" {
+        return token("mi", name)
+    }
     if name != "!"
         && (unicode::is_letter(ch) || cls == "a" || cls == "n" || cls == "g" || cls == "x"
             || cls == "s") {
         let rendered = math::styled(name, style.variant, style.bold, style.posture);
         let node = token("mi", rendered);
-        if rendered == name
-            && (ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
-                || ch.to_u32() >= 0x391 && ch.to_u32() <= 0x3c9) {
+        if math_auto_italic(rendered) {
             node.attrs.push(("mathvariant", "normal"));
         }
         node
     } else {
-        token("mo", name)
+        let rendered = math::styled(name, style.variant, style.bold, style.posture);
+        if rendered == name {
+            token("mo", name)
+        } else {
+            Node { operator_kind: cls, ..token("mo", rendered) }
+        }
     }
 }
 
@@ -136,13 +152,19 @@ fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited:
             && (nodes[nodes.len() - 1].tag == "mtext" || added[0].tag == "mtext") {
             let before = math_class(nodes[nodes.len() - 1]);
             let after = math_class(added[0]);
-            if !"brolcp".contains(before) && !"brolcp".contains(after) {
+            if !"bvrolcp".contains(before) && !"bvrolcp".contains(after) {
                 nodes.push(mspace("0.2222em"));
             }
         }
         space = false;
         for n in added {
-            nodes.push(n);
+            if n.flatten_math {
+                for part in n.children {
+                    nodes.push(part);
+                }
+            } else {
+                nodes.push(n);
+            }
         }
     }
     operator_spacing(nodes, style.level, delimited);
@@ -277,7 +299,14 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
         }
     }
     let base_text = src.byte_slice(node.children[0].start, node.children[0].end);
-    scripted(base, sub, sup, uses_limits(base_text, style.level == 0))
+    scripted(base, sub, sup, uses_limits(base, base_text, style.level == 0))
+}
+
+fn horizontal_fraction(top: Node, bottom: Node) -> Node {
+    let slash = Node { operator_kind: "n", ..token("mo", "/") };
+    slash.attrs.push(("lspace", "0em"));
+    slash.attrs.push(("rspace", "0em"));
+    Node { flatten_math: true, ..grouped(Vec::from_array([top, slash, bottom])) }
 }
 
 fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
@@ -343,7 +372,26 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             }
         },
         "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "limits" | "scripts" | "cancel" | "lr" | "underline" | "overline" => first,
-        "frac" | "root" | "binom" if args.len() == 2 => {
+        "binom" if args.len() >= 2 => {
+            let numerator = Vec::from_array([first]);
+            operator_spacing(numerator, style.level, false);
+            let lower = Vec::new();
+            for i in 1..args.len() {
+                if i > 1 {
+                    lower.push(token("mo", ","));
+                }
+                lower.push(args[i]);
+            }
+            operator_spacing(lower, style.level, false);
+            let result = wrapped_node("mfrac", first);
+            result.children.push(grouped(lower));
+            result.attrs.push(("linethickness", "0"));
+            fence("(", Vec::from_array([result]), ")")
+        },
+        "frac" | "root" if args.len() == 2 => {
+            if name == "frac" && std::text::trim_chars(named.get("style").unwrap_or("vertical"), "#\"") == "horizontal" {
+                return horizontal_fraction(first, args[1])
+            }
             let is_root = name == "root";
             let result = wrapped_node(
                 if is_root {
@@ -364,17 +412,12 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                     args[1]
                 },
             );
-            if name == "binom" {
-                result.attrs.push(("linethickness", "0"));
-                fence("(", Vec::from_array([result]), ")")
-            } else {
-                result
-            }
+            result
         },
         "attach" => explicit_scripts(
             first,
             script_fields,
-            uses_limits(base_source, style.level == 0),
+            uses_limits(first, base_source, style.level == 0),
         ),
         "stretch" => Node {
             stretch_size: std::text::trim_chars(named.get("size").unwrap_or("auto"), "#"),
@@ -472,13 +515,24 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             math::styled(raw, style.variant, style.bold, "upright"),
         ),
         "MathFrac" => {
+            let horizontal = style.settings.get("math.frac.style").unwrap_or("") == "horizontal";
+            let inner = MathStyle { level: if style.level < 3 {style.level + 1} else {3}, ..style };
             let result = element("mfrac");
             for c in n.children {
                 if !skip_math(c.kind) {
-                    result.children.push(math_node(style, src, c));
+                    let mut arg = math_node(if horizontal {style} else {inner}, src, c);
+                    if horizontal && c.kind == "Math" && c.children.len() > 1
+                        && c.children[0].kind == "LeftParen" {
+                        arg = fence("(", Vec::from_array([arg]), ")");
+                    }
+                    result.children.push(arg);
                 }
             }
-            result
+            if horizontal && result.children.len() == 2 {
+                horizontal_fraction(result.children[0], result.children[1])
+            } else {
+                result
+            }
         },
         "MathRoot" => {
             let inner = math_node(style, src, n.children[n.children.len() - 1]);
