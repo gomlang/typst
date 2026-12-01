@@ -2,7 +2,7 @@ package eval;
 
 use module::parser::{Node};
 use module::values;
-use module::values::{Value, Entry};
+use module::values::{Value, Entry, Argument};
 
 fn static_method(ty: string, name: string) -> bool {
     let methods = match ty {
@@ -29,21 +29,15 @@ impl Vm {
         node: Node,
         name: string,
         dict: bool,
-        pos: Vec[Value],
-        named: Vec[Entry],
+        items: Vec[Argument],
         args: Arguments,
     ) -> Result[Value, Error] {
         if args.pos.len() != 1 || args.named.len() != 0 {
             return Err(error(node, "expected one function"))
         }
         let output = Vec::new();
-        let fields = Vec::new();
-        for i in 0..pos.len() + named.len() {
-            let input = if i < pos.len() {
-                pos[i]
-            } else {
-                named[i - pos.len()].value
-            };
+        for arg in items {
+            let input = arg.value;
             let result = self.invoke(node, args.pos[0], Vec::from_array([input]), Vec::new())?;
             let value = if name == "filter" {
                 let Value::Bool(keep) = result else {
@@ -56,17 +50,13 @@ impl Vm {
             } else {
                 result
             };
-            if i < pos.len() {
-                output.push(value);
-            } else {
-                fields.push(Entry { key: named[i - pos.len()].key, value });
-            }
+            output.push(Argument { key: arg.key, value });
         }
         Ok(
             if dict {
-                Value::Dict(fields)
+                Value::Dict(values::argument_parts(output).1)
             } else {
-                Value::Args(output, fields)
+                Value::Args(output)
             },
         )
     }

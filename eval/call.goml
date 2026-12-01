@@ -3,12 +3,18 @@ package eval;
 use std::utf8;
 use module::parser::{Node};
 use module::values;
-use module::values::{Value, Entry};
+use module::values::{Value, Entry, Argument};
 use module::library;
 
 struct Arguments {
+    items: Vec[Argument],
     pos: Vec[Value],
     named: Vec[Entry],
+}
+
+fn make_arguments(items: Vec[Argument]) -> Arguments {
+    let (pos, named) = values::argument_parts(items);
+    Arguments { items, pos, named }
 }
 
 fn insert_named(entries: Vec[Entry], key: string, value: Value) {
@@ -31,7 +37,7 @@ impl Vm {
     }
 
     fn arguments(self: Vm, source: string, node: Node) -> Result[Arguments, Error] {
-        let args = Arguments { pos: Vec::new(), named: Vec::new() };
+        let items: Vec[Argument] = Vec::new();
         for child in significant(node) {
             match child.kind {
                 "Colon" => (),
@@ -45,38 +51,33 @@ impl Vm {
                         };
                         s
                     };
-                    insert_named(args.named, key, self.expr(source, pair[2])?);
+                    items.push(Argument { key: Some(key), value: self.expr(source, pair[2])? });
                 },
                 "Spread" => {
                     let parts = significant(child);
                     match self.expr(source, parts[parts.len() - 1])? {
                         Value::None => (),
-                        Value::Array(items) => for item in items {
-                            args.pos.push(item);
+                        Value::Array(xs) => for x in xs {
+                            items.push(Argument { key: None, value: x });
                         },
-                        Value::Args(pos, named) => {
+                        Value::Args(xs) => {
                             if node.kind == "Dict" || node.kind == "Array" {
                                 return Err(error(child, "cannot spread arguments into collection"))
                             }
-                            for item in pos {
-                                args.pos.push(item);
-                            }
-                            for entry in named {
-                                insert_named(args.named, entry.key, entry.value);
+                            for x in xs {
+                                items.push(x);
                             }
                         },
-                        Value::Dict(entries) => for entry in entries {
-                            insert_named(args.named, entry.key, entry.value);
+                        Value::Dict(fields) => for field in fields {
+                            items.push(Argument { key: Some(field.key), value: field.value });
                         },
-                        v => return Result::Err(
-                            error(child, "cannot spread " + values::type_name(v)),
-                        ),
+                        v => return Err(error(child, "cannot spread " + values::type_name(v))),
                     }
                 },
-                _ => args.pos.push(self.expr(source, child)?),
+                _ => items.push(Argument { key: None, value: self.expr(source, child)? }),
             }
         }
-        Result::Ok(args)
+        Ok(make_arguments(items))
     }
 
     fn closure(self: Vm, source: string, node: Node) -> Result[Value, Error] {
@@ -150,16 +151,15 @@ impl Vm {
                 (self.expr(source, field[0])?, self.arguments(source, parts[1])?)
             };
             if let Some(v) = builtin_field(receiver, name) {
-                return self.invoke(node, v, args.pos, args.named)
+                return self.invoke_args(node, v, args)
             }
             if let Value::Module(_, _) = receiver {
                 let v = at(field[2], values::field(receiver, name))?;
                 match v {
-                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke(
+                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
                         node,
                         v,
-                        args.pos,
-                        args.named,
+                        args,
                     ),
                     _ => (),
                 }
@@ -168,15 +168,30 @@ impl Vm {
         }
         let func = self.expr(source, parts[0])?;
         let args = self.arguments(source, parts[1])?;
-        self.invoke(node, func, args.pos, args.named)
+        self.invoke_args(node, func, args)
     }
 
     pub fn invoke(self: Vm, node: Node, callee: Value, pos: Vec[Value], named: Vec[Entry]) -> Result[
         Value,
         Error,
     ] {
+        self.invoke_args(node, callee, make_arguments(values::argument_list(pos, named)))
+    }
+
+    fn invoke_args(self: Vm, node: Node, callee: Value, args: Arguments) -> Result[Value, Error] {
+        let pos = args.pos;
+        let named = args.named;
         match callee {
-            Value::Builtin("eval") => self.dynamic(node,pos,named),
+            Value::Builtin("target") => {
+                if pos.len() != 0 || named.len() != 0 {
+                    return Err(error(node, "unexpected argument"))
+                }
+                if !self.has_context {
+                    return Err(error(node, "can only be used when context is known"))
+                }
+                Ok(Value::Str(self.target))
+            },
+            Value::Builtin("eval") => self.dynamic(node, pos, named),
             Value::Builtin("query") => {
                 if pos.len() != 1 || named.len() != 0 {
                     return Err(error(node, "expected one selector"))
@@ -187,18 +202,24 @@ impl Vm {
                 at(node, query(pos[0]))
             },
             Value::Type("path") => {
-                if pos.len() != 1 || named.len() != 0 {return Err(error(node,"expected one path or string"));}
+                if pos.len() != 1 || named.len() != 0 {
+                    return Err(error(node, "expected one path or string"));
+                }
                 match pos[0] {
-                    Value::Path(_,_) => Ok(pos[0]),
+                    Value::Path(_, _) => Ok(pos[0]),
                     Value::Str(path) => {
-                        let Some(resolve) = self.resolver else {return Err(error(node,"cannot access file system from here"));};
-                        let (root,absolute) = at(node,resolve(self.origin,path))?;
-                        Ok(Value::Path(root,absolute))
+                        let Some(resolve) = self.resolver else {
+                            return Err(error(node, "cannot access file system from here"));
+                        };
+                        let (root, absolute) = at(node, resolve(self.origin, path))?;
+                        Ok(Value::Path(root, absolute))
                     },
-                    _ => Err(error(node,"expected path or string, found " + values::type_name(pos[0]))),
+                    _ => Err(
+                        error(node, "expected path or string, found " + values::type_name(pos[0])),
+                    ),
                 }
             },
-            Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(pos, named)),
+            Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(args.items)),
             Value::Type(name) | Value::Builtin(name) => {
                 let parts = name.split(".");
                 if parts.len() == 2 && static_method(parts[0], parts[1]) {
@@ -212,19 +233,21 @@ impl Vm {
                         node,
                         pos[0],
                         parts[1],
-                        Arguments { pos: pos.slice(1, pos.len()).to_vec(), named },
+                        make_arguments(
+                            values::argument_list(pos.slice(1, pos.len()).to_vec(), named),
+                        ),
                     )
                 }
                 match name {
-                    "image" | "read" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
+                    "image" | "read" | "cbor" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
                         > 0
                         && (name != "pdf.attach" || pos.len() == 1) => {
                         let location = match pos[0] {
-                            Value::Str(name) => Some((self.origin,name)),
-                            Value::Path(root,absolute) => Some((root,absolute)),
+                            Value::Str(name) => Some((self.origin, name)),
+                            Value::Path(root, absolute) => Some((root, absolute)),
                             _ => None,
                         };
-                        if let Some((from,path)) = location {
+                        if let Some((from, path)) = location {
                             let bytes = if let Some(reader) = self.reader {
                                 at(node, reader(from, path))?
                             } else {
@@ -253,21 +276,11 @@ impl Vm {
                     return Err(error(node, "invalid partial function handle"))
                 }
                 let partial = self.partials[index];
-                let positions = Vec::new();
-                for arg in partial.pos {
-                    positions.push(arg);
+                let items = partial.items.slice(0, partial.items.len()).to_vec();
+                for arg in args.items {
+                    items.push(arg);
                 }
-                for arg in pos {
-                    positions.push(arg);
-                }
-                let names = Vec::new();
-                for arg in partial.named {
-                    names.push(arg);
-                }
-                for arg in named {
-                    insert_named(names, arg.key, arg.value);
-                }
-                self.invoke(node, partial.func, positions, names)
+                self.invoke_args(node, partial.func, make_arguments(items))
             },
             Value::Func(id) => {
                 if id < 0 || id >= self.closures.len() {
@@ -333,19 +346,28 @@ impl Vm {
                 if i < pos.len() {
                     return Result::Err(error(node, "unexpected positional argument"))
                 }
-                let rest = Vec::new();
                 for entry in named {
                     if !used.contains(entry.key) {
                         if sink.is_none() {
                             return Result::Err(error(node, "unexpected argument: " + entry.key))
                         }
-                        rest.push(entry);
                     }
                 }
                 if let Some(spread) = sink {
                     let parts = significant(spread);
                     if parts.len() > 1 {
-                        child.bind(closure.source, parts[1], Value::Args(sink_vals, rest))?;
+                        let items: Vec[Argument] = Vec::new();
+                        for arg in args.items {
+                            if let Some(key) = arg.key {
+                                if !used.contains(key) {
+                                    items.push(arg);
+                                }
+                            }
+                        }
+                        for value in sink_vals {
+                            items.push(Argument { key: None, value });
+                        }
+                        child.bind(closure.source, parts[1], Value::Args(items))?;
                     }
                 }
                 let value = child.expr(closure.source, closure.body)?;

@@ -51,20 +51,26 @@ impl Vm {
             match receiver {
                 Value::Type(_) | Value::Func(_) | Value::Builtin(_) => {
                     let index = self.partials.len();
-                    self.partials.push(Partial { func: receiver, pos: args.pos, named: args.named });
+                    self.partials.push(Partial { func: receiver, items: args.items });
                     return Ok(Value::Func(-1 - index))
                 },
                 _ => (),
             }
         }
-        if let Value::Args(pos, named) = receiver {
+        if let Value::Args(items) = receiver {
             if name == "map" || name == "filter" {
-                return self.args_transform(node, name, false, pos, named, args)
+                return self.args_transform(node, name, false, items, args)
             }
         }
         if let Value::Dict(entries) = receiver {
             if name == "map" || name == "filter" {
-                return self.args_transform(node, name, true, Vec::new(), entries, args)
+                return self.args_transform(
+                    node,
+                    name,
+                    true,
+                    values::argument_list(Vec::new(), entries),
+                    args,
+                )
             }
         }
         if let Value::Array(items) = receiver {
