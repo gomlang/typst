@@ -79,7 +79,9 @@ fn delimiter_call(style: MathStyle, src: string, group: parser::Node) -> Node {
     let expression = src.byte_slice(group.start, group.end);
     if expression.starts_with("(/*sequence*/") {
         let source = expression.byte_slice(13, expression.byte_len() - 1);
-        return grouped(math_children(style, source, parser::parse_math(source)))
+        let body = math_children(style, source, parser::parse_math(source));
+        if body.len() == 1 { return body[0] }
+        return Node { children: body, flatten_math: true, ..element("mrow") }
     }
     let parts = Vec::new();
     let mut size = style.settings.get("math.lr.size").unwrap_or("auto");

@@ -1,0 +1,49 @@
+package html;
+
+use module::document;
+use module::values;
+use module::values::{Value, Entry};
+
+fn mathml_content(node: Node, source: document::Content) -> document::Content {
+    if node.tag == "" { return document::content("text", node.value, Vec::new(), source.start, source.end) }
+    let children = Vec::new();
+    for child in node.children { children.push(mathml_content(child, source)); }
+    let elem = document::content("html.elem", "", children, source.start, source.end);
+    elem.attrs.set("tag", node.tag);
+    elem.fields.push(Entry { key: "tag", value: Value::Str(node.tag) });
+    let attrs = Vec::new();
+    for i in 0..node.attrs.len() {
+        let (name, value) = node.attrs[i];
+        attrs.push(Entry { key: name, value: Value::Str(value) });
+        let prefix = "html.attr." + i.to_string();
+        elem.attrs.set(prefix + ".name", name);
+        elem.attrs.set(prefix + ".value", value);
+    }
+    elem.fields.push(Entry { key: "attrs", value: Value::Dict(attrs) });
+    if let Some((level, cramped)) = node.math_style {
+        let scope = document::content("sequence", "", Vec::from_array([elem]), source.start, source.end);
+        scope.attrs.set("__mathml-level", level.to_string());
+        scope.attrs.set("__mathml-cramped", cramped.to_string());
+        if node.math_origin != "" { scope.attrs.set("__math-origin", node.math_origin); }
+        return scope
+    }
+    elem
+}
+
+fn append_equation(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
+    let block = property(c, "block", "false") == "true";
+    let has_rules = ctx.realize_math.is_some() && document::has_mathml_rules(c);
+    let math = equation_in_style(c.text, block, c.attrs, ctx.math_style, has_rules);
+    if block { math.attrs.push(("display", "block")); }
+    if let Some(realize) = ctx.realize_math {
+        if has_rules {
+            if ctx.math_depth >= 64 { return Err("maximum show rule depth exceeded") }
+            let nodes = realize(c, Vec::from_array([mathml_content(math, c)]))?;
+            let nested = Context { math_depth: ctx.math_depth + 1, ..ctx };
+            for node in nodes { append(node, out, nested)?; }
+            return Ok(())
+        }
+    }
+    out.push(located(math, c));
+    Ok(())
+}

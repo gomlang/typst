@@ -6,6 +6,8 @@ pub struct Node {
     frame: Option[string],
     display: string,
     operator_kind: string,
+    math_origin: string,
+    math_style: Option[(isize, bool)],
     limits: string,
     stretch_size: string,
     flatten_math: bool,
@@ -23,6 +25,8 @@ pub struct Node {
 pub fn element(tag: string) -> Node {
     Node {
         operator_kind: "",
+        math_origin: "",
+        math_style: None,
         limits: "",
         stretch_size: "",
         flatten_math: false,
@@ -43,6 +47,8 @@ pub fn element(tag: string) -> Node {
 pub fn characters(value: string) -> Node {
     Node {
         operator_kind: "",
+        math_origin: "",
+        math_style: None,
         limits: "",
         stretch_size: "",
         flatten_math: false,

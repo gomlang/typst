@@ -5,6 +5,7 @@ use ecosystem::typst::parser;
 use std::unicode;
 
 struct MathStyle {
+    track_origins: bool,
     delimiter_size: string,
     settings: HashMap[string, string],
     variant: string,
@@ -522,6 +523,21 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
 }
 
 fn math_component(style: MathStyle, src: string, n: parser::Node) -> Node {
+    let node = math_component_inner(style, src, n);
+    if !style.track_origins { return node }
+    let node = Node { math_style: Some((style.level, style.cramped)), ..node };
+    let name = match n.kind {
+        "MathAttach" => "attach",
+        "MathFrac" => "frac",
+        "MathRoot" => "root",
+        "MathDelimited" => "lr",
+        "MathCall" => src.byte_slice(n.children[0].start, n.children[0].end),
+        _ => return node,
+    };
+    Node { math_origin: "math." + name, ..node }
+}
+
+fn math_component_inner(style: MathStyle, src: string, n: parser::Node) -> Node {
     let raw = src.byte_slice(n.start, n.end);
     match n.kind {
         "Math" => grouped(math_children(style, src, n)),
@@ -607,7 +623,12 @@ fn equation_for(source: string, block: bool) -> Node {
 }
 
 fn styled_equation(source: string, block: bool, settings: HashMap[string, string]) -> Node {
-    let style = MathStyle {
+    equation_in_style(source, block, settings, None, false)
+}
+
+fn equation_in_style(source: string, block: bool, settings: HashMap[string, string], inherited: Option[(isize, bool)], track_origins: bool) -> Node {
+    let outer = MathStyle {
+        track_origins,
         delimiter_size: "",
         settings,
         variant: "serif",
@@ -620,8 +641,16 @@ fn styled_equation(source: string, block: bool, settings: HashMap[string, string
             1
         },
     };
+    let style = match inherited {
+        Some((level, cramped)) => MathStyle { level, cramped, ..outer },
+        None => outer,
+    };
     let tree = parser::parse_math(source);
-    let root = Node { children: math_children(style, source, tree), ..element("math") };
+    let children = math_children(style, source, tree);
+    if inherited.is_some() {
+        for i in 0..children.len() { children.set(i, size_attributes(children[i], outer, style)); }
+    }
+    let root = Node { children, ..element("math") };
     protect_math_text(root);
     root
 }

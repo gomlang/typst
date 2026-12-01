@@ -315,6 +315,7 @@ fn contextual_document(
                 );
             }
             realize_marginals(doc, current, index)?;
+            if target == "html" { return Ok(with_html_realizer(doc, current, index)); }
             return with_line_formatter(doc, current, index, measure)
         }
         timeline_history.push(current);

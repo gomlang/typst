@@ -8,6 +8,9 @@ struct Context {
     serial: Ref[isize],
     notes: Notes,
     endnote: isize,
+    realize_math: Option[document::HtmlRealizer],
+    math_style: Option[(isize, bool)],
+    math_depth: isize,
     locations: Locations,
     quote_depth: isize,
 }
@@ -133,7 +136,10 @@ fn append_list(c: document::Content, list: Node, ctx: Context) -> Result[(), str
 }
 
 fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
-    let ctx = Context {text_size:property(c,"text.size",ctx.text_size),..ctx};
+    let math_style: Option[(isize, bool)] = if let Some(level) = c.attrs.get("__mathml-level") {
+        Some((num::parse_int_structured(level).unwrap_or(1), property(c, "__mathml-cramped", "false") == "true"))
+    } else { ctx.math_style };
+    let ctx = Context { text_size: property(c, "text.size", ctx.text_size), math_style, ..ctx };
     if c.kind == "text" && c.children.len() > 0 {
         return convert_children(c, out, ctx)
     }
@@ -167,7 +173,7 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
         "raw" => raw(c, ctx)?,
         "image" => web_image(c)?,
         "html.frame" => embedded_frame(c, ctx)?,
-        "equation" => styled_equation(c.text, property(c, "block", "false") == "true", c.attrs),
+        "equation" => return append_equation(c, out, ctx),
         "highlight" => element("mark"),
         "super" => element("sup"),
         "sub" => element("sub"),
@@ -190,11 +196,6 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
     };
     match c.kind {
         "outline" | "bibliography" | "figure" | "box" | "block" | "image" | "html.frame" | "raw" | "text" | "symbol" | "space" | "linebreak" | "smartquote" => {},
-        "equation" => {
-            if property(c, "block", "false") == "true" {
-                n.attrs.push(("display", "block"));
-            }
-        },
         "table" => table_rows(n, c, ctx)?,
         "list" | "enum" | "terms" => {
             if c.kind == "enum" {
@@ -257,6 +258,9 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
         text_size: property(doc.body,"text.size","11pt"),
         notes: collect_notes(doc.body, locations)?,
         endnote: -1,
+        realize_math: doc.html_realizer,
+        math_style: None,
+        math_depth: 0,
         quote_depth: 0,
     };
     if property(doc.body, "__unstable", "false") == "true" {

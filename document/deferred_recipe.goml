@@ -41,6 +41,13 @@ fn apply_deferred(vm: eval::Vm, node: Content, body: Vec[Content]) -> Result[
     Vec[Content],
     eval::Error,
 ] {
+    apply_deferred_to(vm, node, body, false)
+}
+
+fn apply_deferred_to(vm: eval::Vm, node: Content, body: Vec[Content], mathml: bool) -> Result[
+    Vec[Content],
+    eval::Error,
+] {
     let Some(Value::Array(stored)) = values::lookup(node.fields, "__show") else {
         return Ok(body)
     };
@@ -84,6 +91,15 @@ fn apply_deferred(vm: eval::Vm, node: Content, body: Vec[Content]) -> Result[
             children: Vec::new(),
         };
         let recipe = Recipe { selector: parts[0], transform: parts[1], styled, styles, span };
+        if mathml {
+            if let Value::Builtin(name) = recipe.selector {
+                if styled && name.starts_with("math.") {
+                    for root in result { apply_mathml_styles(root, name, styles); }
+                    continue
+                }
+            }
+            if !targets_html_elements(recipe.selector) { continue }
+        }
         result = apply_to_nodes(vm, recipe, result)?;
     }
     Ok(result)

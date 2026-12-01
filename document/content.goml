@@ -14,13 +14,16 @@ pub struct Content {
 
 pub type LineFormatter = (string, isize, isize, Content) -> Vec[Content];
 
+pub type HtmlRealizer = (Content, Vec[Content]) -> Result[Vec[Content], string];
+
 pub struct Document {
+    pub html_realizer: Option[HtmlRealizer],
     pub line_formatter: Option[LineFormatter],
     pub body: Content,
 }
 
 pub fn unformatted(body: Content) -> Document {
-    Document { body, line_formatter: None }
+    Document { body, line_formatter: None, html_realizer: None }
 }
 
 pub fn content(kind: string, text: string, children: Vec[Content], start: isize, end: isize) -> Content {
@@ -65,7 +68,7 @@ pub fn block_node(node: Content) -> bool {
     }
     match node.kind {
         "divider" => true,
-        "line" | "rect" | "circle" | "square" | "ellipse" | "polygon" | "curve" | "rotate" | "move" | "scale" | "skew" | "repeat" | "configuration" | "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "colbreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "line" | "rect" | "circle" | "square" | "ellipse" | "polygon" | "curve" | "rotate" | "move" | "scale" | "skew" | "repeat" | "configuration" | "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "colbreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "place.flush" | "page" | "v" | "align" | "stack" | "columns" => true,
         "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
     }
