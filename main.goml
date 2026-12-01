@@ -29,15 +29,15 @@ fn diagnostic(name:string,source:string,error:eval::Error) -> string {
     f"{name}:{line+1}:{column+1}: {error.message}"
 }
 
-fn compile_world(project:world::World,inputs:Vec[values::Entry]) -> Result[document::Document,string] {
+fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string) -> Result[document::Document,string] {
     let source=project.main_source();
-    document::compile_in_world(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),inputs).map_err(|e|diagnostic(project.main,source,e))
+    document::compile_target(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target).map_err(|e|diagnostic(project.main,source,e))
 }
 
 fn compile(args:Vec[string]) -> Result[(),string] {
     let opts=cli::compile_options(args)?;
     let project=world::open(opts.input,opts.root)?;
-    let doc=compile_world(project,opts.inputs)?;
+    let doc=compile_world(project,opts.inputs,if opts.format=="html" {"html"} else {"paged"})?;
     if opts.format=="html" {
         return write_output(opts.output,bytes::Bytes::from_string(html::export(doc,opts.pretty)?))
     }
@@ -85,6 +85,7 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
     let mut one=false;
     let inputs:Vec[values::Entry]=Vec::new();
     let mut format="";
+    let mut target="paged";
     let mut output="-";
     let mut pretty=false;
     let mut flags=true;
@@ -108,6 +109,10 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
                 "--in" if !query=>{input=value;},
                 "--field" if query=>{field=Some(value);},
                 "--root"=>{root=value;},
+                "--target"=>{
+                    if value!="paged" && value!="html" && value!="bundle" {return Err(f"unknown target '{value}'");}
+                    target=value;
+                },
                 "--input"=>{
                     let (k,v)=text::cut(value,"=").ok_or("expected key=value input")?;
                     values::insert_entry(inputs,k,values::Value::Str(v));
@@ -127,8 +132,8 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
     };
     if format=="" {format=if output=="-" {"json"} else {text::to_ascii_lowercase(path::extension(output).unwrap_or(""))};}
     let project=world::open(input,root)?;
-    let doc=compile_world(project,inputs)?;
-    let evaluated=document::evaluate_in_world(source,doc,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),inputs).map_err(|e|diagnostic("<input-expression>",source,e))?;
+    let doc=compile_world(project,inputs,target)?;
+    let evaluated=document::evaluate_in_world(source,doc,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target).map_err(|e|diagnostic("<input-expression>",source,e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};
     if format=="raw" {if let values::Value::Bytes(data)=value {return write_output(output,bytes::Bytes::from_vec(data))}}
     let result=match format {

@@ -37,7 +37,7 @@ pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
     Ok(Value::Array(out))
 }
 
-pub fn evaluate_in_world(expression:string,doc:Document,origin:string,loader:eval::Loader,reader:eval::Reader,inputs:Vec[Entry]) -> Result[Value,eval::Error] {
-    let vm=document_vm(inputs).loading(origin,loader).reading(reader).querying(|selector|query(doc,selector));
+pub fn evaluate_in_world(expression:string,doc:Document,origin:string,loader:eval::Loader,reader:eval::Reader,resolver:eval::Resolver,inputs:Vec[Entry],target:string) -> Result[Value,eval::Error] {
+    let vm=document_vm(inputs).loading(origin,loader).reading(reader).resolving(resolver).targeting(target).querying(|selector|query(doc,selector));
     vm.eval(expression,parser::parse_code(expression))
 }

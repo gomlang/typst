@@ -1,0 +1,28 @@
+package world;
+
+use std::testing;
+
+#[test]
+fn rooted_path_is_lexical_and_carries_its_package_root() {
+    let roots: HashMap[string, string] = HashMap::new();
+    roots.set("/cache/book/src/module.typ", "/cache/book");
+    let w = World { root: "/project", main: "/project/main.typ", roots, sources: HashMap::new() };
+    let (root, path) = testing::expect_ok(
+        w.resolve_path("/cache/book/src/module.typ", "../fig/./cover.svg"),
+        "lexical path",
+    );
+    testing::assert_eq(root, "/cache/book");
+    testing::assert_eq(path, "/fig/cover.svg");
+    let next = testing::expect_ok(w.resolve_path(root, path), "retained root");
+    testing::assert_eq(next.0, root);
+    testing::assert_eq(next.1, path);
+    let escaped = testing::expect_err(
+        w.resolve_path("/cache/book/src/module.typ", "../../secret"),
+        "escape",
+    );
+    testing::assert(escaped.contains("would escape the package root"));
+    testing::assert_eq(
+        testing::expect_err(w.resolve_path("/project/main.typ", "x\\y"), "backslash"),
+        "path must not contain a backslash",
+    );
+}

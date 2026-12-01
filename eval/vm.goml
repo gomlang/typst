@@ -79,6 +79,8 @@ pub type MarkupHandler = (Vm, string, Node) -> Result[Value, Error];
 
 pub type Reader = (string, string) -> Result[Vec[byte], string];
 
+pub type Resolver = (string, string) -> Result[(string, string), string];
+
 pub type Loader = (string, string) -> Result[(string, string), string];
 
 struct Loaded {
@@ -90,6 +92,7 @@ pub struct Vm {
     origin: string,
     loader: Option[Loader],
     reader: Option[Reader],
+    resolver: Option[Resolver],
     query: Option[Query],
     styles: HashMap[string, Value],
     has_context: bool,
@@ -111,6 +114,7 @@ impl Vm {
             origin: "",
             loader: Option::None,
             reader: Option::None,
+            resolver: Option::None,
             query: None,
             styles: HashMap::new(),
             has_context: false,
@@ -149,6 +153,10 @@ impl Vm {
             styles.set(entry.key, entry.value);
         }
         Vm { styles, ..self }
+    }
+
+    pub fn resolving(self: Vm, resolver: Resolver) -> Vm {
+        Vm { resolver: Some(resolver), ..self }
     }
 
     pub fn reading(self: Vm, reader: Reader) -> Vm {

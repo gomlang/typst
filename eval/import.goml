@@ -6,11 +6,11 @@ use module::values::{Value, Entry};
 use std::path;
 
 impl Vm {
-    fn load(self: Vm, node: Node, path_name: string) -> Result[Loaded, Error] {
+    fn load(self: Vm, node: Node, from: string, path_name: string) -> Result[Loaded, Error] {
         let Some(loader) = self.loader else {
             return Result::Err(error(node, "file access is unavailable"))
         };
-        let (canonical, text) = at(node, loader(self.origin, path_name))?;
+        let (canonical, text) = at(node, loader(from, path_name))?;
         for active in self.route {
             if active == canonical {
                 return Result::Err(error(node, "cyclic import"))
@@ -49,8 +49,13 @@ impl Vm {
         let expression = parts[1];
         let original = self.expr(source, expression)?;
         let module = match original {
-            Value::Str(path_name) => {
-                let loaded = self.load(expression, path_name)?;
+            Value::Str(_) | Value::Path(_,_) => {
+                let (from,path_name) = match original {
+                    Value::Path(root, absolute) => (root, absolute),
+                    Value::Str(s) => (self.origin,s),
+                    _ => return Err(error(expression,"expected path")),
+                };
+                let loaded = self.load(expression,from,path_name)?;
                 if node.kind == "ModuleInclude" {
                     return Result::Ok(loaded.content)
                 }
@@ -70,6 +75,10 @@ impl Vm {
             return Result::Err(error(expression, "expected module with content"))
         }
         if parts.len() == 2 {
+            match original {
+                Value::Str(_) | Value::Path(_,_) if expression.kind != "Str" => return Err(error(expression,"dynamic import requires an explicit name")),
+                _ => (),
+            }
             let name = match (expression.kind, module) {
                 ("Ident", _) => spelling(source, expression),
                 ("Str", Value::Module(s, _)) => s,

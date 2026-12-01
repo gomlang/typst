@@ -36,6 +36,7 @@ pub fn equal(a: Value, b: Value) -> bool {
         (Value::Symbol(_, s), Value::Symbol(_, t)) => s == t,
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
         (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
+        (Value::Path(x, a), Value::Path(y, b)) => x == y && a == b,
         (Value::Regex(a, _), Value::Regex(b, _)) => a == b,
         (Value::Duration(a), Value::Duration(b)) => span_cmp(a, b) == 0,
         (Value::Datetime(a), Value::Datetime(b)) => calendar_kind(a.kind) == calendar_kind(b.kind)

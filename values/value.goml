@@ -15,6 +15,7 @@ pub enum Value {
     Float(f64),
     Decimal(Decimal),
     Str(string),
+    Path(string, string),
     Symbol(string, string),
     Label(string),
     Array(Vec[Value]),
@@ -59,6 +60,7 @@ pub fn type_name(v: Value) -> string {
         Value::Float(_) => "float",
         Value::Decimal(_) => "decimal",
         Value::Str(_) => "str",
+        Value::Path(_, _) => "path",
         Value::Symbol(_, _) => "symbol",
         Value::Label(_) => "label",
         Value::Array(_) => "array",
@@ -226,6 +228,7 @@ pub fn repr(v: Value) -> string {
             }
         },
         Value::Symbol(_, s) => f"symbol({repr(Value::Str(s))})",
+        Value::Path(_, path) => f"path({repr(Value::Str(path))})",
         Value::Str(s) => text::quote(s, 9223372036854775807).unwrap_or(s),
         Value::Label(s) => f"<{s}>",
         Value::Type(s) => f"type({s})",

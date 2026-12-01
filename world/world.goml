@@ -38,12 +38,25 @@ pub fn open(input:string, requested_root:string) -> Result[World,string] {
 impl World {
     pub fn main_source(self:World) -> string { self.sources.get(self.main).unwrap_or("") }
 
-    fn locate(self:World, from:string, name:string) -> Result[string,string] {
-        let root=self.roots.get(from).unwrap_or(self.root);
-        let (base,virtual_path)=if name.starts_with("@") {package_entry(name)?} else {
-            let dir=path::parent(from).unwrap_or(root);
-            let parent=contained(root,dir)?;
-            (root,resolve(parent,name)?)
+    pub fn resolve_path(self: World, from: string, name: string) -> Result[(string,string),string] {
+        let root = self.roots.get(from).unwrap_or(self.root);
+        let dir = if from == root { root } else {path::parent(from).unwrap_or(root)};
+        let parent = contained(root,dir)?;
+        let virtual_path = resolve(parent,name).map_err(|reason| {
+            if reason == "escapes" {
+                let kind = if root == self.root {"project"} else {"package"};
+                let quoted = text::quote(name,9223372036854775807).unwrap_or(name);
+                f"path `{quoted}` would escape the {kind} root"
+            } else {reason}
+        })?;
+        self.roots.set(root,root);
+        Ok((root,"/"+virtual_path))
+    }
+
+    fn locate(self:World, from:string, name:string, imports:bool) -> Result[string,string] {
+        let (base,virtual_path)=if imports && name.starts_with("@") {package_entry(name)?} else {
+            let (root, absolute) = self.resolve_path(from,name)?;
+            (root,absolute.byte_slice(1,absolute.byte_len()))
         };
         let host=fs::canonicalize(path::join(base,virtual_path)).map_err(|e|e.to_string())?;
         contained(base,host)?;
@@ -52,12 +65,12 @@ impl World {
     }
 
     pub fn read(self:World, from:string,name:string) -> Result[Vec[byte],string] {
-        let host=self.locate(from,name)?;
+        let host=self.locate(from,name,false)?;
         Ok(fs::read_bytes_structured(host).map_err(|e|e.to_string())?.to_vec())
     }
 
     pub fn load(self:World, from:string, name:string) -> Result[(string,string),string] {
-        let host=self.locate(from,name)?;
+        let host=self.locate(from,name,true)?;
         if let Some(cached)=self.sources.get(host) {return Ok((host,cached))}
         let raw=fs::read_file_structured(host).map_err(|e|e.to_string())?;
         let source=text::cut_prefix(raw,"﻿").unwrap_or(raw);
@@ -67,7 +80,7 @@ impl World {
 }
 
 fn resolve(parent:string, name:string) -> Result[string,string] {
-    if name.contains("\\") {return Err("backslashes are not allowed in paths")}
+    if name.contains("\\") {return Err("path must not contain a backslash")}
     let components:Vec[string]=Vec::new();
     if !name.starts_with("/") {
         for part in path::components(parent) {if part!="" && part!="." {components.push(part);}}
@@ -75,11 +88,11 @@ fn resolve(parent:string, name:string) -> Result[string,string] {
     for part in text::split(name,"/") {
         match part {
             ""|"."=>(),
-            ".."=>{if components.pop().is_none() {return Err("path would escape the project root")}},
+            ".."=>{if components.pop().is_none() {return Err("escapes")}},
             _=>components.push(part),
         }
     }
-    Ok(components.join(path::separator()))
+    Ok(components.join("/"))
 }
 
 fn package_entry(spec:string) -> Result[(string,string),string] {
