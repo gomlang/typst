@@ -1,6 +1,7 @@
 package main;
 
 use module::cli;
+use module::fonts;
 use module::loading;
 use module::document;
 use module::eval;
@@ -58,7 +59,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     if selected.len()>1 && !cli::indexable(opts.output) {return Err("cannot export multiple images without a page number template in the output path")}
     for i in 0..selected.len() {
         let dest=cli::image_path(opts.output,indices[i],pages.len());
-        let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render(selected[i]))}
+        let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render_checked(selected[i])?)}
             else {svg::render_png(selected[i],opts.ppi/72.0)?};
         write_output(dest,data)?;
         outputs.push(dest);
@@ -177,12 +178,23 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
 fn run() -> Result[(),string] {
     let argv=env::args();
     if argv.len()<2 || argv[1]=="--help" || argv[1]=="-h" {
-        println("Usage: typst compile INPUT [OUTPUT] [--format pdf|html|svg|png] [--pages RANGES] [--ppi PPI]\n       typst eval EXPRESSION [--format json|yaml|raw] [--output PATH] [--pretty]");
+        println("Usage: typst compile INPUT [OUTPUT] [--format pdf|html|svg|png] [--pages RANGES] [--ppi PPI]\n       typst eval EXPRESSION [--format json|yaml|raw] [--output PATH] [--pretty]\n       typst fonts [--variants] [--font-path DIR] [--ignore-system-fonts] [--ignore-embedded-fonts]");
         return Ok(())
     }
-    let args=Vec::new();
-    for i in 2..argv.len() {args.push(argv[i]);}
+    let unfiltered=Vec::new();
+    for i in 2..argv.len() {unfiltered.push(argv[i]);}
+    let parsed=cli::font_args(unfiltered)?;
+    fonts::configure(parsed.options);
+    let args=parsed.rest;
     match argv[1] {
+        "fonts" => {
+            let mut variants=false;
+            for arg in args {
+                if arg=="--variants" {variants=true;}
+                else {return Err(f"unexpected argument '{arg}'")}
+            }
+            write_output("-",bytes::Bytes::from_string(fonts::listing(parsed.options,variants)))
+        },
         "compile"|"c"=>compile(args,false),
         "watch"|"w"=>compile(args,true),
         "eval"=>evaluate(args,false),

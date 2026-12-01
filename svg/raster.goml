@@ -188,7 +188,7 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
         let fill = paint(run.fill);
         let mut x = run.x * pixels_per_pt;
         let shaped_run = if run.math { book.shape_math(run.text, run.size, run.math_glyph) }
-            else { book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
+            else { book.shape_with(run.families,run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
         for shaped in shaped_run {
             let face = shaped.face;
             if face.data.is_empty() { return Err("no TrueType font available for raster export") }

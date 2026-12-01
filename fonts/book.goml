@@ -12,6 +12,9 @@ use std::utf8::{BytesUtf8};
 pub struct FontBook {
     cache: Vec[Option[Face]],
     assets: string,
+    options: Options,
+    custom: Vec[Record],
+    requested: HashMap[string,Option[Face]],
     features: HashMap[string, Features],
     fallback: Vec[Face],
     unavailable: HashMap[isize, bool],
@@ -70,10 +73,16 @@ fn bundled_face(dir: string, index: isize) -> Option[Face] {
 }
 
 impl FontBook {
+    pub fn asset_dir(self:FontBook)->string {self.assets}
+
     pub fn system() -> FontBook {
+        FontBook::with_options(active())
+    }
+
+    pub fn with_options(options:Options) -> FontBook {
         let cache: Vec[Option[Face]] = Vec::new();
         for _ in 0..10 { cache.push(None); }
-        FontBook { cache, assets: locate_assets(), features: HashMap::new(), fallback: Vec::new(), unavailable: HashMap::new() }
+        FontBook { options, custom:scan_paths(options.paths,false), requested:HashMap::new(), cache, assets: locate_assets(), features: HashMap::new(), fallback: Vec::new(), unavailable: HashMap::new() }
     }
 
     fn at(self: FontBook, index: isize) -> Face {
@@ -90,12 +99,49 @@ impl FontBook {
             3 => "Bold Italic,Bold Oblique",
             _ => "Regular,Book",
         };
-        let face = match bundled_face(self.assets, index) {
+        let bundled = if self.options.embedded {bundled_face(self.assets,index)} else {None};
+        let face = match bundled {
             Some(bundled) => bundled,
-            None => system_face(family, style).unwrap_or(empty_face()),
+            None => if self.options.system {system_face(family, style).unwrap_or(empty_face())} else {empty_face()},
         };
         self.cache[index] = Some(face);
         face
+    }
+
+    fn family(self:FontBook, name:string, bold:bool, italic:bool) -> Option[Face] {
+        let key=f"{name}/{bold}/{italic}";
+        if let Some(cached)=self.requested[key] {return cached}
+        let mut found=custom_face(self.custom,name,bold,italic);
+        if found.is_none() && self.options.embedded {
+            if text::equal_fold(name,"Libertinus Serif") {found=Some(self.face(bold,italic,false));}
+            else if text::equal_fold(name,"DejaVu Sans Mono") {found=Some(self.face(bold,italic,true));}
+            else if text::equal_fold(name,"New Computer Modern Math") {found=Some(self.math_face());}
+        }
+        if found.is_none() && self.options.system {
+            // fc-match substitutes a default for an unknown family. Scan the
+            // exact family names first so a requested fallback list stays ordered.
+            let candidates:Vec[Record]=Vec::new();
+            records(process::Command::new("fc-list").arg("-f").arg(FONT_FIELDS).arg("--").arg(name),false,candidates);
+            found=custom_face(candidates,name,bold,italic);
+        }
+        self.requested[key]=found;
+        found
+    }
+
+    pub fn face_with(self:FontBook, families:Vec[string], bold:bool, italic:bool, mono:bool)->Face {
+        for family in families {
+            if let Some(face)=self.family(family,bold,italic) {return face}
+        }
+        self.face(bold,italic,mono)
+    }
+
+    fn select_with(self:FontBook,families:Vec[string],cp:isize,bold:bool,italic:bool,mono:bool)->Face {
+        for family in families {
+            if let Some(face)=self.family(family,bold,italic) {
+                if face.glyph_id(cp)!=0 { return face }
+            }
+        }
+        self.select(cp,bold,italic,mono)
     }
 
     pub fn face(self: FontBook, bold: bool, italic: bool, mono: bool) -> Face {
@@ -113,7 +159,7 @@ impl FontBook {
             for candidate in self.fallback {
                 if candidate.glyph_id(codepoint) != 0 { return candidate }
             }
-            if self.unavailable.get(codepoint).is_none() {
+            if self.options.system && self.unavailable.get(codepoint).is_none() {
                 let hex = num::format_uint(codepoint.to_u64(),16).unwrap_or("");
                 if let Some(candidate) = match_system("serif:fontformat=TrueType:charset=" + hex) {
                     if candidate.glyph_id(codepoint) != 0 {

@@ -1,5 +1,7 @@
 package fonts;
 
+use module::normalize;
+
 use std::num::{ToFloat};
 use module::bidi;
 
@@ -89,15 +91,19 @@ impl FontBook {
     }
 
     pub fn shape_direction(self: FontBook, value: string, size: f64, bold: bool, italic: bool, mono: bool, rtl: bool) -> Vec[ShapedGlyph] {
+        self.shape_with(Vec::new(),value,size,bold,italic,mono,rtl)
+    }
+
+    pub fn shape_with(self: FontBook, families:Vec[string], value: string, size: f64, bold: bool, italic: bool, mono: bool, rtl: bool) -> Vec[ShapedGlyph] {
         let out: Vec[ShapedGlyph] = Vec::new();
         let mut clusters: Vec[Cluster] = Vec::new();
-        let mut face = self.face(bold, italic, mono);
+        let mut face = self.face_with(families,bold, italic, mono);
         let mut script = "latn";
         for c in value.chars() {
             let code = (if rtl { bidi::mirror(c) } else { c }).to_u32().to_isize();
-            let selected = if !clusters.is_empty() && combining_class(code) != 0 && face.glyph_id(code) != 0 {
+            let selected = if !clusters.is_empty() && normalize::ccc(code) != 0 && face.glyph_id(code) != 0 {
                 face
-            } else { self.select(code, bold, italic, mono) };
+            } else { self.select_with(families,code, bold, italic, mono) };
             let next_script = script_for(code, script);
             if face.name != selected.name || script != next_script {
                 self.shape_run(face, script, size, clusters, out, rtl);

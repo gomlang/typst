@@ -1,0 +1,37 @@
+package cli;
+
+use module::fonts;
+use std::text;
+
+pub struct FontArgs {
+    pub options: fonts::Options,
+    pub rest: Vec[string],
+}
+
+pub fn font_args(args: Vec[string]) -> Result[FontArgs, string] {
+    let options = fonts::Options::environment();
+    let paths = options.paths.copy();
+    let mut system = options.system;
+    let mut embedded = options.embedded;
+    let rest: Vec[string] = Vec::new();
+    let mut positional = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if arg == "--" { positional = true; }
+        if positional { rest.push(arg); continue }
+        if arg == "--ignore-system-fonts" {system = false; continue}
+        if arg == "--ignore-embedded-fonts" {embedded = false; continue}
+        let mut value = "";
+        if arg == "--font-path" {
+            if i >= args.len() {return Err("missing value for --font-path")}
+            value = args[i];
+            i += 1;
+        } else if let Some(v) = text::cut_prefix(arg,"--font-path=") {value = v;}
+        else {rest.push(arg); continue}
+        let expanded = fonts::Options {paths,system,embedded};
+        expanded.add_path(value);
+    }
+    Ok(FontArgs { options: fonts::Options {paths,system,embedded},rest })
+}

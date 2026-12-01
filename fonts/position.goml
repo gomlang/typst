@@ -1,12 +1,14 @@
 package fonts;
 
+use module::normalize;
+
 use std::bytes;
 use std::num::{ToFloat};
 
 // Indic and Semitic OpenType fonts expect mark classes in shaping order.
 // In Hebrew, shin/sin dots and dagesh precede the vowel points.
 fn shaping_class(scalar: isize) -> isize {
-    let cc = combining_class(scalar);
+    let cc = normalize::ccc(scalar);
     match cc {
         10 => 22, 11 => 15, 12 => 16, 13 => 17, 14 => 23, 15 => 18,
         16 => 19, 17 => 20, 18 => 21, 19 => 14, 20 => 24, 21 => 12,
@@ -34,11 +36,11 @@ fn normalize(face: Face, input: Vec[Cluster]) -> Vec[Cluster] {
     let mut starter = -1;
     let mut prior = 0;
     for item in reordered {
-        let cc = combining_class(item.scalar);
+        let cc = normalize::ccc(item.scalar);
         if starter >= 0 && (prior == 0 || prior < cc) {
             let previous = out[starter];
-            let composite = composition(previous.scalar, item.scalar);
-            if composite != 0 {
+            let composite = normalize::compose_pair(previous.scalar, item.scalar);
+            if composite >= 0 {
                 let glyph = face.glyph_id(composite);
                 if glyph != 0 {
                     out[starter] = Cluster {glyph, scalar: composite, text: previous.text + item.text, component:-1};
@@ -131,7 +133,7 @@ fn attach_marks(face: Face, features: Features, clusters: Vec[Cluster], output: 
     if features.mark.is_empty() && features.mkmk.is_empty() {return}
     let mut base = -1;
     for i in 0..clusters.len() {
-        if combining_class(clusters[i].scalar) == 0 { base = i; continue }
+        if normalize::ccc(clusters[i].scalar) == 0 { base = i; continue }
         if base < 0 {continue}
         let mut parent = base;
         let glyph = clusters[i].glyph;

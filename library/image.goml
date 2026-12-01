@@ -19,7 +19,9 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
         data = media::raw_png(data,width.to_isize(),height.to_isize(),encoding)?;
         packed = true;
     }
-    let validated = media::identify(data)?;
+    let page=integer(values::lookup(named,"page").unwrap_or(Value::Int(1)))?;
+    if page<=0 {return Err("page number must be positive")}
+    let validated = media::identify_page(data,page.to_isize())?;
     for e in named {
         match e.key {
             "fit" => {
@@ -35,7 +37,7 @@ fn image_call(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
                 Value::Auto => {},
                 Value::Dict(_) if packed => {},
                 Value::Str(format) => {
-                    let mime = match format { "jpg" => "image/jpeg", "svg" => "image/svg+xml", _ => "image/" + format };
+                    let mime = match format { "jpg" => "image/jpeg", "svg" => "image/svg+xml", "pdf" => "application/pdf", _ => "image/" + format };
                     if validated.mime != mime { return Err("image data does not match supplied format") }
                 },
                 _ => return Err("invalid image format"),

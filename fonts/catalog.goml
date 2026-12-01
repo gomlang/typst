@@ -1,0 +1,144 @@
+package fonts;
+
+use std::collections;
+use std::env;
+use std::fs;
+use std::num;
+use std::path;
+use std::process;
+use std::text;
+use std::utf8::{BytesUtf8};
+
+pub struct Options {
+    pub paths: Vec[string],
+    pub system: bool,
+    pub embedded: bool,
+}
+
+static ACTIVE: OnceCell[Options] = OnceCell::new();
+
+fn add_paths(list: Vec[string], raw: string) -> () {
+    let sep = if path::separator() == "\\" {";"} else {":"};
+    for dir in text::split(raw,sep) { if dir != "" { list.push(dir); } }
+}
+
+impl Options {
+    pub fn environment() -> Options {
+        let paths: Vec[string] = Vec::new();
+        add_paths(paths,env::var_structured("TYPST_FONT_PATHS").unwrap_or(""));
+        let no_system = env::var_structured("TYPST_IGNORE_SYSTEM_FONTS").unwrap_or("false");
+        let no_embedded = env::var_structured("TYPST_IGNORE_EMBEDDED_FONTS").unwrap_or("false");
+        Options {paths, system: !num::parse_bool_structured(no_system).unwrap_or(false),
+            embedded: !num::parse_bool_structured(no_embedded).unwrap_or(false)}
+    }
+
+    pub fn add_path(self:Options, value:string) -> () {add_paths(self.paths,value);}
+}
+
+pub fn configure(options: Options) -> () { let _ = ACTIVE.get_or_init(|| options); }
+
+fn active() -> Options { ACTIVE.get_or_init(|| Options::environment()) }
+
+struct Record {family:string,style:string,weight:isize,stretch:isize,file:string,index:isize,embedded:bool}
+
+fn ot_weight(fc: isize) -> isize {
+    if fc<=0 {100} else if fc<=40 {200} else if fc<=50 {300} else if fc<=55 {350}
+    else if fc<=75 {380} else if fc<=80 {400} else if fc<=100 {500}
+    else if fc<=180 {600} else if fc<=200 {700} else if fc<=205 {800}
+    else if fc<=210 {900} else {1000}
+}
+
+fn font_file(file:string) -> bool {
+    match text::to_ascii_lowercase(path::extension(file).unwrap_or("")) {
+        "ttf"|"ttc"|"otf"|"otc"=>true, _=>false,
+    }
+}
+
+fn records(cmd: process::Command, embedded:bool, out:Vec[Record]) -> () {
+    let Ok(result)=cmd.output_structured() else {return};
+    if !result.status().success() {return}
+    let Ok(raw)=result.stdout().to_string_utf8() else {return};
+    for line in text::lines(raw) {
+        let parts=text::split(line,"\t");
+        if parts.len()!=6 || !font_file(parts[1]) {continue}
+        let slant=num::parse_int_structured(parts[5]).unwrap_or(0);
+        let style=if slant>=110 {"Oblique"} else if slant>0 {"Italic"} else {"Normal"};
+        let family=if embedded && parts[0]=="Typst CM Math" {"New Computer Modern Math"} else {parts[0]};
+        out.push(Record{family,file:parts[1],index:num::parse_int_structured(parts[2]).unwrap_or(0),
+            weight:ot_weight(num::parse_int_structured(parts[3]).unwrap_or(80)),
+            stretch:num::parse_int_structured(parts[4]).unwrap_or(100),style,embedded});
+    }
+}
+
+const FONT_FIELDS:string="%{family[0]}\t%{file}\t%{index}\t%{weight}\t%{width}\t%{slant}\n";
+
+fn scan_tree(dir:string, found:Vec[string], seen:HashMap[string,bool]) -> () {
+    if fs::is_file(dir) {if font_file(dir) {found.push(dir);} return}
+    let Ok(real)=fs::canonicalize(dir) else {return};
+    if seen.contains(real) {return}
+    seen[real]=true;
+    let Ok(names)=fs::read_dir_names_structured(dir) else {return};
+    for name in names {scan_tree(path::join(dir,name),found,seen);}
+}
+
+fn scan_paths(paths:Vec[string], embedded:bool) -> Vec[Record] {
+    let files:Vec[string]=Vec::new();
+    let seen:HashMap[string,bool]=HashMap::new();
+    for dir in paths { scan_tree(dir,files,seen); }
+    collections::sort(files);
+    let records_out:Vec[Record]=Vec::new();
+    if !files.is_empty() {
+        records(process::Command::new("fc-scan").arg("-f").arg(FONT_FIELDS).arg("--").args(files),embedded,records_out);
+    }
+    records_out
+}
+
+pub fn listing(options:Options, variants:bool) -> string {
+    let all:Vec[Record]=Vec::new();
+    if options.system {records(process::Command::new("fc-list").arg("-f").arg(FONT_FIELDS),false,all);}
+    if options.embedded {all.extend(scan_paths(Vec::from_array([locate_assets()]),true));}
+    all.extend(scan_paths(options.paths,false));
+    let groups:HashMap[string,Vec[Record]]=HashMap::new();
+    let names:Vec[string]=Vec::new();
+    for rec in all {
+        if let Some(group)=groups[rec.family] {group.push(rec);}
+        else {groups[rec.family]=Vec::from_array([rec]); names.push(rec.family);}
+    }
+    collections::sort(names);
+    let out=text::StringBuilder::new();
+    for family in names {
+        out.write_line(family);
+        if variants {
+            let group=groups[family].unwrap_or(Vec::new());
+            for i in 0..group.len() {
+                let rec=group[i];
+                let last=i+1==group.len();
+                let mark=if last {"└"} else {"├"};
+                let pad=if last {"     "} else {"  │  "};
+                out.write_line("  "+mark+" "+(if rec.embedded {"(Embedded)"} else {rec.file}));
+                out.write_line(f"{pad} Style: {rec.style}, Weight: {rec.weight}, Stretch: {rec.stretch}%");
+            }
+            out.write_line("");
+        }
+    }
+    out.finish()
+}
+
+fn score(record:Record,bold:bool,italic:bool)->isize {
+    let desired=if bold {700} else {400};
+    let diff=record.weight-desired;
+    (if (record.style=="Normal")==italic {10000} else {0}) + (if diff<0 {-diff} else {diff})
+}
+
+fn custom_face(records:Vec[Record],family:string,bold:bool,italic:bool)->Option[Face] {
+    let mut best:Option[Record]=None;
+    let mut distance=1000000;
+    for rec in records {
+        if !text::equal_fold(family,rec.family) {continue}
+        let d=score(rec,bold,italic);
+        if d<distance {best=Some(rec);distance=d;}
+    }
+    let rec=best?;
+    let Ok(data)=fs::read_bytes_structured(rec.file) else {return None};
+    Face::from_index(data,rec.index)
+}

@@ -31,3 +31,15 @@ fn diacritic_shaping_keeps_source_clusters() -> () {
     testing::assert_eq(hebrew[0].glyph,1184);
     testing::assert_eq(hebrew[4].glyph,2346);
 }
+
+#[test]
+fn custom_font_directory_with_both_defaults_disabled() -> () {
+    let dir=FontBook::system().asset_dir();
+    let options=Options {paths:Vec::from_array([dir]),system:false,embedded:false};
+    let book=FontBook::with_options(options);
+    let families=Vec::from_array(["missing family","DejaVu Sans Mono"]);
+    let found=book.shape_with(families,"abc",10.0,false,false,false,false);
+    testing::assert_eq(found[0].face.name,"DejaVuSansMono");
+    let none=listing(Options{paths:Vec::new(),system:false,embedded:false}, false);
+    testing::assert_eq(none,"");
+}

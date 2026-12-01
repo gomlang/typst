@@ -47,7 +47,7 @@ impl VectorOutput {
         id
     }
 
-    fn page(self: VectorOutput, page: layout::Page, y: f64, background: bool) -> () {
+    fn page(self: VectorOutput, page: layout::Page, y: f64, background: bool) -> Result[(),string] {
         let out = self.body;
         out.write_string(f"<svg x=\"0\" y=\"{y}\" width=\"{page.width}\" height=\"{page.height}\">");
         if background { out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>"); }
@@ -63,7 +63,7 @@ impl VectorOutput {
                 shape_index += 1;
             }
             while image_index < page.images.len() && page.images[image_index].before <= i {
-                out.write_string(embed_image(page.images[image_index]));
+                out.write_string(embed_image(page.images[image_index])?);
                 image_index += 1;
             }
             while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
@@ -77,7 +77,7 @@ impl VectorOutput {
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(run.fill) + "\" aria-label=\"" + xml(run.text) + "\">");
             let mut x = run.x;
             let shaped_run = if run.math { self.book.shape_math(run.text, run.size, run.math_glyph) }
-                else { self.book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
+                else { self.book.shape_with(run.families,run.text, run.size, run.bold, run.italic, run.mono, run.rtl) };
             for shaped in shaped_run {
                 let face = shaped.face;
                 let px = x + shaped.x_offset;
@@ -95,10 +95,19 @@ impl VectorOutput {
             if run.link != "" { out.write_string("</a>"); }
         }
         out.write_string("</svg>");
+        Ok(())
     }
 }
 
+fn svg_error(error:string)->string {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\"><desc>"+xml(error)+"</desc></svg>"
+}
+
 pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
+    match render_merged_checked(pages,gap) {Ok(s)=>s,Err(message)=>svg_error(message)}
+}
+
+pub fn render_merged_checked(pages: Vec[layout::Page], gap: f64) -> Result[string,string] {
     let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
         glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace: "" };
     let mut width = 0.0;
@@ -107,23 +116,28 @@ pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
         if i > 0 { height += gap; }
         let page = pages[i];
         if page.width > width { width = page.width; }
-        output.page(page, height, true);
+        output.page(page, height, true)?;
         height += page.height;
     }
-    f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\"><defs>" +
-        output.defs.finish() + "</defs>" + output.body.finish() + "</svg>"
+    Ok(f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\"><defs>" +
+        output.defs.finish() + "</defs>" + output.body.finish() + "</svg>")
 }
 
 pub fn render(page: layout::Page) -> string { render_merged(Vec::from_array([page]), 0.0) }
 
 
 pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> string {
+    match render_frame_checked(page,em,id,style,namespace) {Ok(s)=>s,Err(message)=>svg_error(message)}
+}
+pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> Result[string,string] {
     let output = VectorOutput { body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
         glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace };
-    output.page(page, 0.0, false);
+    output.page(page, 0.0, false)?;
     let unit = if em > 0.0 { em } else { 1.0 };
     let size = f"overflow: visible; width: {page.width / unit}em; height: {page.height / unit}em;";
     let id_attr = if id == "" { "" } else { " id=\"" + xml(id) + "\"" };
-    f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {page.width} {page.height}\"" +
-        id_attr + " style=\"" + xml(size + " " + style) + "\"><defs>" + output.defs.finish() + "</defs>" + output.body.finish() + "</svg>"
+    Ok(f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {page.width} {page.height}\"" +
+        id_attr + " style=\"" + xml(size + " " + style) + "\"><defs>" + output.defs.finish() + "</defs>" + output.body.finish() + "</svg>")
 }
+
+pub fn render_checked(page:layout::Page)->Result[string,string] {render_merged_checked(Vec::from_array([page]),0.0)}

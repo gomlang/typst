@@ -7,7 +7,8 @@ use std::math;
 use std::num::{ToFloat, TryToInt};
 use std::encoding::base64;
 
-fn embed_image(item: layout::Image) -> string {
+fn embed_image(item: layout::Image) -> Result[string,string] {
+    let (data,mime)=media::web_data(item.data,item.mime,item.page)?;
     let cx = item.clip_x;
     let cy = item.clip_y;
     let cw = item.clip_width;
@@ -20,8 +21,8 @@ fn embed_image(item: layout::Image) -> string {
         _ => "",
     };
     let alt = if item.alt == "" { "" } else { " aria-label=\"" + xml(item.alt) + "\"" };
-    f"<svg x=\"{cx}\" y=\"{cy}\" width=\"{cw}\" height=\"{ch}\" overflow=\"hidden\"><image x=\"{x}\" y=\"{y}\" width=\"{item.width}\" height=\"{item.height}\" preserveAspectRatio=\"none\"" +
-        hint + alt + " xlink:href=\"data:" + xml(item.mime) + ";base64," + base64::encode(item.data) + "\"/></svg>"
+    Ok(f"<svg x=\"{cx}\" y=\"{cy}\" width=\"{cw}\" height=\"{ch}\" overflow=\"hidden\"><image x=\"{x}\" y=\"{y}\" width=\"{item.width}\" height=\"{item.height}\" preserveAspectRatio=\"none\"" +
+        hint + alt + " xlink:href=\"data:" + xml(mime) + ";base64," + base64::encode(data) + "\"/></svg>")
 }
 
 struct Sample { r: f64, g: f64, b: f64, a: f64 }
@@ -52,7 +53,8 @@ fn resample(image: Image, x: f64, y: f64, w: isize, h: isize, nearest: bool) -> 
 impl Canvas {
     fn draw_image(self: Canvas, item: layout::Image, scale: f64) -> Result[(),string] {
         if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
-        let img = media::decode(item.data,item.mime)?;
+        let (data,mime)=media::web_data(item.data,item.mime,item.page)?;
+        let img = media::decode(data,mime)?;
         let w = img.bounds().width();
         let h = img.bounds().height();
         let l = scale * if item.x > item.clip_x {item.x} else {item.clip_x};

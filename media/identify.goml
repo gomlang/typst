@@ -1,6 +1,7 @@
 package media;
 
 use ecosystem::xml;
+use module::pdfread;
 use std::bytes;
 use std::num;
 use std::num::{ToFloat};
@@ -141,7 +142,9 @@ fn svg_info(data: bytes::Bytes) -> Result[Info, string] {
     Err("unknown image format")
 }
 
-pub fn identify(data: bytes::Bytes) -> Result[Info, string] {
+pub fn identify(data: bytes::Bytes) -> Result[Info, string] { identify_page(data,1) }
+
+fn identify_flat(data: bytes::Bytes) -> Result[Info, string] {
     if integer(data, 0, 4, false) == 0x89504e47 && integer(data, 4, 4, false) == 0x0d0a1a0a { return png_info(data) }
     if integer(data, 0, 2, false) == 0xffd8 { return jpeg_info(data) }
     if signature(data, 0, "RIFF") && signature(data, 8, "WEBP") { return webp_info(data) }
@@ -149,4 +152,13 @@ pub fn identify(data: bytes::Bytes) -> Result[Info, string] {
         return info("image/gif", integer(data, 6, 2, true), integer(data, 8, 2, true), 72.0)
     }
     svg_info(data)
+}
+
+pub fn identify_page(data:bytes::Bytes,page:isize)->Result[Info,string] {
+    let prefix = if data.len()<2048 {data.len()} else {2048};
+    if bytes::find(data.slice(0,prefix),bytes::Bytes::from_string("%PDF-").as_slice()).is_some() {
+        let (width,height)=pdfread::page_size(data,page)?;
+        return Ok(Info{width,height,ppi:72.0,mime:"application/pdf"})
+    }
+    identify_flat(data)
 }

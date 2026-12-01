@@ -1,5 +1,7 @@
 package fonts;
 
+use module::normalize;
+
 use std::bytes;
 
 fn tag_at(d: bytes::Bytes, p: isize, tag: string) -> bool {
@@ -142,7 +144,7 @@ fn substitute(d: bytes::Bytes, lookup: isize, input: Vec[Cluster]) -> Vec[Cluste
                 let indices = Vec::from_array([i]);
                 let mut cursor = i + 1;
                 for j in 1..count {
-                    while cursor < input.len() && ignore_marks && combining_class(input[cursor].scalar) != 0 {
+                    while cursor < input.len() && ignore_marks && normalize::ccc(input[cursor].scalar) != 0 {
                         cursor += 1;
                     }
                     if cursor >= input.len() || input[cursor].glyph != unsigned16(d, lig + 2 + 2 * j) { break }
