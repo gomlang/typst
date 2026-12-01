@@ -3,6 +3,7 @@ package pdf;
 use module::fonts;
 use module::layout;
 use std::bytes;
+use std::collections;
 use std::encoding::hex;
 use std::text;
 
@@ -10,6 +11,7 @@ struct Resources {
     book: fonts::FontBook,
     faces: Vec[PdfFont],
     indices: HashMap[string, isize],
+    alpha: HashMap[isize, bool],
 }
 
 impl Resources {
@@ -38,7 +40,19 @@ impl Resources {
             let id = self.faces[index].emit(writer);
             entries.write_string(f" /F{index} {id} 0 R");
         }
-        writer.object(f"<< /Font <<{entries.finish()} >> >>")
+        let states = text::StringBuilder::new();
+        let keys: Vec[isize] = Vec::new();
+        for (key, _) in self.alpha.entries() {
+            keys.push(key);
+        }
+        collections::sort(keys);
+        for key in keys {
+            let id = writer.object(
+                f"<< /Type /ExtGState /ca {component(key >> 8)} /CA {component(key & 255)} >>",
+            );
+            states.write_string(f" /A{key} {id} 0 R");
+        }
+        writer.object(f"<< /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> >>")
     }
 }
 
@@ -57,6 +71,22 @@ fn write_run(
     } else {
         fonts_used.book.shape(run.text, run.size, run.bold, run.italic, run.mono)
     };
+    let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
+    if styled {
+        let fill = paint(run.fill);
+        commands.write_line("q");
+        commands.write_line(color_operator(fill, false));
+        opacity(
+            fonts_used,
+            commands,
+            if run.fill == "none" {
+                0
+            } else {
+                fill.alpha
+            },
+            255,
+        );
+    }
     commands.write_line("BT");
     let mut x = run.x;
     let mut last = -1;
@@ -73,7 +103,10 @@ fn write_run(
         );
         x += glyph.advance;
     }
-    commands.write_line("ET")
+    commands.write_line("ET");
+    if styled {
+        commands.write_line("Q");
+    }
 }
 
 fn annotation(writer: Writer, run: layout::TextRun, height: f64, page: isize, parent_key: isize) -> isize {
@@ -97,7 +130,7 @@ pub fn export_with_options(
     book: fonts::FontBook,
     attrs: HashMap[string, string],
 ) -> bytes::Bytes {
-    export_with_settings(pages, book, attrs, true)
+    export_with_settings(pages, book, attrs, true, HashMap::new())
 }
 
 fn export_with_settings(
@@ -105,12 +138,18 @@ fn export_with_settings(
     book: fonts::FontBook,
     attrs: HashMap[string, string],
     tagged: bool,
+    files: HashMap[string, Attachment],
 ) -> bytes::Bytes {
     let writer = Writer::new();
     let catalog = writer.reserve();
     let tree = writer.reserve();
     let kids = text::StringBuilder::new();
-    let resources = Resources { book, faces: Vec::new(), indices: HashMap::new() };
+    let resources = Resources {
+        book,
+        faces: Vec::new(),
+        indices: HashMap::new(),
+        alpha: HashMap::new(),
+    };
     let tags = Tags::new(writer, tagged);
     let bookmarks: Vec[Bookmark] = Vec::new();
     for page in pages {
@@ -126,6 +165,7 @@ fn export_with_settings(
             commands,
             annotations,
             mcids: Vec::new(),
+            graphics: graphics(resources, page),
         };
         let structure = content.render(bookmarks);
         let stream = writer.stream("", bytes::Bytes::from_string(commands.finish()));
@@ -145,12 +185,13 @@ fn export_with_settings(
         tree,
         f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] /Resources {resources_id} 0 R >>",
     );
+    let embedded = embedded_files(writer, files);
     let structure = tags.finish(writer);
     let outlines = outline(writer, bookmarks);
     let (info, xmp) = metadata(writer, attrs);
     writer.define(
         catalog,
-        f"<< /Type /Catalog {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
+        f"<< /Type /Catalog {embedded} {structure} {outlines} /Pages {tree} 0 R /Metadata {xmp} 0 R /Lang {pdf_text(language(attrs))} >>",
     );
     writer.finish(catalog, info)
 }
@@ -168,5 +209,5 @@ pub fn export(pages: Vec[layout::Page]) -> bytes::Bytes {
 }
 
 pub fn export_configured(pages: Vec[layout::Page], attrs: HashMap[string, string], tagged: bool) -> bytes::Bytes {
-    export_with_settings(pages, fonts::FontBook::system(), attrs, tagged)
+    export_with_settings(pages, fonts::FontBook::system(), attrs, tagged, HashMap::new())
 }

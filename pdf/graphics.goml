@@ -1,0 +1,137 @@
+package pdf;
+
+use module::layout;
+use std::num;
+use std::num::{ToFloat};
+use std::text;
+
+struct Paint {
+    red: isize,
+    green: isize,
+    blue: isize,
+    alpha: isize,
+}
+
+fn paint(value: string) -> Paint {
+    let digits = text::cut_prefix(value, "#").unwrap_or("");
+    let n = num::parse_uint_bits(digits, 16, 32).unwrap_or(0).to_isize();
+    let rgb = if digits.byte_len() == 8 {
+        n >> 8
+    } else {
+        n
+    };
+    Paint {
+        red: (rgb >> 16) & 255,
+        green: (rgb >> 8) & 255,
+        blue: rgb & 255,
+        alpha: if digits.byte_len() == 8 {
+            n & 255
+        } else {
+            255
+        },
+    }
+}
+
+fn component(n: isize) -> string {
+    real(n.to_f64() / 255.0)
+}
+
+fn color_operator(p: Paint, stroke: bool) -> string {
+    if p.red == p.green && p.red == p.blue {
+        let op = if stroke {
+            "G"
+        } else {
+            "g"
+        };
+        f"{component(p.red)} {op}"
+    } else {
+        let op = if stroke {
+            "RG"
+        } else {
+            "rg"
+        };
+        f"{component(p.red)} {component(p.green)} {component(p.blue)} {op}"
+    }
+}
+
+fn opacity(resources: Resources, output: text::StringBuilder, fill: isize, stroke: isize) -> () {
+    if fill != 255 || stroke != 255 {
+        let key = fill * 256 + stroke;
+        resources.alpha.set(key, true);
+        output.write_line(f"/A{key} gs");
+    }
+}
+
+fn ellipse(out: text::StringBuilder, x: f64, y: f64, w: f64, h: f64) -> () {
+    let rx = w / 2.0;
+    let ry = h / 2.0;
+    let cx = x + rx;
+    let cy = y + ry;
+    let dx = rx * 0.5522847498307936;
+    let dy = ry * 0.5522847498307936;
+    out.write_line(f"{real(x+w)} {real(cy)} m");
+    out.write_line(f"{real(x+w)} {real(cy+dy)} {real(cx+dx)} {real(y+h)} {real(cx)} {real(y+h)} c");
+    out.write_line(f"{real(cx-dx)} {real(y+h)} {real(x)} {real(cy+dy)} {real(x)} {real(cy)} c");
+    out.write_line(f"{real(x)} {real(cy-dy)} {real(cx-dx)} {real(y)} {real(cx)} {real(y)} c");
+    out.write_line(f"{real(cx+dx)} {real(y)} {real(x+w)} {real(cy-dy)} {real(x+w)} {real(cy)} c h");
+}
+
+fn draw(resources: Resources, out: text::StringBuilder, shape: layout::Shape, height: f64) -> () {
+    let fill = shape.kind != "line" && shape.fill != "none" && shape.fill != "";
+    let stroke = shape.stroke != "none" && shape.stroke != "" && shape.thickness > 0.0;
+    if !fill && !stroke {
+        return
+    }
+    let f = paint(shape.fill);
+    let s = paint(shape.stroke);
+    out.write_line("q");
+    if fill {
+        out.write_line(color_operator(f, false));
+    }
+    if stroke {
+        out.write_line(color_operator(s, true));
+        out.write_line(f"{real(shape.thickness)} w");
+    }
+    opacity(resources, out, f.alpha, s.alpha);
+    let y = height - shape.y - shape.height;
+    match shape.kind {
+        "ellipse" => ellipse(out, shape.x, y, shape.width, shape.height),
+        "line" => out.write_line(
+            f"{real(shape.x)} {real(height-shape.y)} m {real(shape.x+shape.width)} {real(y)} l",
+        ),
+        _ => out.write_line(
+            f"{real(shape.x)} {real(y)} {real(shape.width)} {real(shape.height)} re",
+        ),
+    }
+    out.write_line(
+        if stroke && fill {
+            "B Q"
+        } else if stroke {
+            "S Q"
+        } else {
+            "f Q"
+        },
+    );
+}
+
+fn batch(batches: HashMap[isize, text::StringBuilder], index: isize) -> text::StringBuilder {
+    if let Some(b) = batches.get(index) {
+        return b
+    }
+    let b = text::StringBuilder::new();
+    batches.set(index, b);
+    b
+}
+
+fn graphics(resources: Resources, page: layout::Page) -> HashMap[isize, text::StringBuilder] {
+    let batches = HashMap::new();
+    for shape in page.shapes {
+        draw(resources, batch(batches, shape.before), shape, page.height);
+    }
+    for rule in page.rules {
+        batch(batches, rule.before).write_line(
+            f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f",
+        );
+    }
+    batches
+}

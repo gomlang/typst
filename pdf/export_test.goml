@@ -29,10 +29,17 @@ fn cross_references_use_binary_byte_offsets() -> () {
 #[test]
 fn coordinates_and_unicode_scalars() -> () {
     let rules: Vec[layout::Rule] = Vec::new();
-    rules.push(layout::Rule { x: 5.0, y: 20.0, width: 17.0, height: 1.5 });
+    rules.push(layout::Rule { before: 0, x: 5.0, y: 20.0, width: 17.0, height: 1.5 });
     let pages: Vec[layout::Page] = Vec::new();
     pages.push(
-        layout::Page { width: 200.0, height: 300.0, blocks: Vec::new(), rules, runs: Vec::new() },
+        layout::Page {
+            shapes: Vec::new(),
+            width: 200.0,
+            height: 300.0,
+            blocks: Vec::new(),
+            rules,
+            runs: Vec::new(),
+        },
     );
     let pdf = export(pages).as_slice();
     testing::assert(bytes::contains(pdf, b"5 278.5 17 1.5 re f".as_slice()));
@@ -52,12 +59,14 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         italic: false,
         mono: false,
         math: false,
+        fill: "#000000",
         link: "",
     };
     let heading = layout::BlockSpan { start: 0, end: 1, role: "H", level: 2, title: "Élan" };
     let pages = Vec::from_array(
         [
             layout::Page {
+                shapes: Vec::new(),
                 width: 150.0,
                 height: 100.0,
                 rules: Vec::new(),

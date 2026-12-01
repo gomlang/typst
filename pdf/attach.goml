@@ -1,0 +1,130 @@
+package pdf;
+
+use module::document;
+use module::fonts;
+use module::layout;
+use module::values;
+use std::bytes;
+use std::collections;
+use std::path;
+use std::text;
+
+struct Attachment {
+    name: string,
+    mime: string,
+    description: string,
+    relationship: string,
+    data: bytes::Bytes,
+}
+
+fn media_type(value: string) -> bool {
+    if value == "" {
+        return true
+    }
+    let parts = text::split(value, "/");
+    if parts.len() != 2 {
+        return false
+    }
+    for part in parts {
+        if part == "" {
+            return false
+        }
+        for b in part.to_bytes() {
+            if b < 33 || b > 126
+                || "()<>@,;:\\\"/[]?={}".contains(
+                    char_from_u32(b.to_u32()).unwrap_or(' ').to_string(),
+                ) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn collect_files(node: document::Content, files: HashMap[string, Attachment]) -> Result[(), string] {
+    if node.kind == "pdf.attach" {
+        let raw = document::attribute(node, "path", "");
+        let path = path::clean("/" + raw);
+        let name = text::cut_prefix(path, "/").unwrap_or(path);
+        let key = pdf_text(name);
+        if files.get(key).is_some() {
+            return Err(f"attempted to attach file {name} twice")
+        }
+        let mime = document::attribute(node, "mime-type", "");
+        if !media_type(mime) {
+            return Err("invalid mime type")
+        }
+        let Some(values::Value::Bytes(data)) = values::lookup(node.fields, "data") else {
+            return Err("missing attachment data")
+        };
+        let rel = document::attribute(node, "relationship", "");
+        let relationship = match rel {
+            "source" => "Source",
+            "data" => "Data",
+            "alternative" => "Alternative",
+            "supplement" => "Supplement",
+            _ => "Unspecified",
+        };
+        files.set(
+            key,
+            Attachment {
+                name,
+                mime,
+                description: document::attribute(node, "description", ""),
+                relationship,
+                data: bytes::Bytes::from_vec(data),
+            },
+        );
+    }
+    for child in node.children {
+        collect_files(child, files)?;
+    }
+    Ok(())
+}
+
+fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> string {
+    if files.len() == 0 {
+        return ""
+    }
+    let keys: Vec[string] = Vec::new();
+    for (key, _) in files.entries() {
+        keys.push(key);
+    }
+    collections::sort(keys);
+    let names = text::StringBuilder::new();
+    let refs = text::StringBuilder::new();
+    for key in keys {
+        if let Some(file) = files.get(key) {
+            let mime = if file.mime != "" {
+                f"/Subtype /{pdf_name(file.mime)}"
+            } else {
+                ""
+            };
+            let stream = writer.stream(
+                f"/Type /EmbeddedFile {mime} /Params << /Size {file.data.len()} >>",
+                file.data,
+            );
+            let desc = if file.description == "" {
+                ""
+            } else {
+                f"/Desc {pdf_text(file.description)}"
+            };
+            let spec = writer.object(
+                f"<< /Type /Filespec /F {pdf_text(file.name)} /UF {pdf_text(file.name)} {desc} /AFRelationship /{file.relationship} /EF << /F {stream} 0 R /UF {stream} 0 R >> >>",
+            );
+            names.write_string(f" {key} {spec} 0 R");
+            refs.write_string(f" {spec} 0 R");
+        }
+    }
+    let tree = writer.object(f"<< /Names [{names.finish()}] >>");
+    f"/Names << /EmbeddedFiles {tree} 0 R >> /AF [{refs.finish()}]"
+}
+
+pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged: bool) -> Result[
+    bytes::Bytes,
+    string,
+] {
+    let files = HashMap::new();
+    collect_files(doc.body, files)?;
+    Ok(export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files))
+}

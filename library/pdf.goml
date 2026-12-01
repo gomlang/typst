@@ -1,0 +1,46 @@
+package library;
+
+use module::values;
+use module::values::{Value, Entry, Element};
+
+fn pdf_module() -> Value {
+    Value::Module(
+        "pdf",
+        Vec::from_array([Entry { key: "attach", value: Value::Builtin("pdf.attach") }]),
+    )
+}
+
+fn pdf_attach(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    arity(args, 2, 2)?;
+    named_keys(named, "relationship mime-type description")?;
+    let Value::Str(path) = args[0] else {
+        return Err("expected file path")
+    };
+    let Value::Bytes(_) = args[1] else {
+        return Err(f"expected bytes, found {values::type_name(args[1])}")
+    };
+    let fields = Vec::from_array(
+        [Entry { key: "path", value: Value::Str(path) }, Entry { key: "data", value: args[1] }],
+    );
+    for entry in named {
+        match entry.value {
+            Value::None => (),
+            Value::Str(value) => {
+                if entry.key == "relationship" && !has("source data alternative supplement", value) {
+                    return Err(
+                        "expected \"source\", \"data\", \"alternative\", \"supplement\", or none",
+                    )
+                }
+                fields.push(entry);
+            },
+            _ => return Err(f"expected string or none, found {values::type_name(entry.value)}"),
+        }
+    }
+    Ok(
+        Value::Content(
+            Vec::from_array(
+                [Element { name: "pdf.attach", text: "", fields, children: Vec::new() }],
+            ),
+        ),
+    )
+}

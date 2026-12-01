@@ -62,17 +62,31 @@ struct PageContent {
     commands: text::StringBuilder,
     annotations: text::StringBuilder,
     mcids: Vec[isize],
+    graphics: HashMap[isize, text::StringBuilder],
 }
 
 impl PageContent {
+    fn draw_before(self: PageContent, index: isize) -> () {
+        if let Some(batch) = self.graphics.get(index) {
+            if self.tags.enabled {
+                self.commands.write_line("/Artifact BMC");
+            }
+            self.commands.write_string(batch.finish());
+            if self.tags.enabled {
+                self.commands.write_line("EMC");
+            }
+        }
+    }
+
     fn runs(self: PageContent, start: isize, end: isize, parent: isize, role: string) -> string {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
+            self.draw_before(i);
             let first = self.page.runs[i];
             let dest = first.link;
             let mut j = i + 1;
-            while j < end && self.page.runs[j].link == dest {
+            while j < end && self.page.runs[j].link == dest && self.graphics.get(j).is_none() {
                 j += 1;
             }
             let linked = dest != "";
@@ -187,17 +201,6 @@ impl PageContent {
     }
 
     fn render(self: PageContent, outlines: Vec[Bookmark]) -> string {
-        if self.tags.enabled && self.page.rules.len() > 0 {
-            self.commands.write_line("/Artifact BMC");
-        }
-        for rule in self.page.rules {
-            self.commands.write_line(
-                f"{real(rule.x)} {real(self.page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f",
-            );
-        }
-        if self.tags.enabled && self.page.rules.len() > 0 {
-            self.commands.write_line("EMC");
-        }
         let mut cursor = 0;
         let mut list = 0;
         let items = text::StringBuilder::new();
@@ -255,6 +258,7 @@ impl PageContent {
             );
         }
         self.block(cursor, self.page.runs.len(), "P", self.tags.document, self.tags.children);
+        self.draw_before(self.page.runs.len());
         if !self.tags.enabled {
             return ""
         }
