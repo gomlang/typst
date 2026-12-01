@@ -14,6 +14,10 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
 }
 
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name == "divider" {
+        arity(args, 0, 0)?;
+        named_keys(named, "")?;
+    }
     if (name=="square" && values::lookup(named,"size").is_some()) || (name=="circle" && values::lookup(named,"radius").is_some()) {
         for field in named {if field.key=="width" || field.key=="height" {return Err("unexpected argument: "+field.key)}}
     }

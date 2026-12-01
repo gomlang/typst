@@ -13,7 +13,7 @@ use std::unicode;
 
 const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color gradient tiling counter state location selector";
 
-const ELEMENTS: string = "curve curve.move curve.line curve.quad curve.cubic curve.close polygon outline outline.entry title bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw raw.line linebreak par parbreak heading list list.item enum enum.item terms terms.item link ref quote figure figure.caption caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
+const ELEMENTS: string = "curve curve.move curve.line curve.quad curve.cubic curve.close polygon divider outline outline.entry title bibliography cite asset document text strong emph underline overline strike highlight smallcaps sub super smartquote raw raw.line linebreak par parbreak heading list list.item enum enum.item terms terms.item link ref quote figure figure.caption caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
 const LOADERS: string = "read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
 
