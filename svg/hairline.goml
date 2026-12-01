@@ -1,0 +1,57 @@
+package svg;
+
+use std::math;
+use std::num::{ToFloat,TryToInt};
+
+// A thin stroke covers at most two adjacent pixels along its minor axis.
+// Keep its endpoints in 26.6 and its slope in 16.16 fixed point so that
+// joining independent subpixel segments follows the same pixel phases.
+impl Canvas {
+    fn hair_pixel(self:Canvas,x:isize,y:isize,mask:isize,width:f64,brush:Brush)->() {
+        if mask<=0 || x<0 || x>=self.width || y<0 || y>=self.height {return}
+        let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
+        let modulation=(width*256.0).try_to_isize().unwrap_or(256);
+        let a=(color.alpha.to_isize()*modulation)>>8;
+        let opacity=(a*mask).to_f64()/65025.0;
+        let i=y*self.width+x;
+        self.cover(i,opacity);
+        self.mix(i*3,color.red,opacity);self.mix(i*3+1,color.green,opacity);self.mix(i*3+2,color.blue,opacity);
+    }
+    fn hair_segment(self:Canvas,a:Vertex,b:Vertex,w:f64,brush:Brush)->() {
+        let f=|v:f64|(v.to_f32().to_f64()*64.0).try_to_isize().unwrap_or(0);
+        let ax=f(a.x+self.origin_x);let ay=f(a.y+self.origin_y);
+        let bx=f(b.x+self.origin_x);let by=f(b.y+self.origin_y);
+        let h=higher((ax-bx).to_f64(),(bx-ax).to_f64())>higher((ay-by).to_f64(),(by-ay).to_f64());
+        let (i0,j0,i1,j1)=if h {(ax,ay,bx,by)} else {(ay,ax,by,bx)};
+        let (start,top,stop,bottom)=if i0<=i1 {(i0,j0,i1,j1)} else {(i1,j1,i0,j0)};
+        if start==stop {return}
+        let slope=((bottom-top)<<16)/(stop-start);
+        let first=start>>6;let last=(stop+63)>>6;
+        let base=(top<<10)+((slope*(32-(start&63))+32)>>6);
+        let dim=if h {self.width} else {self.height};
+        let lo=if first<0 {0} else {first};let hi=if last>dim {dim} else {last};
+        for p in lo..hi {
+            let ordinate=base+slope*(p-first)+32768;
+            let row=ordinate>>16;let lower=(ordinate>>8)&255;
+            let left=if start>p*64 {start} else {p*64};
+            let right=if stop<(p+1)*64 {stop} else {(p+1)*64};
+            let span=right-left;
+            for (q,alpha) in [(row-1,255-lower),(row,lower)] {
+                let mask=(alpha*span)>>6;
+                if h {self.hair_pixel(p,q,mask,w,brush);} else {self.hair_pixel(q,p,mask,w,brush);}
+            }
+        }
+    }
+    fn hair_path(self:Canvas,p:Polyline,width:f64,cap:string,brush:Brush)->() {
+        let n=p.points.len();if n<2 {return}
+        let count=if p.closed {n} else {n-1};
+        for i in 0..count {
+            let mut a=p.points[i];let mut b=p.points[(i+1)%n];
+            if !p.closed && cap!="butt" {
+                let d=tangent(a,b);let extra=if cap=="square" {0.5} else {math::PI/8.0};
+                if i==0 {a=add_scaled(a,d,-extra);} if i==n-2 {b=add_scaled(b,d,extra);}
+            }
+            self.hair_segment(a,b,width,brush);
+        }
+    }
+}

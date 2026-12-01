@@ -148,7 +148,11 @@ impl Canvas {
         if stroke.visible() && shape.thickness>0.0 {
             let pen=shape.pen.unwrap_or(default_pen());let edges=Vec::new();
             for path in paths {
-                for span in dashed(path,pen,scale) {stroke_contour(edges,span,shape.thickness*scale*0.5,pen);}
+                for span in dashed(path,pen,scale) {
+                    let width=shape.thickness*scale;
+                    if width<=1.0 {self.hair_path(span,width,pen.cap,stroke);}
+                    else {stroke_contour(edges,span,width*0.5,pen);}
+                }
             }
             self.paint(edges,stroke);
         }
@@ -171,4 +175,26 @@ fn pen_attrs(p:layout::PathStroke)->string {
     let d=Vec::new();for v in p.dash {d.push(v.to_string());}
     let dash=if d.is_empty() {""} else {f" stroke-dasharray=\"{d.join(" ")}\" stroke-dashoffset=\"{p.phase}\""};
     f" stroke-linecap=\"{xml(p.cap)}\" stroke-linejoin=\"{xml(p.join)}\" stroke-miterlimit=\"{p.miter}\""+dash
+}
+
+fn primitive_path(s:layout::Shape)->layout::Shape {
+    let w=s.width;let h=s.height;
+    let out:Vec[layout::Segment]=Vec::new();
+    if s.kind=="line" {
+        out.push(layout::Segment::Move(0.0,0.0));out.push(layout::Segment::Line(w,h));
+    } else if s.kind=="rect" {
+        out.push(layout::Segment::Move(0.0,0.0));out.push(layout::Segment::Line(w,0.0));
+        out.push(layout::Segment::Line(w,h));out.push(layout::Segment::Line(0.0,h));
+        out.push(layout::Segment::Close);
+    } else if s.kind=="ellipse" {
+        let rx=w*0.5;let ry=h*0.5;
+        let x=rx*0.5522847498307936;let y=ry*0.5522847498307936;
+        out.push(layout::Segment::Move(w,ry));
+        out.push(layout::Segment::Cubic(w,ry+y,rx+x,h,rx,h));
+        out.push(layout::Segment::Cubic(rx-x,h,0.0,ry+y,0.0,ry));
+        out.push(layout::Segment::Cubic(0.0,ry-y,rx-x,0.0,rx,0.0));
+        out.push(layout::Segment::Cubic(rx+x,0.0,w,ry-y,w,ry));
+        out.push(layout::Segment::Close);
+    }
+    layout::Shape{path:out,kind:"path",..s}
 }

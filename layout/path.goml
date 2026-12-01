@@ -134,6 +134,16 @@ fn stroke_options(v:Value,size:f64,width:f64)->Option[PathStroke] {
     Some(PathStroke{cap:str_arg("cap","butt"),join:str_arg("join","miter"),miter,dash,phase})
 }
 
+fn shape_pen(n:document::Content,size:f64,width:f64)->Option[PathStroke] {
+    let base=values::lookup(n.fields,n.kind+".stroke");
+    let local=values::lookup(n.fields,"stroke");
+    let entries=|v:Value|match v {Value::Stroke(e)|Value::Dict(e)=>e,_=>Vec::new()};
+    let fields=entries(base.unwrap_or(Value::None)).copy();
+    for item in entries(local.unwrap_or(Value::None)) {values::insert_entry(fields,item.key,item.value);}
+    for item in fields {if item.key!="thickness" && item.key!="paint" {return stroke_options(Value::Stroke(fields),size,width)}}
+    None
+}
+
 fn inline_path(n:document::Content,s:Style)->Page {
     let builder=PathBuilder::new();
     let polygon=n.kind=="polygon";
@@ -152,9 +162,8 @@ fn inline_path(n:document::Content,s:Style)->Page {
     if !builder.path.is_empty() {
         let fill=paint(property(n,"fill","none"),"none");
         let (color,width)=stroke(property(n,"stroke","auto"),if fill=="none" {"#000000"} else {"none"},s.size);
-        let style=values::lookup(n.fields,"stroke").unwrap_or(values::lookup(n.fields,n.kind+".stroke").unwrap_or(Value::None));
         frame.shapes.push(Shape{path:builder.path,even_odd:property(n,"fill-rule","non-zero")=="even-odd",
-            kind:"path",pen:stroke_options(style,s.size,width),x:0.0,y:0.0,width:dim.x,height:dim.y,
+            kind:"path",pen:shape_pen(n,s.size,width),x:0.0,y:0.0,width:dim.x,height:dim.y,
             before:0,fill,stroke:color,thickness:width});
     }
     frame

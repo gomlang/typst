@@ -71,8 +71,9 @@ impl Canvas {
         let half = shape.thickness * scale * 0.5;
         let bounds=area(shape.x,shape.y,shape.width,shape.height);
         let stroke=brush(self,page,shape.stroke,bounds,false,scale)?;
-        if shape.kind=="path" {
-            self.path(shape,scale,brush(self,page,shape.fill,bounds,false,scale)?,stroke);
+        if shape.kind=="path" || shape.pen.is_some() || (shape.kind=="line" && shape.thickness*scale<=1.0) {
+            let path=if shape.kind=="path" {shape} else {primitive_path(shape)};
+            self.path(path,scale,brush(self,page,shape.fill,bounds,false,scale)?,stroke);
             return Ok(())
         }
         if shape.kind == "line" {
@@ -93,7 +94,7 @@ impl Canvas {
         if fill.visible() {
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, x, y, w, h, ellipse, false);
-            self.paint(edges, fill);
+            self.paint_scan(edges,fill,false,ellipse);
         }
         if stroke.visible() && half > 0.0 {
             let edges: Vec[Edge] = Vec::new();
@@ -110,11 +111,12 @@ fn shape_element(shape: layout::Shape) -> string {
     let y = shape.y;
     let w = shape.width;
     let h = shape.height;
-    let attr = f" fill=\"{xml(shape.fill)}\" stroke=\"{xml(shape.stroke)}\" stroke-width=\"{shape.thickness}\"/>";
+    let pen=match shape.pen {Some(style)=>pen_attrs(style),None=>""};
+    let attr = pen + f" fill=\"{xml(shape.fill)}\" stroke=\"{xml(shape.stroke)}\" stroke-width=\"{shape.thickness}\"/>";
     match shape.kind {
         "path" => {
             let rule=if shape.even_odd {"evenodd"} else {"nonzero"};
-            f"<path d=\"{svg_path(shape)}\" fill-rule=\"{rule}\"" + pen_attrs(shape.pen.unwrap_or(default_pen())) + attr
+            f"<path d=\"{svg_path(shape)}\" fill-rule=\"{rule}\"" + attr
         },
         "rect" => f"<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"" + attr,
         "ellipse" => f"<ellipse cx=\"{x + w * 0.5}\" cy=\"{y + h * 0.5}\" rx=\"{w * 0.5}\" ry=\"{h * 0.5}\"" + attr,

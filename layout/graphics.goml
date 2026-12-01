@@ -161,7 +161,7 @@ fn inline_line(node: document::Content, style: Style) -> Page {
     );
     let (color, thickness) = stroke(property(node, "stroke", "auto"), "#000000", style.size);
     page.shapes.push(
-        Shape {path:Vec::new(),even_odd:false,pen:None,
+        Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,style.size,thickness),
             kind: "line",
             before: 0,
             x,
@@ -323,7 +323,7 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
     let outset = dimension(property(node, "outset", ""), s.size, min_length(w, h), 0.0);
     if fill != "none" || color != "none" {
         page.shapes.push(
-            Shape {path:Vec::new(),even_odd:false,pen:None,
+            Shape {path:Vec::new(),even_odd:false,pen:shape_pen(node,s.size,thickness),
                 before: 0,
                 kind: if round {
                     "ellipse"

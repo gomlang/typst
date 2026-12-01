@@ -24,7 +24,7 @@ fn shape_fields(named:Vec[Entry])->Result[Vec[Entry],string] {
             match e.value {Value::Str(s) if s=="even-odd" || s=="non-zero"=>{},_=>return Err("expected non-zero or even-odd")}
         }
         if e.key=="stroke" {
-            if let Value::Dict(d)=e.value {fields.push(Entry{key:e.key,value:Value::Stroke(d)});continue}
+            fields.push(Entry{key:e.key,value:shape_stroke(e.value)?});continue
         }
         fields.push(e);
     }

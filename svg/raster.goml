@@ -65,36 +65,47 @@ fn clamp_coordinate(value: f64, max: isize) -> isize {
 
 struct Canvas { origin_x:f64,origin_y:f64,textures:HashMap[string,Texture],pending_tiles:HashMap[string,bool],fonts:fonts::FontBook,width: isize, height: isize, pixels: bytes::Bytes, alpha:bytes::Bytes }
 
-fn intersections(edges: Vec[Edge], y: f64) -> Vec[Crossing] {
-    let result: Vec[Crossing] = Vec::new();
-    for edge in edges {
-        let a = edge.a;
-        let b = edge.b;
-        let upward = a.y <= y && y < b.y;
-        if upward || (b.y <= y && y < a.y) {
-            let x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
-            let value = Crossing { x, direction: if upward { 1 } else { -1 } };
-            let mut index = result.len();
-            result.push(value);
-            while index > 0 && x < result[index - 1].x {
-                result[index] = result[index - 1];
-                index -= 1;
-            }
-            result[index] = value;
-        }
+// Scan conversion uses a 26.6 subpixel grid for the edge endpoints and
+// 16.16 for intersection stepping, as in the upstream vector renderer.
+struct ScanEdge { x:isize,step:isize,top:isize,bottom:isize,direction:isize }
+fn scan_edges(edges:Vec[Edge],resolution:isize)->Vec[ScanEdge] {
+    let result:Vec[ScanEdge]=Vec::new();
+    let fixed=|v:f64|(v.to_f32().to_f64()*resolution.to_f64()*64.0).try_to_isize().unwrap_or(0);
+    for e in edges {
+        let down=e.a.y<=e.b.y;
+        let (a,b)=if down {(e.a,e.b)} else {(e.b,e.a)};
+        let y=fixed(a.y);let end=fixed(b.y);
+        let top=(y+32)>>6;let bottom=(end+32)>>6;
+        if top>=bottom {continue}
+        let x=fixed(a.x);
+        let step=((fixed(b.x)-x)<<16)/(end-y);
+        let dy=(top<<6)+32-y;
+        let start=(x+((step*dy)>>16))<<10;
+        result.push(ScanEdge{x:start,step,top,bottom,direction:if down {1} else {-1}});
     }
     result
 }
-
-fn cover_span(coverage: Vec[f64], x0: isize, x1: isize, left: f64, right: f64) -> () {
-    let mut start = clamp_coordinate(math::floor(left), x1);
-    if start < x0 { start = x0; }
-    let end = clamp_coordinate(math::ceil(right), x1);
-    for x in start..end {
-        let px = x.to_f64();
-        let l = if left > px { left } else { px };
-        let r = if right < px + 1.0 { right } else { px + 1.0 };
-        coverage[x - x0] = coverage[x - x0] + (r - l) * 0.25;
+fn intersections(edges:Vec[ScanEdge],y:isize)->Vec[Crossing] {
+    let result:Vec[Crossing]=Vec::new();
+    for e in edges {
+        if y<e.top || y>=e.bottom {continue}
+        let x=((e.x+e.step*(y-e.top)+32768)>>16).to_f64();
+        let value=Crossing{x,direction:e.direction};
+        let mut i=result.len();result.push(value);
+        while i>0 && x<result[i-1].x {result[i]=result[i-1];i-=1;}
+        result[i]=value;
+    }
+    result
+}
+fn cover_span(coverage:Vec[f64],x0:isize,x1:isize,lo:f64,hi:f64,resolution:isize,sub:isize)->() {
+    let left=clamp_coordinate(lo,x1*resolution);let right=clamp_coordinate(hi,x1*resolution);
+    let start=if left<x0*resolution {x0*resolution} else {left};
+    for x in start/resolution..(right+resolution-1)/resolution {
+        let min=if x*resolution>start {x*resolution} else {start};
+        let max=if (x+1)*resolution<right {(x+1)*resolution} else {right};
+        let count=max-min;
+        let weight=if resolution==1 {255} else if count==4 && sub==3 {63} else {16*count};
+        coverage[x-x0]+=weight.to_f64();
     }
 }
 
@@ -114,7 +125,12 @@ impl Canvas {
 
     fn paint(self:Canvas,edges:Vec[Edge],brush:Brush)->() {self.paint_rule(edges,brush,false);}
 
-    fn paint_rule(self: Canvas, input: Vec[Edge], brush: Brush, even_odd:bool) -> () {
+    fn paint_rule(self:Canvas,edges:Vec[Edge],brush:Brush,even_odd:bool)->() {
+        let aa=match brush.ramp {Some(r)=>r.gradient.smooth,None=>true};
+        self.paint_scan(edges,brush,even_odd,aa);
+    }
+
+    fn paint_scan(self: Canvas, input: Vec[Edge], brush: Brush, even_odd:bool, aa:bool) -> () {
         let edges=if self.origin_x==0.0 && self.origin_y==0.0 {input} else {
             let shifted=Vec::new();for edge in input {shifted.push(Edge{a:vertex(edge.a.x+self.origin_x,edge.a.y+self.origin_y),b:vertex(edge.b.x+self.origin_x,edge.b.y+self.origin_y)});}
             shifted
@@ -135,23 +151,25 @@ impl Canvas {
         let y0 = clamp_coordinate(math::floor(top), self.height);
         let y1 = clamp_coordinate(math::ceil(bottom), self.height);
         if x0 >= x1 || y0 >= y1 { return }
+        let resolution=if aa {4} else {1};
+        let scan=scan_edges(edges,resolution);
         let coverage: Vec[f64] = Vec::with_capacity(x1 - x0);
         for _ in x0..x1 { coverage.push(0.0); }
         for y in y0..y1 {
-            for sub in 0..4 {
-                let sample = y.to_f64() + (sub.to_f64() + 0.5) * 0.25;
+            for sub in 0..resolution {
+                let sample=y*resolution+sub;
                 let mut start = 0.0;
                 let mut winding = 0;
-                for cross in intersections(edges, sample) {
+                for cross in intersections(scan, sample) {
                     if winding == 0 { start = cross.x; }
                     if even_odd {winding=1-winding;} else {winding+=cross.direction;}
-                    if winding == 0 { cover_span(coverage, x0, x1, start, cross.x); }
+                    if winding == 0 { cover_span(coverage,x0,x1,start,cross.x,resolution,sub); }
                 }
             }
             for x in x0..x1 {
                 let index = 3 * (y * self.width + x);
                 let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
-                let alpha = coverage[x - x0] * color.alpha.to_f64() / 255.0;
+                let alpha=lower(255.0,coverage[x-x0])*color.alpha.to_f64()/(255.0*255.0);
                 if alpha > 0.0 {
                     self.cover(index/3,alpha);
                     self.mix(index, color.red, alpha);
