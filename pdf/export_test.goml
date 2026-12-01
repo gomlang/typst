@@ -1,6 +1,7 @@
 package pdf;
 
 use module::layout;
+use module::pdfread;
 use std::bytes;
 use std::encoding::hex;
 use std::testing;
@@ -53,6 +54,7 @@ fn coordinates_and_unicode_scalars() -> () {
 #[test]
 fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
+        families: Vec::new(),
         source_start: 0,
         source_end: 5,
         text: "Title",
@@ -111,6 +113,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         "decode fixture",
     );
     let image = layout::Image {
+        page: 1,
         alt: "Sample",
         before: 0,
         x: 5.0,
@@ -159,4 +162,26 @@ fn explicit_document_date_precedes_cli_timestamp() {
     testing::assert(creation_date(attrs) == Option::Some(("D:20000229", "2000-02-29")));
     attrs.set("document.date", "none");
     testing::assert(creation_date(attrs).is_none());
+}
+
+#[test]
+fn imported_page_retains_resources_and_rotated_crop() -> () {
+    let original=Writer::new();
+    let root=original.reserve();
+    let resources=original.object("<< /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>");
+    let content=original.stream("",bytes::Bytes::from_string("BT /F 9 Tf 15 50 Td (inside) Tj ET"));
+    let first=original.object(f"<< /Type /Page /Parent {root} 0 R >>");
+    let second=original.object(f"<< /Type /Page /Parent {root} 0 R /CropBox [10 20 60 120] /Rotate 90 /Contents {content} 0 R >>");
+    original.define(root,f"<< /Type /Pages /Count 2 /Kids [{first} 0 R {second} 0 R] /MediaBox [0 0 150 200] /Resources {resources} 0 R >>");
+    let catalog=original.object(f"<< /Type /Catalog /Pages {root} 0 R >>");
+    let data=original.finish(catalog,original.object("<<>>"));
+    let (w,h)=testing::expect_ok(pdfread::page_size(data,2),"size");
+    testing::assert(w==100.0 && h==50.0);
+    let writer=Writer::new();
+    let form=testing::expect_ok(import_page(writer,data,2),"import page");
+    let output=writer.finish(form,writer.object("<<>>")).as_slice();
+    for item in ["/Subtype /Form","/BBox [10 20 60 120]","/Matrix [0 -0.02 0.01 0 -0.2 1.2]","/BaseFont /Helvetica","(inside) Tj"] {
+        testing::assert(bytes::contains(output,item.to_bytes().as_slice()));
+    }
+    testing::assert(import_page(writer,data,3).is_err());
 }

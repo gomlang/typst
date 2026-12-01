@@ -1,0 +1,182 @@
+package pdfread;
+
+use std::bytes;
+
+pub struct Page {
+    pub left: f64,
+    pub bottom: f64,
+    pub right: f64,
+    pub top: f64,
+    pub rotate: isize,
+    pub unit: f64,
+    pub resources: Value,
+    pub contents: Value,
+    pub group: Value,
+}
+
+struct Inherited {
+    media: Value,
+    crop: Value,
+    rotation: Value,
+    resources: Value,
+}
+
+fn fallback(candidate: Value, previous: Value) -> Value {
+    if let Value::Null = candidate {
+        previous
+    } else {
+        candidate
+    }
+}
+
+impl Pdf {
+    fn page_tree(
+        self: Pdf,
+        ref_: Value,
+        inherited: Inherited,
+        pages: Vec[Page],
+        visited: HashMap[isize, bool],
+        depth: isize,
+    ) -> Result[(), string] {
+        if depth > 128 {
+            return Err("PDF page tree is too deep")
+        }
+        if let Value::Reference(id, _) = ref_ {
+            if visited.contains(id) {
+                return Err("circular PDF page tree")
+            }
+            visited.set(id, true);
+        }
+        let dict = self.resolve(ref_)?;
+        let inherited = Inherited {
+            media: fallback(field(dict, "MediaBox"), inherited.media),
+            crop: fallback(field(dict, "CropBox"), inherited.crop),
+            rotation: fallback(field(dict, "Rotate"), inherited.rotation),
+            resources: fallback(field(dict, "Resources"), inherited.resources),
+        };
+        if name(field(dict, "Type")) == "Pages" || !matches_null(field(dict, "Kids")) {
+            let Value::Array(kids) = self.resolve(field(dict, "Kids"))? else {
+                return Err("invalid PDF page tree")
+            };
+            for kid in kids {
+                self.page_tree(kid, inherited, pages, visited, depth + 1)?;
+            }
+        } else {
+            let box_ = self.resolve(fallback(inherited.crop, inherited.media))?;
+            let Value::Array(rect) = box_ else {
+                return Err("PDF page has no bounding box")
+            };
+            if rect.len() != 4 {
+                return Err("invalid PDF page bounding box")
+            }
+            let x1 = real(self.resolve(rect[0])?)?;
+            let y1 = real(self.resolve(rect[1])?)?;
+            let x2 = real(self.resolve(rect[2])?)?;
+            let y2 = real(self.resolve(rect[3])?)?;
+            let unit = real(self.resolve(field(dict, "UserUnit"))?).unwrap_or(1.0);
+            let left = if x2 < x1 {
+                x2
+            } else {
+                x1
+            };
+            let right = if x2 < x1 {
+                x1
+            } else {
+                x2
+            };
+            let bottom = if y2 < y1 {
+                y2
+            } else {
+                y1
+            };
+            let top = if y2 < y1 {
+                y1
+            } else {
+                y2
+            };
+            if !(right > left && top > bottom && unit > 0.0) {
+                return Err("invalid PDF page size")
+            }
+            let rotation = integer(self.resolve(inherited.rotation)?, 0);
+            let rotate = ((rotation % 360) + 360) % 360;
+            let page = Page {
+                left,
+                bottom,
+                right,
+                top,
+                unit,
+                rotate,
+                resources: inherited.resources,
+                contents: field(dict, "Contents"),
+                group: field(dict, "Group"),
+            };
+            pages.push(page);
+        }
+        Ok(())
+    }
+
+    pub fn pages(self: Pdf) -> Result[Vec[Page], string] {
+        let root = self.resolve(field(self.trailer.get(), "Root"))?;
+        let pages = Vec::new();
+        self.page_tree(
+            field(root, "Pages"),
+            Inherited {
+                media: Value::Null,
+                crop: Value::Null,
+                rotation: Value::Null,
+                resources: Value::Null,
+            },
+            pages,
+            HashMap::new(),
+            0,
+        )?;
+        Ok(pages)
+    }
+
+    pub fn page(self: Pdf, index: isize) -> Result[Page, string] {
+        let pages = self.pages()?;
+        if index < 1 || index > pages.len() {
+            return Err(f"PDF does not have page {index}")
+        }
+        Ok(pages[index - 1])
+    }
+
+    pub fn content(self: Pdf, page: Page) -> Result[bytes::Bytes, string] {
+        let v = page.contents;
+        if matches_null(v) {
+            return Ok(bytes::Bytes::new())
+        }
+        let mut list = Vec::new();
+        match self.resolve(v)? {
+            Value::Array(items) => {
+                list = items;
+            },
+            _ => list.push(v),
+        }
+        let data = bytes::Bytes::new();
+        for item in list {
+            let Value::Reference(id, gen) = item else {
+                return Err("invalid page contents")
+            };
+            let stream = decoded(self.object(id, gen)?)?;
+            data.extend_from_slice(stream.as_slice());
+            data.push(10);
+        }
+        Ok(data)
+    }
+}
+
+pub fn page_size(data: bytes::Bytes, index: isize) -> Result[(f64, f64), string] {
+    let p = Pdf::open(data)?.page(index)?;
+    let w = (p.right - p.left) * p.unit;
+    let h = (p.top - p.bottom) * p.unit;
+    if p.rotate == 90 || p.rotate == 270 {
+        Ok((h, w))
+    } else {
+        Ok((w, h))
+    }
+}
+
+pub fn count(data: bytes::Bytes) -> Result[isize, string] {
+    Ok(Pdf::open(data)?.pages()?.len())
+}

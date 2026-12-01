@@ -1,0 +1,58 @@
+package pdfread;
+
+use std::bytes;
+use std::testing;
+
+fn append(data: bytes::Bytes, s: string) {
+    data.extend_from_slice(s.to_bytes().as_slice())
+}
+
+#[test]
+fn reads_object_streams_and_incremental_trailers() -> () {
+    let data = bytes::Bytes::from_string("%PDF-1.5\n");
+    let pages = "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [5 15 205 65] >>";
+    let page = "<< /Type /Page /Parent 2 0 R /Rotate 90 /Contents 5 0 R >>";
+    let header = f"2 0 3 {pages.len()+1} ";
+    let packed = header + pages + " " + page;
+    let catalog = data.len();
+    append(data, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    let stream = data.len();
+    append(
+        data,
+        f"4 0 obj\n<< /Type /ObjStm /N 2 /First {header.len()} /Length {packed.len()} >>\nstream\n{packed}\nendstream\nendobj\n",
+    );
+    let contents = data.len();
+    let body = "(endstream) Tj";
+    append(data, f"5 0 obj\n<< /Length 6 0 R >>\nstream\n{body}\nendstream\nendobj\n");
+    let length = data.len();
+    append(data, f"6 0 obj\n{body.len()}\nendobj\n");
+    let xref = data.len();
+    append(data, "7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /W [1 2 1] /Length 32 >>\nstream\n");
+    for (kind, offset, index) in[
+        (0, 0, 0),
+        (1, catalog, 0),
+        (2, 4, 0),
+        (2, 4, 1),
+        (1, stream, 0),
+        (1, contents, 0),
+        (1, length, 0),
+        (1, xref, 0),
+    ] {
+        data.push(kind.to_u8());
+        data.push((offset >> 8).to_u8());
+        data.push((offset & 255).to_u8());
+        data.push(index.to_u8());
+    }
+    append(data, f"\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
+    let update = data.len();
+    append(
+        data,
+        f"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 8 /Prev {xref} >>\nstartxref\n{update}\n%%EOF\n",
+    );
+    let doc = testing::expect_ok(Pdf::open(data), "open");
+    let (w, h) = testing::expect_ok(page_size(data, 1), "page size");
+    testing::assert(w == 50.0 && h == 200.0);
+    let p = testing::expect_ok(doc.page(1), "first page");
+    let commands = testing::expect_ok(doc.content(p), "content");
+    testing::assert(bytes::starts_with(commands.as_slice(), body.to_bytes().as_slice()));
+}

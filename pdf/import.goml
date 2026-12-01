@@ -1,0 +1,119 @@
+package pdf;
+
+use module::pdfread;
+use module::pdfread::{Value};
+use std::bytes;
+use std::encoding::hex;
+use std::text;
+
+struct Importer {
+    source: pdfread::Pdf,
+    writer: Writer,
+    ids: HashMap[isize, isize],
+}
+
+fn imported_name(s: string) -> string {
+    let out = text::StringBuilder::new();
+    out.write_string("/");
+    for c in s.chars() {
+        let n = c.to_u32().to_isize();
+        if n <= 32 || n >= 127 || "[]/()<>%#{}".contains(c.to_string()) {
+            out.write_string("#" + hex_number(n, 2));
+        } else {
+            out.write_string(c.to_string());
+        }
+    }
+    out.finish()
+}
+
+impl Importer {
+    fn fields(self: Importer, entries: Vec[pdfread::Entry], depth: isize, stream: bool) -> Result[
+        string,
+        string,
+    ] {
+        let out = text::StringBuilder::new();
+        for entry in entries {
+            if stream && entry.key == "Length" {
+                continue
+            }
+            let value = self.value(entry.value, depth + 1)?;
+            out.write_string(f" {imported_name(entry.key)} {value}");
+        }
+        Ok(out.finish())
+    }
+
+    fn value(self: Importer, v: Value, depth: isize) -> Result[string, string] {
+        if depth > 256 {
+            return Err("embedded PDF object graph is too deep")
+        }
+        match v {
+            Value::Null => Ok("null"),
+            Value::Bool(b) => Ok(
+                if b {
+                    "true"
+                } else {
+                    "false"
+                },
+            ),
+            Value::Number(n) => Ok(n),
+            Value::Name(n) => Ok(imported_name(n)),
+            Value::Str(data) => Ok("<" + hex::encode_upper(data) + ">"),
+            Value::Array(items) => {
+                let parts: Vec[string] = Vec::new();
+                for item in items {
+                    parts.push(self.value(item, depth + 1)?);
+                }
+                Ok("[" + parts.join(" ") + "]")
+            },
+            Value::Dict(entries) => Ok("<<" + self.fields(entries, depth, false)? + " >>"),
+            Value::Reference(id, gen) => {
+                if let Some(target) = self.ids.get(id) {
+                    return Ok(f"{target} 0 R")
+                }
+                let obj = self.source.object(id, gen)?;
+                let target = self.writer.reserve();
+                self.ids.set(id, target);
+                if let Some(payload) = obj.stream {
+                    let Value::Dict(entries) = obj.value else {
+                        return Err("invalid imported PDF stream")
+                    };
+                    self.writer.define_stream(
+                        target,
+                        self.fields(entries, depth + 1, true)?,
+                        payload,
+                    );
+                } else {
+                    self.writer.define(target, self.value(obj.value, depth + 1)?);
+                }
+                Ok(f"{target} 0 R")
+            },
+        }
+    }
+}
+
+fn import_page(writer: Writer, data: bytes::Bytes, index: isize) -> Result[isize, string] {
+    let source = pdfread::Pdf::open(data)?;
+    let page = source.page(index)?;
+    let importer = Importer { source, writer, ids: HashMap::new() };
+    let resources = if let Value::Null = page.resources {
+        "<<>>"
+    } else {
+        importer.value(page.resources, 0)?
+    };
+    let group = if let Value::Null = page.group {
+        ""
+    } else {
+        " /Group " + importer.value(page.group, 0)?
+    };
+    let w = page.right - page.left;
+    let h = page.top - page.bottom;
+    let matrix = match page.rotate {
+        90 => f"0 {real(-1.0/w)} {real(1.0/h)} 0 {real(-page.bottom/h)} {real(page.right/w)}",
+        180 => f"{real(-1.0/w)} 0 0 {real(-1.0/h)} {real(page.right/w)} {real(page.top/h)}",
+        270 => f"0 {real(1.0/w)} {real(-1.0/h)} 0 {real(page.top/h)} {real(-page.left/w)}",
+        _ => f"{real(1.0/w)} 0 0 {real(1.0/h)} {real(-page.left/w)} {real(-page.bottom/h)}",
+    };
+    let bbox = f"{real(page.left)} {real(page.bottom)} {real(page.right)} {real(page.top)}";
+    let fields = f"/Type /XObject /Subtype /Form /FormType 1 /BBox [{bbox}] /Matrix [{matrix}] /Resources {resources}{group}";
+    Ok(writer.stream(fields, source.content(page)?))
+}

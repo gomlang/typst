@@ -55,12 +55,17 @@ impl Writer {
     }
 
     fn raw_stream(self: Writer, fields: string, payload: bytes::Bytes) -> isize {
+        let id = self.reserve();
+        self.define_stream(id, fields, payload);
+        id
+    }
+
+    fn define_stream(self: Writer, id: isize, fields: string, payload: bytes::Bytes) -> () {
         let data = bytes::Bytes::with_capacity(payload.len() + 80);
         ascii(data, f"<< /Length {payload.len()} {fields} >>\nstream\n");
         data.extend_from_slice(payload.as_slice());
         ascii(data, "\nendstream");
-        self.objects.push(data);
-        self.objects.len()
+        self.objects[id - 1] = data;
     }
 
     fn finish(self: Writer, catalog: isize, info: isize) -> bytes::Bytes {

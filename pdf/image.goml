@@ -105,6 +105,9 @@ fn png_object(writer: Writer, data: bytes::Bytes, smooth: bool) -> Option[isize]
 }
 
 fn raster_object(writer: Writer, image: layout::Image) -> Result[isize, string] {
+    if image.mime == "application/pdf" {
+        return import_page(writer, image.data, image.page)
+    }
     let smooth = image.scaling != "pixelated";
     if image.mime == "image/jpeg" {
         if let Some(id) = jpeg_object(writer, image.data, smooth) {
@@ -156,7 +159,7 @@ impl ImageBank {
         page_height: f64,
         out: text::StringBuilder,
     ) -> Result[(), string] {
-        let key = hash::sha256(image.data) + image.scaling + image.mime;
+        let key = hash::sha256(image.data) + image.scaling + image.mime + image.page.to_string();
         let id = match self.names.get(key) {
             Some(n) => n,
             None => {

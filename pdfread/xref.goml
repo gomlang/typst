@@ -1,0 +1,294 @@
+package pdfread;
+
+use std::bytes;
+
+enum Location {
+    Free,
+    Offset(isize, isize),
+    Compressed(isize, isize),
+}
+
+struct Packed {
+    data: bytes::Bytes,
+    ids: Vec[isize],
+    offsets: Vec[isize],
+}
+
+pub struct Pdf {
+    packed: HashMap[isize, Packed],
+    pub version: string,
+    data: bytes::Bytes,
+    index: HashMap[isize, Location],
+    cache: HashMap[isize, Object],
+    visiting: HashMap[isize, bool],
+    seen_xref: HashMap[isize, bool],
+    trailer: Ref[Value],
+}
+
+fn read_field(data: bytes::Bytes, pos: Ref[isize], width: isize) -> Result[isize, string] {
+    if width > 8 || width < 0 || pos.get() + width > data.len() {
+        return Err("invalid xref stream field")
+    }
+    let mut n = 0;
+    for _ in 0..width {
+        n = (n << 8) | data.get(pos.get()).to_isize();
+        pos.set(pos.get() + 1);
+    }
+    Ok(n)
+}
+
+impl Pdf {
+    fn record(self: Pdf, id: isize, location: Location) {
+        if !self.index.contains(id) {
+            self.index.set(id, location);
+        }
+    }
+
+    fn xref_table(self: Pdf, c: Cursor, rows: HashMap[isize, Location]) -> Result[Value, string] {
+        loop {
+            let start = c.pos.get();
+            if c.word() == "trailer" {
+                return c.value(0)
+            }
+            c.pos.set(start);
+            let first = c.uint()?;
+            let count = c.uint()?;
+            if count > self.data.len() || first > 9223372036854775807 - count {
+                return Err("invalid xref table size")
+            }
+            for i in 0..count {
+                let offset = c.uint()?;
+                let gen = c.uint()?;
+                let loc = match c.word() {
+                    "f" => Location::Free,
+                    "n" => Location::Offset(offset, gen),
+                    _ => return Err("invalid xref entry"),
+                };
+                rows.set(first + i, loc);
+            }
+        }
+    }
+
+    fn xref_stream(self: Pdf, c: Cursor) -> Result[Value, string] {
+        let obj = c.ind_object(-1, -1, None)?;
+        let dict = obj.value;
+        let Value::Array(widths) = field(dict, "W") else {
+            return Err("invalid xref stream widths")
+        };
+        if widths.len() != 3 {
+            return Err("invalid xref stream widths")
+        }
+        let ranges = match field(dict, "Index") {
+            Value::Array(a) => a,
+            _ => Vec::from_array([Value::Number("0"), field(dict, "Size")]),
+        };
+        if ranges.len() % 2 != 0 {
+            return Err("invalid xref stream index")
+        }
+        let data = decoded(obj)?;
+        let pos = Ref::new(0);
+        let w0 = integer(widths[0], -1);
+        let w1 = integer(widths[1], -1);
+        let w2 = integer(widths[2], -1);
+        if w0 + w1 + w2 <= 0 {
+            return Err("empty xref entry")
+        }
+        for r in 0..ranges.len() / 2 {
+            let first = integer(ranges[2 * r], -1);
+            let n = integer(ranges[2 * r + 1], -1);
+            if n < 0 || n > data.len() || first < 0 || first > 9223372036854775807 - n {
+                return Err("invalid xref stream range")
+            }
+            for i in 0..n {
+                let kind = if w0 == 0 {
+                    1
+                } else {
+                    read_field(data, pos, w0)?
+                };
+                let a = read_field(data, pos, w1)?;
+                let b = read_field(data, pos, w2)?;
+                let location = match kind {
+                    1 => Location::Offset(a, b),
+                    2 => Location::Compressed(a, b),
+                    _ => Location::Free,
+                };
+                self.record(first + i, location);
+            }
+        }
+        Ok(dict)
+    }
+
+    fn xrefs(self: Pdf, offset: isize, depth: isize) -> Result[(), string] {
+        if offset < 0 || offset >= self.data.len() || depth > 128 {
+            return Err("invalid PDF cross-reference offset")
+        }
+        if self.seen_xref.contains(offset) {
+            return Ok(())
+        }
+        self.seen_xref.set(offset, true);
+        let c = Cursor::at(self.data, offset);
+        let trailer = if c.word() == "xref" {
+            let rows = HashMap::new();
+            let trailer = self.xref_table(c, rows)?;
+            let supplemental = integer(field(trailer, "XRefStm"), -1);
+            if supplemental >= 0 {
+                if supplemental >= self.data.len() {
+                    return Err("invalid supplemental xref offset")
+                }
+                self.xref_stream(Cursor::at(self.data, supplemental))?;
+            }
+            for (id, loc) in rows.entries() {
+                self.record(id, loc);
+            }
+            trailer
+        } else {
+            c.pos.set(offset);
+            self.xref_stream(c)?
+        };
+        let Value::Dict(older) = trailer else {
+            return Err("invalid PDF trailer")
+        };
+        if let Value::Dict(newer) = self.trailer.get() {
+            for entry in older {
+                if matches_null(field(self.trailer.get(), entry.key)) {
+                    newer.push(entry);
+                }
+            }
+        } else {
+            self.trailer.set(trailer);
+        }
+        let previous = integer(field(trailer, "Prev"), -1);
+        if previous >= 0 {
+            self.xrefs(previous, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    pub fn open(data: bytes::Bytes) -> Result[Pdf, string] {
+        let head = bytes::find(
+            data.slice(
+                0,
+                if data.len() > 1024 {
+                    1024
+                } else {
+                    data.len()
+                },
+            ),
+            b"%PDF-".as_slice(),
+        ).ok_or("missing PDF header")?;
+        if head + 8 > data.len() {
+            return Err("invalid PDF version")
+        }
+        let (_, version) = string_from_utf8(data.slice(head + 5, head + 8).to_vec());
+        let p = bytes::rfind(data.as_slice(), b"startxref".as_slice()).ok_or(
+            "missing PDF cross-reference table",
+        )?;
+        let offset = Cursor::at(data, p + 9).uint()?;
+        let pdf = Pdf {
+            packed: HashMap::new(),
+            version,
+            data,
+            index: HashMap::new(),
+            cache: HashMap::new(),
+            visiting: HashMap::new(),
+            seen_xref: HashMap::new(),
+            trailer: Ref::new(Value::Null),
+        };
+        pdf.xrefs(offset, 0)?;
+        if !matches_null(field(pdf.trailer.get(), "Encrypt")) {
+            return Err("the PDF is encrypted or password-protected")
+        }
+        Ok(pdf)
+    }
+
+    fn packed_object_stream(self: Pdf, container: isize) -> Result[Packed, string] {
+        if let Some(stream) = self.packed.get(container) {
+            return Ok(stream)
+        }
+        let stream = self.object(container, 0)?;
+        let n = integer(field(stream.value, "N"), -1);
+        let first = integer(field(stream.value, "First"), -1);
+        let data = decoded(stream)?;
+        if first < 0 || first > data.len() || n < 0 || n > first {
+            return Err("invalid object stream header")
+        }
+        let cursor = Cursor::at(data, 0);
+        let ids = Vec::new();
+        let offsets = Vec::new();
+        for _ in 0..n {
+            ids.push(cursor.uint()?);
+            let offset = cursor.uint()?;
+            if offset > data.len() - first {
+                return Err("invalid compressed PDF object offset")
+            }
+            offsets.push(first + offset);
+        }
+        if cursor.pos.get() > first {
+            return Err("invalid object stream header")
+        }
+        let packed = Packed { data, ids, offsets };
+        self.packed.set(container, packed);
+        Ok(packed)
+    }
+
+    fn compressed(self: Pdf, id: isize, container: isize, index: isize) -> Result[Object, string] {
+        let packed = self.packed_object_stream(container)?;
+        if index < 0 || index >= packed.ids.len() || packed.ids[index] != id {
+            return Err("incorrect compressed PDF object number")
+        }
+        Ok(Object { value: Cursor::at(packed.data, packed.offsets[index]).value(0)?, stream: None })
+    }
+
+    pub fn object(self: Pdf, id: isize, gen: isize) -> Result[Object, string] {
+        let loc = self.index.get(id).ok_or("missing PDF object")?;
+        if let Location::Offset(_, actual) = loc {
+            if actual != gen {
+                return Err("incorrect generation of PDF object")
+            }
+        }
+        if let Location::Compressed(_, _) = loc {
+            if gen != 0 {
+                return Err("incorrect generation of compressed PDF object")
+            }
+        }
+        if let Some(obj) = self.cache.get(id) {
+            return Ok(obj)
+        }
+        if self.visiting.contains(id) || self.visiting.len() > 128 {
+            return Err("circular PDF object stream")
+        }
+        self.visiting.set(id, true);
+        let obj = match loc {
+            Location::Offset(offset, _) if offset >= 0 && offset < self.data.len() => Cursor::at(
+                self.data,
+                offset,
+            ).ind_object(id, gen, Some(self)),
+            Location::Compressed(container, index) => self.compressed(id, container, index),
+            _ => Err("invalid PDF object location"),
+        };
+        self.visiting.remove(id);
+        let value = obj?;
+        self.cache.set(id, value);
+        Ok(value)
+    }
+
+    pub fn resolve(self: Pdf, value: Value) -> Result[Value, string] {
+        let mut v = value;
+        for _ in 0..128 {
+            if let Value::Reference(id, gen) = v {
+                v = self.object(id, gen)?.value;
+            } else {
+                return Ok(v)
+            }
+        }
+        Err("circular PDF reference")
+    }
+}
+
+fn matches_null(v: Value) -> bool {
+    if let Value::Null = v {
+        true
+    } else {
+        false
+    }
+}

@@ -1,0 +1,384 @@
+package pdfread;
+
+use std::bytes;
+use std::num;
+
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(string),
+    Name(string),
+    Str(bytes::Bytes),
+    Array(Vec[Value]),
+    Dict(Vec[Entry]),
+    Reference(isize, isize),
+}
+
+pub struct Entry {
+    pub key: string,
+    pub value: Value,
+}
+
+pub struct Object {
+    pub value: Value,
+    pub stream: Option[bytes::Bytes],
+}
+
+pub fn field(v: Value, key: string) -> Value {
+    if let Value::Dict(entries) = v {
+        for i in 0..entries.len() {
+            let e = entries[entries.len() - i - 1];
+            if e.key == key {
+                return e.value
+            }
+        }
+    }
+    Value::Null
+}
+
+pub fn integer(v: Value, default_value: isize) -> isize {
+    if let Value::Number(s) = v {
+        return num::parse_int_structured(s).unwrap_or(default_value)
+    }
+    default_value
+}
+
+fn real(v: Value) -> Result[f64, string] {
+    if let Value::Number(s) = v {
+        return num::parse_float64_structured(s).map_err(|_| "invalid PDF number")
+    }
+    Err("expected PDF number")
+}
+
+fn name(v: Value) -> string {
+    if let Value::Name(s) = v {
+        s
+    } else {
+        ""
+    }
+}
+
+fn white(b: byte) -> bool {
+    b == 0 || b == 9 || b == 10 || b == 12 || b == 13 || b == 32
+}
+
+fn delim(b: byte) -> bool {
+    white(b) || b == b'(' || b == b')' || b == b'<' || b == b'>' || b == b'[' || b == b']'
+        || b == b'{'
+        || b == b'}'
+        || b == b'/'
+        || b == b'%'
+}
+
+fn hex_digit(b: byte) -> isize {
+    if b >= 48 && b <= 57 {
+        return b.to_isize() - 48
+    }
+    if b >= 65 && b <= 70 {
+        return b.to_isize() - 55
+    }
+    if b >= 97 && b <= 102 {
+        return b.to_isize() - 87
+    }
+    return -1
+}
+
+struct Cursor {
+    data: bytes::Bytes,
+    pos: Ref[isize],
+}
+
+impl Cursor {
+    fn at(data: bytes::Bytes, offset: isize) -> Cursor {
+        Cursor { data, pos: Ref::new(offset) }
+    }
+
+    fn peek(self: Cursor) -> byte {
+        let p = self.pos.get();
+        if p < 0 || p >= self.data.len() {
+            0
+        } else {
+            self.data.get(p)
+        }
+    }
+
+    fn advance(self: Cursor) -> byte {
+        let b = self.peek();
+        self.pos.set(self.pos.get() + 1);
+        b
+    }
+
+    fn skip(self: Cursor) {
+        while self.pos.get() < self.data.len() {
+            let b = self.peek();
+            if white(b) {
+                self.advance();
+            } else if b == b'%' {
+                while self.pos.get() < self.data.len() && self.peek() != 13 && self.peek() != 10 {
+                    self.advance();
+                }
+            } else {
+                break
+            }
+        }
+    }
+
+    fn word(self: Cursor) -> string {
+        self.skip();
+        let start = self.pos.get();
+        while self.pos.get() < self.data.len() && !delim(self.peek()) {
+            self.advance();
+        }
+        let data = self.data.slice(start, self.pos.get());
+        let (_, s) = string_from_utf8(data.to_vec());
+        s
+    }
+
+    fn uint(self: Cursor) -> Result[isize, string] {
+        let n = num::parse_int_structured(self.word()).map_err(|_| "expected unsigned PDF integer")?;
+        if n < 0 {
+            return Err("expected unsigned PDF integer")
+        }
+        Ok(n)
+    }
+
+    fn read_name(self: Cursor) -> Result[string, string] {
+        self.advance();
+        let bytes = Vec::new();
+        while self.pos.get() < self.data.len() && !delim(self.peek()) {
+            let b = self.advance();
+            if b == 35 && self.pos.get() + 2 <= self.data.len() {
+                let p = self.pos.get();
+                let a = hex_digit(self.data.get(p));
+                let c = hex_digit(self.data.get(p + 1));
+                if a >= 0 && c >= 0 {
+                    bytes.push((a * 16 + c).to_u8());
+                    self.pos.set(p + 2);
+                    continue
+                }
+            }
+            bytes.push(b);
+        }
+        let out: Vec[string] = Vec::new();
+        for b in bytes {
+            out.push(char_from_u32(b.to_u32()).unwrap_or('_').to_string());
+        }
+        Ok(out.join(""))
+    }
+
+    fn hex_string(self: Cursor) -> Result[Value, string] {
+        let out = bytes::Bytes::new();
+        let mut high = -1;
+        while self.pos.get() < self.data.len() {
+            let b = self.advance();
+            if b == b'>' {
+                if high >= 0 {
+                    out.push((high * 16).to_u8());
+                }
+                return Ok(Value::Str(out))
+            }
+            if white(b) {
+                continue
+            }
+            let v = hex_digit(b);
+            if v < 0 {
+                return Err("invalid hex digit in PDF")
+            }
+            if high < 0 {
+                high = v;
+            } else {
+                out.push((high * 16 + v).to_u8());
+                high = -1;
+            }
+        }
+        Err("unterminated PDF hex string")
+    }
+
+    fn literal(self: Cursor) -> Result[Value, string] {
+        self.advance();
+        let out = bytes::Bytes::new();
+        let mut nesting = 1;
+        while self.pos.get() < self.data.len() {
+            let b = self.advance();
+            if b == b'(' {
+                nesting += 1;
+            }
+            if b == b')' {
+                nesting -= 1;
+                if nesting == 0 {
+                    return Ok(Value::Str(out))
+                }
+            }
+            if b == 13 {
+                if self.peek() == 10 {
+                    self.advance();
+                }
+                out.push(10);
+                continue
+            }
+            if b != b'\\' {
+                out.push(b);
+                continue
+            }
+            if self.pos.get() >= self.data.len() {
+                break
+            }
+            let next = self.advance();
+            if next == 10 {
+                continue
+            }
+            if next == 13 {
+                if self.peek() == 10 {
+                    self.advance();
+                }
+                continue
+            }
+            if next >= 48 && next <= 55 {
+                let mut value = next.to_isize() - 48;
+                for _ in 0..2 {
+                    let c = self.peek();
+                    if c < 48 || c > 55 {
+                        break
+                    }
+                    self.advance();
+                    value = value * 8 + c.to_isize() - 48;
+                }
+                out.push((value & 255).to_u8());
+                continue
+            }
+            out.push(
+                match next {
+                    b'n' => 10,
+                    b'r' => 13,
+                    b't' => 9,
+                    b'b' => 8,
+                    b'f' => 12,
+                    _ => next,
+                },
+            );
+        }
+        Err("unterminated PDF literal string")
+    }
+
+    fn value(self: Cursor, depth: isize) -> Result[Value, string] {
+        if depth > 128 {
+            return Err("PDF object nesting is too deep")
+        }
+        self.skip();
+        if self.pos.get() >= self.data.len() {
+            return Err("unexpected end of PDF")
+        }
+        match self.peek() {
+            b'/' => Ok(Value::Name(self.read_name()?)),
+            b'(' => self.literal(),
+            b'<' => {
+                self.advance();
+                if self.peek() != b'<' {
+                    return self.hex_string()
+                }
+                self.advance();
+                let entries: Vec[Entry] = Vec::new();
+                loop {
+                    self.skip();
+                    if self.peek() == b'>' {
+                        self.advance();
+                        if self.advance() != b'>' {
+                            return Err("unterminated PDF dictionary")
+                        }
+                        break
+                    }
+                    if self.peek() != b'/' {
+                        return Err("missing PDF dictionary key")
+                    }
+                    let key = self.read_name()?;
+                    let value = self.value(depth + 1)?;
+                    entries.push(Entry { key, value });
+                }
+                Ok(Value::Dict(entries))
+            },
+            b'[' => {
+                self.advance();
+                let array = Vec::new();
+                loop {
+                    self.skip();
+                    if self.peek() == b']' {
+                        self.advance();
+                        break
+                    }
+                    array.push(self.value(depth + 1)?);
+                }
+                Ok(Value::Array(array))
+            },
+            _ => {
+                let word = self.word();
+                match word {
+                    "true" => return Ok(Value::Bool(true)),
+                    "false" => return Ok(Value::Bool(false)),
+                    "null" => return Ok(Value::Null),
+                    _ => (),
+                }
+                if num::parse_float64_structured(word).is_err() {
+                    return Err("invalid PDF object")
+                }
+                if let Ok(id) = num::parse_int_structured(word) {
+                    let after = self.pos.get();
+                    if id >= 0 {
+                        if let Ok(generation) = self.uint() {
+                            if self.word() == "R" {
+                                return Ok(Value::Reference(id, generation))
+                            }
+                        }
+                    }
+                    self.pos.set(after);
+                }
+                Ok(Value::Number(word))
+            },
+        }
+    }
+
+    fn ind_object(self: Cursor, expect_id: isize, expect_gen: isize, source: Option[Pdf]) -> Result[
+        Object,
+        string,
+    ] {
+        let id = self.uint()?;
+        let gen = self.uint()?;
+        if (expect_gen >= 0 && gen != expect_gen) || (expect_id >= 0 && id != expect_id)
+            || self.word() != "obj" {
+            return Err("invalid indirect PDF object")
+        }
+        let value = self.value(0)?;
+        let after = self.pos.get();
+        if self.word() != "stream" {
+            self.pos.set(after);
+            return Ok(Object { value, stream: Option::None })
+        }
+        if self.peek() == 13 {
+            self.advance();
+            if self.peek() == 10 {
+                self.advance();
+            }
+        } else if self.peek() == 10 {
+            self.advance();
+        } else {
+            return Err("missing newline before PDF stream")
+        }
+        let start = self.pos.get();
+        let length = field(value, "Length");
+        let length = if let Some(doc) = source {
+            doc.resolve(length)?
+        } else {
+            length
+        };
+        let len = integer(length, -1);
+        if len < 0 || len > self.data.len() - start {
+            return Err("invalid PDF stream length")
+        }
+        let end = start + len;
+        Ok(
+            Object {
+                value,
+                stream: Some(bytes::Bytes::from_slice_copy(self.data.slice(start, end))),
+            },
+        )
+    }
+}

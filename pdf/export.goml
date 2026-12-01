@@ -72,7 +72,7 @@ fn write_run(
     let shaped = if run.math {
         fonts_used.book.shape_math(run.text, run.size, run.math_glyph)
     } else {
-        fonts_used.book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl)
+        fonts_used.book.shape_with(run.families, run.text, run.size, run.bold, run.italic, run.mono, run.rtl)
     };
     let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
     if styled {
