@@ -19,29 +19,70 @@ fn pair(node: Content, double: bool) -> QuotePair {
     if let Some(opening) = node.attrs.get(key + ".open") {
         return QuotePair { opening, closing: attribute(node, key + ".close", "") };
     }
-    let symbols = match lang {
-        "de" if region == "CH" || region == "LI" => if alt {
-            "‚‘„“"
+    if lang == "fr" && !alt {
+        if double {
+            return QuotePair { opening: "« ", closing: " »" };
+        }
+        if region == "CH" {
+            return QuotePair { opening: "‹ ", closing: " ›" };
+        }
+    }
+    if lang == "la" && alt && double {
+        return QuotePair { opening: "« ", closing: " »" };
+    }
+    let symbols = quote_symbols(lang, region, alt);
+    let i = if double {
+        2
+    } else {
+        0
+    };
+    QuotePair {
+        opening: symbols.slice_chars(i, i + 1).unwrap_or(""),
+        closing: symbols.slice_chars(i + 1, i + 2).unwrap_or(""),
+    }
+}
+
+fn quote_symbols(lang: string, region: string, alt: bool) -> string {
+    match lang {
+        "de" => if region == "CH" || region == "LI" {
+            if alt {
+                "‚‘„“"
+            } else {
+                "‹›«»"
+            }
+        } else if alt {
+            "›‹»«"
         } else {
-            "‹›«»"
+            "‚‘„“"
         },
-        "fr" if !alt => {
-            if double {
-                return QuotePair { opening: "« ", closing: " »" };
-            }
-            if region == "CH" {
-                return QuotePair { opening: "‹ ", closing: " ›" };
-            }
+        "cs" | "sk" | "sl" => if alt {
+            "›‹»«"
+        } else {
+            "‚‘„“"
+        },
+        "da" => if alt {
+            "›‹»«"
+        } else {
+            "‘’“”"
+        },
+        "et" | "is" | "lt" | "lv" => "‚‘„“",
+        "fr" | "it" => if alt {
+            "‘’“”"
+        } else {
             "“”«»"
         },
-        "cs" | "da" | "de" | "sk" | "sl" if alt => "›‹»«",
-        "cs" | "de" | "et" | "is" | "lt" | "lv" | "sk" | "sl" => "‚‘„“",
-        "fi" | "sv" if alt => "’’»»",
-        "bs" | "fi" | "sv" | "he" => "’’””",
-        "it" if alt => "‘’“”",
-        "la" if alt && double => return QuotePair { opening: "« ", closing: " »" },
-        "gl" | "it" | "la" | "uk" => "“”«»",
-        "es" if region == "" || region == "none" || region == "ES" => "“”«»",
+        "fi" | "sv" => if alt {
+            "’’»»"
+        } else {
+            "’’””"
+        },
+        "bs" | "he" => "’’””",
+        "gl" | "la" | "uk" => "“”«»",
+        "es" => if region == "" || region == "none" || region == "ES" {
+            "“”«»"
+        } else {
+            "‘’“”"
+        },
         "hu" | "pl" | "ro" => "’’„”",
         "no" | "nb" | "nn" => if alt {
             "‚‘„“"
@@ -52,18 +93,13 @@ fn pair(node: Content, double: bool) -> QuotePair {
         "el" => "‘’«»",
         "hr" => "‘’„”",
         "bg" => "’’„“",
-        "ar" if !alt => "’‘«»",
-        "ar" | "fa" | "ur" | "yi" => "’‘”“",
+        "ar" => if alt {
+            "’‘”“"
+        } else {
+            "’‘«»"
+        },
+        "fa" | "ur" | "yi" => "’‘”“",
         _ => "‘’“”",
-    };
-    let i = if double {
-        2
-    } else {
-        0
-    };
-    QuotePair {
-        opening: symbols.slice_chars(i, i + 1).unwrap_or(""),
-        closing: symbols.slice_chars(i + 1, i + 2).unwrap_or(""),
     }
 }
 

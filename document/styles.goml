@@ -165,7 +165,34 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
     eval::Error,
 ] {
     let key = "document." + field.key;
-    if field.key == "author" || field.key == "keywords" {
+    if field.key == "date" {
+        for component in["year", "month", "day", "hour", "minute", "second"] {
+            let name = key + "." + component;
+            styles.remove(name);
+            if let values::Value::Datetime(_) = field.value {
+                let value = values::method(field.value, component, Vec::new(), Vec::new()).map_err(
+                    |msg| eval::Error { start: at.start, end: at.end, message: msg },
+                )?;
+                if let values::Value::Int(number) = value {
+                    styles.set(name, f"{number}");
+                }
+            }
+        }
+        match field.value {
+            values::Value::None | values::Value::Auto | values::Value::Datetime(_) => styles.set(
+                key,
+                scalar(field.value),
+            ),
+            _ => return Err(
+                eval::Error {
+                    start: at.start,
+                    end: at.end,
+                    message: "expected datetime, none, or auto, found "
+                        + values::type_name(field.value),
+                },
+            ),
+        }
+    } else if field.key == "author" || field.key == "keywords" {
         let items = match field.value {
             values::Value::Array(items) => items,
             _ => Vec::from_array([field.value]),

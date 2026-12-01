@@ -4,12 +4,17 @@ use module::eval;
 use module::values;
 
 fn textual(n: Content) -> bool {
-    n.kind == "text" || n.kind == "smartquote" || n.kind == "space";
+    n.kind == "text" || n.kind == "smartquote" || n.kind == "space"
 }
 
 fn text_piece(node: Content, start: isize, end: isize) -> Content {
     let source_range = node.end - node.start == node.text.len();
+    let attrs = HashMap::new();
+    for (key, value) in node.attrs.entries() {
+        attrs.set(key, value);
+    }
     Content {
+        attrs,
         text: node.text.byte_slice(start, end),
         start: if source_range {
             node.start + start
@@ -26,30 +31,35 @@ fn text_piece(node: Content, start: isize, end: isize) -> Content {
     }
 }
 
-fn range_pieces(run: Vec[Content], start: isize, end: isize) -> Vec[Content] {
-    let nodes = Vec::new();
-    let mut offset = 0;
-    for n in run {
-        let next = offset + n.text.len();
-        if next > start && offset < end {
-            let lo = if start > offset {
-                start - offset
-            } else {
-                0
-            };
-            let hi = if end < next {
-                end - offset
-            } else {
-                n.text.len()
-            };
-            nodes.push(text_piece(n, lo, hi));
+struct TextCursor {
+    run: Vec[Content],
+    index: Ref[isize],
+    start: Ref[isize],
+    next: Ref[isize],
+}
+
+fn take_to(cursor: TextCursor, end: isize) -> Vec[Content] {
+    let parts = Vec::new();
+    while cursor.next.get() < end && cursor.index.get() < cursor.run.len() {
+        let node = cursor.run[cursor.index.get()];
+        let node_end = cursor.start.get() + node.text.len();
+        let hi = if end < node_end {
+            end
+        } else {
+            node_end
+        };
+        if cursor.next.get() < hi {
+            parts.push(
+                text_piece(node, cursor.next.get() - cursor.start.get(), hi - cursor.start.get()),
+            );
         }
-        offset = next;
-        if offset >= end {
-            break;
+        cursor.next.set(hi);
+        if hi == node_end {
+            cursor.start.set(hi);
+            cursor.index.set(cursor.index.get() + 1);
         }
     }
-    nodes
+    parts
 }
 
 fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) -> Result[
@@ -67,7 +77,13 @@ fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) ->
     let values::Value::Array(hits) = found else {
         return Err(at(run[0], "expected match list"))
     };
-    let mut pos = 0;
+    if hits.is_empty() {
+        for n in run {
+            out.push(n);
+        }
+        return Ok(())
+    }
+    let cursor = TextCursor { run, index: Ref::new(0), start: Ref::new(0), next: Ref::new(0) };
     for h in hits {
         let values::Value::Dict(fields) = h else {
             continue;
@@ -83,10 +99,10 @@ fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) ->
         if lo == hi {
             return Err(at(run[0], "regex matches empty text"));
         }
-        for n in range_pieces(run, pos, lo) {
+        for n in take_to(cursor, lo) {
             out.push(n);
         }
-        let matched = range_pieces(run, lo, hi);
+        let matched = take_to(cursor, hi);
         if r.styled {
             for n in matched {
                 style_deep(n, r.styles);
@@ -106,13 +122,12 @@ fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) ->
                 out.push(n);
             }
         }
-        pos = hi;
     }
     let end = match value {
         values::Value::Str(s) => s.len(),
         _ => 0,
     };
-    for n in range_pieces(run, pos, end) {
+    for n in take_to(cursor, end) {
         out.push(n);
     }
     Ok(())

@@ -71,9 +71,10 @@ fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Co
             values::Value::Selector(name, filters) => {
                 let mut matched = name == n.kind;
                 for f in filters {
-                    let field = values::lookup(n.fields, f.key).or_else(
-                        || values::lookup(n.fields, name + "." + f.key),
-                    );
+                    let field = match values::lookup(n.fields, f.key) {
+                        Some(value) => Option::Some(value),
+                        None => values::lookup(n.fields, name + "." + f.key),
+                    };
                     if let Some(v) = field {
                         if !values::equal(v, f.value) {
                             matched = false;
