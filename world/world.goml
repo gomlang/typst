@@ -1,6 +1,7 @@
 package world;
 
 use std::env;
+use std::collections;
 use std::fs;
 use std::io;
 use std::num;
@@ -11,9 +12,17 @@ use module::syntax;
 
 pub struct World {
     root: string,
+    watched:HashMap[string,(i64,i64)],
     pub main: string,
     roots: HashMap[string,string],
     sources: HashMap[string,string],
+}
+
+fn stamp(file:string) -> (i64,i64) {
+    match fs::metadata(file) {
+        Ok(m)=>(m.modified_unix_nanoseconds(),m.len()),
+        Err(_)=>(-1,-1),
+    }
 }
 
 fn contained(root:string, target:string) -> Result[string,string] {
@@ -29,13 +38,35 @@ pub fn open(input:string, requested_root:string) -> Result[World,string] {
     let origin=if input=="-" || input=="" {path::join(root,main)} else {main};
     contained(root,origin)?;
     let source=if input=="" {""} else if input=="-" {io::read_stdin_to_string().map_err(|e|e.to_string())?} else {fs::read_file_structured(origin).map_err(|e|e.to_string())?};
-    let w=World{root:root,main:origin,roots:HashMap::new(),sources:HashMap::new()};
+    let w=World{root:root,watched:HashMap::new(),main:origin,roots:HashMap::new(),sources:HashMap::new()};
+    if input!="" && input!="-" {w.watched.set(origin,stamp(origin));}
     w.roots.set(origin,root);
     w.sources.set(origin,text::cut_prefix(source,"﻿").unwrap_or(source));
     Ok(w)
 }
 
 impl World {
+    pub fn dependencies(self:World) -> Vec[string] {
+        let cwd=env::current_dir_structured().unwrap_or(".");
+        let out=Vec::new();
+        for (file,_) in self.watched.entries() {out.push(path::relative(cwd,file).unwrap_or(file));}
+        collections::sort(out);
+        out
+    }
+
+    pub fn refresh(self:World,input:string,root:string) -> Result[World,string] {
+        if input!="-" {return open(input,root)}
+        let next=World{watched:HashMap::new(),sources:HashMap::new(),roots:HashMap::new(),..self};
+        next.roots.set(self.main,self.root);
+        next.sources.set(self.main,self.main_source());
+        Ok(next)
+    }
+
+    pub fn changed(self:World) -> bool {
+        for (file,old) in self.watched.entries() {if stamp(file)!=old {return true}}
+        false
+    }
+
     pub fn main_source(self:World) -> string { self.sources.get(self.main).unwrap_or("") }
 
     pub fn resolve_path(self: World, from: string, name: string) -> Result[(string,string),string] {
@@ -58,7 +89,9 @@ impl World {
             let (root, absolute) = self.resolve_path(from,name)?;
             (root,absolute.byte_slice(1,absolute.byte_len()))
         };
-        let host=fs::canonicalize(path::join(base,virtual_path)).map_err(|e|e.to_string())?;
+        let file=path::join(base,virtual_path);
+        self.watched.set(file,stamp(file));
+        let host=fs::canonicalize(file).map_err(|e|e.to_string())?;
         contained(base,host)?;
         self.roots.set(host,base);
         Ok(host)

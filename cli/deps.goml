@@ -1,0 +1,46 @@
+package cli;
+
+use std::json;
+use std::text;
+
+fn make_path(name:string) -> string {
+    let builder=text::StringBuilder::new();
+    let mut slashes=0;
+    for c in name.chars() {
+        match c {
+            '\\'=>{slashes+=1;},
+            '$'=>{builder.write_string("$");slashes=0;},
+            ':'|'#'=>{builder.write_string("\\");slashes=0;},
+            ' '|'\t'=>{builder.write_string(text::repeat("\\",slashes+1));slashes=0;},
+            _=>{slashes=0;},
+        }
+        builder.write_string(c.to_string());
+    }
+    builder.finish()
+}
+
+pub fn dependencies(inputs:Vec[string],outputs:Option[Vec[string]],format:string) -> Result[Option[string],string] {
+    if format=="zero" {
+        let mut s=inputs.join(char_from_u32(0).unwrap_or(' ').to_string());
+        if !inputs.is_empty() {s+=char_from_u32(0).unwrap_or(' ').to_string();}
+        return Ok(Some(s))
+    }
+    let files=outputs.unwrap_or(Vec::new());
+    if format=="make" {
+        if outputs.is_none() {return Ok(None)}
+        let dest=Vec::new();
+        for f in files {
+            if f=="-" {return Err("make dependencies require an output path")}
+            dest.push(make_path(f));
+        }
+        let sources=Vec::new();
+        for f in inputs {sources.push(" "+make_path(f));}
+        return Ok(Some(dest.join(" ")+":"+sources.join("")+"\n"))
+    }
+    let sources=Vec::new();
+    for f in inputs {sources.push(json::Value::String(f));}
+    let dest=Vec::new();
+    for f in files {if f!="-" {dest.push(json::Value::String(f));}}
+    let out=if outputs.is_some() {json::Value::Array(dest)} else {json::Value::Null};
+    Ok(Some(json::encode(json::object(Vec::from_array([("inputs",json::Value::Array(sources)),("outputs",out)])))))
+}

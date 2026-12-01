@@ -18,6 +18,7 @@ use std::io;
 use std::path;
 use std::process;
 use std::text;
+use std::time;
 
 fn write_output(name:string, data:bytes::Bytes) -> Result[(),string] {
     if name=="-" {return io::write_stdout_structured(data).map_err(|e|e.to_string())}
@@ -34,11 +35,10 @@ fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string) -
     document::compile_target(source,project.main,|from,name|project.load(from,name),|from,name|project.read(from,name),|from,name|project.resolve_path(from,name),inputs,target).map_err(|e|diagnostic(project.main,source,e))
 }
 
-fn compile(args:Vec[string]) -> Result[(),string] {
-    let opts=cli::compile_options(args)?;
-    let project=world::open(opts.input,opts.root)?;
+fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string]) -> Result[(),string] {
     let doc=compile_world(project,opts.inputs,if opts.format=="html" {"html"} else {"paged"})?;
     if opts.format=="html" {
+        outputs.push(opts.output);
         return write_output(opts.output,bytes::Bytes::from_string(html::export(doc,opts.pretty)?))
     }
     let pages=layout::paginate_checked(doc)?;
@@ -50,15 +50,44 @@ fn compile(args:Vec[string]) -> Result[(),string] {
             indices.push(i+1);
         }
     }
-    if opts.format=="pdf" {return write_output(opts.output,pdf::export_document(selected,doc,opts.tagged)?)}
+    if opts.format=="pdf" {
+        pdf::creation_time(doc.body.attrs,opts.creation_timestamp)?;
+        outputs.push(opts.output);
+        return write_output(opts.output,pdf::export_document(selected,doc,opts.tagged)?)
+    }
     if selected.len()>1 && !cli::indexable(opts.output) {return Err("cannot export multiple images without a page number template in the output path")}
     for i in 0..selected.len() {
         let dest=cli::image_path(opts.output,indices[i],pages.len());
         let data=if opts.format=="svg" {bytes::Bytes::from_string(svg::render(selected[i]))}
             else {svg::render_png(selected[i],opts.ppi/72.0)?};
         write_output(dest,data)?;
+        outputs.push(dest);
     }
     Ok(())
+}
+
+fn compile(args:Vec[string],watching:bool) -> Result[(),string] {
+    let opts=cli::compile_options(args)?;
+    let mut project=world::open(opts.input,opts.root)?;
+    loop {
+        let outputs=Vec::new();
+        let result=export_files(opts,project,outputs);
+        if opts.deps!="" {
+            let written=if result.is_ok() {Option::Some(outputs)} else {Option::None};
+            if let Some(report)=cli::dependencies(project.dependencies(),written,opts.deps_format)? {
+                write_output(opts.deps,bytes::Bytes::from_string(report))?;
+            }
+        }
+        if !watching {return result}
+        if let Err(message)=result {io::eprintln("error: "+message);}
+        while !project.changed() {time::sleep(time::Duration::from_milliseconds(100));}
+        loop {
+            match project.refresh(opts.input,opts.root) {
+                Ok(next)=>{project=next;break},
+                Err(_)=>time::sleep(time::Duration::from_milliseconds(100)),
+            }
+        }
+    }
 }
 
 fn query_result(doc:document::Document,selector:values::Value,field:Option[string],one:bool) -> Result[values::Value,string] {
@@ -113,7 +142,7 @@ fn evaluate(args:Vec[string], query:bool) -> Result[(),string] {
                     if value!="paged" && value!="html" && value!="bundle" {return Err(f"unknown target '{value}'");}
                     target=value;
                 },
-                "--input"=>{
+                "--input"|"-i"=>{
                     let (k,v)=text::cut(value,"=").ok_or("expected key=value input")?;
                     values::insert_entry(inputs,k,values::Value::Str(v));
                 },
@@ -154,7 +183,8 @@ fn run() -> Result[(),string] {
     let args=Vec::new();
     for i in 2..argv.len() {args.push(argv[i]);}
     match argv[1] {
-        "compile"|"c"=>compile(args),
+        "compile"|"c"=>compile(args,false),
+        "watch"|"w"=>compile(args,true),
         "eval"=>evaluate(args,false),
         "query"=>evaluate(args,true),
         "--version"|"-V"=>{println("typst 0.15.1 (GoML port)"); Ok(())},

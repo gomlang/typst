@@ -2,6 +2,7 @@ package library;
 
 use module::values;
 use module::loading;
+use module::lorem;
 use module::numbering;
 use module::values::{Value, Element, Entry};
 use std::math;
@@ -10,12 +11,12 @@ use std::num::{ToFloat};
 use std::text;
 use std::unicode;
 
-const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction arguments bytes version duration datetime regex decimal";
+const TYPES: string = "bool int float str path array dictionary type content function label length angle ratio relative fraction stroke alignment direction arguments bytes version duration datetime regex decimal color counter state location";
 
 const ELEMENTS: string = "text strong emph underline overline strike highlight smallcaps sub super smartquote raw linebreak par parbreak heading list enum terms link ref quote figure caption footnote metadata page pagebreak box block stack grid grid.cell grid.header grid.footer grid.hline grid.vline table table.cell table.header table.footer table.hline table.vline columns colbreak place align pad repeat move scale rotate skew hide h v rect circle ellipse square line";
 
-const LOADERS:string="read csv json toml yaml xml json.encode toml.encode yaml.encode";
-const FUNCTIONS: string = "type repr panic assert assert.eq assert.ne range array.range upper lower numbering query";
+const LOADERS:string="read cbor cbor.encode csv json toml yaml xml json.encode toml.encode yaml.encode";
+const FUNCTIONS: string = "type repr panic assert assert.eq assert.ne range array.range upper lower lorem eval target numbering query here locate direction.from direction.to";
 
 fn has(names: string, name: string) -> bool {
     for item in text::split(names, " ") {
@@ -27,10 +28,16 @@ fn has(names: string, name: string) -> bool {
 }
 
 pub fn lookup(name: string) -> Option[Value] {
+    if has("int.from-bytes float.from-bytes str.from-unicode",name) {return Some(Value::Builtin(name))}
+    if name == "image" { return Some(Value::Builtin(name)) }
     if name == "math" { return Some(math_module()) }
     if name == "sym" { return Some(symbol_module("")) }
     if name == "symbol" { return Some(Value::Type("symbol")) }
-    if name == "image" { return Some(Value::Builtin(name)) }
+    if let Some(v)=values::style_constant(name) {return Some(v)}
+    if let Some(c)=values::named_color(text::cut_prefix(name,"color.").unwrap_or(name)) {return Some(c)}
+    let space=text::cut_prefix(name,"color.").unwrap_or(name);
+    if has("rgb luma oklab oklch cmyk",space) {return Some(Value::Builtin(space))}
+    if has("color.hsl color.hsv color.linear-rgb color.mix",name) {return Some(Value::Builtin(name))}
     if name=="pdf" {return Some(pdf_module())}
     if name=="pdf.attach" {return Some(Value::Builtin(name))}
     if name == "html" { return Some(html_module()) }
@@ -52,7 +59,7 @@ pub fn lookup(name: string) -> Option[Value] {
         for key in["pi", "tau", "e", "inf"] {
             fields.push(Entry { key: key, value: calc_constant(key) });
         }
-        return Some(Value::Module("calc",fields))
+        return Some(values::builtin_module("calc",fields))
     }
     if let Some(key) = text::cut_prefix(name, "calc.") {
         if has(CALC_NAMES, key) {
@@ -170,9 +177,11 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
             ("decimal",_)=>return values::construct_decimal(v),
             ("int",Value::Decimal(d))=>Value::Int(d.trunc().map_err(|_|"number too large")?.to_i64().map_err(|_|"number too large")?),
             ("float",Value::Decimal(d))=>Value::Float(num::parse_float64_structured(d.to_fixed()).map_err(|_|"number too large")?),
-            ("str",Value::Decimal(d))=>Value::Str(d.to_fixed()),
+            ("str",Value::Decimal(d))=>Value::Str(text::replace(d.to_fixed(),"-","−")),
             ("regex", _) => return values::construct_regex(v),
             ("bytes", _) => return values::construct_bytes(v),
+            ("dictionary",Value::Module(m))=>Value::Dict(m.get().fields),
+            ("dictionary",Value::Dict(_))=>v,
             ("array", _) => return values::as_array(v),
             ("str",Value::Bytes(bs)) => Value::Str(std::utf8::decode(bs).map_err(|_| "invalid UTF-8")?),
             ("str",Value::Version(ps)) => Value::Str(values::format_version(ps,".")),
@@ -209,14 +218,8 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
             ("str", Value::Str(_)) => v,
             ("str", Value::Label(s)) => Value::Str(s),
             ("str", Value::Type(s)) => Value::Str(s),
-            ("str", Value::Float(x)) => Value::Str(
-                num::format_float64_shortest(x, num::FloatNotation::General, 512).map_err(
-                    |_| "invalid float",
-                )?,
-            ),
-            ("str", Value::Int(i)) => Value::Str(
-                num::format_int(i, radix).map_err(|_| "invalid integer base")?,
-            ),
+            ("str",Value::Float(x))=>Value::Str(values::display_float(x)),
+            ("str",Value::Int(i))=>Value::Str(text::replace(num::format_int(i,radix).map_err(|_|"invalid integer base")?,"-","−")),
             ("label", Value::Str(s)) => {
                 if s == "" {
                     return Err("label name must not be empty")
@@ -229,9 +232,22 @@ fn cast_value(name: string, v: Value, named: Vec[Entry]) -> Result[Value, string
 }
 
 pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    if name=="lorem" {
+        named_keys(named,"")?;arity(args,1,1)?;
+        let count=integer(args[0])?;
+        if count<0 {return Err("number must be at least zero")}
+        return Ok(Value::Str(lorem::generate(count)))
+    }
+
+    if name=="int.from-bytes" || name=="float.from-bytes" {return values::from_bytes(if name=="int.from-bytes" {"int"} else {"float"},args,named)}
+    if name=="str.from-unicode" {arity(args,1,1)?;named_keys(named,"")?;return values::from_unicode(args[0])}
+    if name == "image" { return image_call(args, named) }
     if let Some(key) = text::cut_prefix(name,"math.") { return math_builtin(key,args,named) }
     if name == "symbol" { named_keys(named,"")?; return values::custom_symbol(args) }
-    if name == "image" { return image_call(args, named) }
+    if name=="stroke" {return values::make_stroke(args,named)}
+    if name=="direction.from" || name=="direction.to" {arity(args,1,1)?;named_keys(named,"")?;return values::side_direction(args[0],name=="direction.from")}
+
+    if has("rgb luma oklab oklch cmyk color.hsl color.hsv color.linear-rgb color.mix",name) {return values::construct_color(name,args,named)}
     if name=="pdf.attach" {return pdf_attach(args,named)}
     if name=="numbering" {
         if args.is_empty() {return Err("expected numbering pattern")}

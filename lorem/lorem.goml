@@ -1,0 +1,65 @@
+package lorem;
+
+use std::collections;
+use std::text;
+use std::unicode;
+
+fn learn(chain:HashMap[string,Vec[string]],keys:Vec[string],corpus:string) {
+    let words=corpus.split(" ");
+    for i in 0..words.len()-2 {
+        let key=words[i]+" "+words[i+1];
+        if let Some(choices)=chain.get(key) {choices.push(words[i+2]);}
+        else {chain.set(key,Vec::from_array([words[i+2]]));keys.push(key);}
+    }
+}
+
+pub fn generate(count:i64) -> string {
+    if count<=0 {return ""}
+    let chain=HashMap::new();
+    let keys=Vec::new();
+    learn(chain,keys,LOREM_IPSUM);
+    learn(chain,keys,LIBER_PRIMUS);
+    collections::sort(keys);
+    let rng=Stream::new();
+    let mut a="Lorem";
+    let mut b="ipsum";
+    let output=text::StringBuilder::new();
+    let mut number:i64=0;
+    let mut capitalize=false;
+    let mut end_sentence=false;
+    while number<count {
+        let mut word=a;
+        let mut key=a+" "+b;
+        if chain.get(key).is_none() {
+            key=keys[rng.choose(keys.len())];
+            let pair=key.split(" ");
+            b=pair[1];
+        }
+        let choices=chain.get(key).unwrap_or(Vec::new());
+        a=b;
+        b=choices[rng.choose(choices.len())];
+        if number>0 {output.write_string(" ");}
+        if word=="--" {output.write_string("–"); continue}
+        if capitalize {
+            for (_,c) in text::char_indices(word) {
+                let first=c.to_string();
+                word=unicode::uppercase(first)+word.byte_slice(first.byte_len(),word.byte_len());
+                break
+            }
+        }
+        end_sentence=word.ends_with(".") || word.ends_with("!") || word.ends_with("?");
+        capitalize=end_sentence;
+        if number==count-1 && !end_sentence {
+            let mut end=word.byte_len();
+            while end>0 {
+                let c=word.byte_get(end-1);
+                if !((c>=33 && c<=47)||(c>=58 && c<=64)||(c>=91 && c<=96)||(c>=123 && c<=126)) {break}
+                end-=1;
+            }
+            word=word.byte_slice(0,end)+".";
+        }
+        output.write_string(word);
+        number+=1;
+    }
+    output.finish()
+}

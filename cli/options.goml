@@ -15,6 +15,9 @@ pub struct CompileOptions {
     pub inputs: Vec[values::Entry],
     pub root: string,
     pub ppi: f64,
+    pub creation_timestamp: Option[i64],
+    pub deps: string,
+    pub deps_format:string,
     pub tagged: bool,
     pub pretty: bool,
 }
@@ -25,7 +28,10 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let mut ranges: Vec[PageRange] = Vec::new();
     let inputs:Vec[values::Entry]=Vec::new();
     let mut root = env::var_structured("TYPST_ROOT").unwrap_or("");
+    let mut deps="";
+    let mut deps_format="json";
     let mut ppi = 144.0;
+    let mut epoch:Option[string]=match env::var_structured("SOURCE_DATE_EPOCH") {Ok(s)=>Option::Some(s),Err(_)=>Option::None};
     let mut tagged:Option[bool]=None;
     let mut pretty = false;
     let mut positional = false;
@@ -53,7 +59,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             )?;
             continue
         }
-        if flag != "-f" && flag != "--format" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
+        if flag != "--creation-timestamp" && flag != "-f" && flag != "--format" && flag != "--deps" && flag != "--deps-format" && flag != "--make-deps" && flag != "-i" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
             return Err(f"unexpected argument '{flag}'")
         }
         let val = match inline {
@@ -67,7 +73,14 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             },
         };
         match flag {
-            "--input" => {
+            "--creation-timestamp" => {epoch=Some(val);},
+            "--deps"=>{deps=val;},
+            "--make-deps"=>{deps=val;deps_format="make";},
+            "--deps-format"=>{
+                if val!="json" && val!="zero" && val!="make" {return Err("unknown dependencies format")}
+                deps_format=val;
+            },
+            "--input"|"-i" => {
                 let (key,data)=text::cut(val,"=").ok_or("expected input in key=value form")?;
                 values::insert_entry(inputs,key,values::Value::Str(data));
             },
@@ -118,9 +131,13 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
         return Err("output path must not be empty")
     }
     if !ranges.is_empty() && tagged.unwrap_or(false) {return Err("cannot enable PDF tags when exporting a page range")}
+    let creation_timestamp:Option[i64]=match epoch { Some(s)=>Option::Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?), None=>Option::None };
     Ok(
         CompileOptions {
+            creation_timestamp,
             inputs:inputs,
+            deps:deps,
+            deps_format:deps_format,
             root: root,
             input: input,
             output: output,

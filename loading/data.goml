@@ -43,6 +43,7 @@ pub fn builtin(name:string,args:Vec[Value],named:Vec[Entry]) -> Result[Value,str
         Value::Bool(b)=>b, _=>return Err("expected boolean"),
     };
     match name {
+        "cbor.encode"=>return Ok(write_cbor(args[0])),
         "json.encode"=>return Ok(Value::Str(encode_json(json_value(args[0]),pretty,0))),
         "yaml.encode"=>return Ok(Value::Str(yaml_output(args[0])?)),
         "toml.encode"=>return Ok(Value::Str(toml::to_string(json_value(args[0]))?)),
@@ -54,6 +55,7 @@ pub fn builtin(name:string,args:Vec[Value],named:Vec[Entry]) -> Result[Value,str
             Some(Value::None)=>return Ok(args[0]), None | Some(Value::Str("utf8"))=>(), _=>return Err("expected utf8 or none"),
         }
     }
+    if name=="cbor" {return read_cbor(data)}
     if name=="csv" {return parse_csv(data,named)}
     if name=="xml" {return parse_xml(data)}
     let source=utf8::decode(data).map_err(|_| "file is not valid UTF-8")?;

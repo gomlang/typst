@@ -20,6 +20,7 @@ pub fn json_value(value: Value) -> json::Value {
         Value::Bool(b) => json::Value::Bool(b),
         Value::Int(i) => json::Value::Number(i.to_string()),
         Value::Float(x) => if math::is_finite(x) {json::Value::Number(values::repr(value))} else {json::Value::Null},
+        Value::Symbol(sym) => json::Value::String(sym.text),
         Value::Str(s) => json::Value::String(s),
         Value::Content(nodes) => {
             if nodes.len()==1 {return element_json(nodes[0])}
