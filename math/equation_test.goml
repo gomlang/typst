@@ -185,3 +185,16 @@ fn outer_lr_size_replaces_nested_delimiter_size() {
     let split = equation("(a \\ )", 10.0, true);
     testing::assert(split.items[2].y > split.items[0].y);
 }
+
+#[test]
+fn math_horizontal_spaces_resolve_lengths_and_collapse_weak_neighbors() {
+    let base = equation("x y", 10.0, true);
+    let spaced = equation("x #h(1pt + 0.5em) y", 10.0, true);
+    testing::assert_eq(spaced.items.len(), 2);
+    let delta = spaced.items[1].x - base.items[1].x;
+    testing::assert(delta > 5.99999 && delta < 6.00001);
+    let weak = equation("#h(1em, weak: true)x #h(1pt, weak: true)#h(2pt, weak: true)y #h(1em, weak: true)", 10.0, true);
+    testing::assert(weak.width > base.width + 1.99999 && weak.width < base.width + 2.00001);
+    testing::assert_eq(equation("#h(25%)x y", 10.0, true).width, base.width);
+    testing::assert_eq(equation("dif", 10.0, true).width, equation("upright(d)", 10.0, true).width);
+}

@@ -193,6 +193,16 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             n.children[1],
             s,
         ),
+        "FuncCall" if n.children.len() == 2 && lexeme(src, n.children[0]) == "h" => {
+            let group = n.children[1];
+            for arg in group.children {
+                if ignored(arg.kind) || arg.kind == "Named" || arg.kind == "Comma" { continue; }
+                let amount = lexeme(src, arg);
+                if amount.contains("%") || amount.contains("fr") { return empty() }
+                return with_width(empty(), measure(amount, size, 0.0, 0.0))
+            }
+            empty()
+        },
         "MathFrac" => {
             let mode = s.settings.get("math.frac.style").unwrap_or("vertical");
             let horizontal = mode == "horizontal";
@@ -306,7 +316,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                 return with_width(empty(), gap * size)
             }
             if v == "dif" || v == "Dif" {
-                let letter = glyphs(
+                return glyphs(
                     s,
                     if v == "dif" {
                         "d"
@@ -314,8 +324,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
                         "D"
                     },
                     size,
-                );
-                return place(empty(), letter, size / 6.0, 0.0)
+                )
             }
             let value = match v {
                 "liminf" => "lim inf",

@@ -68,6 +68,7 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     }
     if n.kind=="MathAttach" {return node_class(src,n.children[0],f)}
     if n.kind=="MathDelimited" || n.kind=="MathClosing" {return "c"}
+    if name == "dif" || name == "Dif" { return "u" }
     if math_operator(name) {return "l"}
     if n.kind=="MathCall" && n.children.len()>0 {
         let callee=lexeme(src,n.children[0]);
@@ -135,9 +136,12 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
     let mut had_space=false;
     let mut previous_text=false;
     let mut weak_space = 0.0;
+    let mut pending: Option[f64] = None;
     for n in nodes {
         if strip_breaks && n.kind=="Linebreak" {continue;}
         if n.kind=="Linebreak" || n.kind=="MathAlignPoint" {
+            if let Some(w) = pending { cell = with_width(cell, cell.width + w); }
+            pending = None;
             cells.push(cell);
             cell=empty();
             if n.kind=="Linebreak" {
@@ -153,6 +157,19 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
         let f=render(src,n,s);
         if f.items.is_empty() {
             if f.width==0.0 {continue;}
+            let weak = n.kind == "FuncCall" && n.children.len() == 2
+                && lexeme(src, n.children[0]) == "h" && named_text(src, n.children[1], "weak", "") == "true";
+            if weak {
+                if !cell.items.is_empty() || cell.width != 0.0 || !cells.is_empty() || !rows.is_empty() {
+                    pending = Some(maximum(pending.unwrap_or(f.width), f.width));
+                }
+                had_space = false;
+                continue;
+            }
+            if let Some(w) = pending {
+                cell = with_width(cell, cell.width + w);
+                pending = None;
+            }
             if paragraph.is_some() && (previous == "r" || previous == "b") {
                 weak_space += f.width;
                 had_space = false;
@@ -166,8 +183,14 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
         }
         let edges=fence_edge(src,n,true);
         let mut c=if edges!="" {edges} else {node_class(src,n,f)};
-        if c=="v" && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
+        if c=="v" && pending.is_none() && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
         let mut gap=spacing(previous,c,s);
+        let differential = n.kind == "MathIdent" && (lexeme(src, n) == "dif" || lexeme(src, n) == "Dif");
+        if differential && (!cell.items.is_empty() || cell.width != 0.0 || !cells.is_empty() || !rows.is_empty()) {
+            let thin = points(s) / 6.0;
+            pending = Some(maximum(pending.unwrap_or(thin), thin));
+        }
+        if let Some(w) = pending { gap = w; pending = None; }
         let text=n.kind=="Str" && c=="a";
         if previous!="" && had_space && gap==0.0 && (previous=="f" || c=="f" || previous_text || text) {
             let id=s.font.face.glyph_id(32);
