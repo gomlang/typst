@@ -120,3 +120,14 @@ fn column_separator_spans_the_taller_adjacent_column() {
     }
     testing::assert_eq(count, 1);
 }
+
+#[test]
+fn balanced_page_columns_keep_the_physical_sheet_height() {
+    let source = "#set page(width:100pt, height:80pt, margin:0pt, columns:2)\n#set columns(gutter:10pt, balanced:true)\n#set block(width:10pt, height:10pt, fill:red, spacing:0pt, breakable:false)\n#block() #block() #block() #block()";
+    let doc = testing::expect_ok(compile_geometry(source), "balanced page columns");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.height, 80.0);
+    testing::assert_eq(page.shapes.len(), 4);
+    testing::assert_eq(page.shapes[2].x, 55.0);
+    testing::assert_eq(page.shapes[2].y, 0.0);
+}

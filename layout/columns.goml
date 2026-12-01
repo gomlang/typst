@@ -88,6 +88,24 @@ fn layout_columns(
     flow
 }
 
+fn balanced_column_height(book: fonts::FontBook, blocks: Vec[document::Content], s: Style, p: Paragraph, w: f64, limit: f64, count: isize, gutter: f64) -> f64 {
+    let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter, None);
+    let mut high = min_length(limit, natural.extent_y.get());
+    let initial = layout_columns(book, blocks, s, p, w, high, count, gutter, None);
+    if !initial.pages.is_empty() || initial.extent_y.get() > high { return limit; }
+    let mut low = 0.0;
+    for _ in 0..22 {
+        let mid = (low + high) * 0.5;
+        let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter, None);
+        if trial.pages.is_empty() && trial.extent_y.get() <= mid {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    high
+}
+
 fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Paragraph) -> Vec[Page] {
     let w = s.available;
     let mut count = num::parse_int_structured(property(n, "count", "2")).unwrap_or(2);
@@ -98,21 +116,7 @@ fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Parag
     let blocks = document::paragraphs(n.children);
     let mut h = s.height;
     if count > 1 && property(n, "balanced", "false") == "true" {
-        let natural = layout_columns(book, blocks, s, p, w, 1e100, count, gutter, None);
-        let mut high = min_length(h, natural.extent_y.get());
-        if layout_columns(book, blocks, s, p, w, high, count, gutter, None).pages.is_empty() {
-            let mut low = 0.0;
-            for _ in 0..20 {
-                let mid = (low + high) * 0.5;
-                let trial = layout_columns(book, blocks, s, p, w, mid, count, gutter, None);
-                if trial.pages.is_empty() && trial.extent_y.get() <= mid {
-                    high = mid;
-                } else {
-                    low = mid;
-                }
-            }
-            h = high;
-        }
+        h = balanced_column_height(book, blocks, s, p, w, h, count, gutter);
     }
     let f = layout_columns(book, blocks, s, p, w, h, count, gutter, column_separator(n, s, p, true));
     f.pages.push(
