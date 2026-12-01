@@ -93,7 +93,7 @@ fn expand(
             }
             if anchor {
                 let anchor_fields = n.fields.copy();
-                values::insert_entry(anchor_fields,"__anchor_kind",Value::Str(n.kind));
+                values::insert_entry(anchor_fields,"__anchor_kind",values::Value::Str(n.kind));
                 result.push(Content {kind:"context.anchor",text:"",children:Vec::new(),fields:anchor_fields,..n});
             }
             let built = expand(

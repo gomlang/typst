@@ -280,7 +280,7 @@ impl Vm {
         if file_function(name) {
             return self.file_call(node, name, pos, named);
         }
-        at(node, library::call(name, pos, named))
+        library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))
     }
 
     fn invoke_partial(self: Vm, node: Node, id: isize, args: Arguments) -> Result[Value, Error] {

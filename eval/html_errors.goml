@@ -1,0 +1,39 @@
+package eval;
+
+use module::parser::{Node};
+use module::library;
+use module::values::{Entry};
+
+// Typed HTML constructors validate attributes independently. Preserve every
+// attribute error, using its argument span when the call spells it directly.
+fn native_call_error(node: Node, name: string, named: Vec[Entry], message: string) -> Error {
+    let fallback = error(node, message);
+    if !name.starts_with("html.") || name == "html.elem" || name == "html.frame" || named.is_empty() {
+        return fallback
+    }
+    let failures = library::html_attribute_errors(name.byte_slice(5, name.len()), named);
+    if failures.is_empty() || failures[0].1 != message {
+        return fallback
+    }
+    let spans = Vec::new();
+    for part in node.children {
+        if part.kind == "Args" {
+            for arg in part.children {
+                if arg.kind == "Named" {
+                    let items = significant(arg);
+                    spans.push(items[items.len() - 1]);
+                }
+            }
+        }
+    }
+    let mut result = fallback;
+    for (index, text) in failures {
+        let span = if spans.len() == named.len() { spans[index] } else { node };
+        if index == failures[0].0 {
+            result = error(span, text);
+        } else {
+            result.secondary.push(Diagnostic { start: span.start, end: span.end, message: text });
+        }
+    }
+    result
+}
