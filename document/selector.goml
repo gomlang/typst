@@ -6,13 +6,20 @@ use module::values::{Value,Element,Entry};
 
 struct QueryRow { elem:Element, limit:isize, path:string }
 
-fn flatten_query(items:Vec[Element], rows:Vec[QueryRow]) {
+fn flatten_query(items:Vec[Element], rows:Vec[QueryRow], seen:HashMap[string,bool]) {
     for elem in items {
         let path = match values::lookup(elem.fields,"__location") {Some(Value::Location(p))=>p, _=>""};
+        if path != "" {
+            if seen.contains(path) {
+                flatten_query(elem.children, rows, seen);
+                continue
+            }
+            seen.set(path, true);
+        }
         let i=rows.len();
         let row=QueryRow{elem,limit:i+1,path};
         rows.push(row);
-        flatten_query(elem.children,rows);
+        flatten_query(elem.children,rows,seen);
         if elem.name == "figure" {
             if let Some(Value::Content(caption)) = values::lookup(elem.fields,"caption") {
                 let body=if caption.len()==1 && caption[0].name=="figure.caption"{caption[0].children}else{caption};
@@ -20,7 +27,7 @@ fn flatten_query(items:Vec[Element], rows:Vec[QueryRow]) {
                 let item=Element{name:"figure.caption",text:"",fields:Vec::from_array([
                     Entry{key:"__location",value:Value::Location(path+"/caption")}, Entry{key:"body",value:Value::Content(to_elements(nodes))}
                 ]), children:query_elements(nodes)};
-                flatten_query(Vec::from_array([item]),rows);
+                flatten_query(Vec::from_array([item]),rows,seen);
             }
         }
         rows.set(i,QueryRow{limit:rows.len(),..row});

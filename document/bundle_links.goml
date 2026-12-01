@@ -27,14 +27,16 @@ fn scan_bundle_links(node: Content, enclosing: string, index: BundleLinks) {
     if file != "" {
         let target = BundleTarget { file, member_root: root, node };
         let label = attribute(node, "label", "");
-        if label != "" {
+        let location = values::lookup(node.fields, "__location");
+        let known = if let Some(Value::Location(loc)) = location { index.by_location.contains(loc) } else { false };
+        if label != "" && !known {
             if index.by_label.contains(label) { index.duplicates.set(label, true); }
             index.by_label.set(label, target);
             let key = (file, label);
             index.reserved.set(key, index.reserved.contains(key));
         }
-        if let Some(Value::Location(loc)) = values::lookup(node.fields, "__location") {
-            index.by_location.set(loc, target);
+        if let Some(Value::Location(loc)) = location {
+            if !known { index.by_location.set(loc, target); }
         }
         index.ordered.push(target);
         if node.kind == "link" { index.links.push((file, node)); }

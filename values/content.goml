@@ -11,7 +11,7 @@ fn content_name(nodes: Vec[Element]) -> string {
 fn internal_element_field(key:string) -> bool {
     if key.starts_with("__site.") || key.starts_with("__outline.") {return true}
     match key {
-        "__frame_bounds" | "__location" | "__source" | "__show" | "__show_style" | "__show_guard" | "__show_origin" | "__anchor_kind" | "__original" => true,
+        "__query_location" | "__frame_bounds" | "__location" | "__source" | "__show" | "__show_style" | "__show_guard" | "__show_origin" | "__anchor_kind" | "__original" => true,
         _ => false,
     }
 }

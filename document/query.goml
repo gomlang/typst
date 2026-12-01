@@ -40,11 +40,16 @@ pub fn query(doc:Document,selector:Value) -> Result[Value,string] {
 
 fn query_at(doc:Document,selector:Value,placements:Placements) -> Result[Value,string] {
     let rows=Vec::new();
-    flatten_query(query_elements(doc.body.children),rows);
+    flatten_query(query_elements(doc.body.children),rows,HashMap::new());
     let selected=selected_rows(rows,selector,placements)?;
     let out=Vec::new();
     for i in 0..rows.len() {
-        if selected[i] { out.push(Value::Content(Vec::from_array([rows[i].elem]))); }
+        if selected[i] {
+            let row = rows[i];
+            let fields = row.elem.fields.copy();
+            if row.path != "" { values::insert_entry(fields, "__query_location", Value::Location(row.path)); }
+            out.push(Value::Content(Vec::from_array([Element {fields, ..row.elem}])));
+        }
     }
     Ok(Value::Array(out))
 }

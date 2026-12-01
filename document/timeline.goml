@@ -39,7 +39,8 @@ fn child_path(parent: string, index: isize) -> string {
 
 fn traced(n: Content, path: string) -> Content {
     let fields = n.fields.copy();
-    values::insert_entry(fields, "__location", Value::Location(path));
+    let original = values::lookup(fields, "__query_location").unwrap_or(Value::Location(path));
+    values::insert_entry(fields, "__location", original);
     Content { fields, ..n }
 }
 
