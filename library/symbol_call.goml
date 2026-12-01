@@ -1,30 +1,15 @@
 package library;
 
 use module::values;
+use module::symbols;
 use module::values::{Value, Symbol, Entry};
 
 fn combining_accent(symbol: string) -> Option[string] {
-    match symbol {
-        "̀" | "`" => Some("̀"),
-        "́" | "´" => Some("́"),
-        "̂" | "^" | "ˆ" => Some("̂"),
-        "̃" | "~" | "∼" | "˜" => Some("̃"),
-        "̄" | "¯" => Some("̄"),
-        "̅" | "-" | "–" | "‾" | "−" => Some("̅"),
-        "̆" | "˘" => Some("̆"),
-        "̇" | "." | "˙" | "⋅" => Some("̇"),
-        "̈" | "¨" => Some("̈"),
-        "⃛" => Some("⃛"),
-        "⃜" => Some("⃜"),
-        "̊" | "∘" | "○" => Some("̊"),
-        "̋" | "˝" => Some("̋"),
-        "̌" | "ˇ" => Some("̌"),
-        "⃖" | "←" => Some("⃖"),
-        "⃗" | "→" | "⟶" => Some("⃗"),
-        "⃡" | "↔" | "↔︎" | "⟷" => Some("⃡"),
-        "⃐" | "↼" => Some("⃐"),
-        "⃑" | "⇀" => Some("⃑"),
-        _ => None,
+    let mark = symbols::accent_mark(symbol);
+    if mark == "" {
+        None
+    } else {
+        Some(mark)
     }
 }
 

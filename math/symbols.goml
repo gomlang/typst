@@ -2,8 +2,22 @@ package math;
 
 use ecosystem::typst::symbols;
 
-pub fn symbol(name: string) -> string { symbols::symbol(name) }
+pub fn symbol(name: string) -> string {
+    symbols::symbol(name)
+}
 
-pub fn italic(value: string) -> string { styled(value,"serif",false,"auto") }
+pub fn italic(value: string) -> string {
+    styled(value, "serif", false, "auto")
+}
 
-pub fn class(ch:char)->string {symbols::class(ch)}
+pub fn class(ch: char) -> string {
+    symbols::class(ch)
+}
+
+pub fn accent_mark(glyph: string) -> string {
+    symbols::accent_mark(glyph)
+}
+
+pub fn bottom_accent(glyph: string) -> bool {
+    symbols::bottom_accent(glyph)
+}

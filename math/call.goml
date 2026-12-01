@@ -5,115 +5,6 @@ use std::num;
 use std::math;
 use std::num::{ToFloat};
 
-fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
-    let size = points(s);
-    let rows: Vec[Vec[Formula]] = Vec::new();
-    let mut row: Vec[Formula] = Vec::new();
-    let widths: Vec[f64] = Vec::new();
-    let default_delim = if name == "cases" {
-        "{"
-    } else {
-        "("
-    };
-    let setting = |key: string, fallback: string| named_text(
-        src,
-        args,
-        key,
-        s.settings.get("math." + name + "." + key).unwrap_or(fallback),
-    );
-    let delim = setting("delim", default_delim);
-    let (open, close) = match symbol(delim) {
-        "none" => ("", ""),
-        "[" | "]" => ("[", "]"),
-        "{" | "}" => ("{", "}"),
-        "⟦" | "⟧" => ("⟦", "⟧"),
-        "⟨" | "⟩" => ("⟨", "⟩"),
-        "|" => ("|", "|"),
-        "‖" => ("‖", "‖"),
-        "⌈" | "⌉" => ("⌈", "⌉"),
-        "⌊" | "⌋" => ("⌊", "⌋"),
-        _ => ("(", ")"),
-    };
-    let mut left = open;
-    let mut right = close;
-    if name == "cases" {
-        if setting("reverse", "false") == "true" {
-            left = "";
-        } else {
-            right = "";
-        }
-    }
-    let gap = setting("gap", "");
-    let row_gap = measure(setting("row-gap", gap), size, size, 0.2 * size);
-    let col_gap = measure(setting("column-gap", gap), size, size, 0.5 * size);
-    let align = setting(
-        "align",
-        if name == "cases" {
-            "left"
-        } else {
-            "center"
-        },
-    );
-    let cell_style = cramped(fraction_style(s));
-    let paren = glyphs(cell_style, "(", points(cell_style));
-    for child in args.children {
-        if child.kind == "Named" {
-            continue;
-        }
-        if ignored(child.kind) {
-            continue;
-        }
-        if child.kind == "Semicolon" || (child.kind == "Comma" && name != "mat") {
-            if row.len() > 0 {
-                rows.push(row);
-                row = Vec::new();
-            }
-        } else if child.kind != "Comma" {
-            let f = render(src, child, cell_style);
-            let col = row.len();
-            if col == widths.len() {
-                widths.push(f.width);
-            } else {
-                widths[col] = maximum(widths[col], f.width);
-            }
-            row.push(f);
-        }
-    }
-    if row.len() > 0 {
-        rows.push(row);
-    }
-    let mut out = empty();
-    let mut y = 0.0;
-    for cells in rows {
-        let mut ascent = paren.ascent;
-        let mut descent = paren.descent;
-        for cell in cells {
-            ascent = maximum(ascent, cell.ascent);
-            descent = maximum(descent, cell.descent);
-        }
-        y += ascent;
-        let mut x = 0.0;
-        for col in 0..widths.len() {
-            if col < cells.len() {
-                let cell = cells[col];
-                let offset = match align {
-                    "left" | "start" => 0.0,
-                    "right" | "end" => widths[col] - cell.width,
-                    _ => (widths[col] - cell.width) / 2.0,
-                };
-                out = place(out, cell, x + offset, y);
-            }
-            x += widths[col] + col_gap;
-        }
-        y += descent + row_gap;
-    }
-    let height = y - row_gap;
-    let offset = height / 2.0 + s.font.factor(5, 0.25) * size;
-    let content = place(empty(), out, 0.0, -offset);
-    let centered = Formula { ascent: offset, descent: height - offset, ..content };
-    fence(centered, left, right, s)
-}
-
 fn arg(src: string, args: Vec[parser::Node], i: isize, s: Style) -> Formula {
     if i >= args.len() {
         empty()
@@ -452,31 +343,6 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     }
 }
 
-fn accent_mark(glyph: string) -> string {
-    match glyph {
-        "̀" | "`" => "̀",
-        "́" | "´" => "́",
-        "̂" | "^" | "ˆ" => "̂",
-        "̃" | "~" | "∼" | "˜" => "̃",
-        "̄" | "¯" => "̄",
-        "̅" | "-" | "–" | "‾" | "−" => "̅",
-        "̆" | "˘" => "̆",
-        "̇" | "." | "˙" | "⋅" => "̇",
-        "̈" | "¨" => "̈",
-        "⃛" => "⃛",
-        "⃜" => "⃜",
-        "̊" | "∘" | "○" => "̊",
-        "̋" | "˝" => "̋",
-        "̌" | "ˇ" => "̌",
-        "⃖" | "←" => "⃖",
-        "⃗" | "→" | "⟶" => "⃗",
-        "⃡" | "↔" | "↔︎" | "⟷" => "⃡",
-        "⃐" | "↼" => "⃐",
-        "⃑" | "⇀" => "⃑",
-        _ => "",
-    }
-}
-
 fn attach_point(f: Formula, s: Style) -> f64 {
     if f.items.len() == 1 && f.items[0].kind == "text" {
         let item = f.items[0];
@@ -502,11 +368,11 @@ fn accent_on(body: Formula, mark: string, s: Style) -> Formula {
         },
         size,
         body.width,
-        0.1 * size,
+        0.5 * size,
         false,
     );
     let x = attach_point(body, s) - attach_point(accent, s);
-    let y = -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size);
+    let y=if bottom_accent(mark) {body.descent} else {-maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size)};
     with_width(place(body, accent, x, y), body.width)
 }
 

@@ -1,0 +1,242 @@
+package math;
+
+use module::parser;
+use std::num;
+
+fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
+    let size = points(s);
+    let rows: Vec[Vec[Formula]] = Vec::new();
+    let mut row: Vec[Formula] = Vec::new();
+    let widths: Vec[f64] = Vec::new();
+    let default_delim = if name == "cases" {
+        "{"
+    } else {
+        "("
+    };
+    let setting = |key: string, fallback: string| named_text(
+        src,
+        args,
+        key,
+        s.settings.get("math." + name + "." + key).unwrap_or(fallback),
+    );
+    let delim = setting("delim", default_delim);
+    let (open, close) = match symbol(delim) {
+        "none" => ("", ""),
+        "[" | "]" => ("[", "]"),
+        "{" | "}" => ("{", "}"),
+        "⟦" | "⟧" => ("⟦", "⟧"),
+        "⟨" | "⟩" => ("⟨", "⟩"),
+        "|" => ("|", "|"),
+        "‖" => ("‖", "‖"),
+        "⌈" | "⌉" => ("⌈", "⌉"),
+        "⌊" | "⌋" => ("⌊", "⌋"),
+        _ => ("(", ")"),
+    };
+    let mut left = open;
+    let mut right = close;
+    if name == "cases" {
+        if setting("reverse", "false") == "true" {
+            left = "";
+        } else {
+            right = "";
+        }
+    }
+    let gap = setting("gap", "");
+    let row_gap = measure(setting("row-gap", gap), size, size, 0.2 * size);
+    let col_gap = measure(setting("column-gap", gap), size, size, 0.5 * size);
+    let align = setting(
+        "align",
+        if name == "cases" {
+            "left"
+        } else {
+            "center"
+        },
+    );
+    let cell_style = cramped(fraction_style(s));
+    let paren = glyphs(cell_style, "(", points(cell_style));
+    for child in args.children {
+        if child.kind == "Named" {
+            continue;
+        }
+        if ignored(child.kind) {
+            continue;
+        }
+        if child.kind == "Semicolon" || (child.kind == "Comma" && name != "mat") {
+            if row.len() > 0 {
+                rows.push(row);
+                row = Vec::new();
+            }
+        } else if child.kind != "Comma" {
+            let f = render(src, child, cell_style);
+            let col = row.len();
+            if col == widths.len() {
+                widths.push(f.width);
+            } else {
+                widths[col] = maximum(widths[col], f.width);
+            }
+            row.push(f);
+        }
+    }
+    if row.len() > 0 {
+        rows.push(row);
+    }
+    if rows.is_empty() || widths.is_empty() {
+        return empty()
+    }
+    let augment = named_node(src, args, "augment");
+    let settings = |key: string, fallback: string| {
+        if let Some(n) = augment {
+            if n.kind == "Dict" {
+                return named_text(src, n, key, fallback)
+            }
+            if key == "vline" {
+                return lexeme(src, n)
+            }
+            return fallback
+        }
+        if setting("augment", "") == "none" {
+            return fallback
+        }
+        s.settings.get("math.mat.augment." + key).unwrap_or(
+            if key == "vline" {
+                setting("augment", fallback)
+            } else {
+                fallback
+            },
+        )
+    };
+    let hline = augmentation_offsets(settings("hline", ""), rows.len());
+    let vline = augmentation_offsets(settings("vline", ""), widths.len());
+    let stroke = settings("stroke", "");
+    let mut thickness = 0.05 * size;
+    let mut color = "";
+    for part in stroke.split("+") {
+        let token = part.trim();
+        if token.ends_with("pt") || token.ends_with("em") {
+            thickness = measure(token, size, size, thickness);
+        } else if token.starts_with("rgb(\"#") {
+            color = token.byte_slice(5, token.byte_len() - 2);
+        } else if token != "" && token != "auto" {
+            color = token;
+        }
+    }
+    let left_gap = if vline.contains(0) {
+        col_gap
+    } else {
+        0.0
+    };
+    let top_gap = if hline.contains(0) {
+        row_gap
+    } else {
+        0.0
+    };
+    let mut out = empty();
+    let mut y = top_gap;
+    let horizontal = Vec::new();
+    if top_gap != 0.0 {
+        horizontal.push(row_gap);
+    }
+    for row_id in 0..rows.len() {
+        let cells = rows[row_id];
+        let mut ascent = paren.ascent;
+        let mut descent = paren.descent;
+        for cell in cells {
+            ascent = maximum(ascent, cell.ascent);
+            descent = maximum(descent, cell.descent);
+        }
+        y += ascent;
+        let mut x = left_gap;
+        for col in 0..widths.len() {
+            if col < cells.len() {
+                let cell = cells[col];
+                let offset = match align {
+                    "left" | "start" => 0.0,
+                    "right" | "end" => widths[col] - cell.width,
+                    _ => (widths[col] - cell.width) / 2.0,
+                };
+                out = place(out, cell, x + offset, y);
+            }
+            x += widths[col] + col_gap;
+        }
+        if hline.contains(row_id + 1) {
+            horizontal.push(y + descent - top_gap + row_gap / 2.0);
+        }
+        y += descent + row_gap;
+    }
+    let height = y
+        - (if hline.contains(rows.len()) {
+            0.0
+        } else {
+            row_gap
+        });
+    let mut width = left_gap;
+    let vertical = Vec::new();
+    if left_gap != 0.0 {
+        vertical.push(col_gap / 2.0);
+    }
+    for col in 0..widths.len() {
+        width += widths[col];
+        if vline.contains(col + 1) {
+            vertical.push(width + col_gap / 2.0);
+        }
+        if col + 1 < widths.len() || vline.contains(col + 1) {
+            width += col_gap;
+        }
+    }
+    for x in vertical {
+        out.items.push(
+            Item {
+                kind: "line",
+                glyph: 0,
+                text: color,
+                x,
+                y: 0.0,
+                width: 0.0,
+                height,
+                size: thickness,
+            },
+        );
+    }
+    for y in horizontal {
+        out.items.push(
+            Item {
+                kind: "line",
+                glyph: 0,
+                text: color,
+                x: 0.0,
+                y,
+                width,
+                height: 0.0,
+                size: thickness,
+            },
+        );
+    }
+    let offset = height / 2.0 + s.font.factor(5, 0.25) * size;
+    let content = place(empty(), out, 0.0, -offset);
+    let centered = Formula { width, ascent: offset, descent: height - offset, ..content };
+    fence(centered, left, right, s)
+}
+
+fn augmentation_offsets(text: string, n: isize) -> Vec[isize] {
+    let result = Vec::new();
+    let cooked = if text.starts_with("(") && text.ends_with(")") {
+        text.byte_slice(1, text.byte_len() - 1)
+    } else {
+        text
+    };
+    for field in cooked.split(",") {
+        if let Ok(v) = num::parse_int_bits(field.trim(), 10, 64) {
+            let index = v.to_isize();
+            if index >= -n && index <= n {
+                result.push(
+                    if index < 0 {
+                        n + index
+                    } else {
+                        index
+                    },
+                );
+            }
+        }
+    }
+    result
+}

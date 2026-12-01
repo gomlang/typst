@@ -66,3 +66,22 @@ fn accents_follow_font_attachment_points() {
     testing::assert_eq(plain.width, hat.width);
     testing::assert(hat.ascent > plain.ascent);
 }
+
+#[test]
+fn matrix_augmentation_uses_row_and_column_boundaries() {
+    let m = equation("mat(1,2;3,4; augment: #(hline: 1, vline: -1))", 12.0, true);
+    let mut horizontal = 0;
+    let mut vertical = 0;
+    for item in m.items {
+        if item.kind == "line" {
+            if item.width == 0.0 && item.height > 0.0 {
+                vertical += 1;
+            }
+            if item.height == 0.0 && item.width > 0.0 {
+                horizontal += 1;
+            }
+        }
+    }
+    testing::assert_eq(horizontal, 1);
+    testing::assert_eq(vertical, 1);
+}
