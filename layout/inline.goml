@@ -345,12 +345,18 @@ fn punctuation_overhang(book: fonts::FontBook, line: Line, left: bool) -> f64 {
     0.0
 }
 
-fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, force_justify: bool, chosen:Option[Inline]) -> Line {
+fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, force_justify: bool, repeated:Option[Inline], chosen:Option[Inline]) -> Line {
     let visible: Vec[Inline] = Vec::new();
     let mut width = 0.0;
     let empty = start == stop && start < items.len();
     let mut ascent = if empty { items[start].ascent } else if start == stop { 0.67*size } else { 0.0 };
     let mut descent = if empty { items[start].descent } else { 0.0 };
+    if let Some(prefix) = repeated {
+        visible.push(prefix);
+        width += prefix.width;
+        ascent = max_length(ascent, prefix.ascent);
+        descent = max_length(descent, prefix.descent);
+    }
     let mut index = start;
     while index < stop {
         let mut item = items[index];

@@ -1,6 +1,7 @@
 package layout;
 
 use module::fonts;
+use std::unicode;
 use std::num::{ToFloat};
 
 struct Cut {
@@ -8,6 +9,7 @@ struct Cut {
     next: isize,
     tail: Option[Inline],
     extra: f64,
+    repeated: Option[Inline],
     dash: bool,
     hyphen_factor: f64,
 }
@@ -25,12 +27,33 @@ fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
     n
 }
 
-fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
+// A hard hyphen at the wrap point is repeated in some orthographies. Its
+// placement and font follow the first text run on the new line.
+fn repeated_hyphen(book: fonts::FontBook, items: Vec[Inline], lang: string, next: isize, stop: isize) -> Option[Inline] {
+    match lang {
+        "dsb" | "cs" | "hr" | "pl" | "pt" | "sk" | "es" => {},
+        _ => return None,
+    }
+    for i in next..stop {
+        let item = items[i];
+        let value = match item.kind {
+            InlineKind::Text(s) if s != "" => s,
+            InlineKind::Anchor(_) | InlineKind::Note(_) => continue,
+            _ => return None,
+        };
+        if lang == "es" && unicode::is_uppercase(value.decode_at(0).unwrap_or((' ', 0)).0) { return None }
+        return Some(measured(book, "-", Style {source_end: item.style.source_start, ..item.style}))
+    }
+    None
+}
+
+fn cuts_for(book: fonts::FontBook, items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
     let cuts = Vec::from_array(
-        [Cut { end: a, next: skip_at_start(items, a, b), tail: None, extra: 0.0, dash: false, hyphen_factor: 0.0 }],
+        [Cut { end: a, next: skip_at_start(items, a, b), tail: None, repeated: None, extra: 0.0, dash: false, hyphen_factor: 0.0 }],
     );
     let mut end = a;
     let mut hard_dash = false;
+    let mut repeat_lang = "";
     for i in a..b {
         let item = items[i];
         let mut tail: Option[Inline] = None;
@@ -41,12 +64,16 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
                 hyphen_factor = factor;
                 tail = Some(Inline { kind: InlineKind::Text(value), ..item });
             },
-            InlineKind::Space | InlineKind::MathSpace => { hard_dash = false; continue; },
+            InlineKind::Space | InlineKind::MathSpace => { hard_dash = false; repeat_lang = ""; continue; },
             _ => {
                 match item.kind {
-                    InlineKind::Text(s) => { hard_dash = s.ends_with("-") || s.ends_with("–") || s.ends_with("—"); },
+                    InlineKind::Text(s) => {
+                        let hyphen = s.ends_with("-");
+                        hard_dash = hyphen || s.ends_with("–") || s.ends_with("—");
+                        repeat_lang = if hyphen { item.style.language } else { "" };
+                    },
                     InlineKind::Anchor(_) => {},
-                    _ => { hard_dash = false; },
+                    _ => { hard_dash = false; repeat_lang = ""; },
                 }
                 end = i + 1;
                 continue;
@@ -55,10 +82,14 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
         if end <= cuts[cuts.len() - 1].end {
             continue;
         }
+        let next = skip_at_start(items, i + 1, b);
         cuts.push(
             Cut {
                 end,
-                next: skip_at_start(items, i + 1, b),
+                next,
+                repeated: if repeat_lang != "" && tail.is_none() {
+                    repeated_hyphen(book, items, repeat_lang, next, b)
+                } else { None },
                 tail,
                 dash: hard_dash || tail.is_some(),
                 hyphen_factor,
@@ -69,7 +100,7 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
     if cuts.len() > 1 && cuts[cuts.len() - 1].end == end {
         let _ = cuts.pop();
     }
-    cuts.push(Cut { end, next: b, tail: None, extra: 0.0, dash: hard_dash, hyphen_factor: 0.0 });
+    cuts.push(Cut { end, next: b, tail: None, repeated: None, extra: 0.0, dash: hard_dash, hyphen_factor: 0.0 });
     cuts
 }
 
@@ -182,7 +213,8 @@ fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: 
         let mut predecessor = k - 1;
         for j in active..k {
             let a = cuts[j].next;
-            let available = width - (e.width[stop.end] - e.width[a] + stop.extra);
+            let prefix = cuts[j].repeated.map(|v| v.width).unwrap_or(0.0);
+            let available = width - (prefix + e.width[stop.end] - e.width[a] + stop.extra);
             let stretch = e.space_width[stop.end] - e.space_width[a];
             let spaces = e.spaces[stop.end] - e.spaces[a];
             let last = k == cuts.len() - 1;
@@ -231,9 +263,10 @@ fn greedy_cuts(cuts: Vec[Cut], e: Estimates, width: f64) -> Vec[isize] {
     let mut start = 0;
     while start + 1 < cuts.len() {
         let mut next = start + 1;
+        let prefix = cuts[start].repeated.map(|v| v.width).unwrap_or(0.0);
         while next + 1 < cuts.len() {
             let c = cuts[next + 1];
-            if e.width[c.end] - e.width[cuts[start].next] + c.extra > width {
+            if prefix + e.width[c.end] - e.width[cuts[start].next] + c.extra > width {
                 break;
             }
             next += 1;
@@ -261,7 +294,7 @@ fn compose_with_costs(book: fonts::FontBook, items: Vec[Inline], available: f64,
             }
         } else {false};
         if first == items.len() {break;}
-        let cuts = cuts_for(items, first, i);
+        let cuts = cuts_for(book, items, first, i);
         let selected = if optimize {
             optimized_cuts(cuts, e, available, size, justify, justify_end, costs)
         } else {
@@ -271,7 +304,7 @@ fn compose_with_costs(book: fonts::FontBook, items: Vec[Inline], available: f64,
         for k in selected {
             let c = cuts[k];
             let line = make_line(book, items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
-                justify_end && k == cuts.len() - 1, c.tail);
+                justify_end && k == cuts.len() - 1, cuts[previous].repeated, c.tail);
             result.push(fit_fractional_boxes(book, line, available));
             previous = k;
         }

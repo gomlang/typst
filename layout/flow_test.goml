@@ -458,3 +458,17 @@ fn unbroken_hyphenation_points_preserve_word_shaping() {
     testing::assert_eq(page.runs[0].text, "office");
     testing::assert_eq(page.runs[0].width, width);
 }
+
+#[test]
+fn repeated_compound_hyphen_follows_the_next_run_style() {
+    let prefix = leaf("text", "arco-");
+    prefix.attrs.set("lang", "pt");
+    let rest = leaf("text", "velha");
+    rest.attrs.set("fill", "#ff0000");
+    let para = document::content("par", "", Vec::from_array([prefix, rest]), 0, 0);
+    let page = paginate(body(Vec::from_array([para]), "32pt", "auto"))[0];
+    testing::assert_eq(page.runs.len(), 3);
+    testing::assert_eq(page.runs[1].text, "-");
+    testing::assert_eq(page.runs[1].fill, page.runs[2].fill);
+    testing::assert_eq(page.runs[1].y, page.runs[2].y);
+}
