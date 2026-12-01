@@ -45,6 +45,7 @@ fn image_frame(node: document::Content, style: Style) -> Result[Page, string] {
     let page = blank_page(canvas(width, height));
     page.images.push(
         Image {
+            language_tag: language_tag(style),
             page: num::parse_int_structured(property(node, "page", "1")).unwrap_or(1),
             alt: property(node, "alt", ""),
             before: 0,

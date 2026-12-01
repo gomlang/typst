@@ -50,7 +50,16 @@ pub struct CellTag {
     pub level:isize,
 }
 
+pub struct ListTag {
+    pub group: string,
+    pub parent: string,
+    pub numbering: string,
+    pub item: isize,
+    pub paragraphs: bool,
+}
+
 pub struct BlockSpan {
+    pub list: Option[ListTag],
     pub cell:Option[CellTag],
     pub start: isize,
     pub end: isize,
@@ -79,6 +88,7 @@ pub struct Shape {
 }
 
 pub struct Image {
+    pub language_tag: string,
     pub page:isize,
     pub alt: string,
     pub before: isize,

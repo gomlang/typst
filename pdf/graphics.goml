@@ -176,10 +176,10 @@ fn draw(
 struct Graphic {
     group: Option[layout::Group],
     commands: string,
-    alt: string,
+    image: Option[layout::Image],
 }
 
-fn add_graphic(batches: HashMap[isize, Vec[Graphic]], index: isize, commands: string, alt: string) {
+fn add_graphic(batches: HashMap[isize, Vec[Graphic]], index: isize, commands: string, image: Option[layout::Image]) {
     if commands == "" {
         return
     }
@@ -191,7 +191,7 @@ fn add_graphic(batches: HashMap[isize, Vec[Graphic]], index: isize, commands: st
             list
         },
     };
-    group.push(Graphic { group: None, commands, alt });
+    group.push(Graphic { group: None, commands, image });
 }
 
 fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
@@ -202,19 +202,19 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
     for shape in page.shapes {
         let command = text::StringBuilder::new();
         draw(writer, page, resources, command, shape, page.height);
-        add_graphic(batches, shape.before, command.finish(), "");
+        add_graphic(batches, shape.before, command.finish(), None);
     }
     for image in page.images {
         let command = text::StringBuilder::new();
         resources.images.place(writer, image, page.height, command)?;
-        add_graphic(batches, image.before, command.finish(), image.alt);
+        add_graphic(batches, image.before, command.finish(), Some(image));
     }
     for rule in page.rules {
         let command = f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f\n";
-        add_graphic(batches, rule.before, command, "");
+        add_graphic(batches, rule.before, command, None);
     }
     for group in page.groups {
-        let entry = Graphic { group: Some(group), commands: "", alt: "" };
+        let entry = Graphic { group: Some(group), commands: "", image: None };
         if let Some(batch) = batches.get(group.before) {
             batch.push(entry);
         } else {

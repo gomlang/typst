@@ -12,6 +12,8 @@ struct Tags {
     children: text::StringBuilder,
     parents: Vec[string],
     ids: HashMap[string, isize],
+    lists: HashMap[string,ListTree],
+    list_order: Vec[string],
     tables: HashMap[string, TableTree],
     table_order: Vec[string],
 }
@@ -34,6 +36,7 @@ impl Tags {
             root,
             document,
             ids: HashMap::new(),
+            lists: HashMap::new(), list_order: Vec::new(),
             tables: HashMap::new(),
             table_order: Vec::new(),
             children: text::StringBuilder::new(),
@@ -54,6 +57,9 @@ impl Tags {
         let nums = text::StringBuilder::new();
         for k in 0..self.parents.len() {
             nums.write_string(f" {k} {self.parents[k]}");
+        }
+        for key in self.list_order {
+            if let Some(list) = self.lists.get(key) {list.emit(writer);}
         }
         for key in self.table_order {
             if let Some(t) = self.tables.get(key) {
@@ -107,7 +113,7 @@ struct PageContent {
 impl PageContent {
     fn reference(self: PageContent, mcid: isize) -> string {
         if self.stream == 0 {
-            return mcid.to_string()
+            return f"<< /Type /MCR /Pg {self.id} 0 R /MCID {mcid} >>"
         }
         f"<< /Type /MCR /Pg {self.id} 0 R /Stm {self.stream} 0 R /MCID {mcid} >>"
     }
@@ -122,17 +128,28 @@ impl PageContent {
                     continue
                 }
                 if self.tags.enabled {
-                    if graphic.alt == "" || parent == 0 {
-                        self.commands.write_line("/Artifact BMC");
-                    } else {
-                        let mcid = self.mcids.len();
-                        let fig = self.writer.object(
-                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {pdf_text(graphic.alt)} >>",
-                        );
-                        self.mcids.push(fig);
-                        kids.write_string(f" {fig} 0 R");
-                        self.commands.write_line(f"/Figure << /MCID {mcid} >> BDC");
+                    let mut marked = false;
+                    if let Some(im) = graphic.image {
+                        if im.alt != "" && parent != 0 {
+                            let x = im.clip_x;
+                            let y = im.clip_y;
+                            let right = x + im.clip_width;
+                            let bottom = y + im.clip_height;
+                            let rect = bounds(Vec::from_array([self.coordinates.point(x,y),self.coordinates.point(right,y),self.coordinates.point(x,bottom),self.coordinates.point(right,bottom)]));
+                            let attr = f"/A [<< /O /Layout /Placement /Block /BBox [{rect}] >>]";
+                            let lang = if im.language_tag != "" && im.language_tag != self.tags.language {f"/Lang {pdf_text(im.language_tag)}"} else {""};
+                            let alt = pdf_text(im.alt);
+                            let mcid = self.mcids.len();
+                            let fig = self.writer.object(
+                                f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}] /Alt {alt} {attr} {lang} >>",
+                            );
+                            self.mcids.push(fig);
+                            kids.write_string(f" {fig} 0 R");
+                            self.commands.write_line(f"/Figure << /MCID {mcid} /Alt {alt} >> BDC");
+                            marked = true;
+                        }
                     }
+                    if !marked {self.commands.write_line("/Artifact BMC");}
                 }
                 self.commands.write_string(graphic.commands);
                 if self.tags.enabled {
@@ -171,7 +188,7 @@ impl PageContent {
             let mut roles: Vec[string] = Vec::new();
             if tagged && first.semantic != "" {
                 for style in text::split(first.semantic, "/") {
-                    if style != "" {
+                    if style != "" && style != "Lbl" {
                         wrappers.push(self.writer.reserve());
                         roles.push(style);
                     }
@@ -386,6 +403,11 @@ impl PageContent {
             }
             self.block(cursor, span.start, "P", "", parent, siblings);
             if self.tags.enabled {
+                if let Some(item) = span.list {
+                    self.list_item(item,span,parent,siblings);
+                    cursor = span.end;
+                    continue
+                }
                 if let Some(cell) = span.cell {
                     self.table_cell(cell, span);
                     cursor = span.end;

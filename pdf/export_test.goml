@@ -79,7 +79,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         link: "",
     };
     let heading = layout::BlockSpan {
-        cell: None,
+        list: None, cell: None,
         start: 0,
         end: 1,
         role: "H",
@@ -132,6 +132,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
         "decode fixture",
     );
     let image = layout::Image {
+        language_tag: "en",
         page: 1,
         alt: "Sample",
         before: 0,
@@ -262,7 +263,7 @@ fn table_spans_include_empty_cells_and_header_associations() {
     };
     for cell in[tag, layout::CellTag { row: 1, col: 1, cols: 1, header: false, ..tag }] {
         page.blocks.push(
-            layout::BlockSpan { cell: Some(cell), start: 0, end: 0, title: "", role: "", level: 0 },
+            layout::BlockSpan { list: None, cell: Some(cell), start: 0, end: 0, title: "", role: "", level: 0 },
         );
     }
     let data = testing::expect_ok(export(Vec::from_array([page])), "table").as_slice();

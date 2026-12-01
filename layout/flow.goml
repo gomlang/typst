@@ -558,7 +558,7 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
-                    semantic: style.semantic,
+                    semantic: if role == "LI" {"/Lbl"} else {style.semantic},
                     language_tag: language_tag(style),
                     artifact: style.artifact,
                     families: style.families,
@@ -602,7 +602,7 @@ fn paragraph(
         let end = page.runs.len();
         if end > start {
             if new_span {
-                page.blocks.push(BlockSpan { cell: None, start, end, role, title, level });
+                page.blocks.push(BlockSpan { list: if role == "LI" {style.list_tag} else {None}, cell: None, start, end, role, title, level });
                 title = "";
                 new_span = false;
             } else {

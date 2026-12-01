@@ -88,7 +88,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             style=Style {size,shift:style.shift+shift,..style};
         },
         "strong" => { style = Style {bold:true,semantic:style.semantic + "/Strong",..style}; },
-        "term" => { style = Style {bold:true,..style}; },
+        "term" => { style = Style {bold:true,semantic:if style.list_tag.is_some() {"/Lbl/Strong"} else {style.semantic + "/Strong"},..style}; },
         "emph" => { style = Style {italic:!style.italic,semantic:style.semantic + "/Em",..style}; },
         "link" => { style = Style {link:attr(node,"dest",node.text),..style}; },
         "raw" => {

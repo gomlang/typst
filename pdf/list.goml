@@ -1,0 +1,86 @@
+package pdf;
+
+use module::layout;
+use std::text;
+
+struct ListItem {
+    id: isize,
+    label: isize,
+    body: isize,
+    labels: text::StringBuilder,
+    contents: text::StringBuilder,
+}
+
+struct ListTree {
+    id: isize,
+    parent: isize,
+    numbering: string,
+    items: HashMap[isize,ListItem],
+    order: Vec[isize],
+    children: text::StringBuilder,
+}
+
+impl ListTree {
+    fn emit(self: ListTree, writer: Writer) {
+        for key in self.order {
+            let item = match self.items.get(key) {Some(value) => value, None => {continue}};
+            let labels = item.labels.finish();
+            let label = if labels != "" {
+                writer.define(item.label, f"<< /Type /StructElem /S /Lbl /P {item.id} 0 R /K [{labels}] >>");
+                f"{item.label} 0 R"
+            } else {
+                // An item can continue onto the first page of a selected range.
+                writer.define(item.label, "null");
+                ""
+            };
+            writer.define(item.body, f"<< /Type /StructElem /S /LBody /P {item.id} 0 R /K [{item.contents.finish()}] >>");
+            writer.define(item.id, f"<< /Type /StructElem /S /LI /P {self.id} 0 R /K [{label} {item.body} 0 R] >>");
+        }
+        writer.define(self.id, f"<< /Type /StructElem /S /L /P {self.parent} 0 R /A [<< /O /List /ListNumbering /{self.numbering} >>] /K [{self.children.finish()}] >>");
+    }
+}
+
+impl PageContent {
+    fn list_item(self: PageContent, tag:layout::ListTag, span:layout::BlockSpan, parent:isize, siblings:text::StringBuilder) {
+        let list = match self.tags.lists.get(tag.group) {
+            Some(list) => list,
+            None => {
+                let id = self.writer.reserve();
+                let owner = match self.tags.lists.get(tag.parent) {
+                    Some(outer) => {
+                        outer.children.write_string(f" {id} 0 R");
+                        outer.id
+                    },
+                    None => {
+                        siblings.write_string(f" {id} 0 R");
+                        parent
+                    },
+                };
+                let list = ListTree{id,parent:owner,numbering:tag.numbering,items:HashMap::new(),order:Vec::new(),children:text::StringBuilder::new()};
+                self.tags.lists.set(tag.group,list);
+                self.tags.list_order.push(tag.group);
+                list
+            },
+        };
+        let item = match list.items.get(tag.item) {
+            Some(item) => item,
+            None => {
+                let item = ListItem{id:self.writer.reserve(),label:self.writer.reserve(),body:self.writer.reserve(),labels:text::StringBuilder::new(),contents:text::StringBuilder::new()};
+                list.items.set(tag.item,item);
+                list.order.push(tag.item);
+                list.children.write_string(f" {item.id} 0 R");
+                item
+            },
+        };
+        let mut split = span.start;
+        while split < span.end && self.page.runs[split].semantic.starts_with("/Lbl") {
+            split += 1;
+        }
+        item.labels.write_string(self.runs(span.start,split,item.label,"Lbl",self.tags.language));
+        if tag.paragraphs {
+            self.block(split,span.end,"P","",item.body,item.contents);
+        } else {
+            item.contents.write_string(self.runs(split,span.end,item.body,"LBody",self.tags.language));
+        }
+    }
+}

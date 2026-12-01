@@ -184,7 +184,7 @@ fn decorate_page(
                 _ => "Foreground",
             };
             result.blocks.push(
-                BlockSpan { cell: None, start, end: result.runs.len(), role, title: "", level: 0 },
+                BlockSpan { list: None, cell: None, start, end: result.runs.len(), role, title: "", level: 0 },
             );
         }
     }
