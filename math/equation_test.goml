@@ -175,3 +175,13 @@ fn styled_dotless_symbols_use_the_same_forms_as_top_accents() {
     testing::assert_eq(dotless.items[0].glyph, accented.items[0].glyph);
     testing::assert(dotless.items[0].glyph != dotted.items[0].glyph);
 }
+
+#[test]
+fn outer_lr_size_replaces_nested_delimiter_size() {
+    let single = equation("lr(size: #1em, [x])", 10.0, true);
+    let nested = equation("lr(size: #1em, lr(size: #10em, [x]))", 10.0, true);
+    testing::assert_eq(nested.items[0].glyph, single.items[0].glyph);
+    testing::assert_eq(nested.width, single.width);
+    let split = equation("(a \\ )", 10.0, true);
+    testing::assert(split.items[2].y > split.items[0].y);
+}

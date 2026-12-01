@@ -72,6 +72,7 @@ fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     if n.kind=="MathCall" && n.children.len()>0 {
         let callee=lexeme(src,n.children[0]);
         if callee=="op" {return "l"}
+        if callee=="mid" {return "r"}
         if callee=="root" || callee=="sqrt" || callee=="frac" {return "n"}
         if callee=="class" {
             for c in n.children[1].children {

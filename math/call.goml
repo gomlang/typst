@@ -168,7 +168,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             if name == "frac" {
                 f
             } else {
-                fence(f, "(", ")", s)
+                sized_fence(f, "(", ")", f.ascent + f.descent, s)
             }
         },
         "root" | "sqrt" => {
@@ -189,7 +189,11 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                 "abs" => ("|", "|"),
                 _ => ("‖", "‖"),
             };
-            fence(arg(src, args, 0, s), left, right, s)
+            let nodes: Vec[parser::Node] = Vec::new();
+            if !args.is_empty() {
+                if args[0].kind == "Math" { nodes.extend(args[0].children); } else { nodes.push(args[0]); }
+            }
+            layout_fenced(src, nodes, left, right, named_text(src, group, "size", ""), s)
         },
         "bold" | "italic" | "upright" | "serif" | "sans" | "bb" | "cal" | "scr" | "frak" | "mono" => {
             let variant = match name {
@@ -265,23 +269,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                 attachments(decorated, label, empty(), s, true)
             }
         },
-        "lr" => {
-            let nodes=Vec::new();
-            let mut count=0;
-            let mut comma:Option[parser::Node]=None;
-            for n in group.children {
-                if n.kind=="Comma" {comma=Some(n);continue;}
-                if n.kind=="Named" || ignored(n.kind) {continue;}
-                if count>0 {if let Some(c)=comma {nodes.push(c);}}
-                comma=None;
-                count+=1;
-                if n.kind=="Math" {nodes.extend(n.children);} else {nodes.push(n);}
-            }
-            if nodes.len()==1 && nodes[0].kind=="MathDelimited" {
-                return marked_group(src,nodes[0].children,named_text(src,group,"size",""),s)
-            }
-            marked_group(src,nodes,named_text(src,group,"size",""),s)
-        },
+        "lr" => left_right_call(src, group, named_text(src, group, "size", ""), s),
         "mid" if args.len()>0 => {
             let raw=arg(src,args,0,s);
             if let Some(target)=s.mid_height {

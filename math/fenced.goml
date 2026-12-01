@@ -12,6 +12,21 @@ fn fence_character(src:string,n:parser::Node)->string {
     ""
 }
 
+fn left_right_call(src: string, group: parser::Node, requested: string, s: Style) -> Formula {
+    let nodes: Vec[parser::Node] = Vec::new();
+    let mut comma: Option[parser::Node] = None;
+    for n in group.children {
+        if n.kind == "Comma" { comma = Some(n); continue; }
+        if n.kind == "Named" || ignored(n.kind) { continue; }
+        if !nodes.is_empty() {
+            if let Some(c) = comma { nodes.push(c); }
+        }
+        comma = None;
+        if n.kind == "Math" { nodes.extend(n.children); } else { nodes.push(n); }
+    }
+    marked_group(src, nodes, requested, s)
+}
+
 fn marked_group(src:string,raw:Vec[parser::Node],requested:string,s:Style)->Formula {
     let nodes:Vec[parser::Node]=Vec::new();
     for n in raw {
@@ -33,20 +48,43 @@ fn marked_group(src:string,raw:Vec[parser::Node],requested:string,s:Style)->Form
         let n=nodes[first];
         if n.kind=="MathDelimited" {return marked_group(src,n.children,requested,s)}
         if let Some(mark)=explicit_stretch(src,n,requested,true,s) {return mark}
+        if n.kind == "MathCall" && n.children.len() == 2 && lexeme(src, n.children[0]) == "lr" {
+            return left_right_call(src, n.children[1], requested, s)
+        }
         return render(src,n,s)
     }
     let inner=Vec::new();
-    let mut mid=false;
-    for i in first..end {
-        let n=nodes[i];
-        inner.push(n);
-        if n.kind=="MathCall" && lexeme(src,n.children[0])=="mid" {mid=true;}
+    for i in first..end { inner.push(nodes[i]); }
+    layout_fenced(src, inner, open, close, requested, s)
+}
+
+fn layout_fenced(src: string, inner: Vec[parser::Node], open: string, close: string,
+                 requested: string, s: Style) -> Formula {
+    let mut mid = false;
+    let mut trailing_break = false;
+    for n in inner {
+        if ignored(n.kind) { continue; }
+        trailing_break = n.kind == "Linebreak";
+        if n.kind == "MathCall" && lexeme(src, n.children[0]) == "mid" { mid = true; }
     }
-    let size=points(s);
-    let plain=sequence(src,inner,Style {mid_height:None,..s});
-    let axis=s.font.factor(5,0.25)*size;
-    let h=2.0*maximum(plain.ascent-axis,plain.descent+axis);
-    let target=measure(requested,size,h,h);
-    let body=if mid {sequence(src,inner,Style {mid_height:Some(target),..s})} else {plain};
-    sized_fence(body,open,close,target,s)
+    let size = points(s);
+    let axis = s.font.factor(5, 0.25) * size;
+    let plain = row_parts(src, inner, Style { mid_height: None, ..s }, false);
+    let mut height = 0.0;
+    for row in plain {
+        for cell in row {
+            height = maximum(height, 2.0 * maximum(cell.ascent - axis, cell.descent + axis));
+        }
+    }
+    let target = measure(requested, size, height, height);
+    let rows = if mid { row_parts(src, inner, Style { mid_height: Some(target), ..s }, false) } else { plain };
+    if trailing_break && close != "" {
+        rows.push(Vec::from_array([empty()]));
+    }
+    let first = rows[0];
+    let last = rows[rows.len() - 1];
+    first[0] = sized_fence(first[0], open, "", target, s);
+    let i = last.len() - 1;
+    last[i] = sized_fence(last[i], "", close, target, s);
+    align_rows(rows, s)
 }
