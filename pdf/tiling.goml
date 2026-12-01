@@ -44,6 +44,9 @@ fn tiling_pattern(
     let inner = Resources::new(resources.book, resources.depth + 1);
     let commands = text::StringBuilder::new();
     let content = PageContent {
+        stream: 0,
+        bookmarks: Vec::new(),
+        coordinates: Coordinates::page(frame.width, frame.height),
         writer,
         resources: inner,
         tags: Tags::new(writer, false),
@@ -56,9 +59,7 @@ fn tiling_pattern(
         targets: HashMap::new(),
     };
     let _ = content.render(Vec::new());
-    if let Some(err) = inner.failure.get() {
-        return Err(err)
-    }
+    check_resources(writer, inner)?;
     let dict = writer.reserve();
     inner.emit(writer, dict);
     let c = math::cos(tile.angle);

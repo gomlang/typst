@@ -90,3 +90,32 @@ fn check_fonts(resources: Resources, profile: pdfformat::Standards) -> Result[()
     }
     Ok(())
 }
+
+fn check_resources(writer: Writer, resources: Resources) -> Result[(), string] {
+    if let Some(err) = resources.failure.get() {
+        return Err(err)
+    }
+    if writer.archival.starts_with("a-1") && resources.alpha.len() > 0 {
+        return Err(f"{pdfformat::display(writer.archival)} error: transparency is not allowed")
+    }
+    if writer.archival.starts_with("a-1") {
+        for pattern in resources.patterns.ids {
+            if pattern.mask != 0 {
+                return Err(
+                    f"{pdfformat::display(writer.archival)} error: transparency is not allowed",
+                )
+            }
+        }
+    }
+    if writer.archival != "" || writer.accessible {
+        check_fonts(
+            resources,
+            pdfformat::Standards {
+                version: writer.version,
+                archival: writer.archival,
+                accessible: writer.accessible,
+            },
+        )?;
+    }
+    Ok(())
+}

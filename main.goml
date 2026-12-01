@@ -64,6 +64,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     let ppi=if opts.ppi_explicit {opts.ppi} else {num::parse_float64_structured(doc.body.attrs.get("png.ppi").unwrap_or("")).unwrap_or(opts.ppi)};
     if opts.format=="bundle" {
         if opts.output=="-" {return Err("cannot write bundle to standard output")}
+        bundle::configure_pdf(doc,opts);
         let files=bundle::export(doc,if opts.pretty_explicit {Some(opts.pretty)} else {None},opts.tagged,if opts.ppi_explicit {Some(opts.ppi)} else {None},snapshot)?;
         fs::create_dir_all(opts.output).map_err(|e|e.to_string())?;
         let root=fs::canonicalize(opts.output).map_err(|e|e.to_string())?;

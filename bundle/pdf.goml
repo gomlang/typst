@@ -1,0 +1,46 @@
+package bundle;
+
+use module::cli;
+use module::document;
+
+fn cli_pdf_settings(node: document::Content, fields: HashMap[string, string]) {
+    if node.kind == "document" {
+        for (key, value) in fields.entries() {
+            node.attrs.set(key, value);
+        }
+    } else {
+        for child in node.children {
+            cli_pdf_settings(child, fields);
+        }
+    }
+}
+
+pub fn configure_pdf(doc: document::Document, options: cli::CompileOptions) {
+    let fields: HashMap[string, string] = HashMap::new();
+    if options.pdf_standard != "" {
+        fields.set("pdf.standard", options.pdf_standard);
+    }
+    if options.pretty_explicit {
+        fields.set("pdf.pretty", options.pretty.to_string());
+    }
+    if options.tagged_explicit {
+        fields.set("pdf.tagged", options.tagged.to_string());
+    }
+    if !options.ranges.is_empty() {
+        let ranges = Vec::new();
+        for r in options.ranges {
+            let end = if let Some(n) = r.end {
+                n.to_string()
+            } else {
+                ""
+            };
+            ranges.push(f"{r.start}-{end}");
+        }
+        fields.set("pdf.pages", ranges.join(","));
+    }
+    if fields.len() > 0 {
+        for child in doc.body.children {
+            cli_pdf_settings(child, fields);
+        }
+    }
+}

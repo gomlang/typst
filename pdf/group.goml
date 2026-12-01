@@ -1,0 +1,146 @@
+package pdf;
+
+use module::layout;
+use std::bytes;
+use std::text;
+
+// Transform downward frame coordinates into the outermost PDF page's user space.
+
+struct Coordinates {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Coordinates {
+    fn page(width: f64, height: f64) -> Coordinates {
+        Coordinates { a: 1.0, b: 0.0, c: 0.0, d: -1.0, e: 0.0, f: height, width, height }
+    }
+
+    fn point(self: Coordinates, x: f64, y: f64) -> (f64, f64) {
+        (self.a * x + self.c * y + self.e, self.b * x + self.d * y + self.f)
+    }
+
+    fn child(self: Coordinates, g: layout::Group) -> Coordinates {
+        let (e, f) = self.point(g.e, g.f);
+        Coordinates {
+            a: self.a * g.a + self.c * g.b,
+            b: self.b * g.a + self.d * g.b,
+            c: self.a * g.c + self.c * g.d,
+            d: self.b * g.c + self.d * g.d,
+            e,
+            f,
+            ..self,
+        }
+    }
+
+    fn inverse(self: Coordinates, x: f64, y: f64) -> (f64, f64) {
+        let det = self.a * self.d - self.b * self.c;
+        let px = x - self.e;
+        let py = y - self.f;
+        ((self.d * px - self.c * py) / det, (self.a * py - self.b * px) / det)
+    }
+
+    fn link_rect(self: Coordinates, run: layout::TextRun) -> string {
+        let left = run.x;
+        let right = run.x + run.width;
+        let top = run.y - run.size * 0.8;
+        let bottom = run.y + run.size * 0.22;
+        bounds(
+            Vec::from_array(
+                [
+                    self.point(left, top),
+                    self.point(right, top),
+                    self.point(left, bottom),
+                    self.point(right, bottom),
+                ],
+            ),
+        )
+    }
+}
+
+fn bounds(points: Vec[(f64, f64)]) -> string {
+    let mut l = points[0].0;
+    let mut r = l;
+    let mut b = points[0].1;
+    let mut t = b;
+    for (x, y) in points {
+        if x < l {
+            l = x;
+        }
+        if x > r {
+            r = x;
+        }
+        if y < b {
+            b = y;
+        }
+        if y > t {
+            t = y;
+        }
+    }
+    f"{real(l)} {real(b)} {real(r)} {real(t)}"
+}
+
+fn form_bbox(space: Coordinates, g: layout::Group, h: f64) -> string {
+    if g.clip_width >= 0.0 && g.clip_height >= 0.0 {
+        return f"0 {real(h-g.clip_height)} {real(g.clip_width)} {real(h)}"
+    }
+    let vertices = Vec::new();
+    for (x, y) in[(0.0, 0.0), (space.width, 0.0), (0.0, space.height), (space.width, space.height)] {
+        let (u, v) = space.inverse(x, y);
+        vertices.push((u, h - v));
+    }
+    bounds(vertices)
+}
+
+impl PageContent {
+    fn group(self: PageContent, g: layout::Group, parent: isize, kids: text::StringBuilder) -> Result[
+        (),
+        string,
+    ] {
+        if self.resources.depth >= 64 {
+            return Err("transformed frames are nested too deeply")
+        }
+        let child = g.frame.get();
+        let coordinates = self.coordinates.child(g);
+        if coordinates.a * coordinates.d == coordinates.b * coordinates.c {
+            return Ok(())
+        }
+        let writer = self.writer;
+        let form = writer.reserve();
+        let resources = Resources::new(self.resources.book, self.resources.depth + 1);
+        let commands = text::StringBuilder::new();
+        let tags = if parent == 0 {
+            Tags::new(writer, false)
+        } else {
+            self.tags
+        };
+        let content = PageContent {
+            page: child,
+            commands,
+            coordinates,
+            tags,
+            stream: form,
+            resources,
+            mcids: Vec::new(),
+            graphics: graphics(writer, resources, child)?,
+            ..self,
+        };
+        let structure = content.render_at(self.bookmarks, parent, kids);
+        check_resources(writer, resources)?;
+        let dict = writer.reserve();
+        resources.emit(writer, dict);
+        let h = child.height;
+        let transform = f"{real(g.a)} {real(-g.b)} {real(-g.c)} {real(g.d)} {real(g.c*h+g.e)} {real(self.page.height-g.d*h-g.f)}";
+        let fields = f"/Type /XObject /Subtype /Form /FormType 1 /Matrix [{transform}] /BBox [{form_bbox(coordinates,g,h)}] /Resources {dict} 0 R {structure}";
+        writer.fill_stream(form, fields, bytes::Bytes::from_string(commands.finish()));
+        self.resources.forms.push(form);
+        self.commands.write_line(f"/G{form} Do");
+        Ok(())
+    }
+}

@@ -11,6 +11,7 @@ struct Writer {
     objects: Vec[bytes::Bytes],
     pretty: bool,
     archival: string,
+    accessible: bool,
     version: string,
 }
 
@@ -20,7 +21,13 @@ fn ascii(data: bytes::Bytes, value: string) -> () {
 
 impl Writer {
     fn new() -> Writer {
-        Writer { objects: Vec::new(), pretty: false, archival: "", version: "1.7" }
+        Writer {
+            objects: Vec::new(),
+            pretty: false,
+            archival: "",
+            accessible: false,
+            version: "1.7",
+        }
     }
 
     fn reserve(self: Writer) -> isize {
@@ -39,6 +46,12 @@ impl Writer {
     }
 
     fn stream(self: Writer, fields: string, value: bytes::Bytes) -> isize {
+        let id = self.reserve();
+        self.fill_stream(id, fields, value);
+        id
+    }
+
+    fn fill_stream(self: Writer, id: isize, fields: string, value: bytes::Bytes) {
         let mut payload = value;
         let mut filter = "";
         if !self.pretty && value.len() >= 128 {
@@ -55,7 +68,7 @@ impl Writer {
                 }
             }
         }
-        self.raw_stream(filter + fields, payload)
+        self.define_stream(id, filter + fields, payload)
     }
 
     fn raw_stream(self: Writer, fields: string, payload: bytes::Bytes) -> isize {

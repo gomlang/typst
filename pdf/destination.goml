@@ -8,17 +8,35 @@ fn destinations(pages: Vec[layout::Page], ids: Vec[isize]) -> HashMap[string, st
     let dest = HashMap::new();
     for i in 0..pages.len() {
         let page = pages[i];
-        for anchor in page.anchors {
-            let y = if anchor.y > 10.0 {
+        collect_destinations(page, ids[i], Coordinates::page(page.width, page.height), dest, 0);
+    }
+    dest
+}
+
+fn collect_destinations(
+    frame: layout::Page,
+    id: isize,
+    coords: Coordinates,
+    dest: HashMap[string, string],
+    depth: isize,
+) {
+    if depth > 64 {
+        return
+    }
+    for anchor in frame.anchors {
+        let (x, y) = coords.point(
+            anchor.x,
+            if anchor.y > 10.0 {
                 anchor.y - 10.0
             } else {
                 0.0
-            };
-            let position = f"[{ids[i]} 0 R /XYZ {real(anchor.x)} {real(page.height-y)} null]";
-            dest.set("#" + anchor.label, position);
-        }
+            },
+        );
+        dest.set("#" + anchor.label, f"[{id} 0 R /XYZ {real(x)} {real(y)} null]");
     }
-    dest
+    for g in frame.groups {
+        collect_destinations(g.frame.get(), id, coords.child(g), dest, depth + 1);
+    }
 }
 
 fn named_destinations(writer: Writer, dest: HashMap[string, string]) -> string {

@@ -87,6 +87,9 @@ impl Tags {
 }
 
 struct PageContent {
+    stream: isize,
+    bookmarks: Vec[Bookmark],
+    coordinates: Coordinates,
     targets: HashMap[string, string],
     writer: Writer,
     resources: Resources,
@@ -100,16 +103,29 @@ struct PageContent {
 }
 
 impl PageContent {
+    fn reference(self: PageContent, mcid: isize) -> string {
+        if self.stream == 0 {
+            return mcid.to_string()
+        }
+        f"<< /Type /MCR /Pg {self.id} 0 R /Stm {self.stream} 0 R /MCID {mcid} >>"
+    }
+
     fn draw_before(self: PageContent, index: isize, parent: isize, kids: text::StringBuilder) {
         if let Some(batch) = self.graphics.get(index) {
             for graphic in batch {
+                if let Some(group) = graphic.group {
+                    if let Err(err) = self.group(group, parent, kids) {
+                        self.resources.failure.set(Some(err));
+                    }
+                    continue
+                }
                 if self.tags.enabled {
                     if graphic.alt == "" || parent == 0 {
                         self.commands.write_line("/Artifact BMC");
                     } else {
                         let mcid = self.mcids.len();
                         let fig = self.writer.object(
-                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K {mcid} /Alt {pdf_text(graphic.alt)} >>",
+                            f"<< /Type /StructElem /S /Figure /P {parent} 0 R /Pg {self.id} 0 R /K {self.reference(mcid)} /Alt {pdf_text(graphic.alt)} >>",
                         );
                         self.mcids.push(fig);
                         kids.write_string(f" {fig} 0 R");
@@ -196,7 +212,7 @@ impl PageContent {
                     let annot = annotation(
                         self.writer,
                         area,
-                        self.page.height,
+                        self.coordinates,
                         self.id,
                         struct_key,
                         destination,
@@ -211,11 +227,11 @@ impl PageContent {
                 if linked {
                     self.writer.define(
                         child,
-                        f"<< /Type /StructElem /S /Link /P {parent} 0 R /Pg {self.id} 0 R /K [{mcid}{refs.finish()}] >>",
+                        f"<< /Type /StructElem /S /Link /P {parent} 0 R /Pg {self.id} 0 R /K [{self.reference(mcid)}{refs.finish()}] >>",
                     );
                     kids.write_string(f" {child} 0 R");
                 } else {
-                    kids.write_string(f" {mcid}");
+                    kids.write_string(f" {self.reference(mcid)}");
                 }
             }
             if artifact {
@@ -302,6 +318,15 @@ impl PageContent {
     }
 
     fn render(self: PageContent, outlines: Vec[Bookmark]) -> string {
+        self.render_at(outlines, self.tags.document, self.tags.children)
+    }
+
+    fn render_at(
+        self: PageContent,
+        outlines: Vec[Bookmark],
+        parent: isize,
+        siblings: text::StringBuilder,
+    ) -> string {
         let mut cursor = 0;
         let mut list = 0;
         let items = text::StringBuilder::new();
@@ -313,12 +338,12 @@ impl PageContent {
             if list != 0 && (span.role != "LI" || span.start > cursor) {
                 self.writer.define(
                     list,
-                    f"<< /Type /StructElem /S /L /P {self.tags.document} 0 R /K [{items.finish()}] >>",
+                    f"<< /Type /StructElem /S /L /P {parent} 0 R /K [{items.finish()}] >>",
                 );
                 items.clear();
                 list = 0;
             }
-            self.block(cursor, span.start, "P", self.tags.document, self.tags.children);
+            self.block(cursor, span.start, "P", parent, siblings);
             if self.tags.enabled {
                 if let Some(cell) = span.cell {
                     self.table_cell(cell, span);
@@ -329,14 +354,9 @@ impl PageContent {
             let role = if span.role == "H" {
                 if span.title != "" {
                     let run = self.page.runs[span.start];
+                    let (x, y) = self.coordinates.point(run.x, run.y - run.size);
                     outlines.push(
-                        Bookmark {
-                            level: span.level,
-                            title: span.title,
-                            page: self.id,
-                            x: run.x,
-                            y: self.page.height - run.y + run.size,
-                        },
+                        Bookmark { level: span.level, title: span.title, page: self.id, x, y },
                     );
                 }
                 if span.level >= 1 && span.level <= 6 {
@@ -356,22 +376,22 @@ impl PageContent {
             if role == "LI" && self.tags.enabled {
                 if list == 0 {
                     list = self.writer.reserve();
-                    self.tags.children.write_string(f" {list} 0 R");
+                    siblings.write_string(f" {list} 0 R");
                 }
                 self.block(span.start, span.end, role, list, items);
             } else {
-                self.block(span.start, span.end, role, self.tags.document, self.tags.children);
+                self.block(span.start, span.end, role, parent, siblings);
             }
             cursor = span.end;
         }
         if list != 0 {
             self.writer.define(
                 list,
-                f"<< /Type /StructElem /S /L /P {self.tags.document} 0 R /K [{items.finish()}] >>",
+                f"<< /Type /StructElem /S /L /P {parent} 0 R /K [{items.finish()}] >>",
             );
         }
-        self.block(cursor, self.page.runs.len(), "P", self.tags.document, self.tags.children);
-        self.draw_before(self.page.runs.len(), self.tags.document, self.tags.children);
+        self.block(cursor, self.page.runs.len(), "P", parent, siblings);
+        self.draw_before(self.page.runs.len(), parent, siblings);
         if !self.tags.enabled {
             return ""
         }
@@ -380,7 +400,7 @@ impl PageContent {
             refs.write_string(f" {id} 0 R");
         }
         let key = self.tags.parent_key(f"[{refs.finish()}]");
-        if self.writer.version == "1.4" {
+        if self.stream != 0 || self.writer.version == "1.4" {
             f"/StructParents {key}"
         } else {
             f"/StructParents {key} /Tabs /S"

@@ -22,6 +22,7 @@ struct Resources {
     images: ImageBank,
     colorants: HashMap[string, isize],
     spots: Vec[isize],
+    forms: Vec[isize],
     patterns: Patterns,
 }
 
@@ -39,6 +40,7 @@ impl Resources {
             images: ImageBank::new(),
             colorants: HashMap::new(),
             spots: Vec::new(),
+            forms: Vec::new(),
             patterns: Patterns::new(),
         }
     }
@@ -93,7 +95,7 @@ impl Resources {
         }
         writer.define(
             resource_id,
-            f"<< /ColorSpace <<{spaces.finish()} >> /Pattern <<{patterns.finish()} >> /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
+            f"<< /ColorSpace <<{spaces.finish()} >> /Pattern <<{patterns.finish()} >> /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources(self.forms)} >>",
         )
     }
 }
@@ -172,7 +174,7 @@ fn write_run(
 fn annotation(
     writer: Writer,
     run: layout::TextRun,
-    height: f64,
+    coordinates: Coordinates,
     page: isize,
     parent_key: isize,
     destination: Option[string],
@@ -182,10 +184,7 @@ fn annotation(
     } else {
         ""
     };
-    let left = real(run.x);
-    let bottom = real(height - run.y - 0.22 * run.size);
-    let right = real(run.x + run.width);
-    let top = real(height - run.y + 0.8 * run.size);
+    let rect = coordinates.link_rect(run);
     let action = match destination {
         Some(position) => f"/Dest {position}",
         None => {
@@ -194,7 +193,7 @@ fn annotation(
         },
     };
     writer.object(
-        f"<< /Type /Annot /Subtype /Link /F 4 /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{left} {bottom} {right} {top}] /Border [0 0 0] {action} >>",
+        f"<< /Type /Annot /Subtype /Link /F 4 /P {page} 0 R {tags} /Contents {pdf_text(run.link)} /Rect [{rect}] /Border [0 0 0] {action} >>",
     )
 }
 
@@ -270,6 +269,7 @@ fn export_with_settings(
     let writer = Writer {
         objects: Vec::new(),
         archival: profile.archival,
+        accessible: profile.accessible,
         version: profile.version,
         pretty: attrs.get("pdf.pretty").unwrap_or("") == "true",
     };
@@ -315,6 +315,9 @@ fn export_with_settings(
         let commands = text::StringBuilder::new();
         let annotations = text::StringBuilder::new();
         let content = PageContent {
+            stream: 0,
+            bookmarks,
+            coordinates: Coordinates::page(page.width, page.height),
             writer,
             resources,
             tags,
@@ -339,24 +342,7 @@ fn export_with_settings(
         );
         kids.write_string(f" {id} 0 R");
     }
-    if let Some(err) = resources.failure.get() {
-        return Err(err)
-    }
-    if profile.archival.starts_with("a-1") && resources.alpha.len() > 0 {
-        return Err(f"{pdfformat::display(profile.archival)} error: transparency is not allowed")
-    }
-    if profile.archival.starts_with("a-1") {
-        for pattern in resources.patterns.ids {
-            if pattern.mask != 0 {
-                return Err(
-                    f"{pdfformat::display(profile.archival)} error: transparency is not allowed",
-                )
-            }
-        }
-    }
-    if profile.archival != "" || profile.accessible {
-        check_fonts(resources, profile)?;
-    }
+    check_resources(writer, resources)?;
     resources.emit(writer, resources_id);
     writer.define(tree, f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] >>");
     let (files_tree, associated) = embedded_files(writer, files, attrs);

@@ -183,8 +183,11 @@ impl ImageBank {
         Ok(())
     }
 
-    fn resources(self: ImageBank) -> string {
+    fn resources(self: ImageBank, forms: Vec[isize]) -> string {
         let entries = text::StringBuilder::new();
+        for id in forms {
+            entries.write_string(f" /G{id} {id} 0 R");
+        }
         for id in self.objects {
             entries.write_string(f" /Im{id} {id} 0 R");
         }

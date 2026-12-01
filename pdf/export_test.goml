@@ -37,6 +37,7 @@ fn coordinates_and_unicode_scalars() -> () {
     pages.push(
         layout::Page {
             transparent: false,
+            groups: Vec::new(),
             tiles: HashMap::new(),
             colors: HashMap::new(),
             paints: HashMap::new(),
@@ -89,6 +90,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         [
             layout::Page {
                 transparent: false,
+                groups: Vec::new(),
                 tiles: HashMap::new(),
                 colors: HashMap::new(),
                 paints: HashMap::new(),
@@ -147,6 +149,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
     };
     let page = layout::Page {
         transparent: false,
+        groups: Vec::new(),
         tiles: HashMap::new(),
         colors: HashMap::new(),
         paints: HashMap::new(),
@@ -230,6 +233,7 @@ fn empty_page() -> layout::Page {
         transparent: false,
         paints: HashMap::new(),
         colors: HashMap::new(),
+        groups: Vec::new(),
         tiles: HashMap::new(),
         blocks: Vec::new(),
         anchors: Vec::new(),
@@ -335,6 +339,58 @@ fn tiling_cell_uses_native_path_and_spot_colorant() {
     );
     let data = testing::expect_ok(export(Vec::from_array([page])), "tiling").as_slice();
     for text in["/PatternType 1", "/XStep 11 /YStep 12", "/Separation /Brand#20Ink /DeviceCMYK"] {
+        testing::assert(bytes::contains(data, text.to_bytes().as_slice()));
+    }
+}
+
+#[test]
+fn transformed_links_target_outer_page_and_keep_form_structure() {
+    let child = empty_page();
+    child.runs.push(
+        layout::TextRun {
+            artifact: "",
+            families: Vec::new(),
+            source_start: 0,
+            source_end: 1,
+            text: "Q",
+            x: 2.0,
+            y: 10.0,
+            width: 6.0,
+            size: 10.0,
+            bold: false,
+            italic: false,
+            mono: false,
+            math: false,
+            rtl: false,
+            math_glyph: 0,
+            fill: "#000000",
+            link: "https://example.org",
+        },
+    );
+    let parent = empty_page();
+    parent.groups.push(
+        layout::Group {
+            before: 0,
+            frame: Ref::new(child),
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 32.0,
+            f: 10.0,
+            clip_width: 40.0,
+            clip_height: 20.0,
+        },
+    );
+    let data = testing::expect_ok(export(Vec::from_array([parent])), "transformed link").as_slice();
+    for text in[
+        "/Subtype /Form",
+        "/Type /MCR",
+        "/Stm ",
+        "/Type /OBJR",
+        "/Rect [19.8 82 30 88]",
+        "/BBox [0 80 40 100]",
+    ] {
         testing::assert(bytes::contains(data, text.to_bytes().as_slice()));
     }
 }
