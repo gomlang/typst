@@ -224,3 +224,15 @@ fn explicit_classes_affect_operator_variants_and_fence_stretching() {
     testing::assert_eq(inside.ascent, outside.ascent);
     testing::assert(inside.ascent > large.ascent);
 }
+
+#[test]
+fn attachments_merge_into_free_slots_without_reversing_primes() {
+    let combined = equation("attach(a, t: b, b: c)", 10.0, true);
+    let nested = equation("attach(attach(a, t: b), b: c)", 10.0, true);
+    testing::assert_eq(nested.width, combined.width);
+    testing::assert_eq(nested.items[1].y, combined.items[1].y);
+    testing::assert_eq(nested.items[2].x, combined.items[2].x);
+    let prime_first = equation("attach(attach(a, tr: '), t: b)", 10.0, true);
+    let prime_last = equation("attach(attach(a, t: b), tr: ')", 10.0, true);
+    testing::assert(prime_first.items[1].text != prime_last.items[1].text);
+}

@@ -1,0 +1,118 @@
+package math;
+
+use module::parser;
+
+const SCRIPT_FIELDS: [string; 6] = ["t", "b", "tl", "tr", "bl", "br"];
+
+pub struct AttachmentLayer {
+    pub fields: HashMap[string, parser::Node],
+    pub prefix_prime: Option[parser::Node],
+}
+
+pub struct Attachments {
+    pub base: parser::Node,
+    layers: Vec[HashMap[string, parser::Node]],
+}
+
+pub fn attachments_of(src: string, node: parser::Node) -> Option[Attachments] {
+    let layers = Vec::new();
+    let mut base = node;
+    loop {
+        let fields = HashMap::new();
+        if base.kind == "MathAttach" && !base.children.is_empty() {
+            let mut side = "tr";
+            for i in 1..base.children.len() {
+                let child = base.children[i];
+                if child.kind == "Underscore" { side = "b"; }
+                else if child.kind == "Hat" { side = "t"; }
+                else if !ignored(child.kind) { fields.set(side, child); }
+            }
+            base = base.children[0];
+        } else if base.kind == "MathCall" && base.children.len() == 2
+            && lexeme(src, base.children[0]) == "attach" {
+            let mut body: Option[parser::Node] = None;
+            for arg in base.children[1].children {
+                if arg.kind == "Named" && arg.children.len() >= 3 {
+                    let part = arg.children[arg.children.len() - 1];
+                    if part.kind != "None" { fields.set(lexeme(src, arg.children[0]), part); }
+                } else if !ignored(arg.kind) && arg.kind != "Comma" { body = Some(arg); }
+            }
+            let Some(inner) = body else { return None };
+            base = inner;
+        } else { break; }
+        layers.push(fields);
+    }
+    Some(Attachments { base, layers })
+}
+
+impl Attachments {
+    // Each script moves into the first free slot on its side. An outer prime
+    // stays outside an earlier top attachment to preserve their visual order.
+    pub fn resolve(self: Attachments, src: string, base_limits: bool) -> Vec[AttachmentLayer] {
+        let queues: HashMap[string, Vec[(isize, parser::Node)]] = HashMap::new();
+        for side in SCRIPT_FIELDS {
+            let queue = Vec::new();
+            for i in 0..self.layers.len() {
+                if let Some(part) = self.layers[i].get(side) { queue.push((i, part)); }
+            }
+            queues.set(side, queue);
+        }
+        let layers = Vec::new();
+        for level in 0..self.layers.len() {
+            let limits = level == 0 && base_limits;
+            let fields = HashMap::new();
+            let mut prefix_prime: Option[parser::Node] = None;
+            let mut top_level = -1;
+            for side in SCRIPT_FIELDS {
+                let queue = queues.get(side).unwrap_or(Vec::new());
+                let Some((origin, part)) = queue.last() else { continue };
+                if side == "t" { top_level = origin; }
+                if side == "tr" && !limits && fields.contains("t") && (part.kind == "MathPrimes"
+                    || part.kind == "MathCall" && lexeme(src, part.children[0]) == "primes") {
+                    if top_level > origin { continue; }
+                    prefix_prime = Some(part);
+                    let _ = queue.pop();
+                    continue;
+                }
+                let _ = queue.pop();
+                fields.set(side, part);
+            }
+            if fields.len() == 0 { break; }
+            if !limits {
+                for (side, corner) in [("t", "tr"), ("b", "br")] {
+                    if !fields.contains(corner) {
+                        if let Some(part) = fields.get(side) { fields.set(corner, part); fields.remove(side); }
+                    }
+                }
+            }
+            layers.push(AttachmentLayer { fields, prefix_prime });
+        }
+        layers
+    }
+}
+
+fn layout_attachments(src: string, node: parser::Node, s: Style) -> Formula {
+    let Some(group) = attachments_of(src, node) else { return empty() };
+    let layers = group.resolve(src, takes_limits(src, group.base, s));
+    let mut base: Option[Formula] = None;
+    for layer in layers {
+        let script_part = |side: string| {
+            let Some(part) = layer.fields.get(side) else { return empty() };
+            let style = if side.starts_with("b") { cramped(script(s)) } else { script(s) };
+            supplied_script(render(src, part, style))
+        };
+        let t = script_part("t");
+        let b = script_part("b");
+        let mut tr = script_part("tr");
+        if let Some(prime) = layer.prefix_prime {
+            let prefix = render(src, prime, script(s));
+            tr = place(prefix, tr, prefix.width, 0.0);
+        }
+        let inner = match base {
+            Some(f) => f,
+            None => render(src, group.base, Style { relative_width: Some(maximum(t.width, b.width)), ..s }),
+        };
+        base = Some(six_scripts(inner, t, b, script_part("tl"), script_part("bl"), tr, script_part("br"), s));
+    }
+    match base { Some(f) => f, None => render(src, group.base, s) }
+}

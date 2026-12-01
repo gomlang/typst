@@ -199,6 +199,8 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
         "MathDelimited" if n.children.len() >= 3 => {
             marked_group(src, n.children, "", s)
         },
+        "MathAttach" => layout_attachments(src, n, s),
+        "MathCall" if n.children.len() == 2 && lexeme(src, n.children[0]) == "attach" => layout_attachments(src, n, s),
         "MathCall" if n.children.len() == 2 => call(
             src,
             lexeme(src, n.children[0]),
@@ -255,41 +257,6 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             } else {
                 fraction(top, bottom, s, true)
             }
-        },
-        "MathAttach" => {
-            let mut prime=empty();
-            let mut top = empty();
-            let mut bottom = empty();
-            let mut position = "";
-            for i in 1..n.children.len() {
-                let child = n.children[i];
-                if ignored(child.kind) {
-                    continue;
-                }
-                match child.kind {
-                    "Hat" | "Underscore" => {
-                        position = child.kind;
-                    },
-                    "MathPrimes" => {
-                        prime = primes(lexeme(src, child).byte_len(), script(s));
-                    },
-                    _ if position == "Hat" => {
-                        let f = render(src, child, script(s));
-                        top = supplied_script(f);
-                    },
-                    _ if position == "Underscore" => {
-                        bottom = supplied_script(render(src, child, cramped(script(s))));
-                    },
-                    _ => {},
-                }
-            }
-            let limits = takes_limits(src, n.children[0], s);
-            let base=render(src,n.children[0],Style{relative_width:Some(if limits {maximum(top.width,bottom.width)} else {0.0}),..s});
-            if limits {return six_scripts(base,top,bottom,empty(),empty(),prime,empty(),s)}
-            if !prime.items.is_empty() {
-                top=if top.items.is_empty() {prime} else {place(prime,top,prime.width,0.0)};
-            }
-            attachments(base, top, bottom, s, false)
         },
         "MathRoot" => {
             let mut degree = empty();

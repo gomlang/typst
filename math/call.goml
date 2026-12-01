@@ -112,15 +112,6 @@ fn takes_limits(src: string, n: parser::Node, s: Style) -> bool {
     }
 }
 
-fn named_script(src: string, group: parser::Node, key: string, s: Style) -> Formula {
-    if let Some(n) = named_node(src, group, key) {
-        if n.kind != "None" {
-            return supplied_script(render(src, n, s))
-        }
-    }
-    empty()
-}
-
 fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     let size = points(s);
     if name == "mat" || name == "vec" || name == "cases" {
@@ -280,35 +271,6 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                 }
             }
             raw
-        },
-        "attach" if args.len() > 0 => {
-            let sup = script(s);
-            let sub = cramped(sup);
-            let mut t = named_script(src, group, "t", sup);
-            let mut b = named_script(src, group, "b", sub);
-            let mut tr = named_script(src, group, "tr", sup);
-            let mut br = named_script(src, group, "br", sub);
-            if !takes_limits(src, args[0], s) {
-                if !has_attachment(tr) {
-                    tr = t;
-                    t = empty();
-                }
-                if !has_attachment(br) {
-                    br = b;
-                    b = empty();
-                }
-            }
-            let base=arg(src,args,0,Style{relative_width:Some(maximum(t.width,b.width)),..s});
-            six_scripts(
-                base,
-                t,
-                b,
-                named_script(src, group, "tl", sup),
-                named_script(src, group, "bl", sub),
-                tr,
-                br,
-                s,
-            )
         },
         "primes" if !args.is_empty() => primes(
             num::parse_int_bits(lexeme(src, args[0]), 10, 64).unwrap_or(0).to_isize(),
