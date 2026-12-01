@@ -385,6 +385,22 @@ fn decorate_accent(body: Formula, mark: string, below: bool, target: f64, shortf
     }
 }
 
+fn cancel_paint(src: string, node: parser::Node) -> string {
+    if node.kind == "Ident" || node.kind == "MathIdent" { return lexeme(src, node) }
+    if node.kind == "FuncCall" && node.children.len() == 2 && lexeme(src, node.children[0]) == "rgb" {
+        return lexeme(src, node)
+    }
+    if node.kind == "Named" {
+        if node.children.is_empty() || lexeme(src, node.children[0]) != "paint" { return "" }
+        return cancel_paint(src, node.children[node.children.len() - 1])
+    }
+    for child in node.children {
+        let paint = cancel_paint(src, child);
+        if paint != "" { return paint }
+    }
+    ""
+}
+
 fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formula {
     let size = points(s);
     let cross = named_text(src, group, "cross", "false") == "true";
@@ -415,6 +431,9 @@ fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formu
         }
     }
     let thickness = measure(named_text(src, group, "stroke", ""), size, size, 0.05 * size);
+    let paint = match named_node(src, group, "stroke") {
+        Some(node) => cancel_paint(src, node), None => "",
+    };
     let items = Vec::new();
     if !background {
         for item in body.items {
@@ -435,7 +454,7 @@ fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formu
             Item {
                 kind: "line",
                 glyph: 0,
-                text: "",
+                text: paint,
                 x: (body.width - xx) / 2.0,
                 y: (body.descent - body.ascent - dy) / 2.0,
                 width: xx,
@@ -449,5 +468,6 @@ fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formu
             items.push(item);
         }
     }
-    Formula { items, ..body }
+    let metrics = ScriptBase { ascent: body.ascent, descent: body.descent, ..script_base(body, s) };
+    Formula { items, base: Some(metrics), ..body }
 }

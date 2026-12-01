@@ -256,3 +256,12 @@ fn invisible_symbols_do_not_change_fence_selection_or_spacing() {
     testing::assert_eq(hidden.items[0].glyph, single.items[0].glyph);
     testing::assert_eq(hidden.width, single.width);
 }
+
+#[test]
+fn cancel_lines_preserve_stroke_paint_and_body_metrics() {
+    let custom = equation("cancel(b, background: #true, stroke: #(red + 3pt))", 10.0, true);
+    testing::assert_eq(custom.items[0].kind, "line");
+    testing::assert_eq(custom.items[0].text, "red");
+    testing::assert_eq(custom.items[0].size, 3.0);
+    testing::assert(match custom.base { Some(metrics) => metrics.text_like, None => false });
+}
