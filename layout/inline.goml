@@ -101,6 +101,32 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
     }
 }
 
+fn math_settings(node: document::Content, style: Style) -> HashMap[string, string] {
+    let settings=HashMap::new();
+    for (key,value) in node.attrs.entries() {settings.set(key,value);}
+    settings.set("text.top-edge",style.top_edge);
+    settings.set("text.bottom-edge",style.bottom_edge);
+    settings.set("par.leading",style.leading_rule);
+    settings
+}
+
+fn collect_display_regions(book: fonts::FontBook, node: document::Content, inherited: Style,
+                           first_height: f64, region_height: f64, output: Vec[Inline],
+                           metrics: Vec[(bool, f64)]) {
+    let mut style = styled(node, inherited);
+    record_region(node, style);
+    if attr(node, "equation.font-override", "false") != "true" { style = Style { families: Vec::new(), ..style }; }
+    let fragments = math::display_fragments(book, style.families, node.text, style.size,
+                                            math_settings(node, style), first_height, region_height);
+    for fragment in fragments {
+        if !metrics.is_empty() { output.push(control(InlineKind::Break(false), style, 0.0)); }
+        let frame = fragment.frame;
+        output.push(Inline {kind: InlineKind::Equation(frame), style, width: frame.width,
+                            ascent: frame.ascent, descent: frame.descent});
+        metrics.push((fragment.multiline, fragment.last_descent));
+    }
+}
+
 fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Style, output: Vec[Inline]) {
     let mut style = styled(node,inherited);
     record_region(node,style);
@@ -193,11 +219,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "equation" => {
             // The equation's built-in text font precedes enclosing text settings.
             if attr(node,"equation.font-override","false")!="true" {style=Style{families:Vec::new(),..style};}
-            let settings=HashMap::new();
-            for (key,value) in node.attrs.entries() {settings.set(key,value);}
-            settings.set("text.top-edge",style.top_edge);
-            settings.set("text.bottom-edge",style.bottom_edge);
-            settings.set("par.leading",style.leading_rule);
+            let settings = math_settings(node, style);
             if attr(node, "block", "false") == "true" {
                 let frame = math::equation_book(book, style.families, node.text, style.size, true, settings);
                 output.push(Inline { kind: InlineKind::Equation(frame), style,

@@ -27,7 +27,7 @@ fn append_space(line: Formula, width: f64) -> Formula {
         descent: maximum(line.descent, 0.0), ..line }
 }
 
-fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
+fn aligned_lines(rows: Vec[Vec[Formula]], s: Style) -> Vec[Formula] {
     let widths: Vec[f64] = Vec::new();
     for cells in rows {
         for i in 0..cells.len() {
@@ -35,15 +35,7 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
             else {widths[i]=maximum(widths[i],cells[i].width);}
         }
     }
-    let mut out=empty();
-    let mut previous=0.0;
-    let mut baseline=0.0;
-    let size = points(s);
-    let leading = if s.level >= 2 {
-        0.25 * size
-    } else {
-        measure(s.settings.get("par.leading").unwrap_or(""), size, size, 0.65 * size)
-    };
+    let lines: Vec[Formula] = Vec::new();
     for row in 0..rows.len() {
         let cells=rows[row];
         let mut line=empty();
@@ -61,13 +53,36 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
             line = with_width(line, x + offset + cell.width);
             x+=widths[i];
         }
-        if row>0 {baseline+=previous+leading+line.ascent;}
-        let ascent = if row == 0 { line.ascent } else { out.ascent };
+        lines.push(line);
+    }
+    lines
+}
+
+fn math_leading(s: Style) -> f64 {
+    let size = points(s);
+    if s.level >= 2 {
+        0.25 * size
+    } else {
+        measure(s.settings.get("par.leading").unwrap_or(""), size, size, 0.65 * size)
+    }
+}
+
+fn stack_lines(lines: Vec[Formula], start: isize, end: isize, leading: f64) -> Formula {
+    let mut out = empty();
+    let mut baseline = 0.0;
+    for i in start..end {
+        let line = lines[i];
+        if i > start { baseline += lines[i-1].descent + leading + line.ascent; }
+        let ascent = if i == start { line.ascent } else { out.ascent };
         let placed = place(out, line, 0.0, baseline);
         out = Formula { ascent, descent: baseline + line.descent, ..placed };
-        previous=line.descent;
     }
     out
+}
+
+fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
+    let lines = aligned_lines(rows, s);
+    stack_lines(lines, 0, lines.len(), math_leading(s))
 }
 
 fn numeric_text(value:string)->bool {
@@ -161,6 +176,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
     let mut cells:Vec[Formula]=Vec::new();
     let mut cell=empty();
     let mut previous="";
+    let mut previous_cell=0;
     let mut had_space=false;
     let mut previous_text=false;
     let mut weak_space = 0.0;
@@ -174,8 +190,8 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
             cell=empty();
             if n.kind=="Linebreak" {
                 rows.push(cells); cells=Vec::new(); previous="";
+                had_space=false; previous_text=false;
             }
-            had_space=false; previous_text=false;
             continue;
         }
         if ignored(n.kind) {
@@ -212,7 +228,8 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
         let edges=fence_edge(src,n,true);
         let mut c=if edges!="" {edges} else {node_class(src,n,f)};
         if c=="v" && pending.is_none() && (previous=="n" || previous=="a" || previous=="f" || previous=="c") {c="b";}
-        let mut gap=spacing(previous,c,s);
+        let (automatic, left_owned) = spacing(previous, c, s);
+        let mut gap = automatic;
         let differential = n.kind == "MathIdent" && (lexeme(src, n) == "dif" || lexeme(src, n) == "Dif");
         if differential && (!cell.items.is_empty() || cell.width != 0.0 || !cells.is_empty() || !rows.is_empty()) {
             let thin = points(s) / 6.0;
@@ -237,14 +254,20 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
             }
             weak_space = 0.0;
         }
-        if cell.items.len()==0 && cells.len()%2==1 {
-            let last=cells.len()-1;
-            cells[last]=with_width(cells[last],cells[last].width+gap);
-            gap=0.0;
+        if gap != 0.0 && previous != "" && previous_cell < cells.len() {
+            // Right spacing stays with its operator even across empty columns.
+            // Left spacing on an infix at the start of a left-aligned column
+            // is transferred to the adjacent right-aligned column.
+            if left_owned || cells.len() % 2 == 1 && (c == "r" || c == "b") {
+                let target = if left_owned { previous_cell } else { cells.len() - 1 };
+                cells[target] = append_space(cells[target], gap);
+                gap = 0.0;
+            }
         }
         let first = cell.items.is_empty() && cell.width == 0.0 && gap == 0.0 && paragraph.is_none();
         cell = append_fragment(cell, f, cell.width + gap, first, s);
         previous=if edges!="" {fence_edge(src,n,false)} else {c};
+        previous_cell=cells.len();
         previous_text=text;had_space=false;
     }
     if weak_space != 0.0 { cell = append_space(cell, weak_space); }

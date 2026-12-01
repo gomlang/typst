@@ -498,6 +498,7 @@ fn paragraph(
     marker: string,
 ) {
     let items: Vec[Inline] = Vec::new();
+    let equation_regions: Vec[(bool, f64)] = Vec::new();
     let numbered_heading = node.kind == "heading" && node.attrs.contains("number");
     if node.kind == "par" || node.kind == "heading" || node.kind == "item" {
         for i in 0..node.children.len() {
@@ -511,6 +512,13 @@ fn paragraph(
         if node.text != "" {
             words(flow.book, node.text, style, items, false);
         }
+    } else if node.kind == "equation" && attr(node, "block", "false") == "true" {
+        let breakable = attr(node, "block.breakable", "false") == "true" && !flow.geometry.fit_height;
+        let gap = if !flow.used.get() { 0.0 } else if flow.block_gap.get() { flow.gap.get() }
+                  else { max_length(above, flow.gap.get()) };
+        collect_display_regions(flow.book, node, style,
+            if breakable { flow.room() - gap } else { 1.0e100 },
+            if breakable { flow.region_height } else { 1.0e100 }, items, equation_regions);
     } else {
         collect_inline(flow.book, node, style, items);
     }
@@ -616,9 +624,22 @@ fn paragraph(
     }
     let mut new_span = true;
     for i in 0..lines.len() {
-        let line = if number == "" { lines[i] } else {
-            Line { ascent: max_length(lines[i].ascent, number_ascent),
-                descent: max_length(lines[i].descent, number_descent), ..lines[i] }
+        if i > 0 && !equation_regions.is_empty() {
+            let old_count = flow.pages.len();
+            flow.next_region();
+            if flow.pages.len() != old_count { paragraph.set(true); new_span = true; }
+        }
+        let original = lines[i];
+        let number_align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
+        let number_y = if number != "" && i < equation_regions.len() && equation_regions[i].0 {
+            if number_align.contains("top") { original.ascent }
+            else if number_align.contains("bottom") { original.ascent + original.descent - equation_regions[i].1 }
+            else { (original.ascent + original.descent - number_ascent - number_descent) / 2.0 + number_ascent }
+        } else { original.ascent };
+        let excess_above = if number == "" { 0.0 } else { max_length(0.0, number_ascent - number_y) };
+        let line = if number == "" { original } else {
+            Line { ascent: original.ascent + excess_above,
+                descent: max_length(original.descent, number_y + number_descent - original.ascent), ..original }
         };
         let gap = if !flow.used.get() {
             0.0
@@ -686,7 +707,7 @@ fn paragraph(
         } else {
             marker
         };
-        if i == 0 && annotation != "" {
+        if (i == 0 || !equation_regions.is_empty()) && annotation != "" {
             let w = if number != "" { number_width } else { measured(flow.book, annotation, style).width };
             let align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
             let x = if number == "" {
@@ -714,7 +735,7 @@ fn paragraph(
                     source_end: node.end,
                     text: annotation,
                     x,
-                    y: flow.cursor.get() + line.ascent,
+                    y: flow.cursor.get() + excess_above + number_y,
                     width: w,
                     size: style.size,
                     bold: style.bold,

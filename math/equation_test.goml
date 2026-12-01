@@ -269,3 +269,18 @@ fn cancel_lines_preserve_stroke_paint_and_body_metrics() {
     testing::assert_eq(line.text, "rgb(\"#ff4136\")");
     testing::assert_eq(line.size, 3.0);
 }
+
+#[test]
+fn display_fragments_preserve_columns_and_restart_at_the_first_row_baseline() {
+    let book = fonts::FontBook::system();
+    let source = "x &= 1 \\ 123 &= 2 \\ y &= 3";
+    let fragments = display_fragments(book, Vec::new(), source, 10.0, HashMap::new(), 8.0, 50.0);
+    testing::assert_eq(fragments.len(), 2);
+    testing::assert(!fragments[0].multiline && fragments[1].multiline);
+    let first = fragments[0].frame;
+    let next = fragments[1].frame;
+    testing::assert_eq(first.width, next.width);
+    testing::assert_eq(first.items[1].x, next.items[3].x);
+    testing::assert_eq(first.items[1].y, next.items[3].y);
+    testing::assert(next.items[next.items.len()-1].y > 0.0);
+}

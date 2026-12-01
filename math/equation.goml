@@ -74,31 +74,23 @@ fn ignored(kind: string) -> bool {
     }
 }
 
-fn spacing(left: string, right: string, s: Style) -> f64 {
-    if left == "" || right == "p" {
-        return 0.0
-    }
+// The boolean identifies spacing attached to the item on the left. It also
+// determines which alignment column receives the space when a pair straddles &.
+fn spacing(left: string, right: string, s: Style) -> (f64, bool) {
     let size = points(s);
-    if left == "p" && s.level < 2 {
-        return size / 6.0
-    }
-    if left=="o" || right=="c" {return 0.0}
-    if left == "r" && right == "r" {
-        return 0.0
-    }
+    if left == "" || right == "p" { return (0.0, false) }
+    if left == "p" && s.level < 2 { return (size / 6.0, true) }
+    if left == "o" || right == "c" || (left == "r" && right == "r") { return (0.0, false) }
     if (left == "r" || right == "r") && s.level < 2 {
-        return size * 5.0 / 18.0
+        return (size * 5.0 / 18.0, left == "r")
     }
     if (left == "b" || right == "b") && s.level < 2 {
-        return size * 2.0 / 9.0
+        return (size * 2.0 / 9.0, left == "b")
     }
-    if left == "l" && (right == "o" || right == "f") {
-        return 0.0
-    }
-    if left == "l" || right == "l" {
-        return size / 6.0
-    }
-    0.0
+    if left == "l" && (right == "o" || right == "f") { return (0.0, false) }
+    if left == "l" || right == "l" { return (size / 6.0, left == "l") }
+    // A literal space between spaced items follows the left item.
+    return (0.0, true)
 }
 
 fn fence(body: Formula, left: string, right: string, s: Style) -> Formula {
@@ -343,6 +335,47 @@ pub fn equation_styled(face:fonts::Face,source:string,size:f64,display:bool,sett
 
 pub fn equation_book(book:fonts::FontBook,families:Vec[string],source:string,size:f64,display:bool,settings:HashMap[string,string])->Formula {
     styled_in(book,book.math_face_with(families),source,size,display,settings)
+}
+
+pub struct DisplayFragment {
+    pub frame: Formula,
+    pub multiline: bool,
+    pub last_descent: f64,
+}
+
+// The alignment columns are shared across the complete equation. Each region
+// starts at its first row's top and uses that row's baseline.
+pub fn display_fragments(book: fonts::FontBook, families: Vec[string], source: string, size: f64,
+                         settings: HashMap[string, string], first_height: f64,
+                         region_height: f64) -> Vec[DisplayFragment] {
+    let s = equation_style(book, book.math_face_with(families), size, true, settings);
+    let node = parser::parse_math(source);
+    let lines = aligned_lines(row_parts(source, node.children, s, false), s);
+    let leading = math_leading(s);
+    let mut width = 0.0;
+    for line in lines { width = maximum(width, line.width); }
+    let frames: Vec[DisplayFragment] = Vec::new();
+    let mut start = 0;
+    let mut room = first_height;
+    while start < lines.len() {
+        let mut end = start + 1;
+        let mut h = lines[start].ascent + lines[start].descent;
+        if h > room { room = region_height; }
+        while end < lines.len() {
+            let next = h + leading + lines[end].ascent + lines[end].descent;
+            if next > room { break; }
+            h = next;
+            end += 1;
+        }
+        frames.push(DisplayFragment {
+            frame: with_width(stack_lines(lines, start, end, leading), width),
+            multiline: end > start + 1,
+            last_descent: lines[end-1].descent,
+        });
+        start = end;
+        room = region_height;
+    }
+    frames
 }
 
 fn styled_in(

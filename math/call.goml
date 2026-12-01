@@ -147,7 +147,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                     den = place(
                         den,
                         arg(src, args, i, den_style),
-                        den.width + spacing("p", "n", den_style),
+                        den.width + spacing("p", "n", den_style).0,
                         0.0,
                     );
                 }
