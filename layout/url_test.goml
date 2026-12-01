@@ -18,3 +18,11 @@ fn url_schemes_replace_unicode_breaks_without_forcing_trailing_breaks() {
     }
     testing::assert_eq(parts.join("|"), "X |http:|/|/|1|host/|ABC|123, |Y");
 }
+
+#[test]
+fn ip_host_stays_with_a_scheme_inside_a_word() {
+    let source = "Ähmhttp://127.0.0.1:8080/lorem_ipsum_";
+    let (points, ranges) = tailor_urls(source, unicode_text::line_breaks(source));
+    testing::assert_eq(ranges.len(), 0);
+    testing::assert_eq(points[0].offset, source.find("lorem").unwrap_or(-1));
+}

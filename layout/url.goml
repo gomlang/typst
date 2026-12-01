@@ -18,7 +18,7 @@ fn next_scheme(source: string, start: isize) -> Option[(isize,isize)] {
         if !ascii_letter(b) && !ascii_digit(b) && b != 43 && b != 45 && b != 46 { break; }
         i -= 1;
     }
-    Some((i, start + at + 3))
+    Some((i, start + at))
 }
 
 enum UrlClass { Letter, Digit, Open, Other }
@@ -83,6 +83,13 @@ fn tailor_urls(source: string, breaks: Vec[LineBreak]) -> (Vec[LineBreak], Vec[(
         }
         if index < breaks.len() {
             let point = breaks[index];
+            // The upstream segmenter keeps a slash with a following digit,
+            // including an IP host when no preceding break exposed its scheme.
+            if point.offset < source.byte_len() && point.offset > 0
+                && source.byte_get(point.offset - 1) == 47 && ascii_digit(source.byte_get(point.offset)) {
+                index += 1;
+                continue;
+            }
             out.push(point);
             offset = point.offset;
             index += 1;
