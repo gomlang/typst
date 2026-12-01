@@ -2,13 +2,97 @@ package eval;
 
 use module::bibliography;
 use module::parser::{Node};
+use module::parser;
+use module::syntax;
 use module::values;
 use module::values::{Value, Entry, Element};
+
+fn deprecated_csl_style(name: string) -> string {
+    match name {
+        "chicago-fullnotes" => "chicago-notes",
+        "modern-humanities-research-association" => "modern-humanities-research-association-notes",
+        "council-of-science-editors" => "cse-citation-sequence-brackets-8th-edition",
+        "council-of-science-editors-author-date" => "cse-name-year",
+        "modern-language-association-8" | "mla-8" => "modern-language-association",
+        "vancouver" => "nlm-citation-sequence",
+        "vancouver-superscript" => "nlm-citation-sequence-superscript",
+        _ => "",
+    }
+}
+
+fn citation_arg(node: Node, source: string, key: string) -> Node {
+    for part in node.children {
+        if part.kind != "Args" {
+            continue;
+        }
+        for arg in significant(part) {
+            if arg.kind == "Named" {
+                let fields = significant(arg);
+                if fields.len() > 1 && fields[0].end <= source.len()
+                    && spelling(source, fields[0]) == key {
+                    return fields[fields.len() - 1];
+                }
+            } else if key == "" {
+                return arg;
+            }
+        }
+    }
+    node
+}
+
+fn cite_label_error(node: Node, s: string) -> Error {
+    let location = citation_arg(node, "", "");
+    let err = error(location, "expected label, found string");
+    let mut literal = s != "";
+    for c in s.chars() {
+        if !syntax::is_id_continue(c) && c != '.' && c != ':' {
+            literal = false;
+            break;
+        }
+    }
+    let hint = "use "
+        + (if literal {
+            "`<" + s + ">` or "
+        } else {
+            ""
+        })
+        + "`label("
+        + values::repr(Value::Str(s))
+        + ")` to create a label";
+    err.hints.push(Diagnostic { start: location.start, end: location.end, message: hint });
+    err
+}
 
 impl Vm {
     pub fn citation_style_source(self: Vm, node: Node, value: Value) -> Result[Value, Error] {
         match value {
             Value::Str(path) => {
+                let replacement = deprecated_csl_style(path);
+                if replacement != "" {
+                    if let Some(report) = self.reporter {
+                        let source = self.sources.get(self.origin).unwrap_or("");
+                        let span = citation_arg(node, source, "style");
+                        let message = "style `" + values::repr(value)
+                            + "` has been deprecated in favor of `"
+                            + values::repr(Value::Str(replacement))
+                            + "`";
+                        report(
+                            self.origin,
+                            source,
+                            Vec::from_array(
+                                [
+                                    parser::Diagnostic {
+                                        is_error: false,
+                                        start: span.start,
+                                        end: span.end,
+                                        message,
+                                        hints: Vec::new(),
+                                    },
+                                ],
+                            ),
+                        );
+                    }
+                }
                 let names = path.split("/");
                 if names[names.len() - 1].contains(".") {
                     return Ok(Value::Bytes(self.read_bytes(node, self.origin, path)?))

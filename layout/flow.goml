@@ -822,11 +822,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 let key = attr(child, "bibliography-link", attr(child, "key", ""));
                 let n = attr(child, "number", "");
                 let entry = document::Content { kind: "item", ..child };
-                let marker = if n == "" {
-                    ""
-                } else {
-                    "[" + n + "]"
-                };
+                let marker = attr(child, "prefix", if n == "" { "" } else { "[" + n + "]" });
                 let gap = if marker == "" {
                     0.0
                 } else {

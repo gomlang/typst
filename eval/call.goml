@@ -282,6 +282,9 @@ impl Vm {
         if file_function(name) {
             return self.file_call(node, name, pos, named);
         }
+        if name == "cite" && pos.len() == 1 {
+            if let Value::Str(key) = pos[0] {return Err(cite_label_error(node,key));}
+        }
         let value = library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))?;
         if name == "cite" {
             if let Value::Content(elements) = value {

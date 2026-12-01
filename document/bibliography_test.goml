@@ -78,3 +78,23 @@ fn citation_style_files_and_ibid_history() -> () {
     bibliography_rows(doc.body, "footnote", rows);
     testing::assert_eq(rows.join(";"), "=First;=p5;=again");
 }
+
+#[test]
+fn deprecated_style_warning_selects_the_style_argument() -> () {
+    let spans: Vec[string] = Vec::new();
+    let vm = document_vm(Vec::new()).reporting(
+        |_, source, diagnostics| {
+            for d in diagnostics {
+                if !d.is_error {
+                    spans.push(source.byte_slice(d.start, d.end) + "=" + d.message);
+                }
+            }
+        },
+    );
+    let src = "#cite(<a>,style:\"chicago-fullnotes\")\n#bibliography(bytes(\"@book{a,title={First}}\"))";
+    let _ = testing::expect_ok(compile_measured(src, vm, "paged", None), "compile deprecated style");
+    testing::assert_eq(
+        spans.join(""),
+        "\"chicago-fullnotes\"=style `\"chicago-fullnotes\"` has been deprecated in favor of `\"chicago-notes\"`",
+    );
+}

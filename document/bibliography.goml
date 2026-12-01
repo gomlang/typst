@@ -153,7 +153,7 @@ fn cite_key(node: Content) -> string {
     if node.kind == "cite" {
         return attribute(node, "key", "")
     }
-    if node.kind == "ref" {
+    if node.kind == "ref" && node_property(node,"form","normal")!="page" {
         return attribute(node, "target", node.text)
     }
     ""
@@ -163,7 +163,16 @@ fn cite_owner(node: Content, w: Works, key: string, cursor: isize) -> Result[isi
     if let Some(owner) = node.attrs.get("selected-bibliography") {
         let i = num::parse_int_bits(owner, 10, 64).unwrap_or(0).to_isize();
         if values::lookup(w.dictionaries[i], key).is_none() {
-            return Err(at(node, f"key `{key}` does not exist in the bibliography"));
+            let err = at(node, f"key `{key}` does not exist in the bibliography");
+            let bib = w.nodes[i];
+            err.hints.push(
+                eval::Diagnostic {
+                    start: bib.start,
+                    end: bib.end,
+                    message: "the citation was assigned to this bibliography",
+                },
+            );
+            return Err(err);
         }
         return Ok(i);
     }
@@ -218,7 +227,7 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
         if !seen {
             cited.push(key);
         }
-    } else if node.kind == "cite" {
+    } else if node.kind == "cite" || node.kind == "ref" && w.keys.contains(key) {
         let message = if w.nodes.is_empty() {
             "the document does not contain a bibliography"
         } else if w.keys.contains(key) {
@@ -228,7 +237,20 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
         } else {
             f"citation key `{key}` is not present in any bibliography"
         };
-        return Err(at(node, message));
+        let err = at(node, message);
+        if let Some(owners) = w.keys.get(key) {
+            for index in owners {
+                let bib = w.nodes[index];
+                err.hints.push(
+                    eval::Diagnostic {
+                        start: bib.start,
+                        end: bib.end,
+                        message: f"a bibliography containing the key `{key}` exists, but its `target` excludes this citation",
+                    },
+                );
+            }
+        }
+        return Err(err);
     }
     for c in node.children {
         record_cites(c, w, cursor)?;
@@ -331,40 +353,23 @@ fn render_bibliography(node: Content, w: Works) -> Content {
         if i >= w.nodes.len() {
             return node
         }
-        let order = w.cited[i].copy();
-        if node_property(node, "full", "false") == "true" {
-            for e in w.dictionaries[i] {
-                let mut seen = false;
-                for key in order {
-                    if key == e.key {
-                        seen = true;
-                        break
-                    }
-                }
-                if !seen {
-                    order.push(e.key);
-                }
-            }
-        }
+        let order = w.cited[i];
         let children = Vec::new();
-        let title = node_property(node, "title", "auto");
-        if title != "none" {
-            let name = if title == "auto" {
-                localized_name(
+        let title = values::lookup(node.fields, "title").unwrap_or(
+            values::lookup(node.fields, "bibliography.title").unwrap_or(Value::Auto),
+        );
+        if !values::equal(title, Value::None) {
+            let parts = if values::equal(title, Value::Auto) {
+                let name = localized_name(
                     "bibliography",
                     attribute(node, "text.lang", "en"),
                     attribute(node, "text.region", ""),
-                )
+                );
+                Vec::from_array([leaf(name, node)])
             } else {
-                title
+                displayed(title, node.start, node.end)
             };
-            let h = content(
-                "heading",
-                "",
-                Vec::from_array([leaf(name, node)]),
-                node.start,
-                node.end,
-            );
+            let h = content("heading", "", parts, node.start, node.end);
             for (k, v) in node.attrs.entries() {
                 if k.starts_with("heading.") || k.starts_with("text.") {
                     h.attrs.set(k, v);
@@ -382,7 +387,6 @@ fn render_bibliography(node: Content, w: Works) -> Content {
         if csl::attr(style.bibliography, "hanging-indent", "false") == "true" {
             node.attrs.set("hanging-indent", "true");
         }
-        sort_bibliography(order, style, w.dictionaries[i], node);
         for j in 0..order.len() {
             let key = order[j];
             let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
@@ -417,6 +421,9 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
     for node in nodes {
         find_bibliographies(node, w);
     }
+    if !w.keys.is_empty() {
+        check_ambiguous_citations(nodes,w)?;
+    }
     select_targets(nodes, w)?;
     let cursor = Ref::new(0);
     for n in nodes {
@@ -425,7 +432,13 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
     let offsets: HashMap[string, isize] = HashMap::new();
     for i in 0..w.nodes.len() {
         let node = w.nodes[i];
-        let group = node_property(node, "group", "auto");
+        let group = match values::lookup(node.fields, "group").unwrap_or(
+            values::lookup(node.fields, "bibliography.group").unwrap_or(Value::Auto),
+        ) {
+            Value::Str(name) => "named:" + name,
+            Value::None => "none",
+            _ => "auto",
+        };
         let offset = if group == "none" {
             0
         } else {
@@ -434,6 +447,22 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         w.offsets.push(offset);
         let style = csl_style(node)?;
         w.styles.push(style);
+        let order = w.cited[i];
+        if node_property(node, "full", "false") == "true" {
+            for e in w.dictionaries[i] {
+                let mut seen = false;
+                for key in order {
+                    if key == e.key {
+                        seen = true;
+                        break
+                    }
+                }
+                if !seen {
+                    order.push(e.key);
+                }
+            }
+        }
+        sort_bibliography(order, style, w.dictionaries[i], node);
         if group != "none"
             && (csl_numbered(style, csl::child(style.citation, "layout"), 0)
                 || csl_numbered(style, csl::child(style.bibliography, "layout"), 0)) {
