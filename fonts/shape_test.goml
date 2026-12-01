@@ -73,3 +73,14 @@ fn tracking_preserves_ligatures_and_attached_marks() {
     testing::assert_eq(spaced[1].x_offset, mark_offset);
     testing::assert_eq(spaced[1].advance, 2.0);
 }
+
+#[test]
+fn tracking_stops_at_a_change_of_shaping_script() {
+    let book = FontBook::system();
+    let glyphs = book.shape("yӛs", 10.0, false, false, false);
+    let first = glyphs[0].advance;
+    let second = glyphs[1].advance;
+    let result = track_glyphs(glyphs, "yӛs", false, 2.0);
+    testing::assert_eq(result[0].advance, first);
+    testing::assert_eq(result[1].advance, second);
+}

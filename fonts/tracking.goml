@@ -9,11 +9,16 @@ pub fn track_glyphs(glyphs: Vec[ShapedGlyph], source: string, rtl: bool, trackin
     let boundaries = unicode_text::grapheme_boundaries(source);
     let mut boundary = 0;
     let mut offset = 0;
+    let mut script = "latn";
     for logical in 0..glyphs.len() - 1 {
         let index = if rtl { glyphs.len() - logical - 1 } else { logical };
-        offset += glyphs[index].text.byte_len();
+        let text = glyphs[index].text;
+        for c in text.chars() { script = script_for(c.to_u32().to_isize(), script); }
+        offset += text.byte_len();
         while boundary < boundaries.len() && boundaries[boundary] < offset { boundary += 1; }
-        if boundary < boundaries.len() && boundaries[boundary] == offset {
+        let next = glyphs[if rtl { index-1 } else { index+1 }];
+        let Some((c, _)) = next.text.decode_at(0) else { continue };
+        if script_for(c.to_u32().to_isize(), script) == script && boundary < boundaries.len() && boundaries[boundary] == offset {
             let left = if rtl { index - 1 } else { index };
             let glyph = glyphs[left];
             glyphs[left] = ShapedGlyph { advance: glyph.advance + tracking, ..glyph };
