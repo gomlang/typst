@@ -110,15 +110,10 @@ impl Vm {
     }
 
     fn capture(self: Vm, source: string, name: string, params: Vec[Parameter], body: Node) -> Value {
-        let captures = Scope::new();
-        for scope in self.scopes {
-            for entry in scope.entries() {
-                captures.set(entry.key, entry.value);
-            }
-        }
+        let captures = capture_scope(self, source, name, params, body);
         let index = self.closures.len();
         self.closures.push(Closure { origin: self.origin, name, source, params, body, captures });
-        Value::Func(index)
+        values::function(index, name)
     }
 
     fn call_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
@@ -159,7 +154,7 @@ impl Vm {
             if let Value::Module(_) = receiver {
                 let v = at(field[2], values::field(receiver, name))?;
                 match v {
-                    Value::Symbol(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
+                    Value::PluginFunc(_) | Value::Symbol(_) | Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
                         node,
                         v,
                         args,
@@ -183,11 +178,12 @@ impl Vm {
 
     fn invoke_args(self: Vm, node: Node, callee: Value, args: Arguments) -> Result[Value, Error] {
         match callee {
+            Value::PluginFunc(f) => plugin_call(node, f.get(), args.pos, args.named, false),
             Value::Symbol(sym) => at(node, library::symbol_call(sym, args.pos, args.named)),
             Value::Type(name) => self.invoke_native(node, name, args),
             Value::Builtin(name) => self.invoke_native(node, name, args),
-            Value::Func(id) if id < 0 => self.invoke_partial(node, id, args),
-            Value::Func(id) => self.invoke_closure(node, id, args),
+            Value::Func(f) if f.id < 0 => self.invoke_partial(node, f.id, args),
+            Value::Func(f) => self.invoke_closure(node, f.id, args),
             _ => Err(error(node, "expected function, found " + values::type_name(callee))),
         }
     }
@@ -196,6 +192,8 @@ impl Vm {
         let pos = args.pos;
         let named = args.named;
         match name {
+            "plugin" => self.load_plugin(node, pos, named),
+            "plugin.transition" => plugin_transition(node, pos, named),
             "state" => {
                 if pos.len() < 1 || pos.len() > 2 || named.len() != 0 {
                     return Err(error(node, "expected state key and optional initial value"))
@@ -229,6 +227,7 @@ impl Vm {
                     _ => Err(error(node, "expected string or locatable selector")),
                 }
             },
+            "datetime.today" => at(node, values::today(self.clock, pos, named)),
             "here" => self.inspect_at(node, "here", Value::None, pos, named),
             "locate" => self.inspect_at(node, "locate", Value::None, pos, named),
             "target" => {
@@ -322,7 +321,7 @@ impl Vm {
             ..self,
         };
         if closure.name != "" {
-            child.define(closure.name, Value::Func(id));
+            child.define(closure.name, values::function(id, closure.name));
         }
         let mut i = 0;
         let used: HashMap[string, bool] = HashMap::new();

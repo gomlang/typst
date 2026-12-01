@@ -23,7 +23,8 @@ pub enum Value {
     State(string, Vec[Value]),
     Counter(Vec[Value]),
     Location(string),
-    Func(isize),
+    Func(Function),
+    PluginFunc(Ref[PluginFunction]),
     Builtin(string),
     Selector(string, Vec[Entry]),
     Module(Ref[Module]),
@@ -78,7 +79,7 @@ pub fn type_name(v: Value) -> string {
         Value::State(_, _) => "state",
         Value::Counter(_) => "counter",
         Value::Location(_) => "location",
-        Value::Func(_) => "function",
+        Value::Func(_) | Value::PluginFunc(_) => "function",
         Value::Builtin(_) => "function",
         Value::Selector(_, _) => "selector",
         Value::Type(_) => "type",
@@ -232,6 +233,7 @@ fn entries_repr(entries: Vec[Entry]) -> Vec[string] {
 }
 
 fn content_repr(nodes: Vec[Element]) -> string {
+    if nodes.is_empty() {return "[]"}
     let parts = Vec::new();
     for node in nodes {
         if node.name == "text" || node.name == "symbol" {
@@ -280,11 +282,12 @@ pub fn repr(v: Value) -> string {
         } else {
             s
         },
+        Value::PluginFunc(f) => f.get().name,
         Value::Builtin(s) => s,
         Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
         Value::Module(m) => "<module " + m.get().name + ">",
         Value::Args(items) => arguments_repr(items),
-        Value::Func(_) => "(..) => ..",
+        Value::Func(f) => if f.name=="" {"(..) => .."} else {f.name},
         Value::Length(p, e) => length_repr(p, e),
         Value::Relative(r, p, e) => unit_repr(r * 100.0, "%", 100.0) + " + " + length_repr(p, e),
         Value::Ratio(r) => unit_repr(r * 100.0, "%", 100.0),

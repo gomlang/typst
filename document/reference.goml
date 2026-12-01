@@ -13,7 +13,7 @@ struct RefIndex {
 }
 
 fn at(node: Content, message: string) -> eval::Error {
-    eval::Error { start: node.start, end: node.end, message }
+    eval::diagnostic(node.start, node.end, message)
 }
 
 fn text_value(node: Content) -> string {

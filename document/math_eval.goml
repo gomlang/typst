@@ -13,7 +13,7 @@ struct MathValue {
 }
 
 fn math_error(node: Node, message: string) -> eval::Error {
-    eval::Error {start:node.start,end:node.end,message}
+    eval::diagnostic(node.start, node.end, message)
 }
 
 fn math_content(source: string, elements: Vec[Element]) -> MathValue {

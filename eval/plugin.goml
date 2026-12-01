@@ -1,0 +1,89 @@
+package eval;
+
+use module::plugin;
+use module::values;
+use module::values::{Value, Entry};
+use module::parser::{Node};
+
+fn plugin_call(
+    node: Node,
+    f: values::PluginFunction,
+    pos: Vec[Value],
+    named: Vec[Entry],
+    transition: bool,
+) -> Result[Value, Error] {
+    if named.len() > 0 {
+        return Err(error(node, "unexpected argument: " + named[0].key));
+    }
+    let args = Vec::new();
+    let offset = if transition {
+        1
+    } else {
+        0
+    };
+    let mut nodes = Vec::new();
+    for child in node.children {
+        if child.kind == "Args" {
+            nodes = significant(child);
+        }
+    }
+    let mut failure: Option[Error] = None;
+    for i in 0..pos.len() {
+        let v = pos[i];
+        if let Value::Bytes(bytes) = v {
+            args.push(bytes);
+            continue;
+        }
+        let found = match v {
+            Value::Bool(_) => "boolean",
+            Value::Int(_) => "integer",
+            Value::Str(_) => "string",
+            _ => values::type_name(v),
+        };
+        let at = if nodes.len() == pos.len() + offset {
+            nodes[i + offset]
+        } else {
+            node
+        };
+        let message = "expected bytes, found " + found;
+        if let Some(first) = failure {
+            first.secondary.push(Diagnostic { start: at.start, end: at.end, message });
+        } else {
+            failure = Some(error(at, message));
+        }
+    }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    at(node, (f.invoke)(args, transition))
+}
+
+fn plugin_transition(node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+    if pos.len() == 0 {
+        return Err(error(node, "missing argument: func"));
+    }
+    let Value::PluginFunc(f) = pos[0] else {
+        return Err(error(node, "expected plugin function"));
+    };
+    plugin_call(node, f.get(), pos.slice(1, pos.len()).to_vec(), named, true)
+}
+
+impl Vm {
+    fn load_plugin(self: Vm, node: Node, pos: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+        if pos.len() == 0 {
+            return Err(error(node, "missing argument: source"));
+        }
+        if pos.len() > 1 || named.len() > 0 {
+            return Err(error(node, "unexpected argument"));
+        }
+        let bytes = match pos[0] {
+            Value::Bytes(data) => data,
+            Value::Str(path) => self.read_bytes(node, self.origin, path)?,
+            Value::Path(root, path) => self.read_bytes(node, root, path)?,
+            v => return Err(
+                error(node, "expected path, string, or bytes, found " + values::type_name(v)),
+            ),
+        };
+        at(node, plugin::load(bytes))
+    }
+}

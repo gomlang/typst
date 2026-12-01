@@ -56,7 +56,8 @@ pub fn equal(a: Value, b: Value) -> bool {
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Label(x), Value::Label(y)) => x == y,
-        (Value::Func(x), Value::Func(y)) => x == y,
+        (Value::PluginFunc(a), Value::PluginFunc(b)) => a.get().identity == b.get().identity && a.get().name == b.get().name,
+        (Value::Func(x), Value::Func(y)) => x.id == y.id,
         (Value::Type(x), Value::Type(y)) => x == y,
         (Value::Builtin(x), Value::Builtin(y)) => x == y,
         (Value::Content(x), Value::Content(y)) => elements_equal(x, y),
@@ -77,7 +78,7 @@ pub fn equal(a: Value, b: Value) -> bool {
             let (bx, bn) = argument_parts(b);
             equal(Value::Array(ax), Value::Array(bx)) && entries_equal(an, bn)
         },
-        (Value::Module(a), Value::Module(b)) => ptr_eq(a, b),
+        (Value::Module(a), Value::Module(b)) => ptr_eq(a, b) || (a.get().plugin_id != "" && a.get().plugin_id == b.get().plugin_id),
         _ => match (quantity(a), quantity(b)) {
             (Option::Some(x), Option::Some(y)) => {
                 let compatible = x.kind == y.kind || (scalar(x.kind) && scalar(y.kind))

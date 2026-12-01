@@ -1,15 +1,26 @@
 package values;
 
+pub struct PluginFunction {
+    pub name: string,
+    pub identity: string,
+    pub invoke: (Vec[Vec[byte]], bool) -> Result[Value, string],
+}
+
 pub struct Module {
+    pub plugin_id: string,
     pub name:string,
     pub fields:Vec[Entry],
     pub body:Vec[Element],
 }
 
 pub fn builtin_module(name:string,fields:Vec[Entry])->Value {
-    Value::Module(Ref::new(Module{name,fields,body:Vec::new()}))
+    Value::Module(Ref::new(Module{plugin_id:"",name,fields,body:Vec::new()}))
+}
+
+pub fn plugin_module(plugin_id:string, fields:Vec[Entry])->Value {
+    Value::Module(Ref::new(Module{plugin_id,name:"",fields,body:Vec::new()}))
 }
 
 pub fn file_module(name:string,fields:Vec[Entry],body:Vec[Element])->Value {
-    Value::Module(Ref::new(Module{name,fields,body}))
+    Value::Module(Ref::new(Module{plugin_id:"",name,fields,body}))
 }

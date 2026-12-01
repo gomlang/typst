@@ -1,0 +1,74 @@
+package plugin;
+
+use ecosystem::wasm;
+use module::values;
+use std::bytes;
+use std::crypto::hash;
+
+struct Plugin {
+    module: wasm::Module,
+    snapshot: Option[Vec[byte]],
+    identity: string,
+}
+
+pub fn load(input: Vec[byte]) -> Result[values::Value, string] {
+    let module = wasm::Module::new(input.as_slice()).map_err(
+        |e| "failed to load WebAssembly module (" + e.to_string() + ")",
+    )?;
+    instantiate(module)?;
+    Ok(
+        as_module(
+            Plugin { module, snapshot: None, identity: hash::sha256(bytes::Bytes::from_vec(input)) },
+        ),
+    )
+}
+
+fn as_module(plugin: Plugin) -> values::Value {
+    let fields = Vec::new();
+    for name in plugin.module.exports() {
+        if plugin.module.export_function_type_index(name).is_some() {
+            let f = values::PluginFunction {
+                name,
+                identity: plugin.identity,
+                invoke: |args, change| execute(plugin, name, args, change),
+            };
+            fields.push(values::Entry { key: name, value: values::Value::PluginFunc(Ref::new(f)) });
+        }
+    }
+    values::plugin_module(plugin.identity, fields)
+}
+
+fn execute(plugin: Plugin, name: string, args: Vec[Vec[byte]], transition: bool) -> Result[
+    values::Value,
+    string,
+] {
+    let runtime = instantiate(plugin.module)?;
+    if let Some(snapshot) = plugin.snapshot {
+        let pages = (snapshot.len() / 65536).to_u32();
+        if pages > runtime.memory.pages()
+            && runtime.memory.grow(pages - runtime.memory.pages()).is_none() {
+            return Err("failed to restore plugin memory");
+        }
+        runtime.memory.write(0, snapshot.as_slice()).map_err(|e| e.to_string())?;
+    }
+    let result = run(runtime, name, args)?;
+    if !transition {
+        return Ok(values::Value::Bytes(result));
+    }
+    let snapshot = runtime.memory.read(0, runtime.memory.pages().to_isize() * 65536).map_err(
+        |e| e.to_string(),
+    )?;
+    let mut identity = plugin.identity + hash::sha256(bytes::Bytes::from_string(name));
+    for arg in args {
+        identity += hash::sha256(bytes::Bytes::from_vec(arg));
+    }
+    Ok(
+        as_module(
+            Plugin {
+                module: plugin.module,
+                snapshot: Some(snapshot),
+                identity: hash::sha256(bytes::Bytes::from_string(identity)),
+            },
+        ),
+    )
+}

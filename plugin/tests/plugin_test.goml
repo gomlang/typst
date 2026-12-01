@@ -1,0 +1,70 @@
+package tests;
+
+use module::plugin;
+use module::values;
+use module::eval;
+use module::parser;
+use std::encoding::hex;
+use std::testing;
+
+fn memory_plugin() -> Vec[byte] {
+    // Exports get() and set(length). Both use address 1 for the plugin protocol.
+    testing::expect_ok(
+        hex::decode(
+            "0061736d0100000001130460017f0060027f7f006000017f60017f017f026e020974797073745f656e762a7761736d5f6d696e696d616c5f70726f746f636f6c5f77726974655f617267735f746f5f62756666657200000974797073745f656e76297761736d5f6d696e696d616c5f70726f746f636f6c5f73656e645f726573756c745f746f5f686f7374000103030202030503010001071603066d656d6f727902000367657400020373657400030a15020a0041014101100141000b08004101100041000b",
+        ),
+        "decode fixture",
+    ).to_vec()
+}
+
+#[test]
+fn wasm_exports_and_immutable_transitions() -> () {
+    let vm = eval::Vm::new();
+    vm.define("base", testing::expect_ok(plugin::load(memory_plugin()), "load"));
+    let input = "let p = plugin.transition(base.set, bytes((42,))); (base.get(), p.get(), p == plugin.transition(base.set, bytes((42,))), p == plugin.transition(base.set, bytes((43,))))";
+    let result = testing::expect_ok(vm.eval(input, parser::parse_code(input)), "run");
+    let expected = values::Value::Array(
+        Vec::from_array(
+            [
+                values::Value::Bytes(Vec::from_array([0])),
+                values::Value::Bytes(Vec::from_array([42])),
+                values::Value::Bool(true),
+                values::Value::Bool(false),
+            ],
+        ),
+    );
+    testing::assert(values::equal(result, expected));
+}
+
+#[test]
+fn plugin_argument_errors() -> () {
+    let vm = eval::Vm::new();
+    vm.define("m", testing::expect_ok(plugin::load(memory_plugin()), "load"));
+    for pair in[
+        ("m.get(bytes(()))", "plugin function takes 0 arguments, but 1 was given"),
+        ("m.set(true)", "expected bytes, found boolean"),
+        ("plugin.transition(m.set)", "plugin function takes 1 argument, but 0 were given"),
+    ] {
+        match vm.eval(pair.0, parser::parse_code(pair.0)) {
+            Err(e) => testing::assert_eq(e.message, pair.1),
+            Ok(_) => testing::assert(false),
+        }
+    }
+}
+
+#[test]
+fn plugin_reports_each_bad_argument_at_its_source_range() -> () {
+    let vm = eval::Vm::new();
+    vm.define("m", testing::expect_ok(plugin::load(memory_plugin()), "load"));
+    let src = "m.get(true, bytes(()), 10)";
+    match vm.eval(src, parser::parse_code(src)) {
+        Err(e) => {
+            testing::assert_eq(src.byte_slice(e.start, e.end), "true");
+            testing::assert_eq(e.secondary.len(), 1);
+            let second = e.secondary[0];
+            testing::assert_eq(second.message, "expected bytes, found integer");
+            testing::assert_eq(src.byte_slice(second.start, second.end), "10");
+        },
+        Ok(_) => testing::assert(false),
+    }
+}

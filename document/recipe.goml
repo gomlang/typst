@@ -122,7 +122,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
                 _ => "expected showable selector",
             };
             if msg != "" {
-                return Err(eval::Error { start: c.start, end: c.end, message: msg });
+                return Err(eval::diagnostic(c.start, c.end, msg));
             }
             continue;
         }
@@ -137,11 +137,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
         return Ok(Recipe { selector, transform, styles, styled, span: c });
     }
     Err(
-        eval::Error {
-            start: rule.start,
-            end: rule.end,
-            message: "expected show rule transformation",
-        },
+        eval::diagnostic(rule.start, rule.end, "expected show rule transformation"),
     )
 }
 

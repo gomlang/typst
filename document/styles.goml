@@ -50,11 +50,7 @@ fn quote_setting(styles: HashMap[string, string], key: string, v: values::Value,
                     "characters"
                 };
                 return Err(
-                    eval::Error {
-                        start: at.start,
-                        end: at.end,
-                        message: f"expected 2 characters, found {count} {unit}",
-                    },
+                    eval::diagnostic(at.start, at.end, f"expected 2 characters, found {count} {unit}"),
                 )
             }
         },
@@ -64,22 +60,18 @@ fn quote_setting(styles: HashMap[string, string], key: string, v: values::Value,
                     quotes.push(s);
                 } else {
                     return Err(
-                        eval::Error { start: at.start, end: at.end, message: "expected string" },
+                        eval::diagnostic(at.start, at.end, "expected string"),
                     )
                 }
             }
             if quotes.len() != 2 {
                 return Err(
-                    eval::Error {
-                        start: at.start,
-                        end: at.end,
-                        message: f"expected 2 quotes, found {quotes.len()} quotes",
-                    },
+                    eval::diagnostic(at.start, at.end, f"expected 2 quotes, found {quotes.len()} quotes"),
                 )
             }
         },
         _ => return Err(
-            eval::Error { start: at.start, end: at.end, message: "expected string or array" },
+            eval::diagnostic(at.start, at.end, "expected string or array"),
         ),
     }
     styles.set(key + ".open", quotes[0]);
@@ -117,11 +109,7 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
                 for entry in entries {
                     if entry.key != "single" && entry.key != "double" {
                         return Err(
-                            eval::Error {
-                                start: at.start,
-                                end: at.end,
-                                message: "unexpected key " + entry.key,
-                            },
+                            eval::diagnostic(at.start, at.end, "unexpected key " + entry.key),
                         )
                     }
                     quote_setting(styles.attrs, key + "." + entry.key, entry.value, at)?;
@@ -171,7 +159,7 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
             styles.remove(name);
             if let values::Value::Datetime(_) = field.value {
                 let value = values::method(field.value, component, Vec::new(), Vec::new()).map_err(
-                    |msg| eval::Error { start: at.start, end: at.end, message: msg },
+                    |msg| eval::diagnostic(at.start, at.end, msg),
                 )?;
                 if let values::Value::Int(number) = value {
                     styles.set(name, f"{number}");
@@ -184,12 +172,8 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
                 scalar(field.value),
             ),
             _ => return Err(
-                eval::Error {
-                    start: at.start,
-                    end: at.end,
-                    message: "expected datetime, none, or auto, found "
-                        + values::type_name(field.value),
-                },
+                eval::diagnostic(at.start, at.end, "expected datetime, none, or auto, found "
+                        + values::type_name(field.value)),
             ),
         }
     } else if field.key == "author" || field.key == "keywords" {
@@ -206,11 +190,7 @@ fn metadata(styles: HashMap[string, string], field: values::Entry, at: parser::N
         for item in items {
             let values::Value::Str(s) = item else {
                 return Err(
-                    eval::Error {
-                        start: at.start,
-                        end: at.end,
-                        message: "expected string, found " + values::type_name(item),
-                    },
+                    eval::diagnostic(at.start, at.end, "expected string, found " + values::type_name(item)),
                 )
             };
             styles.set(key + "." + parts.len().to_string(), s);

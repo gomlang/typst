@@ -6,14 +6,35 @@ use module::library;
 use module::clock;
 
 #[derive(Debug)]
-pub struct Error {
+pub struct Diagnostic {
     pub start: isize,
     pub end: isize,
     pub message: string,
 }
 
+pub struct Error {
+    pub start: isize,
+    pub end: isize,
+    pub message: string,
+    pub secondary: Vec[Diagnostic],
+}
+
+pub fn diagnostic(start: isize, end: isize, message: string) -> Error {
+    Error { start, end, message, secondary: Vec::new() }
+}
+
+impl Debug for Error {
+    fn debug(self: Error) -> string {
+        let mut out = self.message;
+        for diag in self.secondary {
+            out += "\n" + diag.message;
+        }
+        out
+    }
+}
+
 fn error(node: Node, message: string) -> Error {
-    Error { start: node.start, end: node.end, message }
+    diagnostic(node.start, node.end, message)
 }
 
 fn at[T](node: Node, result: Result[T, string]) -> Result[T, Error] {

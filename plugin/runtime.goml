@@ -1,0 +1,165 @@
+package plugin;
+
+use ecosystem::wasm;
+use std::utf8;
+
+struct Exchange {
+    args: Ref[Vec[Vec[byte]]],
+    result: Ref[Vec[byte]],
+    failure: Ref[string],
+}
+
+struct Instance {
+    store: wasm::Store,
+    instance: wasm::Instance,
+    memory: wasm::Memory,
+    data: Exchange,
+}
+
+fn bounds(kind: string, ptr: u32, size: isize) -> string {
+    let digits = "0123456789abcdef";
+    let mut n = ptr;
+    let mut hex = "";
+    while true {
+        let i = (n & 15).to_isize();
+        hex = digits.byte_slice(i, i + 1) + hex;
+        n = n >> 4;
+        if n == 0 {
+            break;
+        }
+    }
+    "plugin tried to " + kind + " out of bounds: pointer 0x" + hex + " is out of bounds for " + kind
+        + " of length "
+        + size.to_string()
+}
+
+fn transfer(data: Exchange, caller: wasm::Caller, args: Vec[wasm::Value], write: bool) -> Result[
+    Vec[wasm::Value],
+    wasm::Error,
+] {
+    let wasm::Extern::Memory(mem) = caller.export("memory")? else {
+        return Err(wasm::Error::Link("plugin does not export its memory"));
+    };
+    let wasm::Value::I32(pointer) = args[0] else {
+        return Err(wasm::Error::Argument("expected address"));
+    };
+    let ptr = pointer.to_u32();
+    if write {
+        let mut address = ptr.to_u64();
+        let buffers = data.args.get();
+        data.args.set(Vec::new());
+        for arg in buffers {
+            if let Err(_) = mem.write64(address, arg.as_slice()) {
+                data.failure.set(bounds("write", address.to_u32(), arg.len()));
+                break;
+            }
+            address += arg.len().to_u64();
+        }
+    } else {
+        let wasm::Value::I32(length) = args[1] else {
+            return Err(wasm::Error::Argument("expected buffer length"));
+        };
+        let len = length.to_u32().to_isize();
+        match mem.read(ptr, len) {
+            Ok(result) => data.result.set(result),
+            Err(_) => data.failure.set(bounds("read", ptr, len)),
+        }
+    }
+    Ok(Vec::new())
+}
+
+fn instantiate(module: wasm::Module) -> Result[Instance, string] {
+    let store = wasm::Store::new();
+    let linker = wasm::Linker::new();
+    let data = Exchange {
+        args: Ref::new(Vec::new()),
+        result: Ref::new(Vec::new()),
+        failure: Ref::new(""),
+    };
+    for write in[true, false] {
+        let params = Vec::from_array([wasm::ValueType::I32]);
+        if !write {
+            params.push(wasm::ValueType::I32);
+        }
+        let ty = wasm::FuncType { params, results: Vec::new() };
+        let function = store.host_func(ty, |ctx, args| transfer(data, ctx, args, write)).map_err(
+            |e| e.to_string(),
+        )?;
+        let name = if write {
+            "wasm_minimal_protocol_write_args_to_buffer"
+        } else {
+            "wasm_minimal_protocol_send_result_to_host"
+        };
+        linker.define("typst_env", name, wasm::Extern::Func(function)).map_err(|e| e.to_string())?;
+    }
+    let instance = store.instantiate(module, linker).map_err(|e| e.to_string())?;
+    let Ok(wasm::Extern::Memory(memory)) = store.export(instance, "memory") else {
+        return Err("plugin does not export its memory");
+    };
+    Ok(Instance { store, instance, memory, data })
+}
+
+fn signature(runtime: Instance, name: string, given: isize) -> Result[(), string] {
+    let Ok(wasm::Extern::Func(f)) = runtime.store.export(runtime.instance, name) else {
+        return Err("unknown plugin function");
+    };
+    let ty = f.function_type();
+    for param in ty.params {
+        if param != wasm::ValueType::I32 {
+            return Err(
+                "plugin function `" + name + "` has a parameter that is not a 32-bit integer",
+            );
+        }
+    }
+    if ty.results.len() != 1 || ty.results[0] != wasm::ValueType::I32 {
+        return Err("plugin function `" + name + "` does not return exactly one 32-bit integer");
+    }
+    let expected = ty.params.len();
+    if given != expected {
+        let noun = if expected == 1 {
+            " argument"
+        } else {
+            " arguments"
+        };
+        let verb = if given == 1 {
+            " was given"
+        } else {
+            " were given"
+        };
+        return Err(
+            "plugin function takes " + expected.to_string() + noun + ", but " + given.to_string()
+                + verb,
+        );
+    }
+    Ok(())
+}
+
+fn run(runtime: Instance, name: string, args: Vec[Vec[byte]]) -> Result[Vec[byte], string] {
+    signature(runtime, name, args.len())?;
+    let lengths = Vec::new();
+    for arg in args {
+        lengths.push(wasm::Value::I32(arg.len().to_i32()));
+    }
+    runtime.data.args.set(args);
+    let result = runtime.store.call(runtime.instance, name, lengths).map_err(
+        |e| {
+            let msg = match e {
+                wasm::Error::Trap(wasm::Trap::Unreachable) => "wasm `unreachable` instruction executed",
+                _ => e.to_string(),
+            };
+            "plugin panicked: " + msg
+        },
+    )?;
+    if runtime.data.failure.get() != "" {
+        return Err(runtime.data.failure.get());
+    }
+    let bytes = runtime.data.result.get();
+    match result[0] {
+        wasm::Value::I32(0) => Ok(bytes),
+        wasm::Value::I32(1) => match utf8::decode(bytes) {
+            Ok(message) => Err("plugin errored with: " + message),
+            Err(_) => Err("plugin errored, but did not return a valid error message"),
+        },
+        _ => Err("plugin did not respect the protocol"),
+    }
+}

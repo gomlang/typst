@@ -11,7 +11,7 @@ fn spelling(source: string, n: parser::Node) -> string {
 
 fn valid(n: parser::Node) -> Result[(), eval::Error] {
     if n.kind == "Error" || n.message != "" {
-        return Err(eval::Error { start: n.start, end: n.end, message: n.message })
+        return Err(eval::diagnostic(n.start, n.end, n.message))
     }
     for c in n.children {
         valid(c)?;
@@ -80,7 +80,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                 values::Value::Bool(false) => return Ok(()),
                 values::Value::Bool(true) => (),
                 _ => return Err(
-                    eval::Error { start: c.start, end: c.end, message: "expected boolean" },
+                    eval::diagnostic(c.start, c.end, "expected boolean"),
                 ),
             }
         } else if c.kind == "Ident" || c.kind == "FieldAccess" {
@@ -105,11 +105,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                 },
                 "align" => "alignment",
                 _ => return Err(
-                    eval::Error {
-                        start: args.start,
-                        end: args.end,
-                        message: "unexpected positional argument",
-                    },
+                    eval::diagnostic(args.start, args.end, "unexpected positional argument"),
                 ),
             };
             set_field(styles, target, values::Entry { key, value: v }, args)?;
