@@ -2,6 +2,7 @@ package math;
 
 use ecosystem::typst::parser;
 use std::num;
+use std::math;
 use std::num::{ToFloat};
 
 fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
@@ -14,7 +15,13 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     } else {
         "("
     };
-    let delim = named_text(src, args, "delim", default_delim);
+    let setting = |key: string, fallback: string| named_text(
+        src,
+        args,
+        key,
+        s.settings.get("math." + name + "." + key).unwrap_or(fallback),
+    );
+    let delim = setting("delim", default_delim);
     let (open, close) = match symbol(delim) {
         "none" => ("", ""),
         "[" | "]" => ("[", "]"),
@@ -30,18 +37,16 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     let mut left = open;
     let mut right = close;
     if name == "cases" {
-        if named_text(src, args, "reverse", "false") == "true" {
+        if setting("reverse", "false") == "true" {
             left = "";
         } else {
             right = "";
         }
     }
-    let gap = named_text(src, args, "gap", "");
-    let row_gap = measure(named_text(src, args, "row-gap", gap), size, size, 0.2 * size);
-    let col_gap = measure(named_text(src, args, "column-gap", gap), size, size, 0.5 * size);
-    let align = named_text(
-        src,
-        args,
+    let gap = setting("gap", "");
+    let row_gap = measure(setting("row-gap", gap), size, size, 0.2 * size);
+    let col_gap = measure(setting("column-gap", gap), size, size, 0.5 * size);
+    let align = setting(
         "align",
         if name == "cases" {
             "left"
@@ -221,7 +226,12 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     }
     match name {
         "frac" | "binom" => {
-            let style = named_text(src, group, "style", "vertical");
+            let style = named_text(
+                src,
+                group,
+                "style",
+                s.settings.get("math.frac.style").unwrap_or("vertical"),
+            );
             if name == "frac" && style == "horizontal" {
                 let num = arg(src, args, 0, s);
                 let slash = glyphs(s, "/", size);
@@ -306,12 +316,31 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
         },
         "underline" | "overline" => {
             let body = arg(src, args, 0, s);
-            let y = if name == "underline" {
-                body.descent + 0.12 * size
+            let under = name == "underline";
+            let base = if under {
+                46
             } else {
-                -body.ascent - 0.16 * size
+                43
             };
-            place(body, rule(body.width, 0.04 * size), 0.0, y)
+            let gap = s.font.factor(base, 0.12) * size;
+            let thickness = s.font.factor(base + 1, 0.04) * size;
+            let extra = s.font.factor(base + 2, 0.04) * size;
+            let y = if under {
+                body.descent + gap
+            } else {
+                -body.ascent - gap - thickness
+            };
+            let adjust = if under && body.items.len() == 1 {
+                s.font.italics(body.items[0].glyph) * size
+            } else {
+                0.0
+            };
+            let out = place(body, rule(body.width - adjust, thickness), 0.0, y);
+            if under {
+                Formula { descent: out.descent + extra, ..out }
+            } else {
+                Formula { ascent: out.ascent + extra, ..out }
+            }
         },
         "underbrace" | "overbrace" | "underbracket" | "overbracket" | "underparen" | "overparen" | "undershell" | "overshell" => {
             let lower = name.starts_with("under");
@@ -393,7 +422,23 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             );
             accent_on(arg(src, args, 0, cramped(s)), mark, s)
         },
-        "op" | "limits" | "scripts" | "mid" | "stretch" | "cancel" => arg(src, args, 0, s),
+        "cancel" => cancelled(arg(src, args, 0, s), src, group, s),
+        "stretch" if !args.is_empty() => {
+            let body = arg(src, args, 0, s);
+            if body.items.len() != 1 {
+                return body
+            }
+            let item = body.items[0];
+            let horizontal = s.font.construction(item.glyph, false).is_some();
+            let natural = if horizontal {
+                body.width
+            } else {
+                body.ascent + body.descent
+            };
+            let target = measure(named_text(src, group, "size", ""), size, natural, natural);
+            stretch_glyph(s, item.text, size, target, 0.0, !horizontal)
+        },
+        "op" | "limits" | "scripts" | "mid" => arg(src, args, 0, s),
         _ => {
             let accent = accent_mark(symbol(name));
             if accent != "" {
@@ -463,4 +508,71 @@ fn accent_on(body: Formula, mark: string, s: Style) -> Formula {
     let x = attach_point(body, s) - attach_point(accent, s);
     let y = -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size);
     with_width(place(body, accent, x, y), body.width)
+}
+
+fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formula {
+    let size = points(s);
+    let cross = named_text(src, group, "cross", "false") == "true";
+    let inverted = named_text(src, group, "inverted", "false") == "true" && !cross;
+    let background = named_text(src, group, "background", "false") == "true";
+    let height = body.ascent + body.descent;
+    let natural = math::sqrt(body.width * body.width + height * height);
+    let length = measure(named_text(src, group, "length", ""), size, natural, natural + 0.3 * size);
+    let angle = named_text(src, group, "angle", "");
+    let mut dx = if natural > 0.0 {
+        length * body.width / natural
+    } else {
+        0.0
+    };
+    let mut dy = if natural > 0.0 {
+        -length * height / natural
+    } else {
+        0.0
+    };
+    for (unit, scale) in[("deg", 0.017453292519943295), ("rad", 1.0), ("turn", 6.283185307179586)] {
+        if angle.ends_with(unit) {
+            let rad = num::parse_float64_structured(
+                angle.byte_slice(0, angle.byte_len() - unit.byte_len()),
+            ).unwrap_or(0.0)
+                * scale;
+            dx = length * math::sin(rad);
+            dy = -length * math::cos(rad);
+        }
+    }
+    let thickness = measure(named_text(src, group, "stroke", ""), size, size, 0.05 * size);
+    let items = Vec::new();
+    if !background {
+        for item in body.items {
+            items.push(item);
+        }
+    }
+    for i in 0..(if cross {
+        2
+    } else {
+        1
+    }) {
+        let xx = if inverted || i == 1 {
+            -dx
+        } else {
+            dx
+        };
+        items.push(
+            Item {
+                kind: "line",
+                glyph: 0,
+                text: "",
+                x: (body.width - xx) / 2.0,
+                y: (body.descent - body.ascent - dy) / 2.0,
+                width: xx,
+                height: dy,
+                size: thickness,
+            },
+        );
+    }
+    if background {
+        for item in body.items {
+            items.push(item);
+        }
+    }
+    Formula { items, ..body }
 }

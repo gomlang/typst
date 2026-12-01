@@ -4,6 +4,7 @@ use ecosystem::typst::parser;
 use module::fonts;
 
 struct Style {
+    settings: HashMap[string, string],
     cramped: bool,
     font: fonts::MathFont,
     em: f64,
@@ -136,22 +137,45 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             s,
         ),
         "MathFrac" => {
+            let mode = s.settings.get("math.frac.style").unwrap_or("vertical");
+            let horizontal = mode == "horizontal";
             let mut top = empty();
             let mut bottom = empty();
-            let mut slash = false;
+            let mut after_slash = false;
             for child in n.children {
                 if ignored(child.kind) {
                     continue;
                 }
                 if child.kind == "Slash" {
-                    slash = true;
-                } else if slash {
-                    bottom = render(src, child, cramped(fraction_style(s)));
+                    after_slash = true;
+                    continue;
+                }
+                let arg_style = if horizontal {
+                    s
+                } else if after_slash {
+                    cramped(fraction_style(s))
                 } else {
-                    top = render(src, child, fraction_style(s));
+                    fraction_style(s)
+                };
+                let mut atom = render(src, child, arg_style);
+                if horizontal && child.kind == "Math" && child.children.len() > 1
+                    && child.children[0].kind == "LeftParen" {
+                    atom = fence(atom, "(", ")", s);
+                }
+                if after_slash {
+                    bottom = atom;
+                } else {
+                    top = atom;
                 }
             }
-            fraction(top, bottom, s, true)
+            if mode == "skewed" {
+                skewed_fraction(top, bottom, s)
+            } else if horizontal {
+                let out = place(top, glyphs(s, "/", size), top.width, 0.0);
+                place(out, bottom, out.width, 0.0)
+            } else {
+                fraction(top, bottom, s, true)
+            }
         },
         "MathAttach" => {
             let base = render(src, n.children[0], s);
@@ -261,21 +285,43 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
     }
 }
 
-pub fn equation_in(face: fonts::Face, source: string, size: f64, display: bool) -> Formula {
-    let style = Style {
-        cramped: false,
-        font: face.math(),
-        em: size,
-        level: if display {
+pub fn equation_styled(
+    face: fonts::Face,
+    source: string,
+    size: f64,
+    display: bool,
+    settings: HashMap[string, string],
+) -> Formula {
+    let level = match settings.get("math.equation.size").unwrap_or("") {
+        "script" => 2,
+        "scriptscript" => 3,
+        "text" | "inline" => 1,
+        "display" => 0,
+        _ => if display {
             0
         } else {
             1
         },
-        variant: "serif",
-        bold: false,
-        posture: "auto",
+    };
+    let style = Style {
+        settings,
+        font: face.math(),
+        em: size,
+        level,
+        cramped: settings.get("math.equation.cramped").unwrap_or("") == "true",
+        variant: settings.get("math.equation.variant").unwrap_or("serif"),
+        bold: settings.get("math.equation.bold").unwrap_or("") == "true",
+        posture: match settings.get("math.equation.italic").unwrap_or("") {
+            "true" => "italic",
+            "false" => "upright",
+            _ => "auto",
+        },
     };
     render(source, parser::parse_math(source), style)
+}
+
+pub fn equation_in(face: fonts::Face, source: string, size: f64, display: bool) -> Formula {
+    equation_styled(face, source, size, display, HashMap::new())
 }
 
 pub fn equation(source: string, size: f64, display: bool) -> Formula {
