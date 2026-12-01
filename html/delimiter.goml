@@ -1,0 +1,130 @@
+package html;
+
+use module::parser;
+use std::text;
+use std::num;
+
+fn parse_stretch(source: string) -> (f64, f64, f64) {
+    if source == "auto" || source == "" {
+        return (1.0, 0.0, 0.0)
+    }
+    let raw = text::trim_chars(source, "#() ").replace("calc(", "").replace(" ", "").replace(
+        "-",
+        "+-",
+    );
+    let mut ratio = 0.0;
+    let mut pt = 0.0;
+    let mut em = 0.0;
+    for part in raw.split("+") {
+        let unit = if part.ends_with("%") {
+            1
+        } else if part.ends_with("pt") || part.ends_with("em") {
+            2
+        } else {
+            0
+        };
+        if unit == 0 {
+            continue
+        }
+        let n = num::parse_float64_structured(part.byte_slice(0, part.byte_len() - unit)).unwrap_or(
+            0.0,
+        );
+        if unit == 1 {
+            ratio += n / 100.0;
+        } else if part.ends_with("em") {
+            em += n;
+        } else {
+            pt += n;
+        }
+    }
+    return (ratio, pt, em)
+}
+
+fn stretch_size(inner: string, outer: string) -> string {
+    let (br, bp, be) = parse_stretch(inner);
+    let (r, p, e) = parse_stretch(outer);
+    let target = css_relative(br * r, bp * r + p, be * r + e);
+    if target == "100%" {
+        "auto"
+    } else {
+        target
+    }
+}
+
+fn delimiter_size(source: string) -> string {
+    stretch_size("", source)
+}
+
+fn delimiter_end(node: Node, opening: bool, only: bool, size: string) -> Node {
+    let kind = if only {
+        math_class(node)
+    } else if opening {
+        "o"
+    } else {
+        "c"
+    };
+    let form = if only {
+        "infix"
+    } else if opening {
+        "prefix"
+    } else {
+        "postfix"
+    };
+    let result = Node { stretch_size: size, operator_kind: kind, ..node };
+    tune_operator(result, kind, form, 0, 0, false, true);
+    result
+}
+
+fn delimiter_call(style: MathStyle, src: string, group: parser::Node) -> Node {
+    let expression = src.byte_slice(group.start, group.end);
+    if expression.starts_with("(/*sequence*/") {
+        let source = expression.byte_slice(13, expression.byte_len() - 1);
+        return grouped(math_children(style, source, parser::parse_math(source)))
+    }
+    let parts = Vec::new();
+    let mut size = style.settings.get("math.lr.size").unwrap_or("auto");
+    for arg in group.children {
+        if arg.kind == "Named" {
+            let key = arg.children[0];
+            if src.byte_slice(key.start, key.end) == "size" {
+                let value = arg.children[arg.children.len() - 1];
+                size = delimiter_size(src.byte_slice(value.start, value.end));
+            }
+        } else if !skip_math(arg.kind) && arg.kind != "Comma" && arg.kind != "Semicolon" {
+            parts.push(src.byte_slice(arg.start, arg.end));
+        }
+    }
+    if style.delimiter_size != "" && style.delimiter_size != "auto" {
+        size = style.delimiter_size;
+    }
+    let inner = MathStyle { delimiter_size: size, ..style };
+    let source = parts.join(",");
+    let nodes = math_children(inner, source, parser::parse_math(source));
+    if nodes.len() == 1 {
+        let only = nodes[0];
+        if only.tag == "mo" && "ocf".contains(math_class(only)) {
+            return delimiter_end(only, false, true, size)
+        }
+        return only
+    }
+    let children = Vec::new();
+    let mut lo = 0;
+    let mut hi = nodes.len();
+    if hi > 0 && nodes[0].tag == "mo" && "ocf".contains(math_class(nodes[0])) {
+        lo = 1;
+        children.push(delimiter_end(nodes[0], true, false, size));
+    }
+    if hi > lo && nodes[hi - 1].tag == "mo" && "ocf".contains(math_class(nodes[hi - 1])) {
+        hi -= 1;
+    }
+    let body = Vec::new();
+    for i in lo..hi {
+        body.push(nodes[i]);
+    }
+    operator_spacing(body, style.level, false);
+    children.push(grouped(body));
+    if hi < nodes.len() {
+        children.push(delimiter_end(nodes[hi], false, false, size));
+    }
+    Node { children, operator_kind: "f", ..element("mrow") }
+}

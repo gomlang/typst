@@ -17,6 +17,10 @@ fn css_size(c: document::Content, key: string) -> string {
         Some(values::Value::Relative(r, p, e)) => (r, p, e),
         _ => return fallback,
     };
+    css_relative(ratio, pt, em)
+}
+
+fn css_relative(ratio: f64, pt: f64, em: f64) -> string {
     let parts = Vec::new();
     for (v, unit, precision) in[
         (ratio * 100.0, "%", 100.0),

@@ -5,6 +5,7 @@ use ecosystem::typst::parser;
 use std::unicode;
 
 struct MathStyle {
+    delimiter_size: string,
     settings: HashMap[string, string],
     variant: string,
     bold: bool,
@@ -107,7 +108,7 @@ fn fence(left: string, inner: Vec[Node], right: string) -> Node {
 }
 
 fn primes(count: isize) -> Node {
-    token(
+    Node { operator_kind: "d", ..token(
         "mo",
         match count {
             1 => "′",
@@ -116,7 +117,7 @@ fn primes(count: isize) -> Node {
             4 => "⁗",
             _ => std::text::repeat("′", count),
         },
-    )
+    ) }
 }
 
 fn skip_math(kind: string) -> bool {
@@ -147,10 +148,12 @@ fn flat_math(style: MathStyle, src: string, input: Vec[parser::Node], delimited:
             Vec::from_array([math_node(style, src, child)])
         };
         if space && nodes.len() > 0 && added.len() > 0
-            && (nodes[nodes.len() - 1].tag == "mtext" || added[0].tag == "mtext") {
+            && (nodes[nodes.len() - 1].tag == "mtext" || added[0].tag == "mtext"
+                || nodes[nodes.len() - 1].tag == "mo" && math_class(nodes[nodes.len() - 1]) == "f"
+                || added[0].tag == "mo" && math_class(added[0]) == "f") {
             let before = math_class(nodes[nodes.len() - 1]);
             let after = math_class(added[0]);
-            if !"bvrolcp".contains(before) && !"bvrolcp".contains(after) {
+            if !"sbvrolp".contains(before) && !"sbvrlcp".contains(after) {
                 nodes.push(mspace("0.2222em"));
             }
         }
@@ -285,7 +288,8 @@ fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
         }
         if n.kind == "MathPrimes" {
             primed = next == "";
-            sup = Some(primes(n.end - n.start));
+            let prime = primes(n.end - n.start);
+            if next == "Underscore" {sub = Some(prime);} else {sup = Some(prime);}
         } else if next == "Underscore" {
             sub = Some(math_node(MathStyle { cramped: true, ..script_style(style) }, src, n));
         } else {
@@ -315,6 +319,7 @@ fn horizontal_fraction(top: Node, bottom: Node) -> Node {
 
 fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
     let name = src.byte_slice(node.children[0].start, node.children[0].end);
+    if name == "lr" {return delimiter_call(style,src,node.children[1])}
     let named: HashMap[string, string] = HashMap::new();
     for key in["align", "style", "size", "delim", "dotless", "reverse"] {
         if let Some(value) = style.settings.get("math." + name + "." + key) {
@@ -339,6 +344,7 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         _ => {},
     }
     let args = Vec::new();
+    let mark = decoration_mark(name);
     if name == "mat" || name == "vec" || name == "cases" {
         return math_table(name, style, src, node.children[1], named)
     }
@@ -362,12 +368,16 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         if args.len() == 0 {
             base_source = src.byte_slice(arg.start, arg.end);
         }
-        let body = math_node(style, src, arg);
+        let body_style = if mark != "" && !args.is_empty() {
+            MathStyle { cramped: name.starts_with("under"), ..script_style(style) }
+        } else {style};
+        let body = math_node(body_style, src, arg);
         args.push(body);
     }
     if args.len() == 0 {
         return grouped(Vec::new());
     }
+    if mark != "" {return decoration(name, mark, args, style.cramped)}
     let first = args[0];
     if sizing.is_some() {
         return size_attributes(first, outer, style)
@@ -380,7 +390,9 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                 wrapped_node("msqrt", first)
             }
         },
-        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "cancel" | "lr" | "underline" | "overline" => first,
+        "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "cancel" | "underline" | "overline" => Node {
+            flatten_math: first.tag == "mrow" && first.operator_kind == "", ..first
+        },
         "binom" if args.len() >= 2 => {
             let numerator = Vec::from_array([first]);
             operator_spacing(numerator, style.level, false);
@@ -430,8 +442,9 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             script_fields,
             uses_limits(first, base_source, style.level == 0),
         ),
+        "mid" => Node {operator_kind: "r", stretch_size: style.delimiter_size, ..first},
         "stretch" => Node {
-            stretch_size: std::text::trim_chars(named.get("size").unwrap_or("auto"), "#"),
+            stretch_size: stretch_size(first.stretch_size, named.get("size").unwrap_or("auto")),
             ..first,
         },
         "class" if args.len() == 2 && first.children.len() > 0 => {
@@ -510,17 +523,16 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                         != "false",
                 )
             }
-            let op = token("mo", name);
-            op.attrs.push(("lspace", "0em"));
-            op.attrs.push(("rspace", "0em"));
-            let children = Vec::new();
-            for arg in args {
-                if children.len() > 0 {
-                    children.push(token("mo", ","));
-                }
-                children.push(arg);
+            // Non-callable math values retain their argument punctuation and
+            // delimiters as a separate, ordinary math expression.
+            let group = node.children[1];
+            let source = src.byte_slice(group.start, group.end);
+            let arguments = math_children(style, source, parser::parse_math(source));
+            let children = Vec::from_array([symbol_node(style, name)]);
+            for argument in arguments {
+                children.push(argument);
             }
-            grouped(Vec::from_array([op, fence("(", children, ")")]))
+            Node { flatten_math: true, ..grouped(children) }
         },
     }
 }
@@ -538,8 +550,12 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             for i in 1..parts.len() - 1 {
                 inside.push(parts[i]);
             }
-            let body = grouped(flat_math(style, src, inside, false));
-            fence(math::symbol(left), Vec::from_array([body]), math::symbol(right))
+            let size = if style.delimiter_size == "" {"auto"} else {style.delimiter_size};
+            let inner = MathStyle { delimiter_size: size, ..style };
+            let body = grouped(flat_math(inner, src, inside, false));
+            let open = delimiter_end(token("mo",math::symbol(left)),true,false,size);
+            let close = delimiter_end(token("mo",math::symbol(right)),false,false,size);
+            Node {children: Vec::from_array([open,body,close]), operator_kind: "f", ..element("mrow")}
         },
         "MathNumber" | "Int" | "Float" => token(
             "mn",
@@ -583,7 +599,9 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             let inner = math_node(style, src, n.children[n.children.len() - 1]);
             let root = src.byte_slice(n.children[0].start, n.children[0].end);
             if root == "√" {
-                wrapped_node("msqrt", inner)
+                if inner.tag == "mrow" && inner.operator_kind != "f" {
+                    Node {children: inner.children, ..element("msqrt")}
+                } else {wrapped_node("msqrt", inner)}
             } else {
                 let result = wrapped_node("mroot", inner);
                 result.children.push(
@@ -622,6 +640,7 @@ fn equation_for(source: string, block: bool) -> Node {
 
 fn styled_equation(source: string, block: bool, settings: HashMap[string, string]) -> Node {
     let style = MathStyle {
+        delimiter_size: "",
         settings,
         variant: "serif",
         bold: false,

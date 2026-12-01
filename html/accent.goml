@@ -48,3 +48,39 @@ fn accent_node(base: Node, glyph: string, dotless: bool) -> Node {
     n.children.push(op);
     n
 }
+
+// Stretching an over- or under-decoration uses an accent. Its optional
+// annotation is a separate script, with an independent layout and alignment.
+fn decoration_mark(name: string) -> string {
+    match name {
+        "underbrace" => "⏟",
+        "overbrace" => "⏞",
+        "underbracket" => "⎵",
+        "overbracket" => "⎴",
+        "underparen" => "⏝",
+        "overparen" => "⏜",
+        "undershell" => "⏡",
+        "overshell" => "⏠",
+        _ => "",
+    }
+}
+
+fn decoration(name: string, mark: string, args: Vec[Node], cramped: bool) -> Node {
+    let under = name.starts_with("under");
+    let tag = if under {"munder"} else {"mover"};
+    let base = args[0];
+    if !under && !cramped {
+        if base.tag == "mrow" && base.operator_kind != "f" {
+            for child in base.children {child.attrs.push(("style", "math-shift: normal"));}
+        } else {
+            base.attrs.push(("style", "math-shift: normal"));
+        }
+    }
+    let result = wrapped_node(tag, base);
+    result.attrs.push((if under {"accentunder"} else {"accent"}, "true"));
+    result.children.push(token("mo", mark));
+    if args.len() < 2 {return result}
+    let annotated = wrapped_node(tag, result);
+    annotated.children.push(args[1]);
+    annotated
+}

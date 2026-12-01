@@ -134,7 +134,9 @@ pub fn math_source(v: Value) -> string {
                 }
             }
             if parts.len() > 1 {
-                "lr(" + parts.join(" ") + ")"
+                // Keep the sequence grouped when embedded in a script or argument.
+                // The HTML projection distinguishes it from a user-requested stretch.
+                "lr(/*sequence*/" + parts.join(" ") + ")"
             } else {
                 parts.join("")
             }
