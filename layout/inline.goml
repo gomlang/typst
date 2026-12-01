@@ -469,13 +469,13 @@ fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inl
     let boundaries:HashMap[isize,f64]=HashMap::new();
     let enable=style.hyphens=="true" || (style.hyphens=="auto" && style.justified);
     if enable && !style.mono {
-        let mut word=0;
-        for (pos,ch) in value.char_indices() {
-            if unicode::is_letter(ch) { continue }
-            if pos>word {hyphen_costs(style,value,word,pos,boundaries);}
-            word=pos+ch.to_string().byte_len();
+        let breaks = unicode_text::word_boundaries(value);
+        for i in 1..breaks.len() {
+            let word = value.byte_slice(breaks[i-1], breaks[i]);
+            let mut alphabetic = true;
+            for ch in word.chars() { if !unicode::is_letter(ch) { alphabetic = false; break; } }
+            if alphabetic { hyphen_costs(style, value, breaks[i-1], breaks[i], boundaries); }
         }
-        if word<value.byte_len() {hyphen_costs(style,value,word,value.byte_len(),boundaries);}
     }
     let mut first=0;
     for (pos,ch) in value.char_indices() {
