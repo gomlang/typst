@@ -456,7 +456,12 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
         match receiver {
             Value::Array(_) | Value::Dict(_) if " push pop insert remove ".contains(
                 " " + field + " ",
-            ) => return Err(math_error(n, "cannot call mutating methods in math")),
+            ) => {
+                let call = spelling(src, n);
+                return Err(math_error(n, "cannot call mutating methods in math").with_hint(
+                    f"try using code mode to call the method: `#{call}`",
+                ))
+            },
             _ => (),
         }
         if eval::math_method_name(receiver, field) {
@@ -492,14 +497,14 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
                 } else {
                     ("type", values::describe_type(receiver))
                 };
-                if member.is_ok() {
-                    return Err(
+                if let Ok(value) = member {
+                    return Err(eval::field_call_hint(
                         math_error(
                             target,
                             "`" + field + "` is not a valid method for " + kind + " `" + type_name
                                 + "`",
-                        ),
-                    )
+                        ), name, field, "field", value, true,
+                    ))
                 }
                 return Err(
                     math_error(target, kind + " " + type_name + " has no method `" + field + "`"),

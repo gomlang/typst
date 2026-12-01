@@ -41,6 +41,15 @@ impl Debug for Error {
     }
 }
 
+fn unknown_variable(node: Node, name: string) -> Error {
+    let err = error(node, f"unknown variable `{name}`");
+    let parts = name.split("-");
+    if parts.len() < 2 { return err }
+    let plural = if parts.len() > 2 { "s" } else { "" };
+    let expr = parts.join(" - ");
+    err.with_hint(f"if you meant to use subtraction, try adding spaces around the minus sign{plural}: `{expr}`")
+}
+
 fn error(node: Node, message: string) -> Error {
     diagnostic(node.start, node.end, message)
 }
@@ -324,7 +333,7 @@ impl Vm {
             self.globals.set(name, v);
             return Ok(v)
         }
-        Err(error(node, "unknown variable `" + name + "`"))
+        Err(unknown_variable(node, name))
     }
 
     fn writable(self: Vm, node: Node, name: string) -> Result[Scope, Error] {
@@ -351,7 +360,7 @@ impl Vm {
         if name == "std" || self.globals.contains(name) || library::lookup(name).is_some() {
             return Err(error(node, "cannot mutate a constant: " + name))
         }
-        Err(error(node, "unknown variable `" + name + "`"))
+        Err(unknown_variable(node, name))
     }
 
     pub fn eval(self: Vm, source: string, node: Node) -> Result[Value, Error] {

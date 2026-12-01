@@ -74,13 +74,13 @@ impl Vm {
         }
     }
 
-    fn update_location(self: Vm, source: string, loc: Location, op: string, value: Value) -> Result[
+    fn update_location(self: Vm, source: string, site: Node, loc: Location, op: string, value: Value) -> Result[
         (),
         Error,
     ] {
         let name = spelling(source, loc.root);
         let root = self.lookup(loc.root, name)?;
-        let result = replace_path(loc.root, root, loc.steps, 0, op, value)?;
+        let result = replace_path(site, root, loc.steps, 0, op, value)?;
         self.writable(loc.root, name)?.set(name, result);
         Ok(())
     }
@@ -114,7 +114,7 @@ fn replace_path(node: Node, old: Value, path: Vec[Step], i: isize, op: string, v
     let step = path[i];
     let create = i + 1 == path.len() && op == "=" && step.name == "field";
     let slot = mutable_slot(old, step, create)?;
-    let replacement = replace_path(step.node, slot.value, path, i + 1, op, value)?;
+    let replacement = replace_path(node, slot.value, path, i + 1, op, value)?;
     Ok((slot.write)(replacement))
 }
 

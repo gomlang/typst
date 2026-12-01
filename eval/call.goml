@@ -125,7 +125,7 @@ impl Vm {
                     receiver = mutable_slot(receiver, step, false)?.value;
                 }
                 if let Some(pair) = mutating(node, receiver, name, ordered)? {
-                    self.update_location(source, loc, "=", pair.0)?;
+                    self.update_location(source, node, loc, "=", pair.0)?;
                     return Ok(pair.1)
                 }
                 args = Some(ordered);

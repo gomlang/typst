@@ -74,10 +74,9 @@ fn field_callee(vm: Vm, source:string, access: Node, field: Node, target: Value,
                 "sequence"
             };
             if elem=="outline.entry" && values::outline_entry_method(name) {return Ok(None)}
-            if values::field(target, name).is_ok() {
-                return Err(
-                    error(access, "`" + name + "` is not a valid method for element `" + elem + "`"),
-                )
+            if let Ok(member) = values::field(target, name) {
+                let err = error(access, "`" + name + "` is not a valid method for element `" + elem + "`");
+                return Err(field_call_hint(err, spelling(source,access), name, "field", member, false))
             }
             Err(error(access, "element " + elem + " has no method `" + name + "`"))
         },
@@ -147,15 +146,18 @@ pub fn stored_call_error(node:Node,access:string,key:string,receiver:Value,membe
     let message=if dict {"cannot directly call dictionary keys as functions"} else {"cannot directly call named argument fields as functions"};
     let err=error(node,message);
     let advice=if dict {"dictionary keys cannot be used with method syntax as keys could conflict with built-in method names"} else {"named arguments cannot be used with method syntax as argument names could conflict with built-in method names"};
+    let label = if dict { "key" } else { "argument" };
+    field_call_hint(err, access, key, label, member, in_math).with_hint(advice)
+}
+
+pub fn field_call_hint(err: Error, access: string, key: string, label: string, member: Value, in_math: bool) -> Error {
     match member {
-        Value::Func(_)|Value::Builtin(_)|Value::PluginFunc(_)|Value::Type(_) => {
-            let call=if in_math {f"use code mode and wrap the field access in parentheses: `#({access})(..)`"} else {f"wrap the field access in parentheses: `({access})(..)`"};
-            err.with_hint("to call the stored function, "+call).with_hint(advice)
+        Value::Func(_) | Value::Builtin(_) | Value::PluginFunc(_) | Value::Type(_) => {
+            let call = if in_math { f"use code mode and wrap the field access in parentheses: `#({access})(..)`" }
+                else { f"wrap the field access in parentheses: `({access})(..)`" };
+            err.with_hint("to call the stored function, " + call)
         },
-        _ => {
-            let label=if dict {"key"} else {"argument"};
-            let safe=if in_math {"try adding a space before the parentheses"} else {f"to access the `{key}` {label}, remove the function arguments: `{access}`"};
-            if dict {err.with_hint(advice).with_hint(safe)} else {err.with_hint(safe).with_hint(advice)}
-        },
+        _ => if in_math { err.with_hint("try adding a space before the parentheses") }
+            else { err.with_hint(f"to access the `{key}` {label}, remove the function arguments: `{access}`") },
     }
 }

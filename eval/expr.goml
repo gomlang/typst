@@ -197,7 +197,7 @@ impl Vm {
                 if left.kind == "Array" || left.kind == "Dict" || left.kind == "Destructuring" {
                     self.destructure(source, left, rhs, true)?;
                 } else {
-                    self.update_location(source, self.location(source, left)?, op, rhs)?;
+                    self.update_location(source, node, self.location(source, left)?, op, rhs)?;
                 }
                 Result::Ok(Value::None)
             },
@@ -214,7 +214,7 @@ impl Vm {
     }
 
     fn store(self: Vm, source: string, target: Node, value: Value) -> Result[(), Error] {
-        self.update_location(source, self.location(source, target)?, "=", value)
+        self.update_location(source, target, self.location(source, target)?, "=", value)
     }
 }
 

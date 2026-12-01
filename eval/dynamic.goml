@@ -45,16 +45,22 @@ impl Vm {
             ..self,
         };
         let site = positional_site(node, 0);
-        let failures: Vec[Diagnostic] = Vec::new();
+        let failures: Vec[Error] = Vec::new();
         let seen: HashMap[string,bool] = HashMap::new();
         for item in diagnostics(source, tree) {
             if item.is_error && !seen.contains(item.message) {
                 seen.set(item.message, true);
-                failures.push(Diagnostic { start: site.start, end: site.end, message: item.message });
+                let failure = error(site, item.message);
+                for hint in item.hints { failure.with_hint(hint.message); }
+                let range = if item.start == item.end { f"at index `{item.start}`" }
+                    else { f"from index `{item.start}` to `{item.end}`" };
+                failures.push(failure.with_hint(range));
             }
         }
         if failures.len() != 0 {
-            return Err(aggregate(failures))
+            let first = failures[0];
+            for i in 1..failures.len() { first.related.push(failures[i]); }
+            return Err(first)
         }
         child.expr(source, tree).map_err(|inner| {
             let secondary: Vec[Diagnostic] = Vec::new();
