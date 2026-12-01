@@ -1,0 +1,75 @@
+package layout;
+
+struct VSpace {
+    share: f64,
+    runs: isize,
+    shapes: isize,
+    groups: isize,
+    images: isize,
+    rules: isize,
+    anchors: isize,
+}
+
+fn vertical_cut(p: Page, share: f64) -> VSpace {
+    VSpace {
+        share,
+        runs: p.runs.len(),
+        shapes: p.shapes.len(),
+        groups: p.groups.len(),
+        images: p.images.len(),
+        rules: p.rules.len(),
+        anchors: p.anchors.len(),
+    }
+}
+
+fn finish_vspace(flow: Flow) {
+    if flow.flexes.is_empty() {
+        return;
+    }
+    let p = flow.page.get();
+    let spare = flow.geometry.height - flow.geometry.bottom - flow.cursor.get()
+        - flow.note_height.get();
+    if spare > 0.0 && spare < 1e99 {
+        let mut total = 0.0;
+        for cut in flow.flexes {
+            total += cut.share;
+        }
+        let mut delta = 0.0;
+        for i in 0..flow.flexes.len() {
+            let cut = flow.flexes[i];
+            delta += cut.share / total * spare;
+            let end = if i + 1 < flow.flexes.len() {
+                flow.flexes[i + 1]
+            } else {
+                vertical_cut(p, 0.0)
+            };
+            for j in cut.runs..end.runs {
+                let v = p.runs[j];
+                p.runs[j] = TextRun { y: v.y + delta, ..v };
+            }
+            for j in cut.shapes..end.shapes {
+                let v = p.shapes[j];
+                p.shapes[j] = Shape { y: v.y + delta, ..v };
+            }
+            for j in cut.groups..end.groups {
+                let v = p.groups[j];
+                p.groups[j] = Group { f: v.f + delta, ..v };
+            }
+            for j in cut.images..end.images {
+                let v = p.images[j];
+                p.images[j] = Image { y: v.y + delta, clip_y: v.clip_y + delta, ..v };
+            }
+            for j in cut.rules..end.rules {
+                let v = p.rules[j];
+                p.rules[j] = Rule { y: v.y + delta, ..v };
+            }
+            for j in cut.anchors..end.anchors {
+                let v = p.anchors[j];
+                p.anchors[j] = Anchor { y: v.y + delta, ..v };
+            }
+        }
+        flow.cursor.set(flow.cursor.get() + spare);
+        flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
+    }
+    flow.flexes.clear();
+}

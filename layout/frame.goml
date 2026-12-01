@@ -111,7 +111,15 @@ pub struct Tile {
     pub relative:string,
 }
 
+pub struct Group {
+    pub before:isize,
+    pub frame:Ref[Page],
+    pub a:f64,pub b:f64,pub c:f64,pub d:f64,pub e:f64,pub f:f64,
+    pub clip_width:f64,pub clip_height:f64,
+}
+
 pub struct Page {
+    pub groups:Vec[Group],
     pub tiles:HashMap[string,Tile],
     pub transparent:bool,
     pub colors:HashMap[string,values::Color],

@@ -106,6 +106,7 @@ fn canvas(w: f64, h: f64) -> Geometry {
 
 fn insert_frame(page: Page, child: Page, x: f64, y: f64) {
     let at = page.runs.len();
+    for g in child.groups {page.groups.push(Group{before:at+g.before,e:x+g.e,f:y+g.f,..g});}
     for a in child.anchors {
         page.anchors.push(Anchor { x: x + a.x, y: y + a.y, ..a });
     }
@@ -349,7 +350,7 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
         local.render(lines[i], left, inner, "left", false);
     }
     let baseline = if box { box_baseline(node,h,local.first_baseline.get().unwrap_or(h),s.size) } else { h };
-    return (page,baseline);
+    return (if property(node,"clip","false")=="true" {clip_frame(page)} else {page},baseline);
 }
 
 fn decoration_rect(page: Page, x: f64, y: f64, width: f64, height: f64, fill: string) {

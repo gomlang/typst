@@ -95,7 +95,12 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "equation" => {
-            let f = math::equation_styled(book.math_face(),node.text,style.size,attr(node,"block","false") == "true",node.attrs);
+            let settings=HashMap::new();
+            for (key,value) in node.attrs.entries() {settings.set(key,value);}
+            settings.set("text.top-edge",style.top_edge);
+            settings.set("text.bottom-edge",style.bottom_edge);
+            settings.set("par.leading",style.leading_rule);
+            let f = math::equation_styled(book.math_face(),node.text,style.size,attr(node,"block","false") == "true",settings);
             output.push(Inline { kind:InlineKind::Equation(f), style, width:f.width,ascent:f.ascent,descent:f.descent });
             return
         },
@@ -116,6 +121,12 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "metadata" | "pdf.attach" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => return,
+        "rotate" | "move" | "skew" | "scale" => {
+            let p=paragraph_style(node,style.size,Paragraph{align:"start",justify:false,linebreaks:"auto",leading:0.65*style.size,spacing:1.2*style.size});
+            let (f,b)=transform_frame(book,node,style,p);
+            output.push(Inline{kind:InlineKind::Frame(f),width:f.width,ascent:b,descent:f.height-b,style});
+            return
+        },
         "stack" | "columns" => {
             let p=paragraph_style(node,style.size,Paragraph{align:"start",justify:false,linebreaks:"auto",leading:0.65*style.size,spacing:1.2*style.size});
             let f=if node.kind=="stack" {stack_frame(book,node,style,p)} else {column_frames(book,node,style,p)[0]};

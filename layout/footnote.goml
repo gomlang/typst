@@ -14,7 +14,7 @@ fn index_notes(n: document::Content, notes: Footnotes) {
     if n.kind == "footnote" && attr(n, "body", "") == "" {
         let id = notes.count.get() + 1;
         notes.count.set(id);
-        let label = attr(n, "_original-label",attr(n,"label",""));
+        let label = attr(n, "_original-label", attr(n, "label", ""));
         if label != "" {
             notes.labels.set(label, id);
         }
@@ -134,6 +134,7 @@ fn added_note_height(line: Line, empty: bool) -> f64 {
 }
 
 fn finish_notes(flow: Flow) {
+    finish_vspace(flow);
     if flow.notes.is_empty() {
         return;
     }
@@ -169,7 +170,14 @@ fn finish_notes(flow: Flow) {
         insert_frame(page, n.page, flow.left(), y);
         if page.runs.len() > start {
             page.blocks.push(
-                BlockSpan { cell:None, start, end: page.runs.len(), role: "Note", title: "", level: 0 },
+                BlockSpan {
+                    cell: None,
+                    start,
+                    end: page.runs.len(),
+                    role: "Note",
+                    title: "",
+                    level: 0,
+                },
             );
         }
         y += n.page.height;

@@ -1,0 +1,190 @@
+package layout;
+
+use module::document;
+use module::fonts;
+use std::math;
+use std::num;
+
+fn absolute_length(v:f64)->f64 {if v<0.0 {-v} else {v}}
+
+fn radians(v: string) -> f64 {
+    if v.ends_with("deg") {
+        return num::parse_float64_structured(v.byte_slice(0, v.byte_len() - 3)).unwrap_or(0.0)
+            * math::PI
+            / 180.0;
+    }
+    if v.ends_with("rad") {
+        return num::parse_float64_structured(v.byte_slice(0, v.byte_len() - 3)).unwrap_or(0.0);
+    }
+    0.0
+}
+
+fn scale_axis(v: string, basis: f64, em: f64) -> f64 {
+    if v.ends_with("%") {
+        return dimension(v, em, 1.0, 1.0);
+    }
+    if basis <= 0.0 {
+        return 1.0;
+    }
+    dimension(v, em, basis, basis) / basis
+}
+
+fn identity_group(frame: Page) -> Group {
+    Group {
+        frame: Ref::new(frame),
+        before: 0,
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        e: 0.0,
+        f: 0.0,
+        clip_width: -1.0,
+        clip_height: -1.0,
+    }
+}
+
+fn group_frame(frame: Page, g: Group, w: f64, h: f64) -> Page {
+    let result = blank_page(canvas(w, h));
+    result.groups.push(g);
+    for anchor in frame.anchors {
+        result.anchors.push(
+            Anchor {
+                x: g.a * anchor.x + g.c * anchor.y + g.e,
+                y: g.b * anchor.x + g.d * anchor.y + g.f,
+                ..anchor,
+            },
+        );
+    }
+    result
+}
+
+fn clip_frame(p: Page) -> Page {
+    group_frame(
+        p,
+        Group { clip_width: p.width, clip_height: p.height, ..identity_group(p) },
+        p.width,
+        p.height,
+    )
+}
+
+fn transform_frame(book: fonts::FontBook, n: document::Content, s: Style, p: Paragraph) -> (
+    Page,
+    f64,
+) {
+    let body = document::content("block", "", n.children, n.start, n.end);
+    let natural = container_frame(book, body, s, p);
+    let mut a = 1.0;
+    let mut b = 0.0;
+    let mut c = 0.0;
+    let mut d = 1.0;
+    let mut dx = 0.0;
+    let mut dy = 0.0;
+    match n.kind {
+        "move" => {
+            dx = dimension(property(n, "dx", "0pt"), s.size, s.available, 0.0);
+            dy = dimension(property(n, "dy", "0pt"), s.size, s.height, 0.0);
+        },
+        "rotate" => {
+            let angle = radians(property(n, "angle", "0deg"));
+            a = math::cos(angle);
+            d = a;
+            b = math::sin(angle);
+            c = -b;
+        },
+        "scale" => {
+            let x = property(n, "x", "100%");
+            let y = property(n, "y", "100%");
+            a = scale_axis(x, natural.width, s.size);
+            d = scale_axis(y, natural.height, s.size);
+            if x == "auto" {
+                a = d;
+            } else if y == "auto" {
+                d = a;
+            }
+        },
+        "skew" => {
+            b = math::tan(radians(property(n, "ay", "0deg")));
+            c = math::tan(radians(property(n, "ax", "0deg")));
+        },
+        _ => {},
+    }
+    let reflow = property(n, "reflow", "false") == "true";
+    let mut frame = natural;
+    if reflow {
+        let mut w = 1e100;
+        let mut h = 1e100;
+        if n.kind == "scale" {
+            if a != 0.0 {
+                w = s.available / absolute_length(a);
+            }
+            if d != 0.0 {
+                h = s.height / absolute_length(d);
+            }
+        } else if s.available < 1e99 && s.height < 1e99 {
+            w = absolute_length(a) * s.available + absolute_length(c) * s.height;
+            h = absolute_length(b) * s.available + absolute_length(d) * s.height;
+        }
+        frame = container_frame(
+            book,
+            body,
+            Style { available: w, height: h, region_height: h, ..s },
+            p,
+        );
+    }
+    let w = frame.width;
+    let h = frame.height;
+    let origin = property(n, "origin", "center + horizon");
+    let ox = if origin.contains("left")
+        || origin.contains(
+            if s.rtl {
+                "end"
+            } else {
+                "start"
+            },
+        ) {
+        0.0
+    } else if origin.contains("right")
+        || origin.contains(
+            if s.rtl {
+                "start"
+            } else {
+                "end"
+            },
+        ) {
+        w
+    } else {
+        w * 0.5
+    };
+    let oy = if origin.contains("top") {
+        0.0
+    } else if origin.contains("bottom") {
+        h
+    } else {
+        h * 0.5
+    };
+    let mut e = dx + ox - a * ox - c * oy;
+    let mut f = dy + oy - b * ox - d * oy;
+    let mut width = w;
+    let mut height = h;
+    let baseline = if frame.runs.is_empty() {
+        h
+    } else {
+        frame.runs[0].y
+    };
+    let mut base = baseline;
+    if reflow {
+        let left = min_length(0.0, a * w) + min_length(0.0, c * h) + e;
+        let top = min_length(0.0, b * w) + min_length(0.0, d * h) + f;
+        width = absolute_length(a * w) + absolute_length(c * h);
+        height = absolute_length(b * w) + absolute_length(d * h);
+        e -= left;
+        f -= top;
+        base = if n.kind == "rotate" || d < 0.0 {
+            height
+        } else {
+            b * w * 0.5 + d * baseline + f
+        };
+    }
+    return (group_frame(frame, Group { a, b, c, d, e, f, ..identity_group(frame) }, width, height), base)
+}

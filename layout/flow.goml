@@ -10,8 +10,9 @@ use std::math;
 fn blank_page(g: Geometry) -> Page {
     Page {
         transparent: false,
+        groups: Vec::new(),
         paints: HashMap::new(),
-        tiles:HashMap::new(),
+        tiles: HashMap::new(),
         colors: HashMap::new(),
         anchors: Vec::new(),
         images: Vec::new(),
@@ -26,7 +27,7 @@ fn blank_page(g: Geometry) -> Page {
 
 struct Flow {
     geometry: Geometry,
-    region_height:f64,
+    region_height: f64,
     book: fonts::FontBook,
     pages: Vec[Page],
     page: Ref[Page],
@@ -38,6 +39,8 @@ struct Flow {
     used: Ref[bool],
     gap: Ref[f64],
     block_gap: Ref[bool],
+    consecutive: Ref[bool],
+    flexes: Vec[VSpace],
     notes: Vec[Note],
     note_height: Ref[f64],
 }
@@ -60,7 +63,10 @@ impl Flow {
         if g.background != "none" {
             page.shapes.insert(
                 0,
-                Shape {path:Vec::new(),even_odd:false,pen:None,
+                Shape {
+                    path: Vec::new(),
+                    even_odd: false,
+                    pen: None,
                     kind: "rect",
                     before: 0,
                     x: 0.0,
@@ -112,8 +118,12 @@ impl Flow {
     }
 
     fn left(self: Flow) -> f64 {
-        let i=if self.geometry.rtl_columns {self.geometry.columns-self.column.get()-1} else {self.column.get()};
-        self.geometry.left+i.to_f64()*(self.span()+self.geometry.gutter)
+        let i = if self.geometry.rtl_columns {
+            self.geometry.columns - self.column.get() - 1
+        } else {
+            self.column.get()
+        };
+        self.geometry.left + i.to_f64() * (self.span() + self.geometry.gutter)
     }
 
     fn room(self: Flow) -> f64 {
@@ -153,7 +163,9 @@ impl Flow {
         };
         let mut x = self.left() + indent + offset;
         let baseline = self.cursor.get() + line.ascent;
-        if self.first_baseline.get().is_none() { self.first_baseline.set(Some(baseline)); }
+        if self.first_baseline.get().is_none() {
+            self.first_baseline.set(Some(baseline));
+        }
         let page = self.page.get();
         let mut spaces: isize = 0;
         if justify && line.justify && fractions <= 0.0 {
@@ -231,7 +243,10 @@ impl Flow {
                             );
                         } else if glyph.kind == "line" {
                             page.shapes.push(
-                                Shape {path:Vec::new(),even_odd:false,pen:None,
+                                Shape {
+                                    path: Vec::new(),
+                                    even_odd: false,
+                                    pen: None,
                                     kind: "line",
                                     before: page.runs.len(),
                                     x: x + glyph.x,
@@ -246,8 +261,8 @@ impl Flow {
                         } else {
                             page.runs.push(
                                 TextRun {
-                                    artifact:item.style.artifact,
-                                families: item.style.families,
+                                    artifact: item.style.artifact,
+                                    families: item.style.families,
                                     source_start: item.style.source_start,
                                     source_end: item.style.source_end,
                                     text: glyph.text,
@@ -272,7 +287,7 @@ impl Flow {
                     if value != "" {
                         page.runs.push(
                             TextRun {
-                                artifact:item.style.artifact,
+                                artifact: item.style.artifact,
                                 families: item.style.families,
                                 source_start: item.style.source_start,
                                 source_end: item.style.source_end,
@@ -297,8 +312,8 @@ impl Flow {
                     // Keep selectable and copyable spaces at their laid out positions.
                     page.runs.push(
                         TextRun {
-                            artifact:item.style.artifact,
-                                families: item.style.families,
+                            artifact: item.style.artifact,
+                            families: item.style.families,
                             source_start: item.style.source_start,
                             source_end: item.style.source_end,
                             text: " ",
@@ -405,9 +420,28 @@ fn paragraph(
         }
         return
     }
+    let stream = opportunities(flow.book, items, style.rtl);
+    let hang = if node.kind == "par" {
+        dimension(property(node, "hanging-indent", "0pt"), style.size, flow.span(), 0.0)
+    } else {
+        0.0
+    };
+    let first_rule = property(node, "first-line-indent", "0pt");
+    let first_size = attr(node, "par.first-line-indent.amount", first_rule);
+    let all = attr(node, "par.first-line-indent.all", "false") == "true";
+    let start_align = p.align == "start" || (!style.rtl && p.align == "left")
+        || (style.rtl && p.align == "right");
+    let first = if node.kind == "par" && start_align && (all || flow.consecutive.get()) {
+        dimension(first_size, style.size, flow.span(), 0.0)
+    } else {
+        0.0
+    };
+    if first != hang {
+        stream.insert(0, Inline{kind:InlineKind::Text(""),width:first-hang,ascent:0.0,descent:0.0,style:Style{level:if style.rtl {1} else {0},..style}});
+    }
     let lines = compose_lines(
-        opportunities(flow.book, items, style.rtl),
-        flow.span() - indent,
+        stream,
+        flow.span() - indent - hang,
         style.size,
         p.linebreaks == "optimized" || (p.linebreaks == "auto" && p.justify),
         p.justify,
@@ -447,6 +481,24 @@ fn paragraph(
         };
         let mut required = gap + line.ascent + line.descent
             + added_note_height(line, flow.notes.is_empty());
+        let orphan = i == 0 && attr(node, "text.costs.orphan", "100%") != "0%";
+        let widow = i + 2 == lines.len() && attr(node, "text.costs.widow", "100%") != "0%";
+        if node.kind == "par" && i + 1 < lines.len() && (orphan || widow) {
+            let count = if i == 0 && lines.len() == 3
+                && attr(node, "text.costs.widow", "100%") != "0%" {
+                3
+            } else {
+                2
+            };
+            let mut keep = required;
+            for j in i + 1..i + count {
+                keep += p.leading + lines[j].ascent + lines[j].descent
+                    + added_note_height(lines[j], false);
+            }
+            if keep - gap <= flow.region_height {
+                required = keep;
+            }
+        }
         if sticky && i == 0 {
             for j in 1..lines.len() {
                 required += p.leading + lines[j].ascent + lines[j].descent;
@@ -500,7 +552,7 @@ fn paragraph(
             flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + w));
             flow.page.get().runs.push(
                 TextRun {
-                    artifact:style.artifact,
+                    artifact: style.artifact,
                     families: style.families,
                     source_start: node.start,
                     source_end: node.end,
@@ -527,11 +579,22 @@ fn paragraph(
         } else {
             p.align
         };
-        flow.render(line, indent, flow.span() - indent, align, p.justify);
+        flow.render(
+            line,
+            indent
+                + (if style.rtl {
+                    0.0
+                } else {
+                    hang
+                }),
+            flow.span() - indent - hang,
+            align,
+            p.justify,
+        );
         let end = page.runs.len();
         if end > start {
             if new_span {
-                page.blocks.push(BlockSpan { cell:None, start, end, role, title, level });
+                page.blocks.push(BlockSpan { cell: None, start, end, role, title, level });
                 title = "";
                 new_span = false;
             } else {
@@ -541,6 +604,7 @@ fn paragraph(
         }
     }
     if lines.len() > 0 {
+        flow.consecutive.set(node.kind == "par");
         flow.gap.set(below);
         flow.block_gap.set(node.kind == "heading");
     }
@@ -549,12 +613,22 @@ fn paragraph(
 fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph, indent: f64) {
     let style = Style {
         available: flow.span() - indent,
-        height:min_length(flow.room(),max_length(0.0,flow.region_height-flow.cursor.get()+flow.geometry.top)),
-        region_height:flow.region_height,
+        height: min_length(
+            flow.room(),
+            max_length(0.0, flow.region_height - flow.cursor.get() + flow.geometry.top),
+        ),
+        region_height: flow.region_height,
         ..styled(node, inherited),
     };
     record_region(node, style);
     let p = paragraph_style(node, style.size, base);
+    if node.kind != "par" && node.kind != "context.anchor" && node.kind != "metadata"
+        && node.kind != "pdf.attach"
+        && node.kind != "counter.step"
+        && node.kind != "counter.update"
+        && node.kind != "state.update" {
+        flow.consecutive.set(false);
+    }
     match node.kind {
         "pdf.attach" | "metadata" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => {
             let label = attr(node, "label", "");
@@ -578,13 +652,37 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             flow.next_region();
         },
         "v" => {
-            let delta = dimension(
-                attr(node, "amount", node.text),
-                style.size,
-                flow.geometry.height,
-                0.0,
-            );
-            flow.cursor.set(flow.cursor.get() + delta);
+            let spec = property(node, "amount", node.text);
+            if attr(node, "weak", "false") == "true" {
+                if flow.used.get() {
+                    flow.gap.set(
+                        max_length(
+                            flow.gap.get(),
+                            dimension(spec, style.size, flow.region_height, 0.0),
+                        ),
+                    );
+                }
+            } else {
+                if spec.ends_with("fr") {
+                    let share = dimension(
+                        spec.byte_slice(0, spec.byte_len() - 2),
+                        style.size,
+                        1.0,
+                        0.0,
+                    );
+                    if share > 0.0 {
+                        flow.flexes.push(vertical_cut(flow.page.get(), share));
+                    }
+                } else {
+                    flow.cursor.set(
+                        flow.cursor.get() + dimension(spec, style.size, flow.region_height, 0.0),
+                    );
+                    flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
+                }
+                flow.used.set(true);
+                flow.block_gap.set(true);
+                flow.gap.set(0.0);
+            }
         },
         "title" => {
             paragraph(
@@ -729,12 +827,28 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             list(flow, node, style, p, indent);
         },
         "columns" => {
-            let frames=column_frames(flow.book,node,style,p);
-            for i in 0..frames.len() {if i>0 && flow.used.get(){flow.next_region();}place_frame(flow,node,style,p,indent,frames[i]);}
+            let frames = column_frames(flow.book, node, style, p);
+            for i in 0..frames.len() {
+                if i > 0 && flow.used.get() {
+                    flow.next_region();
+                }
+                place_frame(flow, node, style, p, indent, frames[i]);
+            }
         },
-        "stack" => {place_frame(flow,node,style,p,indent,stack_frame(flow.book,node,style,p));},
-        "figure" | "pad" | "place" => {container_block(flow,node,style,p,indent);},
-        "block" if property(node,"breakable","true")=="false" || property(node,"width","auto")!="auto" || property(node,"height","auto")!="auto" || property(node,"fill","none")!="none" || property(node,"stroke","none")!="none" || property(node,"inset","0pt")!="0pt" => {container_block(flow,node,style,p,indent);},
+        "stack" => {
+            place_frame(flow, node, style, p, indent, stack_frame(flow.book, node, style, p));
+        },
+        "figure" | "pad" | "place" => {
+            container_block(flow, node, style, p, indent);
+        },
+        "block" if property(node, "breakable", "true") == "false"
+            || property(node, "width", "auto") != "auto"
+            || property(node, "height", "auto") != "auto"
+            || property(node, "fill", "none") != "none"
+            || property(node, "stroke", "none") != "none"
+            || property(node, "inset", "0pt") != "0pt" => {
+            container_block(flow, node, style, p, indent);
+        },
         "document" | "sequence" | "layout" | "align" | "block" | "stack" | "page" => {
             for child in document::paragraphs(node.children) {
                 block(flow, child, style, p, indent);
@@ -753,7 +867,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
 fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
     Flow {
         geometry: g,
-        region_height:if g.fit_height {1e100} else {max_length(0.0,g.height-g.top-g.bottom)},
+        region_height: if g.fit_height {
+            1e100
+        } else {
+            max_length(0.0, g.height - g.top - g.bottom)
+        },
         book,
         pages: Vec::new(),
         page: Ref::new(blank_page(g)),
@@ -762,6 +880,8 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         used: Ref::new(false),
         gap: Ref::new(0.0),
         block_gap: Ref::new(false),
+        consecutive: Ref::new(false),
+        flexes: Vec::new(),
         notes: Vec::new(),
         note_height: Ref::new(0.0),
         first_baseline: Ref::new(None),
@@ -774,10 +894,17 @@ pub fn paginate(doc: document::Document) -> Vec[Page] {
     paginate_document(doc, None, None)
 }
 
-fn paginate_document(doc: document::Document, placements: Option[HashMap[string, string]], regions: Option[HashMap[string,(f64,f64)]]) -> Vec[
-    Page,
-] {
-    let paints = Paints { sources:Vec::new(),tiles:HashMap::new(),gradients: HashMap::new(), colors: HashMap::new() };
+fn paginate_document(
+    doc: document::Document,
+    placements: Option[HashMap[string, string]],
+    regions: Option[HashMap[string, (f64, f64)]],
+) -> Vec[Page] {
+    let paints = Paints {
+        sources: Vec::new(),
+        tiles: HashMap::new(),
+        gradients: HashMap::new(),
+        colors: HashMap::new(),
+    };
     let doc = document::Document { body: resolve_paints(doc.body, paints) };
     let notes = Footnotes { count: Ref::new(0), labels: HashMap::new(), numbers: HashMap::new() };
     index_notes(doc.body, notes);
@@ -816,8 +943,8 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
         }
         if child.kind == "page" {
             if child.attrs.contains("paper") {
-                attrs.set("page.width","paper");
-                attrs.set("page.height","paper");
+                attrs.set("page.width", "paper");
+                attrs.set("page.height", "paper");
             }
             for (k, v) in child.attrs.entries() {
                 if !k.contains(".") {
@@ -842,7 +969,15 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
             while settings.len() < flow.pages.len() {
                 settings.push(config);
             }
-            flow = Flow { geometry: next, region_height:if next.fit_height {1e100} else {max_length(0.0,next.height-next.top-next.bottom)}, ..flow };
+            flow = Flow {
+                geometry: next,
+                region_height: if next.fit_height {
+                    1e100
+                } else {
+                    max_length(0.0, next.height - next.top - next.bottom)
+                },
+                ..flow,
+            };
             flow.page.set(blank_page(next));
             flow.extent_x.set(0.0);
             flow.extent_y.set(next.top);
@@ -881,6 +1016,9 @@ fn paginate_document(doc: document::Document, placements: Option[HashMap[string,
             paints,
         );
     }
-    tile_frames(paints,book,s,p);
+    tile_frames(paints, book, s, p);
+    for i in 0..flow.pages.len() {
+        flow.pages[i] = share_paints(flow.pages[i], paints);
+    }
     flow.pages
 }

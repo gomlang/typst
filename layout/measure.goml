@@ -3,56 +3,103 @@ package layout;
 use module::document;
 use module::fonts;
 use module::values;
-use module::values::{Value,Entry,Element};
+use module::values::{Value, Entry, Element};
 
 fn measure_limit(v: Value, em: f64) -> f64 {
-    if let Value::Length(pt,ems) = v { return pt+ems*em; }
+    if let Value::Length(pt, ems) = v {
+        return pt + ems * em;
+    }
     1.0e100
 }
 
-pub fn measure_content(elements: Vec[Element], fields: Vec[Entry], width: Value, height: Value) -> Result[Value,string] {
-    let shell = document::content("document","",Vec::new(),0,0);
+pub fn measure_content(
+    elements: Vec[Element],
+    fields: Vec[Entry],
+    width: Value,
+    height: Value,
+    regions: HashMap[string, (f64, f64)],
+) -> Result[Value, string] {
+    let shell = document::content("document", "", Vec::new(), 0, 0);
     for f in fields {
-        shell.attrs.set(f.key,match f.value {Value::Str(s)=>s,_=>values::repr(f.value)});
+        shell.attrs.set(
+            f.key,
+            match f.value {
+                Value::Str(s) => s,
+                _ => values::repr(f.value),
+            },
+        );
     }
     let book = fonts::FontBook::system();
-    let inherited = styled(shell,regular());
-    let w = measure_limit(width,inherited.size);
-    let h = measure_limit(height,inherited.size);
-    let style = Style {available:w,height:h,..inherited};
-    let flow = flow_in(canvas(w,h),book);
-    let p = paragraph_style(shell,style.size,Paragraph {align:"start",linebreaks:"auto",justify:false,leading:style.size*0.65,spacing:style.size*1.2});
-    let nodes = document::paragraphs(document::from_elements(elements,0,0));
-    for item in nodes { block(flow,item,style,p,0.0); }
+    let inherited = styled(shell, regular());
+    let w = measure_limit(width, inherited.size);
+    let h = measure_limit(height, inherited.size);
+    let style = Style { available: w, height: h, regions: Some(regions), ..inherited };
+    let flow = Flow {
+        region_height: h,
+        ..flow_in(Geometry { fit_height: true, ..canvas(w, h) }, book),
+    };
+    let p = paragraph_style(
+        shell,
+        style.size,
+        Paragraph {
+            align: "start",
+            linebreaks: "auto",
+            justify: false,
+            leading: style.size * 0.65,
+            spacing: style.size * 1.2,
+        },
+    );
+    let nodes = document::paragraphs(document::from_elements(elements, 0, 0));
+    for item in nodes {
+        block(flow, item, style, p, 0.0);
+    }
     let baseline = flow.first_baseline.get().unwrap_or(flow.cursor.get());
     let result = Vec::new();
-    result.push(Entry{key:"width",value:Value::Length(flow.extent_x.get(),0.0)});
-    result.push(Entry{key:"height",value:Value::Length(flow.cursor.get(),0.0)});
-    result.push(Entry{key:"baseline",value:Value::Length(baseline,0.0)});
+    result.push(Entry { key: "width", value: Value::Length(flow.extent_x.get(), 0.0) });
+    result.push(Entry { key: "height", value: Value::Length(flow.cursor.get(), 0.0) });
+    result.push(Entry { key: "baseline", value: Value::Length(baseline, 0.0) });
     Ok(Value::Dict(result))
 }
 
 fn record_region(node: document::Content, style: Style) {
-    if node.kind != "layout" { return; }
-    let Some(regions) = style.regions else { return; };
-    if let Some(Value::Location(path)) = values::lookup(node.fields,"__location") {
+    if node.kind != "layout" {
+        return;
+    }
+    let Some(regions) = style.regions else {
+        return;
+    };
+    if let Some(Value::Location(path)) = values::lookup(node.fields, "__location") {
         let inf = float64_from_bits(0x7ff0000000000000);
-        let w = if style.available >= 1e99 { inf } else { style.available };
-        let h = if style.region_height >= 1e99 { inf } else { style.region_height };
-        regions.set(path,(w,h));
+        let w = if style.available >= 1e99 {
+            inf
+        } else {
+            style.available
+        };
+        let h = if style.region_height >= 1e99 {
+            inf
+        } else {
+            style.region_height
+        };
+        regions.set(path, (w, h));
     }
 }
 
 fn box_baseline(node: document::Content, h: f64, natural: f64, em: f64) -> f64 {
-    let value = values::lookup(node.fields,"baseline").unwrap_or(Value::Auto);
+    let value = values::lookup(node.fields, "baseline").unwrap_or(Value::Auto);
     if let Value::Dict(fields) = value {
-        let base = match values::lookup(fields,"at") {
-            Some(Value::Alignment(_,"bottom")) => h,
-            Some(Value::Alignment(_,"top")) => 0.0,
-            Some(Value::Alignment(_,"horizon")) => h*0.5,
+        let base = match values::lookup(fields, "at") {
+            Some(Value::Alignment(_, "bottom")) => h,
+            Some(Value::Alignment(_, "top")) => 0.0,
+            Some(Value::Alignment(_, "horizon")) => h * 0.5,
             _ => natural,
         };
-        return base - dimension(values::repr(values::lookup(fields,"shift").unwrap_or(Value::None)),em,h,0.0);
+        return base
+            - dimension(
+                values::repr(values::lookup(fields, "shift").unwrap_or(Value::None)),
+                em,
+                h,
+                0.0,
+            );
     }
-    natural - dimension(values::repr(value),em,h,0.0)
+    natural - dimension(values::repr(value), em, h, 0.0)
 }

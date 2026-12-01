@@ -1,0 +1,36 @@
+package layout;
+
+use module::clock;
+use module::document;
+use std::testing;
+
+fn compile_geometry(source: string) -> Result[document::Document, string] {
+    let vm = document::world_vm(
+        "main.typ",
+        |_, _| Err("missing module"),
+        |_, _| Err("missing file"),
+        |_, _| Err("missing file"),
+        Vec::new(),
+        "paged",
+        clock::snapshot(None),
+    ).measuring(measure_content);
+    document::compile_measured(source, vm, "paged", Some(locate)).map_err(|e| e.message)
+}
+
+#[test]
+fn layout_receives_container_region_after_inset() {
+    let source = "#set page(width:100pt,height:90pt,margin:10pt)\n#layout(s => assert.eq(s, (width:80pt,height:70pt)))\n#rect(width:50pt,height:40pt,inset:3pt,layout(s => assert.eq(s,(width:44pt,height:34pt))))";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}
+
+#[test]
+fn measured_layout_observes_its_own_region() {
+    let source = "#context { let d=measure(width:80pt,height:40pt,layout(s => box(width:s.width/2,height:s.height/2))); assert.eq(d.width,40pt); assert.eq(d.height,20pt) }";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}
+
+#[test]
+fn measured_counters_match_first_occurrence_in_grid() {
+    let source = "#context { let c=counter(\"n\"); let it=context c.get().first()*h(1pt); grid(columns:5,c.update(17),it,c.update(1),it,c.update(5)); metadata(measure(it).width) }\n#context assert.eq(query(metadata).first().value,17pt)";
+    testing::assert_eq(compile_geometry(source).is_ok(), true);
+}

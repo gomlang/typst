@@ -325,3 +325,37 @@ fn horizontal_stack_keeps_argument_boundaries_and_reverse_order() {
     let distance=page.runs[0].x-page.runs[1].x-page.runs[1].width;
     testing::assert_eq(distance>7.9999 && distance<8.0001,true);
 }
+
+#[test]
+fn rotated_group_reflows_the_transformed_bounds() {
+    let shape=leaf("rect","");
+    shape.attrs.set("width","20pt");shape.attrs.set("height","10pt");
+    let spin=document::content("rotate","",Vec::from_array([shape]),0,1);
+    spin.attrs.set("angle","90deg");spin.attrs.set("reflow","true");
+    let page=paginate(body(Vec::from_array([spin]),"auto","auto"))[0];
+    testing::assert_eq(page.groups.len(),1);
+    testing::assert_eq(page.groups[0].b,1.0);
+    testing::assert_eq(page.groups[0].c,-1.0);
+    testing::assert_eq(page.width>13.9999 && page.width<14.0001,true);
+    testing::assert_eq(page.height>25.9999 && page.height<26.0001,true);
+    testing::assert_eq(page.groups[0].frame.get().shapes[0].width,20.0);
+}
+
+#[test]
+fn vertical_fraction_pushes_following_text_to_the_bottom_margin() {
+    let doc=body(Vec::from_array([leaf("text","top"),leaf("v","1fr"),leaf("text","bottom")]),"100pt","100pt");
+    let page=paginate(doc)[0];
+    testing::assert_eq(page.runs[0].y<20.0,true);
+    testing::assert_eq(page.runs[1].y,97.0);
+}
+
+#[test]
+fn first_line_indent_applies_only_to_consecutive_paragraphs() {
+    let p1=document::content("par","",Vec::from_array([leaf("text","First")]),0,5);
+    let p2=document::content("par","",Vec::from_array([leaf("text","Next")]),0,4);
+    p1.attrs.set("par.first-line-indent","10pt");
+    p2.attrs.set("par.first-line-indent","10pt");
+    let page=paginate(body(Vec::from_array([p1,p2]),"100pt","100pt"))[0];
+    testing::assert_eq(page.runs[0].x,2.0);
+    testing::assert_eq(page.runs[1].x,12.0);
+}

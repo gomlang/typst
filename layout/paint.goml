@@ -92,12 +92,13 @@ fn tile_frames(paints: Paints, book: fonts::FontBook, style: Style, p: Paragraph
             body.attrs.set("height", h.to_string() + "pt");
         }
         body = resolve_paints(body, paints);
-        let frame = container_frame(
+        let child = container_frame(
             book,
             body,
             Style { available: w, height: h, region_height: h, ..style },
             p,
         );
+        let frame=share_paints(child,paints);
         let size = (frame.width, frame.height);
         let (dx, dy) = values::tile_offset(t, size);
         paints.tiles.set(
@@ -123,4 +124,9 @@ fn tile_frames(paints: Paints, book: fonts::FontBook, style: Style, p: Paragraph
         );
         i += 1;
     }
+}
+
+fn share_paints(p:Page,paints:Paints)->Page {
+    for g in p.groups {g.frame.set(share_paints(g.frame.get(),paints));}
+    Page{tiles:paints.tiles,colors:paints.colors,paints:paints.gradients,..p}
 }

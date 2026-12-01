@@ -187,7 +187,8 @@ fn container_frame(book: fonts::FontBook, node: document::Content, s: Style, p: 
             },
         );
     }
-    Page { width: w, height: h, ..raw }
+    let page=Page{width:w,height:h,..raw};
+    if property(node,"clip","false")=="true" {clip_frame(page)} else {page}
 }
 
 fn container_block(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
