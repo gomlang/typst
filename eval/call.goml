@@ -106,6 +106,10 @@ impl Vm {
                 params.push(Parameter { pattern: p, default_value: Option::None });
             }
         }
+        Ok(self.capture(source, name, params, parts[parts.len() - 1]))
+    }
+
+    fn capture(self: Vm, source: string, name: string, params: Vec[Parameter], body: Node) -> Value {
         let captures = HashMap::new();
         for scope in self.scopes {
             for (key, v) in scope.entries() {
@@ -113,30 +117,43 @@ impl Vm {
             }
         }
         let index = self.closures.len();
-        self.closures.push(
-            Closure {
-                origin: self.origin,
-                name,
-                source,
-                params,
-                body: parts[parts.len() - 1],
-                captures,
-            },
-        );
-        Result::Ok(Value::Func(index))
+        self.closures.push(Closure { origin: self.origin, name, source, params, body, captures });
+        Value::Func(index)
     }
 
     fn call_expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
         let parts = significant(node);
         if parts[0].kind == "FieldAccess" {
             let field = significant(parts[0]);
-            let receiver = self.expr(source, field[0])?;
             let name = spelling(source, field[2]);
-            let args = self.arguments(source, parts[1])?;
+            let (receiver, args) = if name == "push" || name == "pop" || name == "remove"
+                || name == "insert" {
+                let args = self.arguments(source, parts[1])?;
+                let loc = self.location(source, field[0])?;
+                let mut receiver = self.lookup(loc.root, spelling(source, loc.root))?;
+                for step in loc.steps {
+                    receiver = if step.name == "field" {
+                        let Value::Str(key) = step.args[0] else {
+                            return Err(error(step.node, "expected key"))
+                        };
+                        at(step.node, values::field(receiver, key))?
+                    } else {
+                        at(step.node, values::method(receiver, step.name, step.args, Vec::new()))?
+                    };
+                }
+                if let Some(pair) = mutating(node, receiver, name, args)? {
+                    self.update_location(source, loc, "=", pair.0)?;
+                    return Ok(pair.1)
+                };
+                (receiver, args)
+            } else {
+                (self.expr(source, field[0])?, self.arguments(source, parts[1])?)
+            };
             if let Some(v) = builtin_field(receiver, name) {
                 return self.invoke(node, v, args.pos, args.named)
             }
-            if let Ok(v) = values::field(receiver, name) {
+            if let Value::Module(_, _) = receiver {
+                let v = at(field[2], values::field(receiver, name))?;
                 match v {
                     Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke(
                         node,
@@ -147,7 +164,7 @@ impl Vm {
                     _ => (),
                 }
             }
-            return self.method_call(source, node, field[0], receiver, name, args)
+            return self.method_call(node, receiver, name, args)
         }
         let func = self.expr(source, parts[0])?;
         let args = self.arguments(source, parts[1])?;
@@ -159,10 +176,34 @@ impl Vm {
         Error,
     ] {
         match callee {
+            Value::Builtin("query") => {
+                if pos.len() != 1 || named.len() != 0 {
+                    return Err(error(node, "expected one selector"))
+                }
+                let Some(query) = self.query else {
+                    return Err(error(node, "query requires a document context"))
+                };
+                at(node, query(pos[0]))
+            },
             Value::Type("arguments") | Value::Builtin("arguments") => Ok(Value::Args(pos, named)),
             Value::Type(name) | Value::Builtin(name) => {
+                let parts = name.split(".");
+                if parts.len() == 2 && static_method(parts[0], parts[1]) {
+                    if pos.len() == 0 {
+                        return Err(error(node, "missing method receiver"))
+                    }
+                    if values::type_name(pos[0]) != parts[0] {
+                        return Err(error(node, "expected " + parts[0]))
+                    }
+                    return self.method_call(
+                        node,
+                        pos[0],
+                        parts[1],
+                        Arguments { pos: pos.slice(1, pos.len()).to_vec(), named },
+                    )
+                }
                 match name {
-                    "read" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
+                    "image" | "read" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
                         > 0
                         && (name != "pdf.attach" || pos.len() == 1) => {
                         if let Value::Str(path) = pos[0] {

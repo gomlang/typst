@@ -32,3 +32,18 @@ fn loops_and_errors() {
     let err = testing::expect_err(eval_code("let x = 1; unknown"), "unbound name");
     testing::assert_eq(err.start, 11);
 }
+
+#[test]
+fn sinks_and_mutation_order() {
+    expect(
+        "let d = (a: (1, 2)); let (..rest) = d.a; d.a.at(-1) += 8; d.a.insert(0, 4); (d.a, rest)",
+        "((4, 1, 10), (1, 2))",
+    );
+    expect("let f(x, ..ys, z) = (x, ys.pos(), z); f.with(1)(2,3,4)", "(1, (2, 3), 4)");
+    expect("let a = (); a.push({ a.push(1); 2 }); a", "(1, 2)");
+    expect(
+        "let d = (:); d.insert(\"x\", 3); (d.remove(\"x\"), d.remove(\"y\", default: 4))",
+        "(3, 4)",
+    );
+    expect("\"aabb\".replace(regex(\"a+\"), m => upper(m.text))", "\"AAbb\"");
+}

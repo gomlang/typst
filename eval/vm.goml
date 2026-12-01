@@ -71,6 +71,8 @@ enum Flow {
     Return(Option[Value]),
 }
 
+pub type Query = (Value) -> Result[Value, string];
+
 pub type RuleHandler = (Vm, string, Node, Node) -> Result[Value, Error];
 
 pub type MarkupHandler = (Vm, string, Node) -> Result[Value, Error];
@@ -88,6 +90,9 @@ pub struct Vm {
     origin: string,
     loader: Option[Loader],
     reader: Option[Reader],
+    query: Option[Query],
+    styles: HashMap[string, Value],
+    has_context: bool,
     imports: HashMap[string, Loaded],
     route: Vec[string],
     scopes: Vec[HashMap[string, Value]],
@@ -106,6 +111,9 @@ impl Vm {
             origin: "",
             loader: Option::None,
             reader: Option::None,
+            query: None,
+            styles: HashMap::new(),
+            has_context: false,
             imports: HashMap::new(),
             route: Vec::new(),
             scopes: Vec::from_array([HashMap::new()]),
@@ -122,6 +130,25 @@ impl Vm {
     pub fn with_markup(handler: MarkupHandler) -> Vm {
         let vm = Vm::new();
         Vm { markup: Option::Some(handler), ..vm }
+    }
+
+    pub fn querying(self: Vm, callback: Query) -> Vm {
+        Vm { query: Some(callback), ..self }
+    }
+
+    pub fn contextual(self: Vm) -> Vm {
+        Vm { has_context: true, ..self }
+    }
+
+    pub fn styled(self: Vm, fields: Vec[Entry]) -> Vm {
+        let styles = HashMap::new();
+        for (k, v) in self.styles.entries() {
+            styles.set(k, v);
+        }
+        for entry in fields {
+            styles.set(entry.key, entry.value);
+        }
+        Vm { styles, ..self }
     }
 
     pub fn reading(self: Vm, reader: Reader) -> Vm {

@@ -5,15 +5,48 @@ use module::values;
 use module::values::{Value, Entry};
 
 impl Vm {
-    fn method_call(
-        self: Vm,
-        source: string,
-        node: Node,
-        target: Node,
-        receiver: Value,
-        name: string,
-        args: Arguments,
-    ) -> Result[Value, Error] {
+    fn method_call(self: Vm, node: Node, receiver: Value, name: string, args: Arguments) -> Result[
+        Value,
+        Error,
+    ] {
+        if name == "where" {
+            if let Value::Builtin(elem) = receiver {
+                if args.pos.len() != 0 {
+                    return Err(error(node, "unexpected positional argument"))
+                }
+                return Ok(Value::Selector(elem, args.named))
+            }
+        }
+        if let Value::Str(s) = receiver {
+            if name == "replace" && args.pos.len() == 2 {
+                match args.pos[1] {
+                    Value::Func(_) | Value::Builtin(_) | Value::Type(_) => {
+                        let mut count: i64 = 9223372036854775807;
+                        for entry in args.named {
+                            if entry.key != "count" {
+                                return Err(error(node, "unexpected argument: " + entry.key))
+                            }
+                            let Value::Int(n) = entry.value else {
+                                return Err(error(node, "expected integer count"))
+                            };
+                            count = n;
+                        }
+                        return at(
+                            node,
+                            values::replace_with(
+                                s,
+                                args.pos[0],
+                                count,
+                                |m| self.invoke(node, args.pos[1], Vec::from_array([m]), Vec::new()).map_err(
+                                    |e| e.message,
+                                ),
+                            ),
+                        )
+                    },
+                    _ => (),
+                }
+            }
+        }
         if name == "with" {
             match receiver {
                 Value::Type(_) | Value::Func(_) | Value::Builtin(_) => {
@@ -24,7 +57,15 @@ impl Vm {
                 _ => (),
             }
         }
+        if let Value::Args(pos, named) = receiver {
+            if name == "map" || name == "filter" {
+                return self.args_transform(node, name, pos, named, args)
+            }
+        }
         if let Value::Array(items) = receiver {
+            if name == "sorted" || (name == "dedup" && args.named.len() > 0) {
+                return self.keyed_array(node, name, items, args)
+            }
             match name {
                 "map" | "filter" | "find" | "position" | "all" | "any" | "fold" | "reduce" => return self.array_callback(
                     node,
@@ -32,28 +73,6 @@ impl Vm {
                     items,
                     args,
                 ),
-                "push" | "pop" => {
-                    let arity = if name == "push" {
-                        1
-                    } else {
-                        0
-                    };
-                    if args.pos.len() != arity || args.named.len() != 0 {
-                        return Result::Err(error(node, "wrong arguments to array." + name))
-                    }
-                    let copy = Vec::new();
-                    for v in items {
-                        copy.push(v);
-                    }
-                    let v = if name == "push" {
-                        copy.push(args.pos[0]);
-                        Value::None
-                    } else {
-                        copy.pop().ok_or(error(node, "array is empty"))?
-                    };
-                    self.store(source, target, Value::Array(copy))?;
-                    return Result::Ok(v)
-                },
                 _ => (),
             }
         }
@@ -119,5 +138,75 @@ impl Vm {
                 _ => Value::None,
             },
         )
+    }
+}
+
+fn mutating(node: Node, receiver: Value, name: string, args: Arguments) -> Result[
+    Option[(Value, Value)],
+    Error,
+] {
+    match receiver {
+        Value::Array(_) => (),
+        Value::Dict(_) if name == "insert" || name == "remove" => (),
+        _ => return Ok(None),
+    }
+    let arity = match name {
+        "pop" => 0,
+        "insert" => 2,
+        _ => 1,
+    };
+    if args.pos.len() != arity {
+        return Err(error(node, "wrong number of arguments to " + name))
+    }
+    let mut default: Option[Value] = None;
+    for entry in args.named {
+        if name != "remove" || entry.key != "default" {
+            return Err(error(node, "unexpected argument: " + entry.key))
+        }
+        default = Some(entry.value);
+    }
+    match receiver {
+        Value::Array(items) => {
+            let copy = items.slice(0, items.len()).to_vec();
+            let result = match name {
+                "push" => {
+                    copy.push(args.pos[0]);
+                    Value::None
+                },
+                "pop" => copy.pop().ok_or(error(node, "array is empty"))?,
+                "insert" => {
+                    copy.insert(position(node, args.pos[0], items.len(), true)?, args.pos[1]);
+                    Value::None
+                },
+                _ => {
+                    let Value::Int(_) = args.pos[0] else {
+                        return Err(error(node, "expected integer index"))
+                    };
+                    match position(node, args.pos[0], items.len(), false) {
+                        Ok(i) => copy.remove(i),
+                        Err(e) => default.ok_or(e)?,
+                    }
+                },
+            };
+            Ok(Some((Value::Array(copy), result)))
+        },
+        Value::Dict(entries) => {
+            let Value::Str(key) = args.pos[0] else {
+                return Err(error(node, "expected string key"))
+            };
+            let copy = entries.slice(0, entries.len()).to_vec();
+            if name == "insert" {
+                insert_named(copy, key, args.pos[1]);
+                return Ok(Some((Value::Dict(copy), Value::None)))
+            }
+            for i in 0..copy.len() {
+                if copy[i].key == key {
+                    let removed = copy.remove(i);
+                    return Ok(Some((Value::Dict(copy), removed.value)))
+                }
+            }
+            Ok(Some((receiver, default.ok_or(error(node, "missing key: " + key))?)))
+        },
+        _ => Ok(None),
     }
 }

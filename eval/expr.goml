@@ -2,7 +2,7 @@ package eval;
 
 use module::parser::{Node};
 use module::values;
-use module::values::{Value, Entry};
+use module::values::{Value, Entry, Element};
 use module::library;
 
 impl Vm {
@@ -86,6 +86,25 @@ impl Vm {
                 if let Some(v) = builtin_field(receiver, key) {
                     return Result::Ok(v)
                 }
+                if let Value::Builtin(elem) = receiver {
+                    let name = elem + "." + key;
+                    let setting: Option[Value] = match self.styles.get(name) {
+                        Some(v) => Some(v),
+                        None => match name {
+                            "text.lang" => Some(Value::Str("en")),
+                            "text.size" => Some(Value::Length(11.0, 0.0)),
+                            "text.weight" => Some(Value::Str("regular")),
+                            "text.style" => Some(Value::Str("normal")),
+                            _ => None,
+                        },
+                    };
+                    if let Some(v) = setting {
+                        if !self.has_context {
+                            return Err(error(parts[2], "can only be used when context is known"))
+                        }
+                        return Ok(v)
+                    }
+                }
                 at(parts[2], values::field(receiver, key))
             },
             "DestructAssignment" => {
@@ -109,6 +128,24 @@ impl Vm {
                     self.bind(source, binding, value)?;
                 }
                 Result::Ok(Value::None)
+            },
+            "Contextual" => {
+                let parts = significant(node);
+                let func = self.capture(source, "", Vec::new(), parts[1]);
+                Ok(
+                    Value::Content(
+                        Vec::from_array(
+                            [
+                                Element {
+                                    name: "context",
+                                    text: "",
+                                    children: Vec::new(),
+                                    fields: Vec::from_array([Entry { key: "func", value: func }]),
+                                },
+                            ],
+                        ),
+                    ),
+                )
             },
             "Conditional" => {
                 let parts = significant(node);
@@ -196,6 +233,7 @@ impl Vm {
 
 fn builtin_field(receiver: Value, key: string) -> Option[Value] {
     match receiver {
+        Value::Type(name) if static_method(name, key) => Some(Value::Builtin(name + "." + key)),
         Value::Type(name) | Value::Builtin(name) => library::lookup(name + "." + key),
         _ => Option::None,
     }

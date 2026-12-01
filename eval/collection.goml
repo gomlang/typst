@@ -1,0 +1,157 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry};
+
+fn static_method(ty: string, name: string) -> bool {
+    let methods = match ty {
+        "array" => " len at first last contains slice rev flatten dedup sorted intersperse split enumerate chunks windows zip sum product join to-dict map filter any all find position fold reduce ",
+        "dictionary" => " len at contains keys values pairs ",
+        "arguments" => " len at pos named filter map ",
+        "str" => " len first last at slice codepoints clusters contains starts-with ends-with find position match matches replace trim split rev ",
+        "bytes" => " len at slice ",
+        "length" => " pt mm cm inches ",
+        "angle" => " rad deg ",
+        _ => "",
+    };
+    methods.contains(" " + name + " ")
+}
+
+struct Keyed {
+    item: Value,
+    key: Value,
+}
+
+impl Vm {
+    fn args_transform(
+        self: Vm,
+        node: Node,
+        name: string,
+        pos: Vec[Value],
+        named: Vec[Entry],
+        args: Arguments,
+    ) -> Result[Value, Error] {
+        if args.pos.len() != 1 || args.named.len() != 0 {
+            return Err(error(node, "expected one function"))
+        }
+        let output = Vec::new();
+        let fields = Vec::new();
+        for i in 0..pos.len() + named.len() {
+            let input = if i < pos.len() {
+                pos[i]
+            } else {
+                named[i - pos.len()].value
+            };
+            let result = self.invoke(node, args.pos[0], Vec::from_array([input]), Vec::new())?;
+            let value = if name == "filter" {
+                let Value::Bool(keep) = result else {
+                    return Err(error(node, "expected boolean from predicate"))
+                };
+                if !keep {
+                    continue;
+                }
+                input
+            } else {
+                result
+            };
+            if i < pos.len() {
+                output.push(value);
+            } else {
+                fields.push(Entry { key: named[i - pos.len()].key, value });
+            }
+        }
+        Ok(Value::Args(output, fields))
+    }
+
+    fn keyed_array(self: Vm, node: Node, name: string, items: Vec[Value], args: Arguments) -> Result[
+        Value,
+        Error,
+    ] {
+        if args.pos.len() > 0 {
+            return Err(error(node, "unexpected positional argument"))
+        }
+        let mut key: Option[Value] = None;
+        let mut by: Option[Value] = None;
+        for arg in args.named {
+            match arg.key {
+                "key" => {
+                    key = Some(arg.value);
+                },
+                "by" if name == "sorted" => {
+                    by = Some(arg.value);
+                },
+                _ => return Err(error(node, "unexpected argument: " + arg.key)),
+            }
+        }
+        let mut pairs: Vec[Keyed] = Vec::new();
+        for item in items {
+            let k = if let Some(f) = key {
+                self.invoke(node, f, Vec::from_array([item]), Vec::new())?
+            } else {
+                item
+            };
+            if name == "dedup" {
+                let mut seen = false;
+                for earlier in pairs {
+                    if values::equal(k, earlier.key) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if seen {
+                    continue;
+                }
+            }
+            pairs.push(Keyed { item, key: k });
+        }
+        if name == "sorted" {
+            let mut width = 1;
+            while width < pairs.len() {
+                let out: Vec[Keyed] = Vec::new();
+                let mut from = 0;
+                while from < pairs.len() {
+                    let middle = if from + width < pairs.len() {from+width} else {pairs.len()};
+                    let end = if middle + width < pairs.len() {middle+width} else {pairs.len()};
+                    let mut left = from;
+                    let mut right = middle;
+                    while left < middle || right < end {
+                        let first = if left == middle {
+                            false
+                        } else if right == end {
+                            true
+                        } else if let Some(f) = by {
+                            let r = self.invoke(
+                                node,
+                                f,
+                                Vec::from_array([pairs[right].key, pairs[left].key]),
+                                Vec::new(),
+                            )?;
+                            let Value::Bool(before) = r else {
+                                return Err(error(node, "expected boolean from by function"))
+                            };
+                            !before
+                        } else {
+                            at(node, values::compare(pairs[right].key, pairs[left].key))? >= 0
+                        };
+                        if first {
+                            out.push(pairs[left]);
+                            left += 1;
+                        } else {
+                            out.push(pairs[right]);
+                            right += 1;
+                        }
+                    }
+                    from = end;
+                }
+                pairs = out;
+                width *= 2;
+            }
+        }
+        let result = Vec::new();
+        for pair in pairs {
+            result.push(pair.item);
+        }
+        Ok(Value::Array(result))
+    }
+}
