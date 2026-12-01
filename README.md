@@ -16,13 +16,16 @@ _artifact/bin/typst query example.typ heading --field body
 _artifact/bin/typst watch example.typ example.pdf --deps deps.json
 ```
 
-The GoML backend fix in commit `42282203af9d4a7d109a374b3bee1b2f2f9bfa0a` on the local `perf/typst-loop-outcomes` branch avoids exponential link time on the WebAssembly interpreter. To build that compiler alongside an existing stage 3 installation, run the following from the Typst port checkout.
+The local GoML branch `perf/typst-loop-outcomes` contains a linker fix for repeated traversal of shared continuations in the WebAssembly interpreter. To build with that compiler, use an isolated prefix and generate the standard-library metadata with the same compiler that links Typst.
 
 ```sh
-git -C ~/git/goml worktree add --detach /tmp/goml-typst-backend 42282203a
-(cd /tmp/goml-typst-backend/gomlc && ~/git/goml/stage3/bin/goml build cmd/gomlc --target-dir /tmp/goml-typst-tools)
-ln -s ~/git/goml/stage3/lib /tmp/goml-typst-tools/lib
-~/git/goml/stage3/bin/goml build --compiler /tmp/goml-typst-tools/bin/gomlc
+git -C ~/git/goml worktree add --detach /tmp/goml-typst-backend 89db935bd
+(cd /tmp/goml-typst-backend/gomlc && ~/git/goml/stage3/bin/goml build --target-dir /tmp/goml-typst-build)
+mkdir -p /tmp/goml-typst-tools/{bin,lib}
+cp /tmp/goml-typst-build/bin/cmd/gomlc/gomlc ~/git/goml/stage3/bin/goml /tmp/goml-typst-tools/bin/
+cp -R /tmp/goml-typst-backend/lib/{builtin,prelude,std} /tmp/goml-typst-tools/lib/
+/tmp/goml-typst-tools/bin/goml __toolchain-finalize --prefix /tmp/goml-typst-tools --compiler /tmp/goml-typst-tools/bin/gomlc
+/tmp/goml-typst-tools/bin/goml build
 ```
 
 The binary looks for the bundled fonts in `fonts/assets` relative to its ancestors or the working directory. Set `TYPST_ASSET_DIR` to the absolute path of that directory when running a relocated binary.
