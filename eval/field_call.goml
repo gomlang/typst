@@ -3,7 +3,7 @@ package eval;
 use module::library;
 use module::parser::{Node};
 use module::values;
-use module::values::{Entry, Value};
+use module::values::{Value};
 
 fn callable(node: Node, value: Value) -> Result[Value, Error] {
     match value {
@@ -101,7 +101,7 @@ impl Vm {
             let setting = name + "." + key;
             let value: Option[Value] = match self.styles.get(setting) {
                 Some(v) => Option::Some(v),
-                None => default_setting(setting),
+                None => values::default_setting(setting),
             };
             if let Some(v) = value {
                 if !self.has_context {
@@ -111,56 +111,6 @@ impl Vm {
             }
         }
         values::field(receiver, key).map_err(|msg| diagnostic(start, end, msg))
-    }
-}
-
-fn default_setting(setting: string) -> Option[Value] {
-    match setting {
-        "bibliography.title" | "figure.kind" | "figure.supplement" | "figure.caption.separator"
-        | "par.linebreaks" | "outline.indent" | "outline.title" | "document.format" | "document.date" => Some(Value::Auto),
-        "document.author" | "document.keywords" => Some(Value::Array(Vec::new())),
-        "outline.depth" | "document.title" | "document.description" => Some(Value::None),
-        "bibliography.full" | "par.justify" => Some(Value::Bool(false)),
-        "bibliography.style" => Some(Value::Str("ieee")),
-        "figure.scope" => Some(Value::Str("column")),
-        "figure.numbering" => Some(Value::Str("1")),
-        "figure.caption.position" => Some(Value::Alignment("", "bottom")),
-        "figure.placement" => Some(Value::None),
-        "figure.gap" | "par.leading" => Some(Value::Length(0.0, 0.65)),
-        "par.spacing" => Some(Value::Length(0.0, 1.2)),
-        "par.hanging-indent" => Some(Value::Length(0.0, 0.0)),
-        "par.first-line-indent" => Some(Value::Dict(Vec::from_array([
-            Entry { key: "amount", value: Value::Length(0.0, 0.0) },
-            Entry { key: "all", value: Value::Bool(false) },
-        ]))),
-        "text.features" | "text.variations" => Some(Value::Dict(Vec::new())),
-        "text.alternates" => Some(Value::Int(0)),
-        "text.costs" => {
-            let costs = Vec::new();
-            for key in ["hyphenation", "runt", "widow", "orphan"] {
-                costs.push(Entry { key, value: Value::Ratio(1.0) });
-            }
-            Some(Value::Dict(costs))
-        },
-        "text.font" => Some(Value::Str("libertinus serif")),
-        "text.lang" => Some(Value::Str("en")),
-        "text.size" => Some(Value::Length(11.0, 0.0)),
-        "text.weight" => Some(Value::Str("regular")),
-        "text.style" => Some(Value::Str("normal")),
-        "text.fill" => values::named_color("black"),
-        "figure.outlined" | "text.ligatures" | "text.fallback" | "text.overhang" | "text.kerning" | "heading.outlined" => Some(
-            Value::Bool(true),
-        ),
-        "text.stroke" | "text.region" | "heading.numbering" => Some(Value::None),
-        "text.tracking" | "text.baseline" => Some(Value::Length(0.0, 0.0)),
-        "text.stretch" => Some(Value::Ratio(1.0)),
-        "text.spacing" => Some(Value::Relative(1.0, 0.0, 0.0)),
-        "text.script" | "text.dir" | "text.hyphenate" | "heading.level" | "heading.bookmarked" | "heading.hanging-indent" => Some(
-            Value::Auto,
-        ),
-        "heading.offset" => Some(Value::Int(0)),
-        "heading.depth" => Some(Value::Int(1)),
-        _ => None,
     }
 }
 
