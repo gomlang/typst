@@ -8,7 +8,7 @@ impl Vm {
         let t=values::construct_tiling(args,named)?;
         if t.size.is_some() {return Ok(Value::Tiling(t))}
         if let Some(measure)=self.frame_measurer {
-            let frame=measure(t.body,Vec::new(),Value::Auto,Value::Auto)?;
+            let frame=measure(t.body,Vec::new(),Value::Auto,Value::Auto,HashMap::new())?;
             let Value::Length(width,_)=values::field(frame,"width")? else {return Err("invalid measured width")};
             let Value::Length(height,_)=values::field(frame,"height")? else {return Err("invalid measured height")};
             if width==0.0 || height==0.0 {return Err("tile size must be non-zero")}

@@ -4,28 +4,79 @@ use module::values;
 use module::values::{Element, Entry, Value};
 use module::parser::{Node};
 
-pub type FrameMeasurer = (Vec[Element], Vec[Entry], Value, Value) -> Result[Value, string];
+pub type FrameMeasurer = (Vec[Element], Vec[Entry], Value, Value, HashMap[string, (f64, f64)]) -> Result[
+    Value,
+    string,
+];
 
 impl Vm {
+    pub fn source_span(self: Vm, node: Node) -> Entry {
+        Entry {
+            key: "__source",
+            value: Value::Array(
+                Vec::from_array(
+                    [
+                        Value::Str(self.origin),
+                        Value::Int(node.start.to_i64()),
+                        Value::Int(node.end.to_i64()),
+                    ],
+                ),
+            ),
+        }
+    }
+
+    fn context_span(self: Vm, node: Node, func: Value) -> Entry {
+        let span = self.source_span(node);
+        if let Value::Array(parts) = span.value {
+            if let Value::Func(f) = func {
+                parts.push(Value::Dict(self.closures[f.id].captures.entries()));
+            }
+        }
+        span
+    }
+
     pub fn measuring(self: Vm, frame_measurer: FrameMeasurer) -> Vm {
         Vm { frame_measurer: Some(frame_measurer), ..self }
     }
 
-    pub fn measured_frame(self: Vm, content: Vec[Element], styles: Vec[Entry], width: Value, height: Value) -> Result[Value, string] {
-        let Some(measure) = self.frame_measurer else { return Err("frame measurement is unavailable"); };
-        measure(content,styles,width,height)
+    pub fn measured_frame(
+        self: Vm,
+        content: Vec[Element],
+        styles: Vec[Entry],
+        width: Value,
+        height: Value,
+        regions: HashMap[string, (f64, f64)],
+    ) -> Result[Value, string] {
+        let Some(measure) = self.frame_measurer else {
+            return Err("frame measurement is unavailable");
+        };
+        measure(content, styles, width, height, regions)
     }
 }
 
 fn layout_callback(node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
-    if args.is_empty() { return Err(error(node,"missing argument: func")); }
-    if args.len() != 1 || !named.is_empty() { return Err(error(node,"unexpected argument")); }
+    if args.is_empty() {
+        return Err(error(node, "missing argument: func"));
+    }
+    if args.len() != 1 || !named.is_empty() {
+        return Err(error(node, "unexpected argument"));
+    }
     match args[0] {
         Value::Func(_) | Value::Builtin(_) | Value::Type(_) => (),
-        v => return Err(error(node,"expected function, found "+values::type_name(v))),
+        v => return Err(error(node, "expected function, found " + values::type_name(v))),
     }
-    Ok(Value::Content(Vec::from_array([Element {
-        name:"layout", text:"", children:Vec::new(),
-        fields:Vec::from_array([Entry { key:"func", value:args[0] }]),
-    }])))
+    Ok(
+        Value::Content(
+            Vec::from_array(
+                [
+                    Element {
+                        name: "layout",
+                        text: "",
+                        children: Vec::new(),
+                        fields: Vec::from_array([Entry { key: "func", value: args[0] }]),
+                    },
+                ],
+            ),
+        ),
+    )
 }

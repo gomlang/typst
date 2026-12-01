@@ -17,10 +17,11 @@ pub struct Error {
     pub end: isize,
     pub message: string,
     pub secondary: Vec[Diagnostic],
+    pub hints: Vec[Diagnostic],
 }
 
 pub fn diagnostic(start: isize, end: isize, message: string) -> Error {
-    Error { start, end, message, secondary: Vec::new() }
+    Error { start, end, message, secondary: Vec::new(), hints: Vec::new() }
 }
 
 impl Debug for Error {
@@ -286,6 +287,10 @@ impl Vm {
             if let Some(v) = self.scopes[i].table.get(name) {
                 return Result::Ok(v)
             }
+        }
+        let feature=library::format_feature(name);
+        if feature!="" && !library::has_feature(feature) {
+            return Err(error(node,f"cannot access `{name}` because the `{feature}` feature is not enabled"))
         }
         if let Some(v) = self.globals.get(name) {
             return Ok(v)

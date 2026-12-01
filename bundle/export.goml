@@ -4,6 +4,7 @@ use module::clock;
 use module::document;
 use module::html;
 use module::layout;
+use module::library;
 use module::pdf;
 use module::svg;
 use module::values;
@@ -26,7 +27,7 @@ fn members(node: document::Content, files: Vec[document::Content]) -> Result[(),
                 members(child, files)?;
             }
         },
-        "parbreak" | "space" | "metadata" => (),
+        "parbreak" | "space" | "metadata" | "context.anchor" => (),
         _ => return Err(f"{node.kind} is not allowed at the top-level in bundle export"),
     }
     Ok(())
@@ -75,6 +76,7 @@ fn export_member(
     };
     let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
+        if !library::has_feature("html") {return Err("html export is only available when the `html` feature is enabled")}
         return Ok(bytes::Bytes::from_string(html::export(doc, pretty)?))
     }
     if format != "pdf" && format != "png" && format != "svg" {

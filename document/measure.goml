@@ -4,28 +4,99 @@ use module::values;
 use module::values::{Value, Entry};
 use module::eval;
 
-fn measure_at(vm: eval::Vm, origin: Content, path: string, styles: Vec[Entry], depth: isize, t: Timeline, reads: Vec[Reading], errors: Vec[eval::Error], args: Vec[Value], named: Vec[Entry]) -> Result[Value,string] {
-    if args.is_empty() {return Err("missing argument: content");}
-    if args.len() != 1 {return Err("unexpected argument");}
+fn measure_at(
+    vm: eval::Vm,
+    origin: Content,
+    path: string,
+    styles: Vec[Entry],
+    depth: isize,
+    t: Timeline,
+    reads: Vec[Reading],
+    errors: Vec[eval::Error],
+    args: Vec[Value],
+    named: Vec[Entry],
+) -> Result[Value, string] {
+    if args.is_empty() {
+        return Err("missing argument: content");
+    }
+    if args.len() != 1 {
+        return Err("unexpected argument");
+    }
     for field in named {
-        if field.key != "width" && field.key != "height" { return Err("unexpected argument: "+field.key); }
+        if field.key != "width" && field.key != "height" {
+            return Err("unexpected argument: " + field.key);
+        }
         match field.value {
-            Value::Length(_,_) | Value::Auto => (),
-            v => return Err("expected auto or length, found "+values::type_name(v)),
+            Value::Length(_, _) | Value::Auto => (),
+            v => return Err("expected auto or length, found " + values::type_name(v)),
         }
     }
     let value = args[0];
     match value {
         Value::Str(_) | Value::Content(_) | Value::None | Value::Symbol(_) => (),
-        v => return Err("expected content, found "+values::type_name(v)),
+        v => return Err("expected content, found " + values::type_name(v)),
     }
-    if depth >= 64 { return Err("maximum context depth exceeded"); }
-    let nodes = displayed(value,origin.start,origin.end);
-    let realized = expand(vm,nodes,styles,depth+1,path,t,reads,errors).map_err(|e|e.message)?;
-    vm.measured_frame(to_elements(realized),styles,values::lookup(named,"width").unwrap_or(Value::Auto),values::lookup(named,"height").unwrap_or(Value::Auto))
+    if depth >= 64 {
+        return Err("maximum context depth exceeded");
+    }
+    let nodes = measurement_nodes(
+        displayed(value, origin.start, origin.end),
+        path,
+        t,
+        reads,
+        errors,
+    );
+    let mut regions: HashMap[string, (f64, f64)] = HashMap::new();
+    let measure_vm = vm.targeting("paged");
+    let width = values::lookup(named, "width").unwrap_or(Value::Auto);
+    let height = values::lookup(named, "height").unwrap_or(Value::Auto);
+    for pass in 0..5 {
+        let local = Timeline { paged: true, places: Placements { regions, ..t.places }, ..t };
+        let observations = Vec::new();
+        let failures = Vec::new();
+        let realized = expand(
+            measure_vm,
+            nodes,
+            styles,
+            depth + 1,
+            path,
+            local,
+            observations,
+            failures,
+        ).map_err(|e| e.message)?;
+        let next = HashMap::new();
+        let frame = vm.measured_frame(to_elements(realized), styles, width, height, next)?;
+        let mut stable = true;
+        for r in observations {
+            if r.method == "region-size" && next.get(r.path) != regions.get(r.path) {
+                stable = false;
+                break;
+            }
+        }
+        if stable || pass == 4 {
+            for r in observations {
+                if r.method != "region-size" {
+                    reads.push(r);
+                }
+            }
+            for e in failures {
+                errors.push(e);
+            }
+            return Ok(frame);
+        }
+        regions = next;
+    }
+    Err("frame measurement did not converge")
 }
 
 fn region_size(t: Timeline, path: string) -> Value {
-    let (w,h) = t.places.regions.get(path).unwrap_or((0.0,0.0));
-    Value::Dict(Vec::from_array([Entry{key:"width",value:Value::Length(w,0.0)},Entry{key:"height",value:Value::Length(h,0.0)}]))
+    let (w, h) = t.places.regions.get(path).unwrap_or((0.0, 0.0));
+    Value::Dict(
+        Vec::from_array(
+            [
+                Entry { key: "width", value: Value::Length(w, 0.0) },
+                Entry { key: "height", value: Value::Length(h, 0.0) },
+            ],
+        ),
+    )
 }

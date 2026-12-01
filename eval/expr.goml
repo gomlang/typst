@@ -96,7 +96,7 @@ impl Vm {
                                     name: "context",
                                     text: "",
                                     children: Vec::new(),
-                                    fields: Vec::from_array([Entry { key: "func", value: func }]),
+                                    fields: Vec::from_array([Entry { key: "func", value: func }, self.context_span(node,func)]),
                                 },
                             ],
                         ),

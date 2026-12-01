@@ -280,7 +280,13 @@ impl Vm {
         if file_function(name) {
             return self.file_call(node, name, pos, named);
         }
-        library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))
+        let value = library::call(name, pos, named).map_err(|message| native_call_error(node, name, named, message))?;
+        if name == "ref" || name == "cite" {
+            if let Value::Content(elements) = value {
+                for elem in elements { elem.fields.push(self.source_span(node)); }
+            }
+        }
+        Ok(value)
     }
 
     fn invoke_partial(self: Vm, node: Node, id: isize, args: Arguments) -> Result[Value, Error] {

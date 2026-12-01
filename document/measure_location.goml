@@ -1,0 +1,130 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value};
+
+fn measurement_match(t: Timeline, here: string, method: string, source: Value) -> Value {
+    let mut base = 0;
+    for i in 0..t.points.len() {
+        if t.points[i].path == here {
+            base = i;
+            break;
+        }
+    }
+    // Upstream searches forward in document order and wraps around at the end.
+    for offset in 0..t.points.len() {
+        let p = t.points[(base + offset) % t.points.len()];
+        let Some(span) = values::lookup(p.node.fields, "__source") else {continue;};
+        if method == "measure-citation" {
+            if p.node.kind != "cite" || !p.node.attrs.contains("bibliography-owner") {continue;}
+            let key = Value::Array(Vec::from_array([span, Value::Str(cite_key(p.node))]));
+            if values::equal(key, source) {
+                return Value::Content(to_elements(Vec::from_array([p.node])));
+            }
+        } else if (p.node.kind == "context" || p.node.kind == "context.anchor") && values::equal(span, source) {
+            return Value::Location(p.path);
+        }
+    }
+    Value::None
+}
+
+fn bibliography_reference(t: Timeline, n: Content) -> bool {
+    if n.kind == "cite" {
+        return true;
+    }
+    let key = cite_key(n);
+    for p in t.points {
+        if p.node.kind != "bibliography" {
+            continue;
+        }
+        if let Some(Value::Dict(works)) = values::lookup(p.node.fields, "__works") {
+            if values::lookup(works, key).is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn missing_measurement_citation(span: Value, n: Content) -> eval::Error {
+    let mut start = n.start;
+    let mut end = n.end;
+    if let Value::Array(parts) = span {
+        if parts.len() == 3 {
+            if let Value::Int(i) = parts[1] {
+                start = i.to_isize();
+            }
+            if let Value::Int(i) = parts[2] {
+                end = i.to_isize();
+            }
+        }
+    }
+    let err = eval::diagnostic(start, end, "citation could not be located");
+    err.hints.push(
+        eval::Diagnostic {
+            start,
+            end,
+            message: "this citation is not stably present in the document",
+        },
+    );
+    err.hints.push(
+        eval::Diagnostic {
+            start,
+            end,
+            message: "this can be caused by measurement or introspection",
+        },
+    );
+    err
+}
+
+fn measurement_nodes(
+    nodes: Vec[Content],
+    here: string,
+    t: Timeline,
+    reads: Vec[Reading],
+    errors: Vec[eval::Error],
+) -> Vec[Content] {
+    let out = Vec::new();
+    for n in nodes {
+        let method = match n.kind {
+            "context" => "measure-location",
+            "cite" | "ref" => "measure-citation",
+            _ => "",
+        };
+        if method != "" {
+            if let Some(span) = values::lookup(n.fields, "__source") {
+                let key = if method == "measure-citation" {
+                    Value::Array(Vec::from_array([span, Value::Str(cite_key(n))]))
+                } else { span };
+                let actual = measurement_match(t, here, method, key);
+                reads.push(
+                    Reading {
+                        method,
+                        receiver: key,
+                        args: Vec::new(),
+                        named: Vec::new(),
+                        path: here,
+                        actual,
+                    },
+                );
+                match actual {
+                    Value::Location(path) => n.attrs.set("__measure-location", path),
+                    Value::Content(items) => {
+                        for cite in from_elements(items, n.start, n.end) {
+                            out.push(cite);
+                        }
+                        continue;
+                    },
+                    _ => {
+                        if method == "measure-citation" && bibliography_reference(t, n) {
+                            errors.push(missing_measurement_citation(span, n));
+                        }
+                    },
+                }
+            }
+        }
+        out.push(Content { children: measurement_nodes(n.children, here, t, reads, errors), ..n });
+    }
+    out
+}
