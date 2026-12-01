@@ -5,7 +5,7 @@ use module::library;
 use module::parser::{Node};
 use module::symbols;
 use module::values;
-use module::values::{Value,Element,Entry};
+use module::values::{Value, Element, Entry};
 
 struct MathValue {
     source: string,
@@ -21,37 +21,52 @@ fn math_content(source: string, elements: Vec[Element]) -> MathValue {
 }
 
 fn math_value(value: Value) -> MathValue {
-    MathValue {source:library::math_source(value),value}
+    MathValue { source: library::math_source(value), value }
 }
-
 
 fn math_element(source: string, name: string, fields: Vec[Entry]) -> MathValue {
-    math_content(source,Vec::from_array([Element{name,text:source,fields,children:Vec::new()}]))
+    math_content(
+        source,
+        Vec::from_array([Element { name, text: source, fields, children: Vec::new() }]),
+    )
 }
 
-fn math_lookup(vm: eval::Vm, n: Node, name: string) -> Result[Value,eval::Error] {
+fn math_lookup(vm: eval::Vm, n: Node, name: string) -> Result[Value, eval::Error] {
     let parts = name.split(".");
-    if let Some(value) = eval::local_binding(vm,parts[0]) {
+    if let Some(value) = eval::local_binding(vm, parts[0]) {
         let mut v = value;
         for i in 1..parts.len() {
-            v = values::field(v,parts[i]).map_err(|why|math_error(n,why))?;
+            v = values::field(v, parts[i]).map_err(|why| math_error(n, why))?;
         }
         return Ok(v)
     }
-    library::math_binding(name).ok_or(math_error(n,"unknown variable: "+name))
+    library::math_binding(name).ok_or(math_error(n, "unknown variable: " + name))
 }
 
-fn equation_node(vm: eval::Vm, source: string, n: Node) -> Result[Content,eval::Error] {
+fn equation_node(vm: eval::Vm, source: string, n: Node) -> Result[Content, eval::Error] {
     let mut block = false;
-    let mut body = math_content("",Vec::new());
-    if n.kind == "Math" { body = math_expr(vm,source,n)?; }
-    else {
-        block = n.children.len()>2 && spaces(n.children[1].kind) && spaces(n.children[n.children.len()-2].kind);
-        for child in n.children { if child.kind == "Math" { body = math_expr(vm,source,child)?; } }
+    let mut body = math_content("", Vec::new());
+    if n.kind == "Math" {
+        body = math_expr(vm, source, n)?;
+    } else {
+        block = n.children.len() > 2 && spaces(n.children[1].kind)
+            && spaces(n.children[n.children.len() - 2].kind);
+        for child in n.children {
+            if child.kind == "Math" {
+                body = math_expr(vm, source, child)?;
+            }
+        }
     }
-    let equation = content("equation",body.source,Vec::new(),n.start,n.end);
-    equation.fields.push(Entry{key:"body",value:body.value});
-    equation.attrs.set("block",if block { "true" } else { "false" });
+    let equation = content("equation", body.source, Vec::new(), n.start, n.end);
+    equation.fields.push(Entry { key: "body", value: body.value });
+    equation.attrs.set(
+        "block",
+        if block {
+            "true"
+        } else {
+            "false"
+        },
+    );
     Ok(equation)
 }
 
@@ -62,174 +77,333 @@ fn math_elements(v: Value) -> Vec[Element] {
         Value::None => Vec::new(),
         Value::Str(s) => Vec::from_array([values::text_element(s)]),
         Value::Int(_) | Value::Float(_) => Vec::from_array([values::text_element(values::repr(v))]),
-        _ => Vec::from_array([Element{name:"raw",text:values::repr(v),
-            fields:Vec::from_array([Entry{key:"text",value:Value::Str(values::repr(v))}]),children:Vec::new()}]),
+        _ => Vec::from_array(
+            [
+                Element {
+                    name: "raw",
+                    text: values::repr(v),
+                    fields: Vec::from_array(
+                        [Entry { key: "text", value: Value::Str(values::repr(v)) }],
+                    ),
+                    children: Vec::new(),
+                },
+            ],
+        ),
     }
 }
 
 fn math_punctuation(k: string) -> bool {
-    match k { "LeftParen" | "RightParen" | "Hat" | "Underscore" | "Root" | "Slash" | "Dollar" | "LineComment" | "BlockComment" | "Semicolon" => true, _ => false }
+    match k {
+        "LeftParen" | "RightParen" | "Hat" | "Underscore" | "Root" | "Slash" | "Dollar" | "LineComment" | "BlockComment" | "Semicolon" => true,
+        _ => false,
+    }
 }
 
-fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue,eval::Error] {
-    let text = spelling(src,n);
-    if n.kind == "MathCall" { return resolved_math_call(vm,src,n) }
-    if n.kind == "MathIdent" || n.kind == "MathFieldAccess" {
-        let v = math_lookup(vm,n,text)?;
-        let first = text.split(".")[0];
-        return Ok(if eval::local_binding(vm,first).is_some() { math_value(v) } else { MathValue{source:text,value:v} })
+fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
+    let text = spelling(src, n);
+    if n.kind == "MathCall" {
+        return resolved_math_call(vm, src, n)
     }
-    if n.kind == "Str" { return Ok(MathValue{source:text,value:vm.eval(src,n)?}) }
-    if n.children.len()==0 {
+    if n.kind == "MathIdent" || n.kind == "MathFieldAccess" {
+        let v = math_lookup(vm, n, text)?;
+        let first = text.split(".")[0];
+        return Ok(
+            if eval::local_binding(vm, first).is_some() {
+                math_value(v)
+            } else {
+                MathValue { source: text, value: v }
+            },
+        )
+    }
+    if n.kind == "Str" {
+        return Ok(MathValue { source: text, value: vm.eval(src, n)? })
+    }
+    if n.children.len() == 0 {
         let v = match n.kind {
-            "MathLetter" | "MathSymbol" | "MathOpening" | "MathClosing" => Value::Content(Vec::from_array([values::symbol_element(symbols::symbol(text))])),
-            "MathShorthand" => values::symbol("",symbols::symbol(text)),
-            "Escape" => values::symbol("",unescape(text)),
+            "MathLetter" | "MathSymbol" | "MathOpening" | "MathClosing" => Value::Content(
+                Vec::from_array([values::symbol_element(symbols::symbol(text))]),
+            ),
+            "MathShorthand" => values::symbol("", symbols::symbol(text)),
+            "Escape" => values::symbol("", unescape(text)),
             "MathNumber" => Value::Content(Vec::from_array([values::text_element(text)])),
-            "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" => Value::Content(Vec::from_array([Element{name:"space",text:" ",fields:Vec::new(),children:Vec::new()}])),
+            "SpaceNoNewline" | "SpaceWithNewline" | "Parbreak" => Value::Content(
+                Vec::from_array(
+                    [Element { name: "space", text: " ", fields: Vec::new(), children: Vec::new() }],
+                ),
+            ),
             "Math" => Value::Content(Vec::new()),
             _ => Value::None,
         };
-        return Ok(MathValue{source:text,value:v})
+        return Ok(MathValue { source: text, value: v })
     }
     let parts = Vec::new();
     let elems = Vec::new();
     let fields: Vec[Entry] = Vec::new();
-    let mut pending = if n.kind=="MathFrac" { "num" } else if n.kind=="MathAttach" { "base" } else { "" };
+    let mut pending = if n.kind == "MathFrac" {
+        "num"
+    } else if n.kind == "MathAttach" {
+        "base"
+    } else {
+        ""
+    };
     let mut embedded = false;
     let mut eat_semicolon = false;
     for c in n.children {
-        if c.kind == "Hash" { embedded = true; continue; }
-        if c.kind == "Semicolon" && eat_semicolon { eat_semicolon = false; continue; }
-        eat_semicolon = embedded;
-        let value = if embedded { embedded = false; math_value(vm.eval(src,c)?) } else { math_expr(vm,src,c)? };
-        parts.push(value.source);
-        if math_punctuation(c.kind) {
-            pending = match c.kind { "Slash" => "denom", "Hat" => "t", "Underscore" => "b", "Root" => "radicand", _ => pending };
+        if c.kind == "Hash" {
+            embedded = true;
             continue;
         }
-        if !spaces(c.kind) && pending!="" {
-            fields.push(Entry{key:pending,value:Value::Content(math_elements(value.value))});
+        if c.kind == "Semicolon" && eat_semicolon {
+            eat_semicolon = false;
+            continue;
+        }
+        eat_semicolon = embedded;
+        let value = if embedded {
+            embedded = false;
+            math_value(vm.eval(src, c)?)
+        } else {
+            math_expr(vm, src, c)?
+        };
+        parts.push(value.source);
+        if math_punctuation(c.kind) {
+            pending = match c.kind {
+                "Slash" => "denom",
+                "Hat" => "t",
+                "Underscore" => "b",
+                "Root" => "radicand",
+                _ => pending,
+            };
+            continue;
+        }
+        if !spaces(c.kind) && pending != "" {
+            fields.push(Entry { key: pending, value: Value::Content(math_elements(value.value)) });
             pending = "";
         }
-        for elem in math_elements(value.value) { elems.push(elem); }
+        for elem in math_elements(value.value) {
+            elems.push(elem);
+        }
     }
     let cooked = parts.join("");
     match n.kind {
-        "MathFrac" => Ok(math_element(cooked,"frac",fields)),
-        "MathAttach" => Ok(math_element(cooked,"attach",fields)),
-        "MathRoot" => Ok(math_element(cooked,"root",fields)),
-        "MathDelimited" => Ok(math_element(cooked,"lr",Vec::from_array([Entry{key:"body",value:Value::Content(elems)}]))),
-        "MathOpening" | "MathClosing" => Ok(math_content(text,Vec::from_array([values::symbol_element(symbols::symbol(text))]))),
-        _ => Ok(math_content(cooked,elems)),
+        "MathFrac" => Ok(math_element(cooked, "frac", fields)),
+        "MathAttach" => Ok(math_element(cooked, "attach", fields)),
+        "MathRoot" => Ok(math_element(cooked, "root", fields)),
+        "MathDelimited" => Ok(
+            math_element(
+                cooked,
+                "lr",
+                Vec::from_array([Entry { key: "body", value: Value::Content(elems) }]),
+            ),
+        ),
+        "MathOpening" | "MathClosing" => Ok(
+            math_content(text, Vec::from_array([values::symbol_element(symbols::symbol(text))])),
+        ),
+        _ => Ok(math_content(cooked, elems)),
     }
 }
 
 struct MathArguments {
+    content: Vec[Element],
     pos: Vec[Value],
     named: Vec[Entry],
     source: string,
 }
 
-fn math_arg_parts(vm: eval::Vm, src: string, nodes: Vec[Node]) -> Result[MathValue,eval::Error] {
+fn math_arg_parts(vm: eval::Vm, src: string, nodes: Vec[Node]) -> Result[MathValue, eval::Error] {
     let mut embedded = false;
     for child in nodes {
-        if child.kind == "Hash" { embedded=true; continue; }
-        if spaces(child.kind) || child.kind=="Ident" || child.kind=="Colon" || child.kind=="Dots" { if !embedded {continue;} }
-        if embedded { return Ok(math_value(vm.eval(src,child)?)) }
-        return math_expr(vm,src,child)
+        if child.kind == "Hash" {
+            embedded = true;
+            continue;
+        }
+        if spaces(child.kind) || child.kind == "Ident" || child.kind == "Colon"
+            || child.kind == "Dots" {
+            if !embedded {
+                continue;
+            }
+        }
+        if embedded {
+            return Ok(math_value(vm.eval(src, child)?))
+        }
+        return math_expr(vm, src, child)
     }
-    Ok(math_content("",Vec::new()))
+    Ok(math_content("", Vec::new()))
 }
 
-fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Result[MathArguments,eval::Error] {
+fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Result[
+    MathArguments,
+    eval::Error,
+] {
+    let content = Vec::new();
     let pos = Vec::new();
     let mut row = Vec::new();
     let mut has_rows = false;
     let named = Vec::new();
     let tokens = Vec::new();
     let mut embedded = false;
+    let mut embedded_end = -1;
     for child in args.children {
         let k = child.kind;
-        if k=="Hash" { embedded=true; continue; }
-        if embedded {
-            let value = vm.eval(src,child)?;
-            row.push(value);
-            tokens.push(library::math_source(value));
-            embedded=false;
+        if k == "Semicolon" && child.start == embedded_end {
             continue;
         }
-        if k=="Semicolon" { pos.push(Value::Array(row)); row=Vec::new(); has_rows=true; }
-        if spaces(k) || math_punctuation(k) || k=="Comma" {
-            tokens.push(spelling(src,child)); continue;
+        if k == "Hash" {
+            embedded = true;
+            continue;
         }
-        if k=="Named" || k=="Spread" {
-            if !callable {return Err(math_error(child, if k=="Named" {"named-argument syntax can only be used with functions"} else {"spread-argument syntax can only be used with functions"}))}
-            let v = math_arg_parts(vm,src,child.children)?;
-            if k=="Named" {
-                let key=spelling(src,child.children[0]);
-                named.push(Entry{key,value:v.value});
+        if embedded {
+            let value = vm.eval(src, child)?;
+            row.push(value);
+            if !callable {
+                for elem in math_elements(value) {
+                    content.push(elem);
+                }
+            }
+            embedded_end = child.end;
+            tokens.push(library::math_source(value));
+            embedded = false;
+            continue;
+        }
+        if k == "Semicolon" {
+            pos.push(Value::Array(row));
+            row = Vec::new();
+            has_rows = true;
+        }
+        if spaces(k) || math_punctuation(k) || k == "Comma" {
+            tokens.push(spelling(src, child));
+            if !callable {
+                if k == "LeftParen" || k == "RightParen" || k == "Comma" || k == "Semicolon" {
+                    content.push(values::symbol_element(spelling(src, child)));
+                } else if spaces(k) && k != "LineComment" && k != "BlockComment" {
+                    content.push(
+                        Element {
+                            name: "space",
+                            text: " ",
+                            fields: Vec::new(),
+                            children: Vec::new(),
+                        },
+                    );
+                }
+            }
+            continue;
+        }
+        if k == "Named" || k == "Spread" {
+            if !callable {
+                return Err(
+                    math_error(
+                        child,
+                        if k == "Named" {
+                            "named-argument syntax can only be used with functions"
+                        } else {
+                            "spread-argument syntax can only be used with functions"
+                        },
+                    ),
+                )
+            }
+            let v = math_arg_parts(vm, src, child.children)?;
+            if k == "Named" {
+                let key = spelling(src, child.children[0]);
+                named.push(Entry { key, value: v.value });
                 // In a parameter position retain the type of embedded code values.
                 let mut has_hash = false;
-                for c in child.children { if c.kind=="Hash" { has_hash=true; } }
-                tokens.push(key+": "+(if has_hash { "#"+values::repr(v.value) } else { v.source }));
+                for c in child.children {
+                    if c.kind == "Hash" {
+                        has_hash = true;
+                    }
+                }
+                tokens.push(
+                    key + ": "
+                        + (if has_hash {
+                            "#" + values::repr(v.value)
+                        } else {
+                            v.source
+                        }),
+                );
             } else {
-                let expansion=Vec::new();
+                let expansion = Vec::new();
                 match v.value {
-                    Value::Array(items) => for item in items { row.push(item); expansion.push(library::math_source(item)); },
-                    Value::Dict(entries) => for entry in entries {named.push(entry);expansion.push(entry.key+": #"+values::repr(entry.value));},
+                    Value::Array(items) => for item in items {
+                        row.push(item);
+                        expansion.push(library::math_source(item));
+                    },
+                    Value::Dict(entries) => for entry in entries {
+                        named.push(entry);
+                        expansion.push(entry.key + ": #" + values::repr(entry.value));
+                    },
                     Value::Args(arguments) => {
-                        let (items,entries) = values::argument_parts(arguments);
-                        for item in items {row.push(item);expansion.push(library::math_source(item));}
-                        for entry in entries {named.push(entry);expansion.push(entry.key+": #"+values::repr(entry.value));}
+                        let (items, entries) = values::argument_parts(arguments);
+                        for item in items {
+                            row.push(item);
+                            expansion.push(library::math_source(item));
+                        }
+                        for entry in entries {
+                            named.push(entry);
+                            expansion.push(entry.key + ": #" + values::repr(entry.value));
+                        }
                     },
                     Value::None => (),
-                    _ => return Err(math_error(child,"cannot spread "+values::type_name(v.value))),
+                    _ => return Err(
+                        math_error(child, "cannot spread " + values::type_name(v.value)),
+                    ),
                 }
                 tokens.push(expansion.join(", "));
             }
         } else {
-            let v=math_expr(vm,src,child)?;
-            row.push(v.value); tokens.push(v.source);
+            let v = math_expr(vm, src, child)?;
+            row.push(v.value);
+            tokens.push(v.source);
+            if !callable {
+                for elem in math_elements(v.value) {
+                    content.push(elem);
+                }
+            }
         }
     }
     if has_rows {
-        if row.len()>0 {pos.push(Value::Array(row));}
-    } else { for v in row {pos.push(v);} }
-    Ok(MathArguments{pos,named,source:tokens.join("")})
+        if row.len() > 0 {
+            pos.push(Value::Array(row));
+        }
+    } else {
+        for v in row {
+            pos.push(v);
+        }
+    }
+    Ok(MathArguments { content, pos, named, source: tokens.join("") })
 }
 
-fn resolved_math_call(vm: eval::Vm,src: string,n: Node) -> Result[MathValue,eval::Error] {
+fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
     let target = n.children[0];
-    let name = spelling(src,target);
-    let v=math_lookup(vm,target,name)?;
+    let name = spelling(src, target);
+    let v = math_lookup(vm, target, name)?;
     let callable = match v {
         Value::Func(_) | Value::Builtin(_) | Value::Type(_) => true,
-        Value::Symbol(_) => math_accent_or_fence(name),
+        Value::Symbol(sym) => library::callable_symbol(sym),
         _ => false,
     };
-    let args=math_arguments(vm,src,n.children[1],callable)?;
-    if let Value::Builtin(builtin)=v {
+    let args = math_arguments(vm, src, n.children[1], callable)?;
+    if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
-            let rendered = vm.invoke(n,v,args.pos,args.named)?;
-            return Ok(MathValue{source:name+args.source,value:rendered})
+            let rendered = vm.invoke(n, v, args.pos, args.named)?;
+            return Ok(MathValue { source: name + args.source, value: rendered })
         }
     }
     if callable {
-        if let Value::Symbol(_) = v { return Ok(math_element(name+args.source,"accent",Vec::new())) }
-        return Ok(math_value(vm.invoke(n,v,args.pos,args.named)?))
+        return Ok(math_value(vm.invoke(n, v, args.pos, args.named)?))
     }
-    let callee = if eval::local_binding(vm,name.split(".")[0]).is_some() { library::math_source(v) } else { name };
-    let source = callee+args.source;
-    Ok(math_element(source,"lr",Vec::new()))
-}
-
-fn math_accent_or_fence(name:string)->bool {
-    let glyph = symbols::symbol(name);
-    match glyph {
-        "←" | "→" | "⟶" | "↔" | "↔︎" | "⟷" | "↼" | "⇀" | "⌊" | "⌈" | "|" | "‖" |
-        "`" | "´" | "^" | "ˆ" | "~" | "∼" | "˜" | "¯" | "-" | "–" | "‾" | "−" |
-        "˘" | "." | "˙" | "⋅" | "¨" | "⃛" | "⃜" | "∘" | "○" | "˝" | "ˇ" => true,
-        _ => false,
-    }
+    let callee = if eval::local_binding(vm, name.split(".")[0]).is_some() {
+        library::math_source(v)
+    } else {
+        name
+    };
+    let source = callee + args.source;
+    let elements = math_elements(v).copy();
+    elements.push(
+        Element {
+            name: "lr",
+            text: args.source,
+            fields: Vec::from_array([Entry { key: "body", value: Value::Content(args.content) }]),
+            children: Vec::new(),
+        },
+    );
+    Ok(math_content(source, elements))
 }
