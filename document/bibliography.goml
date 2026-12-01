@@ -4,6 +4,7 @@ use module::values;
 use module::values::{Value, Entry};
 use module::eval;
 use module::bibliography;
+use module::bibliography::csl;
 use std::text;
 use std::num;
 
@@ -13,6 +14,8 @@ struct Works {
     cited: Vec[Vec[string]],
     keys: HashMap[string, Vec[isize]],
     offsets: Vec[isize],
+    styles: Vec[csl::Style],
+    group_serial: Ref[isize],
 }
 
 fn bib_value(v: Value) -> string {
@@ -122,81 +125,8 @@ fn leaf(s: string, node: Content) -> Content {
     content("text", s, Vec::new(), node.start, node.end)
 }
 
-fn bib_entry(work: Value, node: Content) -> Vec[Content] {
-    let out = Vec::new();
-    let author = authors(work, false);
-    let title = bib_field(work, "title");
-    let journal = bib_field(work, "journal");
-    let volume = bib_field(work, "volume");
-    let issue = bib_field(work, "number");
-    let pages = bib_field(work, "pages");
-    let published = year(work);
-    let other = Vec::new();
-    if volume != "" {
-        other.push("vol. " + volume);
-    }
-    if issue != "" {
-        other.push("no. " + issue);
-    }
-    if pages != "" {
-        other.push("pp. " + pages);
-    }
-    if published != "" {
-        other.push(published);
-    }
-    if author != "" {
-        out.push(
-            leaf(
-                author
-                    + (if title != "" {
-                        ", "
-                    } else {
-                        "."
-                    }),
-                node,
-            ),
-        );
-    }
-    if title != "" {
-        let book = bib_field(work, "type") == "book";
-        if book {
-            out.push(
-                content("emph", "", Vec::from_array([leaf(title, node)]), node.start, node.end),
-            );
-        } else {
-            let suffix = if journal != "" || !other.is_empty() {
-                ",”"
-            } else {
-                ".”"
-            };
-            out.push(leaf("“" + title + suffix, node));
-        }
-    }
-    if journal != "" {
-        out.push(leaf(" ", node));
-        out.push(content("emph", "", Vec::from_array([leaf(journal, node)]), node.start, node.end));
-    }
-    if !other.is_empty() {
-        out.push(
-            leaf(
-                (if journal != "" {
-                    ", "
-                } else {
-                    " "
-                })
-                    + other.join(", ")
-                    + ".",
-                node,
-            ),
-        );
-    }
-    if other.is_empty() && journal == "" && bib_field(work, "type") == "misc" {
-        out.push(leaf(" ", node));
-    }
-    out
-}
-
-fn find_bibliographies(node: Content, w: Works) -> () {
+fn find_bibliographies(item: Content, w: Works) -> () {
+    let node = tag_content(item).unwrap_or(item);
     if node.kind == "bibliography" {
         if let Some(Value::Dict(works)) = values::lookup(node.fields, "__works") {
             for e in works {
@@ -210,7 +140,7 @@ fn find_bibliographies(node: Content, w: Works) -> () {
             w.cited.push(Vec::new());
         }
     }
-    for child in node.children {
+    for child in item.children {
         find_bibliographies(child, w);
     }
 }
@@ -226,21 +156,12 @@ fn cite_key(node: Content) -> string {
 }
 
 fn cite_owner(node: Content, w: Works, key: string, cursor: isize) -> Result[isize, eval::Error] {
-    for i in 0..w.nodes.len() {
-        if let Some(target) = values::lookup(w.nodes[i].fields, "target") {
-            if let Value::Auto = target {
-                continue;
-            }
-            let fields = node.fields.copy();
-            values::insert_entry(fields, "key", Value::Label(key));
-            let elem = values::Element { name: "cite", fields, children: Vec::new(), text: "" };
-            if matches(elem, target).unwrap_or(false) {
-                if values::lookup(w.dictionaries[i], key).is_none() {
-                    return Err(at(node, f"key `{key}` does not exist in the bibliography"));
-                }
-                return Ok(i);
-            }
+    if let Some(owner) = node.attrs.get("selected-bibliography") {
+        let i = num::parse_int_bits(owner, 10, 64).unwrap_or(0).to_isize();
+        if values::lookup(w.dictionaries[i], key).is_none() {
+            return Err(at(node, f"key `{key}` does not exist in the bibliography"));
         }
+        return Ok(i);
     }
     let mut prior = -1;
     for i in w.keys.get(key).unwrap_or(Vec::new()) {
@@ -256,7 +177,7 @@ fn cite_owner(node: Content, w: Works, key: string, cursor: isize) -> Result[isi
 }
 
 fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval::Error] {
-    if node.kind == "bibliography" {
+    if tag_content(node).unwrap_or(node).kind == "bibliography" {
         cursor.set(cursor.get() + 1);
     }
     let key = cite_key(node);
@@ -298,9 +219,8 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
 
 fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
     let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
-    let style = node_property(w.nodes[i], "style", "ieee");
+    let style = w.styles[i];
     let form = node_property(node, "form", "normal");
-    let numeric = style != "apa" && !style.contains("author-date") && style != "mla";
     let mut label = "";
     for n in 0..w.cited[i].len() {
         if key == w.cited[i][n] {
@@ -316,44 +236,32 @@ fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
             supplement += text_value(c);
         }
     }
-    if supplement != "" {
-        supplement = ", " + supplement;
-    }
-    let s = match form {
-        "none" => "",
-        "year" => date,
-        "author" => who,
-        "prose" => who + " ("
-            + (if numeric {
-                label
+    let cx = csl_context(style, style.citation, work, label, key, node);
+    let cx = CitationContext { locator: supplement, ..cx };
+    let layout = csl::child(style.citation, "layout");
+    let items = match form {
+        "none" => Vec::new(),
+        "year" => plain_csl(date, cx),
+        "author" => plain_csl(who, cx),
+        "prose" => plain_csl(
+            (if node_property(w.nodes[i], "style", "ieee") == "apa" {
+                text::replace(who, " and ", " & ")
             } else {
-                date
+                who
             })
-            + supplement
-            + ")",
-        _ => if numeric {
-            "[" + label + supplement + "]"
-        } else {
-            who + ", "
-                + (if date == "" {
-                    "n.d."
-                } else {
-                    date
-                })
-                + supplement
-        },
+                + " ("
+                + date
+                + ")",
+            cx,
+        ),
+        _ => csl_series(layout, cx),
     };
-    let cite = Content {
-        kind: "cite",
-        text: "",
-        children: Vec::from_array([leaf(s, node)]),
-        ..node,
-    };
+    let cite = Content { kind: "cite", text: "", children: items, ..node };
     cite.attrs.set("key", key);
     cite.attrs.set("bibliography-link", i.to_string() + "/" + key);
-    if !numeric && form == "normal" {
-        cite.attrs.set("link-prefix", "(");
-        cite.attrs.set("link-suffix", ")");
+    if form == "normal" {
+        cite.attrs.set("link-prefix", csl::attr(layout, "prefix", ""));
+        cite.attrs.set("link-suffix", csl::attr(layout, "suffix", ""));
     }
     cite
 }
@@ -410,28 +318,17 @@ fn render_bibliography(node: Content, w: Works) -> Content {
             h.attrs.set("depth", "1");
             children.push(h);
         }
-        let style = node_property(node, "style", "ieee");
-        let numeric = style != "apa" && style != "mla" && !style.contains("author-date");
-        if !numeric {
+        let style = w.styles[i];
+        if csl::attr(style.bibliography, "hanging-indent", "false") == "true" {
             node.attrs.set("hanging-indent", "true");
         }
+        sort_bibliography(order, style, w.dictionaries[i], node);
         for j in 0..order.len() {
             let key = order[j];
             let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
-            let entry = content(
-                "bibliography.entry",
-                "",
-                bib_entry(work, node),
-                node.start,
-                node.end,
-            );
+            let entry = rendered_entry(style, work, key, (j + 1 + w.offsets[i]).to_string(), node);
             entry.attrs.set("key", key);
             entry.attrs.set("bibliography-link", i.to_string() + "/" + key);
-            if numeric {
-                entry.attrs.set("number", (w.offsets[i] + j + 1).to_string());
-            } else {
-                entry.attrs.set("prefix", "");
-            }
             children.push(entry);
         }
         return Content { children: children, ..node }
@@ -440,7 +337,7 @@ fn render_bibliography(node: Content, w: Works) -> Content {
     for c in node.children {
         children.push(render_bibliography(c, w));
     }
-    Content { children: children, ..node }
+    Content { children: group_citations(children, w), ..node }
 }
 
 fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
@@ -450,10 +347,13 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         cited: Vec::new(),
         keys: HashMap::new(),
         offsets: Vec::new(),
+        styles: Vec::new(),
+        group_serial: Ref::new(0),
     };
     for node in nodes {
         find_bibliographies(node, w);
     }
+    select_targets(nodes, w)?;
     let cursor = Ref::new(0);
     for n in nodes {
         record_cites(n, w, cursor)?;
@@ -468,8 +368,11 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
             offsets.get(group).unwrap_or(0)
         };
         w.offsets.push(offset);
-        let style = node_property(node, "style", "ieee");
-        if group != "none" && style != "apa" && style != "mla" && !style.contains("author-date") {
+        let style = csl_style(node)?;
+        w.styles.push(style);
+        if group != "none"
+            && (csl_numbered(style, csl::child(style.citation, "layout"), 0)
+                || csl_numbered(style, csl::child(style.bibliography, "layout"), 0)) {
             let total = if node_property(node, "full", "false") == "true" {
                 w.dictionaries[i].len()
             } else {
@@ -481,6 +384,69 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
     if !w.nodes.is_empty() {
         for i in 0..nodes.len() {
             nodes[i] = render_bibliography(nodes[i], w);
+        }
+    }
+    Ok(())
+}
+
+fn selection_tree(nodes: Vec[Content], w: Works, candidates: Vec[Content]) -> Vec[Content] {
+    let output = Vec::new();
+    for node in nodes {
+        let key = cite_key(node);
+        let mut copy = node;
+        if node.kind == "cite" || node.kind == "ref" && w.keys.contains(key) {
+            let fields = node.fields.copy();
+            values::insert_entry(fields, "key", Value::Label(key));
+            values::insert_entry(
+                fields,
+                "__bibliography-probe",
+                Value::Int(candidates.len().to_i64()),
+            );
+            candidates.push(node);
+            copy = Content { kind: "cite", fields, ..node };
+        }
+        output.push(Content { children: selection_tree(node.children, w, candidates), ..copy });
+    }
+    output
+}
+
+fn select_targets(nodes: Vec[Content], w: Works) -> Result[(), eval::Error] {
+    let candidates = Vec::new();
+    let mut model: Option[Document] = None;
+    for i in 0..w.nodes.len() {
+        let bib = w.nodes[i];
+        let target = values::lookup(bib.fields, "target").unwrap_or(
+            values::lookup(bib.fields, "bibliography.target").unwrap_or(Value::Auto),
+        );
+        if let Value::Auto = target {
+            continue;
+        }
+        if model.is_none() {
+            model = Some(
+                Document {
+                    body: content("document", "", selection_tree(nodes, w, candidates), 0, 0),
+                },
+            );
+        }
+        if let Some(doc) = model {
+            let selected = query(doc, target).map_err(|e| at(bib, e))?;
+            if let Value::Array(rows) = selected {
+                for result in rows {
+                    if let Value::Content(elems) = result {
+                        for elem in elems {
+                            if let Some(Value::Int(k)) = values::lookup(
+                                elem.fields,
+                                "__bibliography-probe",
+                            ) {
+                                let node = candidates[k.to_isize()];
+                                if !node.attrs.contains("selected-bibliography") {
+                                    node.attrs.set("selected-bibliography", i.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(())

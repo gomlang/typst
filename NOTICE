@@ -396,3 +396,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
 SOFTWARE.
 ================================================================================
+
+The Apache License Version 2.0 applies to the glyph rasterization in
+svg/glyph_bitmap.goml adapted from pixglyph version 0.6.1
+(https://github.com/typst/pixglyph). The signed-area rasterization is
+derived from font-rs (Copyright 2015 Google Inc. All rights reserved).
+The cubic subdivision is adapted from kurbo (Copyright 2018 The kurbo Authors).

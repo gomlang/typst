@@ -1,0 +1,23 @@
+package tests;
+
+use module::bibliography::csl;
+use std::testing;
+use std::utf8;
+
+#[test]
+fn archived_styles_resolve_macros_aliases_and_localized_terms() -> () {
+    let s = testing::expect_ok(csl::load("apa", None, "en-US"), "load APA");
+    testing::assert(s.macros.contains("author-sort"));
+    testing::assert_eq(csl::attr(s.bibliography, "hanging-indent", ""), "true");
+    testing::assert_eq(csl::term(s, "page", "short", true), "pp.");
+    let de = testing::expect_ok(csl::load("ieee", None, "de"), "load German locale");
+    testing::assert_eq(csl::term(de, "and", "long", false), "und");
+}
+
+#[test]
+fn csl_custom_style_and_unsuitable_bibliography() -> () {
+    let xml = "  <?xml version=\"1.0\"?><style><info><title>Mine</title></info><citation><layout><text value=\"yes\"/></layout></citation></style>";
+    let s = testing::expect_ok(csl::load("", Some(utf8::encode(xml)), "en"), "parse custom XML");
+    testing::assert_eq(s.title, "Mine");
+    testing::assert_eq(s.bibliography.name, "");
+}

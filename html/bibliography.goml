@@ -9,6 +9,7 @@ struct Locations {
     ids: HashMap[string, string],
     prefixes: HashMap[string, string],
     cited: HashMap[string, bool],
+    clusters: HashMap[string, string],
     outlined: HashMap[string, bool],
     seen_cites: HashMap[string, bool],
     reserved: HashMap[string, bool],
@@ -50,6 +51,9 @@ fn scan_locations(c: document::Content, loc: Locations) {
     }
     if c.kind == "cite" {
         loc.cited.set(key, true);
+        if !loc.clusters.contains(key) {
+            loc.clusters.set(key, property(c, "citation-cluster", key));
+        }
     }
     for child in c.children {
         scan_locations(child, loc);
@@ -84,7 +88,7 @@ fn assign_locations(c: document::Content, loc: Locations, order: Vec[isize], at:
         at.set(at.get() + 1);
         return
     } else if c.kind == "cite" && loc.prefixes.get(key).unwrap_or("") != "" {
-        assign_location(loc, "cite." + key, label);
+        assign_location(loc, "cite." + loc.clusters.get(key).unwrap_or(key), label);
     } else if c.kind == "bibliography.entry" && loc.cited.contains(key) {
         assign_location(loc, "entry." + key, label);
     }
@@ -98,6 +102,7 @@ fn document_locations(body: document::Content) -> Locations {
         ids: HashMap::new(),
         prefixes: HashMap::new(),
         cited: HashMap::new(),
+        clusters: HashMap::new(),
         outlined: HashMap::new(),
         seen_cites: HashMap::new(),
         reserved: HashMap::new(),
@@ -133,7 +138,9 @@ fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string]
             let span = element("span");
             span.attrs.push(("class", "prefix"));
             let text = characters(prefix);
-            if let Some(id) = ctx.locations.ids.get("cite." + key) {
+            if let Some(id) = ctx.locations.ids.get(
+                "cite." + ctx.locations.clusters.get(key).unwrap_or(key),
+            ) {
                 let link = wrapped_node("a", text);
                 link.attrs.push(("href", "#" + id));
                 link.attrs.push(("role", "doc-backlink"));
@@ -144,7 +151,40 @@ fn bibliography_node(c: document::Content, ctx: Context) -> Result[Node, string]
             li.children.push(span);
             li.children.push(characters(" "));
         }
-        convert_children(child, li.children, ctx)?;
+        let mut blocks = false;
+        for part in child.children {
+            if part.kind == "csl.block" || part.kind == "csl.indent" {
+                blocks = true;
+            }
+        }
+        if blocks {
+            let mut paragraph = element("p");
+            paragraph.children.extend(li.children.copy());
+            while !li.children.is_empty() {
+                let _ = li.children.pop();
+            }
+            for part in child.children {
+                if part.kind == "csl.block" || part.kind == "csl.indent" {
+                    if !paragraph.children.is_empty() {
+                        li.children.push(paragraph);
+                        paragraph = element("p");
+                    }
+                    let div = element("div");
+                    if part.kind == "csl.indent" {
+                        div.attrs.push(("class", "indent"));
+                    }
+                    convert_children(part, div.children, ctx)?;
+                    li.children.push(div);
+                } else {
+                    append(part, paragraph.children, ctx)?;
+                }
+            }
+            if !paragraph.children.is_empty() {
+                li.children.push(paragraph);
+            }
+        } else {
+            convert_children(child, li.children, ctx)?;
+        }
         list.children.push(located(li, child));
     }
     section.children.push(list);
@@ -155,16 +195,25 @@ fn cite_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), 
     let key = property(c, "bibliography-link", property(c, "key", ""));
     let before = property(c, "link-prefix", "");
     let after = property(c, "link-suffix", "");
+    let cluster = property(c, "citation-cluster", key);
+    let id = ctx.locations.ids.get("cite." + cluster);
+    let show_id = id.is_some() && !ctx.locations.seen_cites.contains(cluster);
+    if show_id {
+        ctx.locations.seen_cites.set(cluster, true);
+    }
     if before != "" {
-        out.push(characters(before));
+        if show_id {
+            let span = wrapped_node("span", characters(before));
+            span.attrs.push(("id", id.unwrap_or("")));
+            out.push(span);
+        } else {
+            out.push(characters(before));
+        }
     }
     if let Some(dest) = ctx.locations.ids.get("entry." + key) {
         let a = element("a");
-        if !ctx.locations.seen_cites.contains(key) {
-            ctx.locations.seen_cites.set(key, true);
-            if let Some(id) = ctx.locations.ids.get("cite." + key) {
-                a.attrs.push(("id", id));
-            }
+        if show_id && before == "" {
+            a.attrs.push(("id", id.unwrap_or("")));
         }
         a.attrs.push(("href", "#" + dest));
         a.attrs.push(("role", "doc-biblioref"));

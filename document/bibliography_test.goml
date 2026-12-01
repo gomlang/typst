@@ -31,3 +31,14 @@ fn bibliography_group_none_restarts_numbers() -> () {
     bibliography_rows(doc.body, "cite", rows);
     testing::assert_eq(rows.join(";"), "0/a=[1];1/a=[1]");
 }
+
+#[test]
+fn custom_csl_uses_variables_macros_names_dates_and_prefixes() -> () {
+    let style = "<style><info><title>Local</title></info><macro name='writer'><names variable='author'/></macro><citation><layout><text variable='citation-number'/></layout></citation><bibliography><layout><text macro='writer' suffix=': '/><text variable='title' font-style='italic'/><date variable='issued' prefix=' (' suffix=')'><date-part name='year'/></date></layout></bibliography></style>";
+    let s = "#let style=bytes(\"" + style
+        + "\")\n#bibliography(bytes(\"@book{entry, author={Jane Doe}, title={A book}, year={2000}}\"),style:style,full:true,title:none)";
+    let doc = testing::expect_ok(compile(s), "render custom CSL");
+    let rows = Vec::new();
+    bibliography_rows(doc.body, "bibliography.entry", rows);
+    testing::assert_eq(rows.join(""), "0/entry=Jane Doe: A book (2000)");
+}

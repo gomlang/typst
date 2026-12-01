@@ -1,0 +1,183 @@
+package csl;
+
+use ecosystem::compress;
+use ecosystem::compress::zlib;
+use ecosystem::xml;
+use std::encoding::base64;
+use std::bytes;
+use std::text;
+use std::utf8;
+
+pub struct Node {
+    pub name: string,
+    pub attrs: HashMap[string, string],
+    pub children: Vec[Node],
+    pub text: Ref[string],
+}
+
+pub fn empty(name: string) -> Node {
+    Node { name, attrs: HashMap::new(), children: Vec::new(), text: Ref::new("") }
+}
+
+pub fn child(n: Node, key: string) -> Node {
+    for c in n.children {
+        if c.name == key {
+            return c;
+        }
+    }
+    empty("")
+}
+
+pub fn attr(n: Node, key: string, fallback: string) -> string {
+    n.attrs.get(key).unwrap_or(fallback)
+}
+
+fn parse(data: bytes::Bytes) -> Result[Node, string] {
+    let root = empty("");
+    let stack = Vec::from_array([root]);
+    let tokens = xml::read_all(data.as_slice(), xml::Limits::standard()).map_err(|e| e.to_string())?;
+    for token in tokens {
+        let parent = stack[stack.len() - 1];
+        match token {
+            xml::Token::Start(elem) => {
+                let n = empty(elem.name.local);
+                for a in elem.attributes {
+                    n.attrs.set(a.name.local, a.value);
+                }
+                parent.children.push(n);
+                stack.push(n);
+            },
+            xml::Token::End(_) => {
+                let _ = stack.pop();
+            },
+            xml::Token::CData(s) | xml::Token::Text(s) => parent.text.set(parent.text.get() + s),
+            _ => (),
+        }
+    }
+    if root.children.len() != 1 {
+        return Err("CSL document must have one root element");
+    }
+    Ok(root.children[0])
+}
+
+fn unpack(data: string) -> Result[Node, string] {
+    let bytes = base64::decode(data).map_err(|e| e.to_string())?;
+    let limits = compress::Limits {
+        max_input_bytes: bytes.len(),
+        max_output_bytes: 1000000,
+        max_blocks: 100000,
+        max_work: 20000000,
+    };
+    parse(zlib::decode(bytes, limits).map_err(|e| e.to_string())?)
+}
+
+pub struct Style {
+    pub root: Node,
+    pub citation: Node,
+    pub bibliography: Node,
+    pub macros: HashMap[string, Node],
+    pub locale: Node,
+    pub title: string,
+}
+
+pub fn load(name: string, custom: Option[Vec[byte]], lang: string) -> Result[Style, string] {
+    let root = match custom {
+        Some(data) => parse(
+            bytes::Bytes::from_string(
+                text::trim_start(utf8::decode(data).map_err(|e| e.to_string())?),
+            ),
+        ).map_err(|e| "failed to load CSL style: " + e)?,
+        None => {
+            let data = style_data(name);
+            if data == "" {
+                return Err("unknown style: " + name);
+            }
+            unpack(data)?
+        },
+    };
+    if root.name != "style" {
+        return Err("failed to load CSL style: expected style root");
+    }
+    let citation = child(root, "citation");
+    if citation.name == "" {
+        return Err("failed to load CSL style: missing citation");
+    }
+    let macros = HashMap::new();
+    for c in root.children {
+        if c.name == "macro" {
+            macros.set(attr(c, "name", ""), c);
+        }
+    }
+    let language = attr(root, "default-locale", lang);
+    let mut locale = locale_data(language);
+    if locale == "" {
+        let short = text::to_ascii_lowercase(language.split("-")[0]);
+        let default = match short {
+            "en" => "en-US",
+            "de" => "de-DE",
+            "fr" => "fr-FR",
+            "zh" => "zh-CN",
+            "es" => "es-ES",
+            "pt" => "pt-PT",
+            "nl" => "nl-NL",
+            "it" => "it-IT",
+            "sv" => "sv-SE",
+            "ja" => "ja-JP",
+            _ => short,
+        };
+        locale = locale_data(default);
+    }
+    if locale == "" {
+        locale = locale_data("en-US");
+    }
+    Ok(
+        Style {
+            root,
+            citation,
+            bibliography: child(root, "bibliography"),
+            macros,
+            locale: unpack(locale)?,
+            title: child(child(root, "info"), "title").text.get(),
+        },
+    )
+}
+
+fn localized(terms: Node, key: string, form: string, plural: bool) -> Option[string] {
+    for n in terms.children {
+        if n.name == "term" && attr(n, "name", "") == key && attr(n, "form", "long") == form {
+            let part = child(
+                n,
+                if plural {
+                    "multiple"
+                } else {
+                    "single"
+                },
+            );
+            return Some(
+                if part.name == "" {
+                    n.text.get()
+                } else {
+                    part.text.get()
+                },
+            );
+        }
+    }
+    None
+}
+
+pub fn term(style: Style, key: string, form: string, plural: bool) -> string {
+    let forms = Vec::from_array([form, "long"]);
+    for f in forms {
+        for locale in style.root.children {
+            if locale.name == "locale" {
+                if let Some(s) = localized(child(locale, "terms"), key, f, plural) {
+                    return s;
+                }
+            }
+        }
+        if let Some(s) = localized(child(style.locale, "terms"), key, f, plural) {
+            return s;
+        }
+    }
+    ""
+}

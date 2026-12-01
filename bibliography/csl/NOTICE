@@ -1,0 +1,6 @@
+The bundled Citation Style Language styles and locales are from the Hayagriva
+0.10.1 archive (https://github.com/typst/hayagriva). Each is serialized from
+the upstream CBOR to XML with Citationberg 0.7.0, compressed with zlib, and
+base64-encoded in archive.goml. The XML retains its authors, contributors,
+and license information. The archive's third-party terms are Creative Commons
+Attribution-ShareAlike 3.0 (https://creativecommons.org/licenses/by-sa/3.0/).

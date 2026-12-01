@@ -1,0 +1,744 @@
+package document;
+
+use module::bibliography;
+use module::eval;
+use module::parser;
+use module::bibliography::csl;
+use module::values;
+use module::values::{Value};
+use std::text;
+use std::unicode;
+use std::num;
+
+struct CitationContext {
+    style: csl::Style,
+    scope: csl::Node,
+    work: Value,
+    number: string,
+    key: string,
+    locator: string,
+    position: string,
+    name_options: csl::Node,
+    source: Content,
+    depth: isize,
+    queried: Ref[isize],
+    found: Ref[isize],
+}
+
+fn csl_context(
+    style: csl::Style,
+    scope: csl::Node,
+    work: Value,
+    number: string,
+    key: string,
+    source: Content,
+) -> CitationContext {
+    CitationContext {
+        style,
+        scope,
+        work,
+        number,
+        key,
+        locator: "",
+        position: "first",
+        name_options: csl::empty(""),
+        source,
+        depth: 0,
+        queried: Ref::new(0),
+        found: Ref::new(0),
+    }
+}
+
+fn csl_type(work: Value) -> string {
+    let kind = bib_field(work, "type");
+    match kind {
+        "article" => "article-journal",
+        "inproceedings" | "conference" => "paper-conference",
+        "incollection" | "inbook" => "chapter",
+        "periodical" => "periodical",
+        "www" | "online" | "web" => "webpage",
+        "phdthesis" | "mastersthesis" => "thesis",
+        "misc" => "document",
+        "audio" => "song",
+        "video" => "motion_picture",
+        "newspaper" => "article-newspaper",
+        "artwork" => "graphic",
+        "case" => "legal_case",
+        "post" => "post-weblog",
+        _ => kind,
+    }
+}
+
+fn variable(cx: CitationContext, key: string) -> string {
+    match key {
+        "citation-number" => cx.number,
+        "locator" => cx.locator,
+        "citation-key" => cx.key,
+        "type" => csl_type(cx.work),
+        "issued" => {
+            let date = bib_field(cx.work, "date");
+            if date == "" {
+                year(cx.work)
+            } else {
+                date
+            }
+        },
+        "container-title" => {
+            let s = bib_field(cx.work, "journal");
+            if s == "" {
+                bib_field(cx.work, "booktitle")
+            } else {
+                s
+            }
+        },
+        "container-title-short" => bib_field(cx.work, "shortjournal"),
+        "collection-title" => bib_field(cx.work, "series"),
+        "page" => text::replace(bib_field(cx.work, "pages"), "-", "–"),
+        "page-first" => variable(cx, "page").split("–")[0],
+        "issue" => bib_field(cx.work, "number"),
+        "number" if csl_type(cx.work) == "article-journal" => bib_field(cx.work, "eid"),
+        "publisher-place" => bib_field(cx.work, "location"),
+        "DOI" | "URL" | "ISBN" | "ISSN" => bib_field(cx.work, text::to_ascii_lowercase(key)),
+        _ => bib_field(cx.work, key),
+    }
+}
+
+fn marked(cx: CitationContext, s: string) -> string {
+    cx.queried.set(cx.queried.get() + 1);
+    if s != "" {
+        cx.found.set(cx.found.get() + 1);
+    }
+    s
+}
+
+fn titlecase_first(s: string) -> string {
+    let mut first = true;
+    let out = text::StringBuilder::new();
+    for c in s.chars() {
+        if first {
+            out.write_char(unicode::to_uppercase(c));
+            first = false;
+        } else {
+            out.write_char(c);
+        }
+    }
+    out.finish()
+}
+
+fn csl_case(s: string, kind: string) -> string {
+    match kind {
+        "capitalize-first" | "sentence" => titlecase_first(s),
+        "capitalize-all" | "title" => {
+            let out = Vec::new();
+            for w in s.split(" ") {
+                out.push(
+                    if kind == "title" && out.len() > 0
+                        && " a an the and nor of to at in for on or ".contains(" " + w + " ") {
+                        w
+                    } else {
+                        titlecase_first(w)
+                    },
+                );
+            }
+            out.join(" ")
+        },
+        "lowercase" | "uppercase" => {
+            let out = text::StringBuilder::new();
+            for c in s.chars() {
+                out.write_char(
+                    if kind == "lowercase" {
+                        unicode::to_lowercase(c)
+                    } else {
+                        unicode::to_uppercase(c)
+                    },
+                );
+            }
+            out.finish()
+        },
+        _ => s,
+    }
+}
+
+fn unary_content(kind: string, nodes: Vec[Content], src: Content) -> Vec[Content] {
+    Vec::from_array([content(kind, "", nodes, src.start, src.end)])
+}
+
+fn fmt_csl(n: csl::Node, cx: CitationContext, items: Vec[Content]) -> Vec[Content] {
+    if items.is_empty() {
+        return items;
+    }
+    let mut out = items;
+    for pair in[
+        ("font-style", "italic", "emph"),
+        ("font-weight", "bold", "strong"),
+        ("vertical-align", "sup", "super"),
+        ("vertical-align", "sub", "sub"),
+        ("text-decoration", "underline", "underline"),
+        ("font-variant", "small-caps", "smallcaps"),
+    ] {
+        if csl::attr(n, pair.0, "") == pair.1 {
+            out = unary_content(pair.2, out, cx.source);
+        }
+    }
+    let pre = csl::attr(n, "prefix", "");
+    let post = csl::attr(n, "suffix", "");
+    if csl::attr(n, "quotes", "false") == "true" {
+        out.insert(0, leaf("“", cx.source));
+        out.push(leaf("”", cx.source));
+    }
+    if pre != "" {
+        out.insert(0, leaf(pre, cx.source));
+    }
+    if post != "" {
+        out.push(leaf(post, cx.source));
+    }
+    let display = csl::attr(n, "display", "");
+    if display != "" && display != "left-margin" {
+        out = unary_content("csl." + display, out, cx.source);
+    }
+    out
+}
+
+fn csl_option(n: csl::Node, cx: CitationContext, key: string, default: string) -> string {
+    csl::attr(n, key, csl::attr(cx.scope, key, csl::attr(cx.style.root, key, default)))
+}
+
+fn csl_names(n: csl::Node, cx: CitationContext) -> string {
+    let own = csl::child(n, "name");
+    let name = if own.name == "" {
+        cx.name_options
+    } else {
+        own
+    };
+    let form = csl_option(name, cx, "form", "long");
+    let sep = csl_option(name, cx, "delimiter", ", ");
+    let and = csl_option(name, cx, "and", "");
+    let limit = num::parse_int_bits(csl_option(name, cx, "et-al-min", "0"), 10, 32).unwrap_or(0).to_isize();
+    let keep = num::parse_int_bits(csl_option(name, cx, "et-al-use-first", "1"), 10, 32).unwrap_or(
+        1,
+    ).to_isize();
+    let mut authors = Vec::new();
+    for key in csl::attr(n, "variable", "author").split(" ") {
+        let v = bibliography::work_field(cx.work, key);
+        let proxy = Value::Dict(Vec::from_array([values::Entry { key: "author", value: v }]));
+        authors = bib_author_names(proxy);
+        if !authors.is_empty() {
+            break;
+        }
+    }
+    let out = Vec::new();
+    for person in authors {
+        if limit > 0 && authors.len() >= limit && out.len() >= keep {
+            break;
+        }
+        let (family, given) = author_parts(person);
+        let init = csl_option(name, cx, "initialize-with", "@full");
+        let mut g = given;
+        if init != "@full" && given != "" {
+            let builder = text::StringBuilder::new();
+            for word in given.split(" ") {
+                if word != "" {
+                    builder.write_string(word.slice_chars(0, 1).unwrap_or("") + init);
+                }
+            }
+            g = text::trim(builder.finish());
+        }
+        let sort = csl_option(name, cx, "name-as-sort-order", "");
+        out.push(
+            if form == "short" || g == "" {
+                family
+            } else if sort == "all" || (sort == "first" && out.is_empty()) {
+                family + csl_option(name, cx, "sort-separator", ", ") + g
+            } else {
+                g + " " + family
+            },
+        );
+    }
+    if out.is_empty() {
+        return "";
+    }
+    if limit > 0 && out.len() < authors.len() {
+        return out.join(sep) + " " + csl::term(cx.style, "et-al", "long", false);
+    }
+    if and == "" || out.len() == 1 {
+        return out.join(sep);
+    }
+    let last = out.pop().unwrap_or("");
+    let delim = csl_option(name, cx, "delimiter-precedes-last", "contextual");
+    out.join(sep)
+        + (if delim == "always" || (delim == "contextual" && out.len() > 1) {
+            sep
+        } else {
+            " "
+        })
+        + (if and == "symbol" {
+            "&"
+        } else {
+            csl::term(cx.style, "and", "long", false)
+        })
+        + " "
+        + last
+}
+
+fn csl_condition(n: csl::Node, cx: CitationContext) -> bool {
+    let tests = Vec::new();
+    for key in[
+        "type",
+        "variable",
+        "is-numeric",
+        "position",
+        "locator",
+        "disambiguate",
+        "is-uncertain-date",
+    ] {
+        if let Some(spec) = n.attrs.get(key) {
+            for value in spec.split(" ") {
+                tests.push(
+                    match key {
+                        "type" => csl_type(cx.work) == value,
+                        "variable" => variable(cx, value) != "",
+                        "position" => cx.position == value,
+                        "is-numeric" => num::parse_int_bits(variable(cx, value), 10, 64).is_ok(),
+                        "locator" => cx.locator != "" && value == "page",
+                        _ => false,
+                    },
+                );
+            }
+        }
+    }
+    let mode = csl::attr(n, "match", "all");
+    for yes in tests {
+        if mode == "all" && !yes {
+            return false;
+        }
+        if mode == "any" && yes {
+            return true;
+        }
+        if mode == "none" && yes {
+            return false;
+        }
+    }
+    mode != "any"
+}
+
+fn plain_csl(s: string, cx: CitationContext) -> Vec[Content] {
+    if s == "" {
+        Vec::new()
+    } else {
+        Vec::from_array([leaf(s, cx.source)])
+    }
+}
+
+fn csl_series(n: csl::Node, cx: CitationContext) -> Vec[Content] {
+    let out = Vec::new();
+    let sep = csl::attr(n, "delimiter", "");
+    for child in n.children {
+        let items = csl_render(child, cx);
+        if !items.is_empty() {
+            if !out.is_empty() && sep != "" {
+                out.push(leaf(sep, cx.source));
+            }
+            out.extend(items);
+        }
+    }
+    out
+}
+
+fn csl_date(n: csl::Node, cx: CitationContext) -> Vec[Content] {
+    let s = marked(cx, variable(cx, csl::attr(n, "variable", "issued")));
+    if s == "" {
+        return Vec::new();
+    }
+    let parts = s.split("-");
+    let out = Vec::new();
+    let mut pattern = n;
+    if n.children.is_empty() {
+        for item in cx.style.locale.children {
+            if item.name == "date" && csl::attr(item, "form", "") == csl::attr(n, "form", "text") {
+                pattern = item;
+                break;
+            }
+        }
+    }
+    for p in pattern.children {
+        let key = csl::attr(p, "name", "year");
+        let i = match key {
+            "month" => 1,
+            "day" => 2,
+            _ => 0,
+        };
+        if i >= parts.len() {
+            continue;
+        }
+        let mut v = parts[i];
+        if key == "month" && csl::attr(p, "form", "long") != "numeric" {
+            let idx = num::parse_int_bits(v, 10, 32).unwrap_or(0);
+            let suffix = if idx < 10 {
+                "0" + idx.to_string()
+            } else {
+                idx.to_string()
+            };
+            let term = csl::term(cx.style, "month-" + suffix, csl::attr(p, "form", "long"), false);
+            if term != "" {
+                v = term;
+            }
+        }
+        if out.len() > 0 && csl::attr(pattern, "delimiter", "") != "" {
+            out.push(leaf(csl::attr(pattern, "delimiter", ""), cx.source));
+        }
+        out.extend(fmt_csl(p, cx, plain_csl(v, cx)));
+    }
+    out
+}
+
+fn csl_render(n: csl::Node, parent: CitationContext) -> Vec[Content] {
+    if parent.depth > 64 {
+        return Vec::new();
+    }
+    let cx = CitationContext { depth: parent.depth + 1, ..parent };
+    let mut items = Vec::new();
+    match n.name {
+        "text" => {
+            if let Some(key) = n.attrs.get("macro") {
+                if let Some(m) = cx.style.macros.get(key) {
+                    items = csl_series(m, cx);
+                    cx.queried.set(cx.queried.get() + 1);
+                    if !items.is_empty() {
+                        cx.found.set(cx.found.get() + 1);
+                    }
+                }
+            } else {
+                let s = if let Some(key) = n.attrs.get("variable") {
+                    marked(cx, variable(cx, key))
+                } else if let Some(term) = n.attrs.get("term") {
+                    csl::term(
+                        cx.style,
+                        term,
+                        csl::attr(n, "form", "long"),
+                        csl::attr(n, "plural", "false") == "true",
+                    )
+                } else {
+                    csl::attr(n, "value", "")
+                };
+                let value = csl_case(s, csl::attr(n, "text-case", ""));
+                if n.attrs.contains("variable") && value.contains("$") {
+                    items = csl_math_text(value, cx);
+                } else {
+                    items = plain_csl(value, cx);
+                }
+            }
+        },
+        "names" => {
+            items = plain_csl(marked(cx, csl_names(n, cx)), cx);
+            if items.is_empty() {
+                for sub in csl::child(n, "substitute").children {
+                    let own = csl::child(n, "name");
+                    let inherited = if own.name == "" {
+                        cx.name_options
+                    } else {
+                        own
+                    };
+                    items = csl_render(sub, CitationContext { name_options: inherited, ..cx });
+                    if !items.is_empty() {
+                        break;
+                    }
+                }
+            }
+        },
+        "date" => {
+            items = csl_date(n, cx);
+        },
+        "number" => {
+            items = plain_csl(marked(cx, variable(cx, csl::attr(n, "variable", ""))), cx);
+        },
+        "label" => {
+            let key = csl::attr(n, "variable", "");
+            let v = marked(cx, variable(cx, key));
+            if v != "" && key != "locator" {
+                items = plain_csl(
+                    csl::term(
+                        cx.style,
+                        if key == "locator" {
+                            "page"
+                        } else {
+                            key
+                        },
+                        csl::attr(n, "form", "long"),
+                        v.contains("-") || v.contains("–"),
+                    ),
+                    cx,
+                );
+            }
+        },
+        "choose" => {
+            for branch in n.children {
+                if branch.name == "else" || csl_condition(branch, cx) {
+                    items = csl_series(branch, cx);
+                    break;
+                }
+            }
+        },
+        "group" => {
+            let q = cx.queried.get();
+            let f = cx.found.get();
+            items = csl_series(n, cx);
+            if cx.queried.get() > q && cx.found.get() == f {
+                items = Vec::new();
+            }
+        },
+        "macro" | "layout" => {
+            items = csl_series(n, cx);
+        },
+        _ => (),
+    }
+    fmt_csl(n, cx, items)
+}
+
+fn csl_style(source: Content) -> Result[csl::Style, eval::Error] {
+    let value = values::lookup(source.fields, "style").unwrap_or(
+        values::lookup(source.fields, "bibliography.style").unwrap_or(Value::Str("ieee")),
+    );
+    let (name, data) = match value {
+        Value::Bytes(bytes) => ("", Option::Some(bytes)),
+        Value::Str(s) => (s, Option::None),
+        _ => ("ieee", Option::None),
+    };
+    let style = csl::load(name, data, attribute(source, "text.lang", "en")).map_err(
+        |e| at(source, e),
+    )?;
+    if style.bibliography.name == "" {
+        return Err(
+            at(source, "CSL style \"" + style.title + "\" is not suitable for bibliographies"),
+        );
+    }
+    Ok(style)
+}
+
+fn csl_numbered(style: csl::Style, n: csl::Node, depth: isize) -> bool {
+    if depth > 48 {
+        return false;
+    }
+    if csl::attr(n, "variable", "") == "citation-number" {
+        return true;
+    }
+    if let Some(key) = n.attrs.get("macro") {
+        if let Some(m) = style.macros.get(key) {
+            return csl_numbered(style, m, depth + 1);
+        }
+    }
+    for child in n.children {
+        if csl_numbered(style, child, depth + 1) {
+            return true;
+        }
+    }
+    false
+}
+
+fn rendered_entry(style: csl::Style, work: Value, key: string, number: string, src: Content) -> Content {
+    let cx = csl_context(style, style.bibliography, work, number, key, src);
+    let layout = csl::child(style.bibliography, "layout");
+    let body = Vec::new();
+    let mut prefix = "";
+    let aligned = csl::attr(style.bibliography, "second-field-align", "") != "";
+    for i in 0..layout.children.len() {
+        let elem = layout.children[i];
+        let part = csl_render(elem, cx);
+        if i == 0 && aligned || csl::attr(elem, "display", "") == "left-margin" {
+            for p in part {
+                prefix += text_value(p);
+            }
+        } else {
+            body.extend(part);
+        }
+    }
+    let node = content(
+        "bibliography.entry",
+        "",
+        normalize_csl_punctuation(fmt_csl(layout, cx, body), src),
+        src.start,
+        src.end,
+    );
+    node.attrs.set("prefix", prefix);
+    if prefix == "[" + number + "]" {
+        node.attrs.set("number", number);
+    }
+    node
+}
+
+fn csl_sort_part(cx: CitationContext, key: csl::Node) -> string {
+    if let Some(name) = key.attrs.get("variable") {
+        if name == "author" || name == "editor" {
+            let p = bib_author_names(cx.work);
+            return text::to_ascii_lowercase(p.join(" "));
+        }
+        return text::to_ascii_lowercase(variable(cx, name));
+    }
+    if let Some(name) = key.attrs.get("macro") {
+        if let Some(m) = cx.style.macros.get(name) {
+            let parts = Vec::new();
+            for item in csl_render(m, cx) {
+                parts.push(text_value(item));
+            }
+            return text::to_ascii_lowercase(parts.join(""));
+        }
+    }
+    ""
+}
+
+fn sort_bibliography(
+    order: Vec[string],
+    style: csl::Style,
+    dictionary: Vec[values::Entry],
+    src: Content,
+) -> () {
+    let keys = csl::child(style.bibliography, "sort").children;
+    if keys.len() == 0 {
+        return;
+    }
+    let scores: HashMap[string, Vec[string]] = HashMap::new();
+    for key in order {
+        let cx = csl_context(
+            style,
+            style.bibliography,
+            values::lookup(dictionary, key).unwrap_or(Value::None),
+            "",
+            key,
+            src,
+        );
+        let cols = Vec::new();
+        for col in keys {
+            cols.push(csl_sort_part(cx, col));
+        }
+        scores.set(key, cols);
+    }
+    for i in 1..order.len() {
+        let current = order[i];
+        let score = scores.get(current).unwrap_or(Vec::new());
+        let mut j = i;
+        while j > 0 {
+            let prev = scores.get(order[j - 1]).unwrap_or(Vec::new());
+            let mut ahead = false;
+            for k in 0..keys.len() {
+                if score[k] != prev[k] {
+                    ahead = if csl::attr(keys[k], "sort", "ascending") == "descending" {
+                        score[k] > prev[k]
+                    } else {
+                        score[k] < prev[k]
+                    };
+                    break;
+                }
+            }
+            if !ahead {
+                break;
+            }
+            order[j] = order[j - 1];
+            j -= 1;
+        }
+        order[j] = current;
+    }
+}
+
+fn normalize_csl_punctuation(nodes: Vec[Content], src: Content) -> Vec[Content] {
+    let out = Vec::new();
+    for item in nodes {
+        let mut node = item;
+        if node.kind == "text" {
+            if out.len() > 0 && out[out.len() - 1].kind == "text" {
+                let prev = out.pop().unwrap_or(node);
+                node = Content { text: prev.text + node.text, ..node };
+            }
+            let mut s = node.text;
+            for pair in[("”,", ",”"), ("”.", ".”"), ("..", "."), (",,", ","), (".,", ",")] {
+                s = text::replace(s, pair.0, pair.1);
+            }
+            node = Content { text: s, ..node };
+        } else if !node.children.is_empty() {
+            node = Content { children: normalize_csl_punctuation(node.children, src), ..node };
+        }
+        out.push(node);
+    }
+    out
+}
+
+fn group_citations(items: Vec[Content], w: Works) -> Vec[Content] {
+    let out = Vec::new();
+    let mut pos = 0;
+    while pos < items.len() {
+        let item = items[pos];
+        if item.kind != "cite" {
+            out.push(item);
+            pos += 1;
+            continue;
+        }
+        let group = "cluster-" + w.group_serial.get().to_string();
+        w.group_serial.set(w.group_serial.get() + 1);
+        loop {
+            let cite = items[pos];
+            cite.attrs.set("citation-cluster", group);
+            if node_property(cite, "form", "normal") != "none" {
+                out.push(cite);
+            }
+            let mut next = pos + 1;
+            while next < items.len() && items[next].kind == "space" {
+                next += 1;
+            }
+            if next >= items.len() || items[next].kind != "cite" {
+                pos += 1;
+                break;
+            }
+            let following = items[next];
+            if node_property(cite, "form", "normal") != "normal"
+                || node_property(following, "form", "normal") != "normal" {
+                pos += 1;
+                break;
+            }
+            if attribute(cite, "bibliography-owner", "")
+                == attribute(following, "bibliography-owner", "") {
+                cite.attrs.set("link-suffix", "");
+                following.attrs.set("link-prefix", "");
+                let i = num::parse_int_bits(attribute(cite, "bibliography-owner", "0"), 10, 64).unwrap_or(
+                    0,
+                ).to_isize();
+                let delim = csl::attr(csl::child(w.styles[i].citation, "layout"), "delimiter", "");
+                if delim != "" {
+                    out.push(leaf(delim, cite));
+                }
+            } else {
+                for k in pos + 1..next {
+                    out.push(items[k]);
+                }
+            }
+            pos = next;
+        }
+    }
+    out
+}
+
+fn csl_math_text(s: string, cx: CitationContext) -> Vec[Content] {
+    let parts = s.split("$");
+    if parts.len() % 2 == 0 {
+        return plain_csl(s, cx);
+    }
+    let out = Vec::new();
+    for i in 0..parts.len() {
+        if i % 2 == 0 {
+            out.extend(plain_csl(parts[i], cx));
+            continue;
+        }
+        let math = "$" + parts[i] + "$";
+        let parsed = parser::parse(math);
+        let mut converted = false;
+        for n in parsed.children {
+            if n.kind == "Equation" {
+                if let Ok(eq) = equation_node(document_vm(Vec::new()), math, n) {
+                    out.push(Content { start: cx.source.start, end: cx.source.end, ..eq });
+                    converted = true;
+                }
+            }
+        }
+        if !converted {
+            out.push(leaf(math, cx.source));
+        }
+    }
+    out
+}
