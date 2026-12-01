@@ -9,9 +9,9 @@ fn content_name(nodes: Vec[Element]) -> string {
 }
 
 fn internal_element_field(key:string) -> bool {
-    if key.starts_with("__site.") {return true}
+    if key.starts_with("__site.") || key.starts_with("__outline.") {return true}
     match key {
-        "__location" | "__source" | "__show" | "__show_guard" | "__show_origin" | "__anchor_kind" | "__original" => true,
+        "__location" | "__source" | "__show" | "__show_style" | "__show_guard" | "__show_origin" | "__anchor_kind" | "__original" => true,
         _ => false,
     }
 }
@@ -59,6 +59,7 @@ fn content_fields(nodes: Vec[Element]) -> Vec[Entry] {
 }
 
 fn content_method(nodes: Vec[Element], name: string, c: Call) -> Result[Value, string] {
+    if nodes.len()==1 && nodes[0].name=="outline.entry" && outline_entry_method(name) {return outline_method(nodes[0],name,c)}
     if name == "func" {
         c.check(0, 0, "")?;
         return Ok(Value::Builtin(content_name(nodes)))

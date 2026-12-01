@@ -26,7 +26,7 @@ fn projected(e: Element) -> Element {
         kids.push(projected(k));
     }
     for f in e.fields {
-        if f.key=="__show" || f.key=="__anchor_kind" || f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
+        if f.key=="__show" || f.key=="__show_style" || f.key=="__show_guard" || f.key=="__show_origin" || f.key=="__anchor_kind" || f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
             || (f.key == "number" && e.name != "enum.item" && e.name != "item") {
             continue;
         }

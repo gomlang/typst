@@ -34,12 +34,14 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
     if let Some(values::Value::Location(path))=values::lookup(children[0].fields,"__location") {
         node.fields.push(values::Entry{key:"__location",value:values::Value::Location(path+"!"+kind)});
     }
-    for field in children[0].fields {
+    let mut styled=children[0];
+    for n in children {if !invisible(n) && n.kind!="space" {styled=n;break;}}
+    for field in styled.fields {
         if field.key.starts_with("page.") || field.key.starts_with("par.") || field.key.starts_with("align.") {
             node.fields.push(field);
         }
     }
-    for (k, v) in children[0].attrs.entries() {
+    for (k, v) in styled.attrs.entries() {
         if k.starts_with("page.") || k.starts_with("par.") || k.starts_with("align.") {
             node.attrs.set(k, v);
         }

@@ -315,7 +315,8 @@ fn sequence(
             if tail.len() > 0 && spaces(tail[0].kind) {
                 let _ = tail.remove(0);
             }
-            let body = sequence(vm, source, parser::Node { children: tail, ..n }, styles, initial)?;
+            let tail_styles=if let values::Value::None=recipe.selector {Styles::new()}else{styles};
+            let body = sequence(vm, source, parser::Node { children: tail, ..n }, tail_styles, initial)?;
             let transformed = if let values::Value::None = recipe.selector {
                 transformed(vm, recipe, body)?
             } else {
@@ -366,6 +367,11 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
     vm.validate_root(source, tree)?;
     let initial = HashMap::new();
     let styles = Styles::new();
+    for (element, key) in [("page","width"),("page","height"),("page","margin"),("text","size")] {
+        if let Some(value)=vm.style_value(element+"."+key) {
+            set_field(styles,element,values::Entry{key,value},tree)?;
+        }
+    }
     let nodes = sequence(vm, source, tree, styles, initial)?;
     let root_fields = Vec::new();
     if nodes.len() == 0 {

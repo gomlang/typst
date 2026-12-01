@@ -81,11 +81,14 @@ pub fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -
             _=>from_elements(elem.children,start,end),
         };
         let node = Content {
-            fields: elem.fields,
+            fields: elem.fields.copy(),
             ..content(elem.name, elem.text, kids, start, end),
         };
         for field in elem.fields {
-            if field.key=="__source" {continue;}
+            match field.key {
+                "__source" | "__location" | "__show" | "__show_guard" | "__show_origin" | "__show_style" | "__original" | "__bundle_body" => continue,
+                _=>(),
+            }
             match field.value {
                 values::Value::Bytes(_) => (),
                 values::Value::Dict(entries) if elem.name == "html.elem" && field.key == "attrs" => {

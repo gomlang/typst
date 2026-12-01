@@ -9,9 +9,15 @@ use module::values::{Value, Element, Entry};
 fn contains_element(nodes: Vec[Content], original: Element) -> bool {
     for n in nodes {
         if n.kind == original.name {
-            let candidate = to_elements(Vec::from_array([n]));
-            if values::equal(Value::Content(candidate), Value::Content(Vec::from_array([original]))) {
-                return true;
+            if let Some(token)=values::lookup(original.fields,"__show_origin") {
+                if let Some(current)=values::lookup(n.fields,"__show_origin") {
+                    if values::equal(token,current){return true;}
+                }
+            } else {
+                let candidate = to_elements(Vec::from_array([n]));
+                if values::equal(Value::Content(candidate), Value::Content(Vec::from_array([original]))) {
+                    return true;
+                }
             }
         }
         if contains_element(n.children, original) {

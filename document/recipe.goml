@@ -37,15 +37,32 @@ fn transformed(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Conte
 }
 
 fn style_deep(node: Content, styles: Styles) {
-    for (k, v) in styles.typed.entries() {
-        values::insert_entry(node.fields, k, v);
+    apply_show_styles(node,styles,Vec::new(),true)
+
+}
+
+fn apply_show_styles(node:Content,styles:Styles,parent:Vec[values::Entry],top:bool) {
+    let original=node.fields.copy();
+    let applied=Styles::new();
+    let existing=match values::lookup(node.fields,"__show_style") {Some(values::Value::Dict(es))=>es.copy(),_=>Vec::new()};
+    for (k,v) in styles.typed.entries() {
+        if values::lookup(existing,k).is_some(){continue;}
+        let inherited=values::lookup(original,k);
+        if !top && inherited.is_some() && !values::equal(inherited.unwrap_or(values::Value::None),values::lookup(parent,k).unwrap_or(values::Value::None)){continue;}
+        let own=node.kind+".";
+        if k.starts_with(own) && values::lookup(original,k.byte_slice(own.len(),k.len())).is_some(){continue;}
+        values::insert_entry(node.fields,k,v);
+        values::insert_entry(existing,k,values::Value::Bool(true));
+        applied.typed.set(k,v);
     }
-    for (k, v) in styles.attrs.entries() {
-        node.attrs.set(k, v);
+    if applied.typed.len()==0 {return;}
+    values::insert_entry(node.fields,"__show_style",values::Value::Dict(existing));
+    for (key,value) in styles.attrs.entries() {
+        for (k,_) in applied.typed.entries(){
+            if key==k || key.starts_with(k+"."){node.attrs.set(key,value);applied.attrs.set(key,value);break;}
+        }
     }
-    for child in node.children {
-        style_deep(child, styles);
-    }
+    for child in node.children {apply_show_styles(child,applied,original,false);}
 }
 
 fn apply_outer_style(node:Content,styles:Styles) {
@@ -98,6 +115,10 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
     Vec[Content],
     eval::Error,
 ] {
+    apply_generated(vm,r,nodes,selector_name,vm.source_span(r.span).value,Ref::new(0),0)
+}
+
+fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,guard:values::Value,serial:Ref[isize],depth:isize)->Result[Vec[Content],eval::Error] {
     let out = Vec::new();
     let text_match = match r.selector {
         values::Value::Str(_) | values::Value::Regex(_, _) => true,
@@ -113,6 +134,7 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
         } else {
             i += 1;
         }
+        if already_shown(n,guard) {out.push(n);continue;}
         if text_match && textual(n) {
             let run = Vec::from_array([n]);
             while i < nodes.len() && textual(nodes[i]) {
@@ -126,11 +148,11 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
         if (n.kind=="grid" || n.kind=="table") && selector_name==n.kind+".cell" {
             out.push(defer_recipe(n,r));continue;
         }
-        let kids = apply_grouped(vm, r, n.children, selector_name)?;
+        let kids = apply_generated(vm,r,n.children,selector_name,guard,serial,depth)?;
         let item = Content { children: kids, ..n };
         let input=recipe_input(vm,item,r,selector_name)?;
         let matches = match r.selector {
-            values::Value::Builtin(name) => n.kind == name,
+            values::Value::Builtin(name) => n.kind == name || name=="math.equation" && n.kind=="equation",
             values::Value::Label(name) => attribute(n, "label", "") == name,
             values::Value::Selector(name, _) if name.starts_with("~") => matches(
                 to_elements(Vec::from_array([input]))[0],
@@ -159,17 +181,24 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             _ => false,
         };
         if matches {
-            let target=if r.styled {item} else {input};
+            if depth>=64 {
+                if selector_name=="par"{return Err(at(item,"maximum grouping depth exceeded"));}
+                return Err(show_recursion(item));
+            }
+            let target=if r.styled {item} else {guarded(input,guard,serial)};
             let shown = transformed(vm, r, Vec::from_array([target]))?;
+            if !r.styled {guard_math_wrapper(target,shown,guard,serial);}
             if !r.styled && !(shown.len()==1 && shown[0].kind=="show.transform") {
                 if let Some(tag) = preserved_tag(target, shown) {
                     out.push(tag);
                 }
             }
-            for result in shown {
-                out.push(result);
-            }
-        } else if n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
+            let results=if r.styled || shown.len()==1 && shown[0].kind=="show.transform" {shown} else {
+                let next=if selector_name=="par" && regroup(shown){paragraphs(shown)}else{shown};
+                apply_generated(vm,r,next,selector_name,guard,serial,depth+1)?
+            };
+            for result in results {out.push(result);}
+        } else if (n.kind=="outline" && (selector_name=="heading" || selector_name=="outline.entry")) || n.kind=="equation" || n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
             out.push(defer_recipe(item,r));
         } else {
             out.push(item);

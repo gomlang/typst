@@ -22,6 +22,7 @@ struct Timeline {
 }
 
 struct Reading {
+    site: Option[(eval::Vm,parser::Node)],
     method: string,
     receiver: Value,
     args: Vec[Value],

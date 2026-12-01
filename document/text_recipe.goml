@@ -4,7 +4,7 @@ use module::eval;
 use module::values;
 
 fn textual(n: Content) -> bool {
-    n.kind == "text" || n.kind == "smartquote" || n.kind == "space"
+    n.kind == "text" || n.kind == "symbol" || n.kind == "smartquote" || n.kind == "space"
 }
 
 fn text_piece(node: Content, start: isize, end: isize) -> Content {

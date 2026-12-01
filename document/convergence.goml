@@ -1,0 +1,117 @@
+package document;
+
+use module::eval;
+use module::parser;
+use module::values;
+use module::values::{Value};
+
+struct QueryRead {
+    caller:eval::Vm,
+    site:parser::Node,
+    selector:Value,
+    value:Value,
+}
+
+fn query_description(selector:Value)->string {
+    match selector {
+        Value::Builtin(name)=>name+" elements",
+        Value::Selector(name,_) if !name.starts_with("~")=>"matching "+name+" elements",
+        Value::Label(_)=>"elements labelled `"+values::repr(selector)+"`",
+        _=>"elements matching `"+values::repr(selector)+"`",
+    }
+}
+
+fn array_count(v:Value)->isize {
+    match v {Value::Array(items)=>items.len(),_=>0}
+}
+
+fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[QueryRead],history:Vec[Document],doc:Document,introspections:Vec[Reading],old:Vec[Timeline],timeline:Timeline) {
+    let changed=Vec::new();
+    let seen=HashMap::new();
+    for r in reads {
+        let now=query(doc,r.selector).unwrap_or(Value::None);
+        if values::equal(r.value,now){continue;}
+        let id=values::repr(r.caller.source_span(r.site).value)+values::repr(r.selector);
+        if !seen.contains(id){changed.push(r);seen.set(id,true);}
+    }
+    let to_report=Vec::new();
+    for r in introspections {
+        let Some((caller,site))=r.site else {continue};
+        match r.receiver {Value::State(_,_) | Value::Counter(_) => (),_=>continue,}
+        let current=replay_read(timeline,r);
+        if current.is_ok() && values::equal(current.unwrap_or(Value::None),r.actual){continue;}
+        let key=values::repr(caller.source_span(site).value)+values::repr(r.receiver);
+        if !seen.contains(key){to_report.push(r);seen.set(key,true);}
+    }
+    let count=changed.len()+to_report.len()+refs.len();
+    if count==0{return;}
+    let plural=if count==1 {""}else{"s"};
+    vm.warn(span_for(shell),"document did not converge within five attempts",Vec::from_array([
+        f"see {count} additional warning{plural} for more details","see https://typst.app/help/convergence for help"]));
+    for r in changed {
+        let current=array_count(query(doc,r.selector).unwrap_or(Value::None));
+        let desc=query_description(r.selector);
+        if current==array_count(r.value){
+            r.caller.warn(r.site,"query for "+desc+" did not stabilize",Vec::new());
+        }else{
+            let lines=Vec::from_array(["the following numbers of elements were observed:"]);
+            for i in 0..history.len() {
+                let n=array_count(query(history[i],r.selector).unwrap_or(Value::None));
+                lines.push(f"- run {i+1}: {n}");
+            }
+            lines.push(f"- final: {current}");
+            r.caller.warn(r.site,"number of "+desc+" did not stabilize",Vec::from_array([lines.join("\n")]));
+        }
+    }
+    for r in refs {
+        let lines=Vec::from_array(["the following numbers of elements were observed:"]);
+        for i in 0..history.len(){
+            let n=array_count(query(history[i],r.selector).unwrap_or(Value::None));
+            lines.push(f"- run {i+1}: {n}");
+        }
+        let n=array_count(query(doc,r.selector).unwrap_or(Value::None));
+        lines.push(f"- final: {n}");
+        r.caller.warn(r.site,"query for a unique element labelled `"+values::repr(r.selector)+"` did not stabilize",Vec::from_array([lines.join("\n")]));
+    }
+    for r in to_report {
+        let Some((caller,site))=r.site else {continue};
+        let (name,is_state)=match r.receiver {
+            Value::State(k,_) => ("state("+values::repr(Value::Str(k))+")",true),
+            _ => (values::repr(r.receiver),false),
+        };
+        let lines=Vec::from_array(["the following values were observed:"]);
+        for i in 0..old.len() {
+            lines.push(f"- run {i+1}: "+observed_value(replay_read(old[i],r),is_state));
+        }
+        lines.push("- final: "+observed_value(replay_read(timeline,r),is_state));
+        let hints=Vec::from_array([lines.join("\n")]);
+        if is_state{hints.push("see https://typst.app/help/state-convergence for help");}
+        caller.warn(site,"value of `"+name+"` did not converge",hints);
+    }
+}
+
+fn warn_page_styles(vm:eval::Vm,nodes:Vec[Content]) {
+    for n in nodes {
+        if n.kind=="configuration" && n.text=="page" {
+            let span=config_error(n,"");
+            vm.warn(parser::Node{start:span.start,end:span.end,..span_for(n)},"page set rule was ignored during HTML export",Vec::new());
+        }
+        warn_page_styles(vm,n.children);
+    }
+}
+
+fn replay_read(t:Timeline,r:Reading)->Result[Value,eval::Error] {
+    introspect(t,r.path,r.method,r.receiver,r.args,r.named)
+}
+
+fn observed_value(read:Result[Value,eval::Error],state:bool)->string {
+    let Ok(value)=read else {return "(errored)"};
+    if !state {
+        if let Value::Array(xs)=value {
+            let parts=Vec::new();
+            for n in xs {parts.push(values::repr(n));}
+            return parts.join(", ")
+        }
+    }
+    "`"+values::repr(value)+"`"
+}

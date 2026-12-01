@@ -1,0 +1,80 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Entry,Value};
+
+fn already_shown(n:Content,guard:Value)->bool {
+    if let Some(Value::Array(guards))=values::lookup(n.fields,"__show_guard") {
+        for used in guards {if values::equal(used,guard){return true;}}
+    }
+    false
+}
+
+fn guarded(n:Content,guard:Value,serial:Ref[isize])->Content {
+    let guards=match values::lookup(n.fields,"__show_guard") {Some(Value::Array(v))=>v.copy(),_=>Vec::new()};
+    guards.push(guard);
+    let fields=n.fields.copy();
+    values::insert_entry(fields,"__show_guard",Value::Array(guards));
+    serial.set(serial.get()+1);
+    values::insert_entry(fields,"__show_origin",Value::Array(Vec::from_array([guard,Value::Int(serial.get().to_i64())])));
+    Content{fields,..n}
+}
+
+fn show_recursion(n:Content)->eval::Error {
+    let err=at(n,"maximum show rule depth exceeded");
+    for msg in ["maybe a show rule matches its own output","maybe there are too deeply nested elements"] {
+        err.hints.push(eval::Diagnostic{start:n.start,end:n.end,message:msg});
+    }
+    err
+}
+
+// Formatting elements pass blocks through to the surrounding flow, while boxes
+// keep their body in a separate layout region.
+fn flow_block(n:Content)->bool {
+    if block_node(n){return true;}
+    match n.kind {
+        "sequence" | "strong" | "emph" | "underline" | "overline" | "strike" | "highlight" | "text" | "link" => {
+            for c in n.children {if flow_block(c){return true;}}
+        },
+        _=>(),
+    }
+    false
+}
+
+fn regroup(shown:Vec[Content])->bool {
+    let mut inline=false;
+    for n in shown {
+        if flow_block(n){return false;}
+        if !invisible(n) && n.kind!="space" && n.kind!="parbreak" {inline=true;}
+    }
+    inline
+}
+
+fn math_contains_origin(v:Value,token:Value)->bool {
+    match v {
+        Value::Array(elems)=>{for e in elems {if math_contains_origin(e,token){return true;}}},
+        Value::Content(elems)=>for e in elems {
+            if let Some(id)=values::lookup(e.fields,"__show_origin"){if values::equal(id,token){return true;}}
+            for f in e.fields {
+                if !f.key.starts_with("__") && math_contains_origin(f.value,token){return true;}
+            }
+            if math_contains_origin(Value::Content(e.children),token){return true;}
+        },
+        _=>(),
+    }
+    false
+}
+
+fn guard_math_wrapper(original:Content,out:Vec[Content],guard:Value,serial:Ref[isize]) {
+    if original.kind!="equation" {return;}
+    let Some(token)=values::lookup(original.fields,"__show_origin") else {return;};
+    for i in 0..out.len() {
+        let n=out[i];
+        if n.kind=="equation" {
+            if let Some(body)=values::lookup(n.fields,"body") {
+                if math_contains_origin(body,token){out.set(i,guarded(n,guard,serial));}
+            }
+        }
+    }
+}

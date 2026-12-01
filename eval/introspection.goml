@@ -12,8 +12,10 @@ fn event(name: string, fields: Vec[Entry]) -> Value {
 
 impl Vm {
     pub fn introspecting(self: Vm, callback: Introspect) -> Vm {
-        Vm { inspect: Some(callback), ..self }
+        Vm { inspect: Some(callback), inspect_site:None, ..self }
     }
+
+    pub fn with_inspection_site(self:Vm, callback:(Vm,Node)->())->Vm {Vm {inspect_site:Some(callback),..self}}
 
     fn inspect_at(
         self: Vm,
@@ -26,6 +28,7 @@ impl Vm {
         let Some(inspect) = self.inspect else {
             return Err(error(node, "can only be used when context is known"))
         };
+        if let Some(site)=self.inspect_site {site(self,node);}
         inspect(name, receiver, pos, named).map_err(|failure| {
             self.trace_error(failure.at_site(node.start,node.end), node, f"while calling `{name}`")
         })

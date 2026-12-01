@@ -33,20 +33,21 @@ fn expand(
             if depth >= 64 {
                 return Err(at(n, "maximum context depth exceeded"));
             }
+            let site:Ref[Option[(eval::Vm,parser::Node)]]=Ref::new(None);
             let ctx = vm.contextual().styled(fields).introspecting(
                 |method, receiver, args, named| {
                     if method == "measure" {
                         return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named).map_err(|s| at(n,s));
                     }
                     let actual = introspect(timeline, path, method, receiver, args, named)?;
-                    readings.push(Reading { method, receiver, args, named, path, actual });
+                    readings.push(Reading { site:site.get(),method, receiver, args, named, path, actual });
                     Ok(actual)
                 },
-            );
+            ).with_inspection_site(|caller,at| site.set(Some((caller,at))));
             let span = span_for(n);
             let v = if n.kind == "layout" {
                 let size = region_size(timeline,path);
-                readings.push(Reading {method:"region-size",receiver:values::Value::None,args:Vec::new(),named:Vec::new(),path,actual:size});
+                readings.push(Reading {site:None,method:"region-size",receiver:values::Value::None,args:Vec::new(),named:Vec::new(),path,actual:size});
                 let func = values::lookup(n.fields,"func").ok_or(at(n,"missing layout function"))?;
                 if timeline.places.regions.contains(path) {
                     ctx.invoke(span,func,Vec::from_array([size]),Vec::new())
@@ -74,7 +75,7 @@ fn expand(
                 introspect(timeline, path, "display", key, args, named).map(
                     |actual| {
                         readings.push(
-                            Reading { method: "display", receiver: key, args, named, path, actual },
+                            Reading { site:Some((vm,span)),method: "display", receiver: key, args, named, path, actual },
                         );
                         actual
                     },
@@ -140,7 +141,7 @@ fn expand(
                         return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named).map_err(|s| at(n,s))
                     }
                     let actual=introspect(timeline,path,method,receiver,args,named)?;
-                    readings.push(Reading{method,receiver,args,named,path,actual});
+                    readings.push(Reading{site:None,method,receiver,args,named,path,actual});
                     Ok(actual)
                 });
                 match resolve_grid_settings(ctx,prop) {
@@ -161,26 +162,21 @@ fn contextual_document(
     target: string,
     measure: Option[Measure],
 ) -> Result[Document, eval::Error] {
-    // Include the first approximation's ordinary locatable elements even
-    // before context expressions have been evaluated.
     let prefix=match values::lookup(shell.fields,"__location") {Some(values::Value::Location(p))=>p,_=>""};
-    let mut previous = Document { body: Content { children: seed_points(nodes, prefix), ..shell } };
+    let mut previous = Document { body: Content { children: Vec::new(), ..shell } };
     let points = Vec::new();
-    capture_points(nodes, prefix, points);
+    let history=Vec::from_array([previous]);
     let mut timeline = Timeline { points, vm, places: unmeasured(), paged: target != "html" };
+    let timeline_history=Vec::from_array([timeline]);
+    let mut prior_refs:Option[RefIndex]=None;
     for pass in 0..5 {
         let attrs=HashMap::new();
         for (key,value) in shell.attrs.entries(){attrs.set(key,value);}
         let shell=Content{attrs,fields:shell.fields.copy(),..shell};
         let before = previous;
-        let observed: Vec[(values::Value, values::Value)] = Vec::new();
-        let contextual = vm.querying(
-            |selector| {
-                let actual = query(before, selector)?;
-                observed.push((selector, actual));
-                Ok(actual)
-            },
-        );
+        let observed:Vec[QueryRead]=Vec::new();
+        let contextual=vm.querying(|selector| query(before,selector)).tracking_queries(
+            |caller,site,selector,value|observed.push(QueryRead{caller,site,selector,value}));
         let readings = Vec::new();
         let errors = Vec::new();
         let expanded = expand(contextual, nodes, Vec::new(), 0, prefix, timeline, readings, errors)?;
@@ -234,8 +230,8 @@ fn contextual_document(
         if placements.pages>0 {
             for loc in outline_locations {if placement(current,loc).page!=placement(timeline,loc).page {stable=false;break}}
         }
-        for (selector, value) in observed {
-            if !values::equal(value, query(doc, selector).map_err(|msg| at(shell, msg))?) {
+        for observation in observed {
+            if !values::equal(observation.value, query(doc, observation.selector).map_err(|msg| at(shell, msg))?) {
                 stable = false;
                 break;
             }
@@ -249,10 +245,26 @@ fn contextual_document(
                     reading.receiver,
                     reading.args,
                     reading.named,
-                ).map_err(|e| e.at_site(shell.start,shell.end))?;
-                if !values::equal(value, reading.actual) {
+                );
+                if !value.is_ok() || !values::equal(value.unwrap_or(values::Value::None), reading.actual) {
                     stable = false;
                     break;
+                }
+            }
+        }
+        let ref_reads=Vec::new();
+        for point in points {
+            let n=point.node;
+            let label=if n.kind=="ref" {attribute(n,"target",n.text)}else if n.kind=="link" {
+                match values::lookup(n.fields,"dest"){Some(values::Value::Label(s))=>s,_=>""}
+            }else{""};
+            if label!="" {
+                let old=match prior_refs {Some(last)=>ref_cardinality(last,label),_=>0};
+                if old!=ref_cardinality(index,label) {
+                    stable=false;
+                    if pass==4 {
+                        ref_reads.push(QueryRead{caller:vm,site:span_for(n),selector:values::Value::Label(label),value:values::Value::None});
+                    }
                 }
             }
         }
@@ -274,6 +286,7 @@ fn contextual_document(
                 }
             }
         }
+        if pass==4 && !stable {convergence_warnings(vm,shell,observed,ref_reads,history,doc,readings,timeline_history,current); }
         if errors.len() > 0 {
             if pass == 4 {
                 return Err(combined_errors(errors));
@@ -281,16 +294,19 @@ fn contextual_document(
             stable = false;
         }
         if stable || pass == 4 {
+            if target=="html"{warn_page_styles(vm,expanded);}
             if !stable && target=="html" {
                 shell.attrs.set("__unstable","true");
                 prior_link_requests(before.body,shell.attrs);
             }
             if target=="bundle"{return Ok(doc);}
+            let refs=if stable {index}else{prior_refs.unwrap_or(index)};
+            let lookup=if stable {current}else{timeline};
             for i in 0..blocks.len() {
                 blocks.set(
                     i,
                     resolve_quotes(
-                        resolve_ref(blocks[i], index, current)?,
+                        resolve_ref(blocks[i], refs, lookup)?,
                         Vec::new(),
                         Ref::new(' '),
                     ),
@@ -299,7 +315,10 @@ fn contextual_document(
             realize_marginals(doc, current, index)?;
             return Ok(doc)
         }
+        timeline_history.push(current);
+        history.push(doc);
         previous = doc;
+        prior_refs=Some(index);
         timeline = current;
     }
     Ok(previous)
