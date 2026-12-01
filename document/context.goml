@@ -20,6 +20,7 @@ fn expand(
     for i in 0..nodes.len() {
         let path = nodes[i].attrs.get("__measure-location").unwrap_or(child_path(prefix, i));
         let n = traced(nodes[i], path);
+        if vm.target_name()=="bundle" && n.kind=="document" {result.push(detached_member(n));continue;}
         let fields = inherited.copy();
         for field in n.fields {
             if n.kind == "text" && field.key != "body" && field.key != "text" && !field.key.contains(".") && !field.key.starts_with("__") {
@@ -158,6 +159,9 @@ fn contextual_document(
     capture_points(nodes, "", points);
     let mut timeline = Timeline { points, vm, places: unmeasured(), paged: target != "html" };
     for pass in 0..5 {
+        let attrs=HashMap::new();
+        for (key,value) in shell.attrs.entries(){attrs.set(key,value);}
+        let shell=Content{attrs,fields:shell.fields.copy(),..shell};
         let before = previous;
         let observed: Vec[(values::Value, values::Value)] = Vec::new();
         let contextual = vm.querying(
@@ -171,7 +175,8 @@ fn contextual_document(
         let errors = Vec::new();
         let expanded = expand(contextual, nodes, Vec::new(), 0, "", timeline, readings, errors)?;
         let points = Vec::new();
-        let blocks = paragraphs(expanded);
+        let configured=collect_configuration(expanded,shell,target,false,Ref::new(false))?;
+        let blocks = paragraphs(configured);
         prepare_citations(blocks)?;
         capture_points(blocks, "", points);
         let index = RefIndex {

@@ -1,0 +1,85 @@
+package document;
+
+use module::eval;
+use module::parser;
+use module::values;
+use module::values::{Entry,Value};
+
+// A configuration mark travels with its content until the content reaches its
+// final container. This includes empty styled blocks and values stored in a let.
+fn configuration(target:string, styles:Styles, rule:parser::Node) -> Option[Content] {
+    match target {
+        "document" | "page" | "html" | "png" | "pdf" | "svg" | "bundle" => (),
+        _ => return None,
+    }
+    let props=Vec::new();
+    let prefix=target+".";
+    for (key,v) in styles.typed.entries() {
+        if key.starts_with(prefix) {props.push(Entry {key,value:v});}
+    }
+    if props.is_empty(){return None;}
+    let rendered=Vec::new();
+    for (key,v) in styles.attrs.entries() {
+        if key.starts_with(prefix) {rendered.push(Entry{key,value:Value::Str(v)});}
+    }
+    let n=content("configuration",target,Vec::new(),rule.start,rule.end);
+    n.fields.push(Entry{key:"properties",value:Value::Dict(props)});
+    n.fields.push(Entry{key:"rendered",value:Value::Dict(rendered)});
+    n.fields.push(Entry{key:"start",value:Value::Int(rule.start.to_i64())});
+    n.fields.push(Entry{key:"end",value:Value::Int(rule.end.to_i64())});
+    Some(n)
+}
+
+fn config_error(n:Content,message:string)->eval::Error {
+    let start=match values::lookup(n.fields,"start"){Some(Value::Int(i))=>i.to_isize(),_=>n.start};
+    let end=match values::lookup(n.fields,"end"){Some(Value::Int(i))=>i.to_isize(),_=>n.end};
+    eval::diagnostic(start,end,message)
+}
+
+fn collect_configuration(nodes:Vec[Content], shell:Content, target:string, inside:bool, started:Ref[bool]) -> Result[Vec[Content],eval::Error] {
+    let result=Vec::new();
+    for n in nodes {
+        if n.kind=="configuration" {
+            let kind=n.text;
+            if inside {
+                let message=match kind {
+                    "document"=>"document set rules are not allowed inside of containers",
+                    "page"=>"page configuration is not allowed inside of containers",
+                    _=>"format set rules are not allowed inside of containers",
+                };
+                return Err(config_error(n,message))
+            }
+            let Some(Value::Dict(props))=values::lookup(n.fields,"properties") else {continue;};
+            if target!="bundle" && kind=="document" && values::lookup(props,"document.format").is_some() {
+                return Err(config_error(n,"setting the document format is only supported in the bundle target"))
+            }
+            if kind=="page" && started.get(){continue;}
+            for prop in props {
+                values::insert_entry(shell.fields,prop.key,prop.value);
+                if kind=="document" {
+                    shell.attrs.remove(prop.key);
+                    let prefix=prop.key+".";
+                    for (k,_) in shell.attrs.entries(){if k.starts_with(prefix){shell.attrs.remove(k);}}
+                }
+            }
+            if let Some(Value::Dict(rendered))=values::lookup(n.fields,"rendered") {
+                for attr in rendered {
+                    if let Value::Str(s)=attr.value {shell.attrs.set(attr.key,s);}
+                }
+            }
+            continue;
+        }
+        if n.kind=="asset" || n.kind=="document" {
+            if target!="bundle" || inside {
+                return Err(at(n,if n.kind=="asset" {"assets are only supported in the bundle target"}else{"constructing a document is only supported in the bundle target"}))
+            }
+            result.push(n);
+            continue;
+        }
+        let transparent = n.kind=="sequence";
+        if !transparent && !invisible(n) && n.kind!="space" && n.kind!="parbreak" {started.set(true);}
+        let children=collect_configuration(n.children,shell,target,inside || !transparent,started)?;
+        result.push(Content {children,..n});
+    }
+    Ok(result)
+}

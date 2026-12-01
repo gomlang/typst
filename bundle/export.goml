@@ -66,14 +66,7 @@ fn export_member(
     if format == "auto" {
         format = text::to_ascii_lowercase(path::extension(name).unwrap_or(""));
     }
-    for key in["title", "author", "date", "description", "keywords"] {
-        if let Some(v) = node.attrs.get(key) {
-            node.attrs.set("document." + key, v);
-        }
-    }
-    let doc = document::Document {
-        body: document::Content { children: document::paragraphs(node.children), ..node },
-    };
+    let doc = document::Document { body:node };
     let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
         if !library::has_feature("html") {return Err("html export is only available when the `html` feature is enabled")}

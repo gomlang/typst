@@ -125,6 +125,9 @@ impl Vm {
 
 fn default_setting(setting: string) -> Option[Value] {
     match setting {
+        "document.format" | "document.date" => Some(Value::Auto),
+        "document.author" | "document.keywords" => Some(Value::Array(Vec::new())),
+        "document.title" | "document.description" => Some(Value::None),
         "text.font" => Some(Value::Str("libertinus serif")),
         "text.lang" => Some(Value::Str("en")),
         "text.size" => Some(Value::Length(11.0, 0.0)),

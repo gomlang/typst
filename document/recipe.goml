@@ -58,6 +58,7 @@ fn apply_to_nodes(vm: eval::Vm, r: Recipe, nodes: Vec[Content]) -> Result[Vec[Co
 }
 
 fn recipe_input(vm:eval::Vm, node:Content, r:Recipe, name:string) -> Result[Content,eval::Error] {
+    if node.kind=="raw" && !r.styled && (name=="raw" || name.starts_with("~")) {return Ok(raw_with_lines(node));}
     if node.kind!="heading" {return Ok(node);}
     let inspect=match r.selector {
         values::Value::Selector(_,_) => name=="heading" || name.starts_with("~"),
@@ -101,6 +102,7 @@ fn apply_grouped(vm: eval::Vm, r: Recipe, nodes: Vec[Content], selector_name: st
             text_recipe(vm, r, run, out)?;
             continue;
         }
+        if n.kind=="raw" && selector_name=="raw.line" {out.push(raw_line_recipe(vm,r,n)?);continue;}
         let kids = apply_grouped(vm, r, n.children, selector_name)?;
         let item = Content { children: kids, ..n };
         let input=recipe_input(vm,item,r,selector_name)?;
@@ -241,11 +243,12 @@ fn code_rule(vm: eval::Vm, source: string, rule: parser::Node, tail: parser::Nod
 ] {
     if rule.kind == "SetRule" {
         let styles = Styles::new();
-        set_rule(vm, source, rule, styles)?;
+        let target=set_rule(vm, source, rule, styles)?;
         let nodes = displayed(vm.eval(source, tail)?, tail.start, tail.end);
         for n in nodes {
             style_deep(n, styles);
         }
+        if let Some(mark)=configuration(target,styles,rule) {nodes.insert(0,mark);}
         return Ok(values::Value::Content(to_elements(nodes)))
     }
     let recipe = read_recipe(vm, source, rule)?;

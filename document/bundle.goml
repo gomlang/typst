@@ -1,0 +1,73 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value,Entry};
+use std::path;
+use std::text;
+
+// Keep member content out of the outer bundle's query, counter and label space.
+fn detached_member(n:Content)->Content {
+    let children=Value::Content(to_elements(n.children));
+    let fields=n.fields.copy();
+    values::insert_entry(fields,"__bundle_body",children);
+    Content {fields,children:Vec::new(),..n}
+}
+
+fn realize_member(vm:eval::Vm, n:Content, measure:Option[Measure])->Result[Content,eval::Error] {
+    let Some(Value::Content(body))=values::lookup(n.fields,"__bundle_body") else {return Ok(n)};
+    let meta=Styles::new();
+    for f in n.fields {
+        if f.key.contains(".") {meta.typed.set(f.key,f.value);}
+    }
+    for (k,v) in n.attrs.entries() {meta.attrs.set(k,v);}
+    for key in ["format","title","author","description","keywords","date"] {
+        if let Some(v)=values::lookup(n.fields,key) {
+            set_field(meta,"document",Entry{key,value:v},span_for(n))?;
+        }
+    }
+    let name=attribute(n,"path","");
+    let mut format=meta.attrs.get("document.format").unwrap_or("auto");
+    if format=="auto" {format=text::to_ascii_lowercase(path::extension(name).unwrap_or(""));}
+    if format!="pdf" && format!="png" && format!="svg" && format!="html" {
+        return Err(at(n,"unknown document format"))
+    }
+    // Only styles declared outside the document or on its constructor select its format.
+    meta.attrs.set("format",format);
+    let target=if format=="html" {"html"} else {"paged"};
+    let fields=Vec::new();
+    for f in n.fields {if f.key!="__bundle_body" {fields.push(f);}}
+    let inherited=Vec::new();
+    for (key,value) in meta.typed.entries() {
+        values::insert_entry(fields,key,value);
+        inherited.push(Entry{key,value});
+    }
+    let shell=Content{attrs:meta.attrs,fields,..n};
+    let nested=contextual_document(vm.targeting(target).styled(inherited),from_elements(body,n.start,n.end),shell,target,if target=="paged"{measure}else{None})?;
+    Ok(nested.body)
+}
+
+fn realize_members(vm:eval::Vm,n:Content,measure:Option[Measure],errors:Vec[eval::Error])->Content {
+    if n.kind=="document" && values::lookup(n.fields,"__bundle_body").is_some() {
+        return match realize_member(vm,n,measure){Ok(result)=>result,Err(e)=>{errors.push(e);n}}
+    }
+    let children=Vec::new();
+    for c in n.children {children.push(realize_members(vm,c,measure,errors));}
+    Content{children,..n}
+}
+
+fn realized_bundle(vm:eval::Vm,doc:Document,measure:Option[Measure])->Result[Document,eval::Error] {
+    let errors=Vec::new();
+    let body=realize_members(vm,doc.body,measure,errors);
+    if !errors.is_empty(){
+        let first=errors[0];
+        for i in 1..errors.len(){
+            let e=errors[i];
+            first.secondary.push(eval::Diagnostic{start:e.start,end:e.end,message:e.message});
+            for d in e.secondary {first.secondary.push(d);}
+            for d in e.hints {first.hints.push(d);}
+        }
+        return Err(first);
+    }
+    Ok(Document{body})
+}

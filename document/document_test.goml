@@ -304,3 +304,27 @@ fn heading_show_rules_receive_synthesized_fields() {
     let doc=testing::expect_ok(compile(source),"synthesized heading fields");
     testing::assert_eq(flat(doc.body),"Section 2 Title");
 }
+
+#[test]
+fn configuration_follows_its_final_container() {
+    for (source,msg) in [
+        ("#let body=[#set page(\"a4\")]\n#box(body)","page configuration is not allowed inside of containers"),
+        ("#block[#set html(pretty: false)]","format set rules are not allowed inside of containers"),
+        ("#box[#set document(title:[Hello])]","document set rules are not allowed inside of containers"),
+        ("#set document(format:\"html\")","setting the document format is only supported in the bundle target")
+    ] {
+        let err=testing::expect_err(compile_detailed(source),"invalid nested configuration");
+        testing::assert_eq(err.message,msg);
+    }
+    let doc=testing::expect_ok(compile("Hello #context {set document(title:[Late]); [World]}"),"contextual title");
+    testing::assert_eq(attribute(doc.body,"document.title",""),"Late");
+}
+
+#[test]
+fn bundle_documents_realize_with_independent_targets_and_queries() {
+    let source="#document(\"a.html\",title:[A])[#title() = One <x> #context target()]\n#document(\"b.pdf\")[#set document(title:[B])\n#title()\n= Two <x>\n#context assert.eq(query(heading).len(),1)]";
+    let vm=document_vm(Vec::new()).targeting("bundle");
+    let doc=testing::expect_ok(compile_measured(source,vm,"bundle",None),"isolated document realization");
+    testing::assert(flat(doc.body).contains("html"));
+    testing::assert(flat(doc.body).contains("B"));
+}

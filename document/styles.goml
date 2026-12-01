@@ -106,6 +106,12 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
     } else {
         field
     };
+    let field=if target=="document" && (field.key=="author" || field.key=="keywords") {
+        match field.value {
+            values::Value::Str(_) => values::Entry {value:values::Value::Array(Vec::from_array([field.value])),..field},
+            _=>field,
+        }
+    } else {field};
     let key = target + "." + field.key;
     if key == "html.elem.attrs" {
         let merged: Vec[values::Entry] = match styles.typed.get(key) {

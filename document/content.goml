@@ -55,7 +55,7 @@ pub fn block_node(node: Content) -> bool {
         };
     }
     match node.kind {
-        "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "colbreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "page" | "v" | "align" | "stack" | "columns" => true,
+        "configuration" | "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "colbreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "page" | "v" | "align" | "stack" | "columns" => true,
         "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
     }

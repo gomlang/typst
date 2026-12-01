@@ -26,7 +26,7 @@ fn add(nodes: Vec[Content], item: Content, styles: Styles) {
         while i > 0 {
             i -= 1;
             match nodes[i].kind {
-                "space" | "parbreak" | "linebreak" => (),
+                "space" | "parbreak" | "linebreak" | "configuration" => (),
                 _ => {
                     nodes[i].attrs.set("label", item.text);
                     break;
@@ -52,7 +52,7 @@ fn add(nodes: Vec[Content], item: Content, styles: Styles) {
 }
 
 fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Result[
-    (),
+    string,
     eval::Error,
 ] {
     let mut function = n;
@@ -67,7 +67,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
         }
         if conditional {
             match vm.eval(source, c)? {
-                values::Value::Bool(false) => return Ok(()),
+                values::Value::Bool(false) => return Ok(""),
                 values::Value::Bool(true) => (),
                 value => return Err(
                     eval::diagnostic(
@@ -103,6 +103,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             continue;
         }
         let (pos, named) = vm.eval_args(source, args)?;
+        let named=if target=="raw" {vm.prepare_raw(args,named)?} else {named};
         if target == "page" {
             if let Some(paper)=values::lookup(named,"paper") { set_paper(styles,paper,args)?; }
             else if pos.len()>0 { set_paper(styles,pos[0],args)?; }
@@ -137,7 +138,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             set_field(styles, target, values::Entry { key, value: v }, args)?;
         }
     }
-    Ok(())
+    Ok(target)
 }
 
 fn inside(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Result[
@@ -272,7 +273,8 @@ fn sequence(
         }
         if c.kind == "SetRule" {
             let before = styles.copy();
-            set_rule(vm, source, c, styles)?;
+            let target=set_rule(vm, source, c, styles)?;
+            let mark=configuration(target,styles,c);
             if result.len() > 0 {
                 for (key, value) in styles.attrs.entries() {
                     if (key.starts_with("page.") || key.starts_with("par.")
@@ -285,7 +287,7 @@ fn sequence(
             }
             let mut at_start = true;
             for item in result {
-                if item.kind != "space" && item.kind != "parbreak" { at_start=false;break; }
+                if item.kind != "space" && item.kind != "parbreak" && item.kind!="configuration" { at_start=false;break; }
             }
             let first_locale = !initial.contains("text.lang") && !initial.contains("text.region");
             for (k, v) in styles.attrs.entries() {
@@ -298,6 +300,7 @@ fn sequence(
                     initial.remove(k);
                 }
             }
+            if let Some(event)=mark {result.push(event);}
         } else if c.kind == "ShowRule" {
             let recipe = read_recipe(vm, source, c)?;
             let tail = n.children.slice(i + 1, n.children.len()).to_vec();
@@ -371,7 +374,8 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
         start: tree.start,
         end: tree.end,
     };
-    contextual_document(vm, nodes, body, target, measure)
+    let doc=contextual_document(vm, nodes, body, target, measure)?;
+    if target=="bundle" {realized_bundle(vm,doc,measure)}else{Ok(doc)}
 }
 
 pub fn compile_detailed(source: string) -> Result[Document, eval::Error] {
