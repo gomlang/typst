@@ -5,6 +5,7 @@ use module::bidi;
 use module::fonts;
 use module::math;
 use std::text;
+use std::num::{ToFloat};
 use std::unicode;
 use ecosystem::unicode_text;
 
@@ -15,7 +16,7 @@ enum InlineKind {
     MathSpace,
     Break(bool),
     Opportunity,
-    Hyphen(string),
+    Hyphen(string, f64),
     Fraction(f64),
     Repeat(Page,f64,bool),
     Note(Note),
@@ -240,7 +241,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space | InlineKind::MathSpace => " ",
         InlineKind::Break(force) => if force {"\u2028"} else {"\n"},
-        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) | InlineKind::Note(_) => "",
+        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
 }
@@ -331,7 +332,7 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
     let mut descent = if empty { items[start].descent } else { 0.0 };
     for index in start..stop {
         let item = items[index];
-        match item.kind { InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_) => continue, _ => {} }
+        match item.kind { InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_, _) => continue, _ => {} }
         width += item.width;
         ascent = max_length(ascent,item.ascent);
         descent = max_length(descent,item.descent);
@@ -346,17 +347,32 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
 }
 
 
+// Penalize word-internal hyphens near either edge of the word. The
+// dictionary returns byte offsets while the penalty is based on characters.
+fn hyphen_costs(style: Style, value: string, start: isize, end: isize, costs: HashMap[isize,f64]) {
+    let word = value.byte_slice(start, end);
+    let count = text::char_count(word);
+    for at in style.dictionaries.breaks(word, style.language) {
+        let left = text::char_count(word.byte_slice(0, at));
+        let right = count - left;
+        let mut steps: isize = 0;
+        if left < 5 { steps += 5 - left; }
+        if right < 5 { steps += 5 - right; }
+        costs.set(start + at, 1.0 + 0.15 * steps.to_f64());
+    }
+}
+
 fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inline]) {
-    let boundaries:HashMap[isize,bool]=HashMap::new();
+    let boundaries:HashMap[isize,f64]=HashMap::new();
     let enable=style.hyphens=="true" || (style.hyphens=="auto" && style.justified);
     if enable && !style.mono {
         let mut word=0;
         for (pos,ch) in value.char_indices() {
             if unicode::is_letter(ch) { continue }
-            if pos>word {for i in style.dictionaries.breaks(value.byte_slice(word,pos),style.language) {boundaries.set(word+i,true);}}
+            if pos>word {hyphen_costs(style,value,word,pos,boundaries);}
             word=pos+ch.to_string().byte_len();
         }
-        if word<value.byte_len() {for i in style.dictionaries.breaks(value.byte_slice(word,value.byte_len()),style.language) {boundaries.set(word+i,true);}}
+        if word<value.byte_len() {hyphen_costs(style,value,word,value.byte_len(),boundaries);}
     }
     let mut first=0;
     for (pos,ch) in value.char_indices() {
@@ -364,7 +380,7 @@ fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inl
         if pos>first {out.push(measured(book,value.byte_slice(first,pos),range_style(style,value.byte_len(),first,pos)));}
         let dash=match style.language {"as"|"bn"|"gu"|"hi"|"kn"|"ml"|"mr"|"or"|"pa"|"sa"|"ta"|"te" => "", _=>"-"};
         let hyphen=measured(book,dash,range_style(style,value.byte_len(),pos,pos));
-        out.push(Inline {kind:InlineKind::Hyphen(dash),..hyphen});
+        out.push(Inline {kind:InlineKind::Hyphen(dash, boundaries.get(pos).unwrap_or(0.0)),..hyphen});
         first=if ch=='\u00ad' {pos+2} else {pos};
     }
     if first<value.byte_len() {out.push(measured(book,value.byte_slice(first,value.byte_len()),range_style(style,value.byte_len(),first,value.byte_len())));}

@@ -37,12 +37,12 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
     let mut styled=children[0];
     for n in children {if !invisible(n) && n.kind!="space" {styled=n;break;}}
     for field in styled.fields {
-        if field.key.starts_with("page.") || field.key.starts_with("par.") || field.key.starts_with("align.") {
+        if field.key.starts_with("page.") || field.key.starts_with("par.") || field.key.starts_with("align.") || field.key == "text.costs" {
             node.fields.push(field);
         }
     }
     for (k, v) in styled.attrs.entries() {
-        if k.starts_with("page.") || k.starts_with("par.") || k.starts_with("align.") {
+        if k.starts_with("page.") || k.starts_with("par.") || k.starts_with("align.") || k == "text.costs" || k.starts_with("text.costs.") {
             node.attrs.set(k, v);
         }
     }

@@ -474,12 +474,17 @@ fn paragraph(
     if first != hang {
         stream.insert(0, Inline{kind:InlineKind::Text(""),width:first-hang,ascent:0.0,descent:0.0,style:Style{level:if style.rtl {1} else {0},..style}});
     }
-    let lines = compose_lines(
+    let defaults = default_break_costs();
+    let lines = compose_with_costs(
         stream,
         flow.span() - indent - hang,
         style.size,
         p.linebreaks == "optimized" || (p.linebreaks == "auto" && p.justify),
         p.justify,
+        BreakCosts {
+            hyphenation: defaults.hyphenation * dimension(attr(node, "text.costs.hyphenation", "100%"), 0.0, 1.0, 1.0),
+            runt: defaults.runt * dimension(attr(node, "text.costs.runt", "100%"), 0.0, 1.0, 1.0),
+        },
     );
     let role = match node.kind {
         "heading" => "H",

@@ -7,13 +7,15 @@ struct Cut {
     next: isize,
     tail: Option[Inline],
     extra: f64,
+    dash: bool,
+    hyphen_factor: f64,
 }
 
 fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
     let mut n = i;
     while n < stop {
         match items[n].kind {
-            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_) => {
+            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_, _) => {
                 n += 1;
             },
             _ => break,
@@ -24,19 +26,27 @@ fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
 
 fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
     let cuts = Vec::from_array(
-        [Cut { end: a, next: skip_at_start(items, a, b), tail: None, extra: 0.0 }],
+        [Cut { end: a, next: skip_at_start(items, a, b), tail: None, extra: 0.0, dash: false, hyphen_factor: 0.0 }],
     );
     let mut end = a;
+    let mut hard_dash = false;
     for i in a..b {
         let item = items[i];
         let mut tail: Option[Inline] = None;
+        let mut hyphen_factor: f64 = 0.0;
         match item.kind {
             InlineKind::Opportunity => {},
-            InlineKind::Hyphen(value) => {
+            InlineKind::Hyphen(value, factor) => {
+                hyphen_factor = factor;
                 tail = Some(Inline { kind: InlineKind::Text(value), ..item });
             },
-            InlineKind::Space | InlineKind::MathSpace => continue,
+            InlineKind::Space | InlineKind::MathSpace => { hard_dash = false; continue; },
             _ => {
+                match item.kind {
+                    InlineKind::Text(s) => { hard_dash = s.ends_with("-") || s.ends_with("–") || s.ends_with("—"); },
+                    InlineKind::Anchor(_) => {},
+                    _ => { hard_dash = false; },
+                }
                 end = i + 1;
                 continue;
             },
@@ -49,6 +59,8 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
                 end,
                 next: skip_at_start(items, i + 1, b),
                 tail,
+                dash: hard_dash || tail.is_some(),
+                hyphen_factor,
                 extra: tail.map(|v| v.width).unwrap_or(0.0),
             },
         );
@@ -56,7 +68,7 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
     if cuts.len() > 1 && cuts[cuts.len() - 1].end == end {
         let _ = cuts.pop();
     }
-    cuts.push(Cut { end, next: b, tail: None, extra: 0.0 });
+    cuts.push(Cut { end, next: b, tail: None, extra: 0.0, dash: hard_dash, hyphen_factor: 0.0 });
     cuts
 }
 
@@ -75,7 +87,7 @@ fn estimate(items: Vec[Inline]) -> Estimates {
     for i in 0..items.len() {
         let item = items[i];
         let w = match item.kind {
-            InlineKind::Hyphen(_) => 0.0,
+            InlineKind::Hyphen(_, _) => 0.0,
             _ => item.width,
         };
         width.push(width[i] + w);
@@ -99,9 +111,7 @@ fn cost(
     count: isize,
     size: f64,
     final_line: bool,
-    runt: bool,
-    hyphen: bool,
-    double_dash: bool,
+    penalty: f64,
     justify: bool,
 ) -> f64 {
     let adjust = if delta >= 0.0 {
@@ -148,26 +158,20 @@ fn cost(
         );
         100.0 * r * r * r
     };
-    let score = 1.0 + badness
-        + (if runt {
-            100.0
-        } else {
-            0.0
-        })
-        + (if hyphen {
-            135.0
-        } else {
-            0.0
-        })
-        + (if double_dash {
-            135.0
-        } else {
-            0.0
-        });
+    let score = 1.0 + badness + penalty;
     score * score
 }
 
-fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: bool, justify_end: bool) -> Vec[isize] {
+struct BreakCosts {
+    hyphenation: f64,
+    runt: f64,
+}
+
+fn default_break_costs() -> BreakCosts {
+    BreakCosts { hyphenation: 135.0, runt: 100.0 }
+}
+
+fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: bool, justify_end: bool, costs: BreakCosts) -> Vec[isize] {
     let totals = Vec::from_array([0.0]);
     let previous = Vec::from_array([0]);
     let mut active = 0;
@@ -181,6 +185,9 @@ fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: 
             let stretch = e.space_width[stop.end] - e.space_width[a];
             let spaces = e.spaces[stop.end] - e.spaces[a];
             let last = k == cuts.len() - 1;
+            let mut penalty = costs.hyphenation * stop.hyphen_factor;
+            if last && j == k - 1 { penalty += costs.runt; }
+            if stop.dash && cuts[j].dash { penalty += costs.hyphenation; }
             let value = totals[j]
                 + cost(
                     available,
@@ -188,9 +195,7 @@ fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: 
                     spaces,
                     size,
                     last && !justify_end,
-                    last && j == k - 1,
-                    stop.tail.is_some(),
-                    stop.tail.is_some() && cuts[j].tail.is_some(),
+                    penalty,
                     justify,
                 );
             if !e.negative && j == active
@@ -238,7 +243,7 @@ fn greedy_cuts(cuts: Vec[Cut], e: Estimates, width: f64) -> Vec[isize] {
     result
 }
 
-fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool) -> Vec[
+fn compose_with_costs(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool, costs: BreakCosts) -> Vec[
     Line,
 ] {
     let result: Vec[Line] = Vec::new();
@@ -257,7 +262,7 @@ fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, 
         if first == items.len() {break;}
         let cuts = cuts_for(items, first, i);
         let selected = if optimize {
-            optimized_cuts(cuts, e, available, size, justify, justify_end)
+            optimized_cuts(cuts, e, available, size, justify, justify_end, costs)
         } else {
             greedy_cuts(cuts, e, available)
         };
@@ -273,6 +278,10 @@ fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, 
         first = i + 1;
     }
     result
+}
+
+fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool) -> Vec[Line] {
+    compose_with_costs(items, available, size, optimize, justify, default_break_costs())
 }
 
 fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
