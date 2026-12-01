@@ -1,5 +1,7 @@
 package pdf;
 
+use ecosystem::compress;
+use ecosystem::compress::zlib;
 use std::bytes;
 use std::num;
 use std::text;
@@ -33,9 +35,25 @@ impl Writer {
     }
 
     fn stream(self: Writer, fields: string, value: bytes::Bytes) -> isize {
-        let data = bytes::Bytes::with_capacity(value.len() + 80);
-        ascii(data, f"<< /Length {value.len()} {fields} >>\nstream\n");
-        data.extend_from_slice(value.as_slice());
+        let mut payload = value;
+        let mut filter = "";
+        if value.len() >= 128 {
+            let limits = compress::Limits {
+                max_input_bytes: value.len(),
+                max_output_bytes: value.len(),
+                max_blocks: 9223372036854775807,
+                max_work: 9223372036854775807,
+            };
+            if let Ok(encoded) = zlib::encode(value, limits, 6) {
+                if encoded.len() < value.len() {
+                    payload = encoded;
+                    filter = "/Filter /FlateDecode ";
+                }
+            }
+        }
+        let data = bytes::Bytes::with_capacity(payload.len() + 80);
+        ascii(data, f"<< /Length {payload.len()} {filter}{fields} >>\nstream\n");
+        data.extend_from_slice(payload.as_slice());
         ascii(data, "\nendstream");
         self.objects.push(data);
         self.objects.len()
