@@ -367,18 +367,24 @@ fn temporal_binary(op: string, a: Value, b: Value) -> Result[Value, string] {
     Err(f"cannot apply '{op}' to {type_name(a)} and {type_name(b)}")
 }
 
-fn format_part(c: Calendar, specification: string) -> Result[string, string] {
+fn format_part(c: Calendar, specification: string, start: isize) -> Result[string, string] {
     let fields = text::fields(specification, 100).map_err(|_| "invalid format")?;
     if fields.len() == 0 {
-        return Err("expected component name")
+        return Err(f"expected component name at index {start}")
     }
     let key = fields[0];
+    let key_index = text::find(specification, key).unwrap_or(0);
+    let mut after = key_index + key.byte_len();
     let mut representation = "";
     let mut pad = "0";
     let mut uppercase = true;
     let mut one_indexed = true;
     for i in 1..fields.len() {
-        let (k, v) = text::cut(fields[i], ":").ok_or("invalid modifier")?;
+        let field = fields[i];
+        let field_at = after + text::find(specification.byte_slice(after, specification.byte_len()), field).unwrap_or(0);
+        after = field_at + field.byte_len();
+        let index = start + 1 + field_at;
+        let (k, v) = text::cut(field, ":").ok_or(f"invalid modifier '{field}' at index {index}")?;
         match k {
             "repr" => {
                 representation = v;
@@ -400,7 +406,7 @@ fn format_part(c: Calendar, specification: string) -> Result[string, string] {
             "one_indexed" => {
                 one_indexed = v == "true";
             },
-            _ => return Err(f"invalid modifier '{k}'"),
+            _ => return Err(f"invalid modifier '{k}' at index {index}"),
         }
     }
     let name = if key == "period" {
@@ -408,7 +414,7 @@ fn format_part(c: Calendar, specification: string) -> Result[string, string] {
     } else {
         key
     };
-    let value = component(c, name)?;
+    let value = component(c, name).map_err(|_| f"invalid component name '{key}' at index {start + 1 + key_index}")?;
     let mut n = match value {
         Value::Int(i) => i,
         _ => return Err("failed to format datetime (insufficient information)"),
@@ -535,7 +541,7 @@ fn display_calendar(c: Calendar, call: Call) -> Result[Value, string] {
         let end = text::find(tail, "]").ok_or(
             f"missing closing bracket for bracket at index {start}",
         )?;
-        pieces.push(format_part(c, tail.byte_slice(0, end))?);
+        pieces.push(format_part(c, tail.byte_slice(0, end), start)?);
         i = start + 2 + end;
     }
     Ok(Value::Str(pieces.join("")))

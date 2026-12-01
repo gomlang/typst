@@ -135,8 +135,11 @@ fn int_method(v: i64, name: string, c: Call) -> Result[Value, string] {
                 "bit-or" => v | rhs,
                 "bit-xor" => v ^ rhs,
                 "bit-lshift" | "bit-rshift" => {
-                    if rhs < 0 || rhs > 4294967295 {
-                        return Err("shift out of range")
+                    if rhs < 0 {
+                        return Err("number must be at least zero")
+                    }
+                    if rhs > 4294967295 {
+                        return Err("number too large")
                     }
                     if name == "bit-lshift" {
                         if rhs >= 64 {

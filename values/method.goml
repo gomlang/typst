@@ -467,9 +467,10 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
         Value::Version(ps) => {
             if name == "at" {
                 c.check(1, 1, "")?;
-                let i = offset(integer(c.args[0])?, ps.len());
+                let index = integer(c.args[0])?;
+                let i = offset(index, ps.len());
                 if i < 0 {
-                    return Err("component index out of bounds")
+                    return Err(f"component index out of bounds (index: {index}, len: {ps.len()})")
                 }
                 return Ok(Value::Int(version_at(ps, i)))
             }

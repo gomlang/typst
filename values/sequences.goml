@@ -17,7 +17,7 @@ pub fn construct_bytes(v: Value) -> Result[Value, string] {
             }
             Ok(Value::Bytes(bytes))
         },
-        _ => Err(f"cannot convert {type_name(v)} to bytes"),
+        _ => Err("expected string, array, or bytes, found " + describe_type(v)),
     }
 }
 
