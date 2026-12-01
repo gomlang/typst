@@ -52,8 +52,37 @@ fn frame_paint(v: values::Value, paints: Paints) -> Option[string] {
             if let Some(p) = values::lookup(entries, "paint") {
                 parts.push(frame_paint(p, paints).unwrap_or("#000000"));
             }
-            Some(parts.join(" + "))
+            Some(if parts.is_empty() { "#000000" } else { parts.join(" + ") })
         },
+        _ => None,
+    }
+}
+
+// A local paint or width overrides that component of a set-rule stroke,
+// while cap, join, dash and the other components continue to inherit.
+fn normalized_stroke(v: values::Value) -> Option[values::Value] {
+    match values::make_stroke(Vec::from_array([v]), Vec::new()) { Ok(stroke) => Some(stroke), Err(_) => None }
+}
+
+fn folded_shape_stroke(n: document::Content) -> Option[values::Value] {
+    match n.kind {
+        "rect" | "square" | "ellipse" | "circle" | "line" | "polygon" | "curve" | "box" | "block" => (),
+        _ => return None,
+    }
+    let inherited = values::lookup(n.fields, n.kind + ".stroke");
+    let local = values::lookup(n.fields, "stroke");
+    match (inherited, local) {
+        (Some(lower), Some(upper)) => {
+            let Some(values::Value::Stroke(over)) = normalized_stroke(upper) else { return None };
+            let fields = match normalized_stroke(lower) {
+                Some(values::Value::Stroke(base)) => base.copy(),
+                _ => Vec::new(),
+            };
+            for entry in over { values::insert_entry(fields, entry.key, entry.value); }
+            Some(values::Value::Stroke(fields))
+        },
+        (Some(lower), None) => normalized_stroke(lower),
+        (None, Some(upper)) => normalized_stroke(upper),
         _ => None,
     }
 }
@@ -73,6 +102,9 @@ fn resolve_paints(n: document::Content, paints: Paints) -> document::Content {
                 }
             }
         }
+    }
+    if let Some(stroke) = folded_shape_stroke(n) {
+        if let Some(spec) = frame_paint(stroke, paints) { attrs.set("stroke", spec); }
     }
     let children: Vec[document::Content] = Vec::new();
     for c in n.children {
