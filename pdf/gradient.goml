@@ -1,0 +1,187 @@
+package pdf;
+
+use module::layout;
+use module::paintgradient::{Ramp,Area,Stop};
+use module::values;
+use std::bytes;
+use std::math;
+use std::text;
+
+struct Pattern {
+    id: isize,
+    mask: isize,
+}
+
+struct Patterns {
+    ids: Vec[Pattern],
+    cache: HashMap[string, Pattern],
+}
+
+fn channels(s: Stop, alpha: bool) -> Vec[f64] {
+    if alpha {
+        Vec::from_array([s.a])
+    } else {
+        Vec::from_array([s.r, s.g, s.b])
+    }
+}
+
+fn color_vector(s: Stop, alpha: bool) -> string {
+    let out = Vec::new();
+    for v in channels(s, alpha) {
+        out.push(real(v));
+    }
+    out.join(" ")
+}
+
+fn stitch(r:Ramp,alpha:bool)->string {
+    let bounds=Vec::new();
+    let encode=Vec::new();
+    let functions=Vec::new();
+    for i in 1..r.stops.len() {
+        let a=r.stops[i-1];let b=r.stops[i];
+        if b.offset<=a.offset {continue}
+        if functions.len()>0 {bounds.push(real(a.offset));}
+        functions.push(f"<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [{color_vector(a,alpha)}] /C1 [{color_vector(b,alpha)}] >>");
+        encode.push("0 1");
+    }
+    f"<< /FunctionType 3 /Domain [0 1] /Functions [{functions.join(" ")}] /Bounds [{bounds.join(" ")}] /Encode [{encode.join(" ")}] >>"
+}
+
+// A Type 4 function evaluates the polar angle, then interpolates its interval.
+// The binary tree keeps the calculator stack and execution depth logarithmic.
+fn conic_interval(stops: Vec[Stop], alpha: bool, low: isize, high: isize) -> string {
+    let a = stops[low];
+    let b = stops[high];
+    if high - low > 1 {
+        let mid = (low + high) / 2;
+        return f"dup {real(stops[mid].offset)} lt {{ {conic_interval(stops,alpha,low,mid)} }} {{ {conic_interval(stops,alpha,mid,high)} }} ifelse"
+    }
+    if b.offset <= a.offset {
+        return f"pop {color_vector(b,alpha)}"
+    }
+    let parts = Vec::new();
+    parts.push(f"{real(a.offset)} sub {real(1.0/(b.offset-a.offset))} mul");
+    let start = channels(a, alpha);
+    let end = channels(b, alpha);
+    for i in 0..start.len() {
+        if i + 1 < start.len() {
+            parts.push("dup");
+        }
+        parts.push(f"{real(end[i]-start[i])} mul {real(start[i])} add");
+        if i + 1 < start.len() {
+            parts.push("exch");
+        }
+    }
+    parts.join(" ")
+}
+
+fn shading(writer: Writer, r: Ramp, alpha: bool) -> isize {
+    let cs = if alpha {
+        "DeviceGray"
+    } else {
+        "DeviceRGB"
+    };
+    let g = r.gradient;
+    if g.kind == "conic" {
+        let a = r.area;
+        let angle = real(g.angle * 180.0 / math::PI);
+        let code = f"{{ {real(g.center.1)} sub {real(a.height)} mul exch {real(g.center.0)} sub {real(a.width)} mul 2 copy 0 eq exch 0 eq and {{ pop pop 0 }} {{ atan }} ifelse {angle} sub 180 add 360 div dup floor sub {conic_interval(r.stops,alpha,0,r.stops.len()-1)} }}";
+        let range = if alpha {
+            "0 1"
+        } else {
+            "0 1 0 1 0 1"
+        };
+        let function = writer.stream(
+            f"/FunctionType 4 /Domain [0 1 0 1] /Range [{range}]",
+            bytes::Bytes::from_string(code),
+        );
+        return writer.object(
+            f"<< /ShadingType 1 /ColorSpace /{cs} /Domain [0 1 0 1] /Function {function} 0 R >>",
+        )
+    }
+    let (kind, coords) = if g.kind == "radial" {
+        (
+            3,
+            f"{real(g.focal_center.0)} {real(g.focal_center.1)} {real(g.focal_radius)} {real(g.center.0)} {real(g.center.1)} {real(g.radius)}",
+        )
+    } else {
+        let (x1, y1, x2, y2) = r.direction();
+        (2, f"{real(x1)} {real(y1)} {real(x2)} {real(y2)}")
+    };
+    writer.object(
+        f"<< /ShadingType {kind} /ColorSpace /{cs} /Coords [{coords}] /Extend [true true] /Function {stitch(r,alpha)} >>",
+    )
+}
+
+impl Patterns {
+    fn new() -> Patterns {
+        Patterns { ids: Vec::new(), cache: HashMap::new() }
+    }
+
+    fn pattern(self: Patterns, writer: Writer, page: layout::Page, area: Area, g: values::Gradient) -> Pattern {
+        let key = f"{values::repr(values::Value::Gradient(g))}/{area.x}/{area.y}/{area.width}/{area.height}/{page.height}/{page.width}";
+        if let Some(p) = self.cache.get(key) {
+            return p
+        }
+        let ramp = Ramp::new(g, area);
+        let a = ramp.area;
+        let matrix = f"{real(a.width)} 0 0 {real(-a.height)} {real(a.x)} {real(page.height-a.y)}";
+        let color = shading(writer, ramp, false);
+        let id = writer.object(
+            f"<< /Type /Pattern /PatternType 2 /Shading {color} 0 R /Matrix [{matrix}] >>",
+        );
+        let mut mask = 0;
+        for s in ramp.stops {
+            if s.a < 1.0 {
+                let gray = shading(writer, ramp, true);
+                let fields = f"/Type /XObject /Subtype /Form /BBox [0 0 {real(page.width)} {real(page.height)}] /Group << /S /Transparency /CS /DeviceGray /I true >> /Resources << /Shading << /M {gray} 0 R >> >>";
+                let form = writer.stream(
+                    fields,
+                    bytes::Bytes::from_string(f"q {matrix} cm /M sh Q"),
+                );
+                mask = writer.object(
+                    f"<< /Type /ExtGState /SMask << /S /Luminosity /G {form} 0 R >> >>",
+                );
+                break
+            }
+        }
+        let p = Pattern { id, mask };
+        self.ids.push(p);
+        self.cache.set(key, p);
+        p
+    }
+}
+
+fn painted(
+    writer: Writer,
+    resources: Resources,
+    page: layout::Page,
+    key: string,
+    area: Area,
+    stroke: bool,
+    on_text: bool,
+) -> string {
+    let Some(g) = page.paints.get(key) else {
+        return color_operator(paint(key), stroke)
+    };
+    let parent = g.relative == "parent" || (on_text && g.relative != "self");
+    let region = if parent {
+        Area { x: 0.0, y: 0.0, width: page.width, height: page.height }
+    } else {
+        area
+    };
+    if g.stops.is_empty() {
+        return color_operator(paint(""), stroke)
+    }
+    let p = resources.patterns.pattern(writer, page, region, g);
+    let mask = if p.mask == 0 {
+        ""
+    } else {
+        f"/M{p.mask} gs "
+    };
+    if stroke {
+        f"{mask}/Pattern CS /P{p.id} SCN"
+    } else {
+        f"{mask}/Pattern cs /P{p.id} scn"
+    }
+}

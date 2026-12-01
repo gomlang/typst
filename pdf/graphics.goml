@@ -1,6 +1,7 @@
 package pdf;
 
 use module::layout;
+use module::paintgradient::{Area};
 use std::num;
 use std::num::{ToFloat};
 use std::text;
@@ -76,20 +77,33 @@ fn ellipse(out: text::StringBuilder, x: f64, y: f64, w: f64, h: f64) -> () {
     out.write_line(f"{real(cx+dx)} {real(y)} {real(x+w)} {real(cy-dy)} {real(x+w)} {real(cy)} c h");
 }
 
-fn draw(resources: Resources, out: text::StringBuilder, shape: layout::Shape, height: f64) -> () {
+fn draw(
+    writer: Writer,
+    page: layout::Page,
+    resources: Resources,
+    out: text::StringBuilder,
+    shape: layout::Shape,
+    height: f64,
+) -> () {
     let fill = shape.kind != "line" && shape.fill != "none" && shape.fill != "";
     let stroke = shape.stroke != "none" && shape.stroke != "" && shape.thickness > 0.0;
     if !fill && !stroke {
         return
     }
+    if fill && stroke && (page.paints.contains(shape.fill) || page.paints.contains(shape.stroke)) {
+        draw(writer, page, resources, out, layout::Shape { stroke: "none", ..shape }, height);
+        draw(writer, page, resources, out, layout::Shape { fill: "none", ..shape }, height);
+        return
+    }
+    let area = Area { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
     let f = paint(shape.fill);
     let s = paint(shape.stroke);
     out.write_line("q");
     if fill {
-        out.write_line(color_operator(f, false));
+        out.write_line(painted(writer, resources, page, shape.fill, area, false, false));
     }
     if stroke {
-        out.write_line(color_operator(s, true));
+        out.write_line(painted(writer, resources, page, shape.stroke, area, true, false));
         out.write_line(f"{real(shape.thickness)} w");
     }
     opacity(resources, out, f.alpha, s.alpha);
@@ -141,7 +155,7 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
     let batches = HashMap::new();
     for shape in page.shapes {
         let command = text::StringBuilder::new();
-        draw(resources, command, shape, page.height);
+        draw(writer, page, resources, command, shape, page.height);
         add_graphic(batches, shape.before, command.finish(), "");
     }
     for image in page.images {

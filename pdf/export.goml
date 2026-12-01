@@ -2,6 +2,7 @@ package pdf;
 
 use module::fonts;
 use module::layout;
+use module::paintgradient::{Area};
 use module::pdfformat;
 use module::cli;
 use std::bytes;
@@ -15,6 +16,7 @@ struct Resources {
     indices: HashMap[string, isize],
     alpha: HashMap[isize, bool],
     images: ImageBank,
+    patterns: Patterns,
 }
 
 impl Resources {
@@ -55,14 +57,23 @@ impl Resources {
             );
             states.write_string(f" /A{key} {id} 0 R");
         }
+        let patterns = text::StringBuilder::new();
+        for pattern in self.patterns.ids {
+            patterns.write_string(f" /P{pattern.id} {pattern.id} 0 R");
+            if pattern.mask != 0 {
+                states.write_string(f" /M{pattern.mask} {pattern.mask} 0 R");
+            }
+        }
         writer.define(
             resource_id,
-            f"<< /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
+            f"<< /Pattern <<{patterns.finish()} >> /Font <<{entries.finish()} >> /ExtGState <<{states.finish()} >> {self.images.resources()} >>",
         )
     }
 }
 
 fn write_run(
+    writer: Writer,
+    page: layout::Page,
     commands: text::StringBuilder,
     fonts_used: Resources,
     run: layout::TextRun,
@@ -89,7 +100,8 @@ fn write_run(
     if styled {
         let fill = paint(run.fill);
         commands.write_line("q");
-        commands.write_line(color_operator(fill, false));
+        let area = Area { x: run.x, y: run.y - run.size, width: run.width, height: run.size };
+        commands.write_line(painted(writer, fonts_used, page, run.fill, area, false, true));
         opacity(
             fonts_used,
             commands,
@@ -241,6 +253,7 @@ fn export_with_settings(
         indices: HashMap::new(),
         alpha: HashMap::new(),
         images: ImageBank::new(),
+        patterns: Patterns::new(),
     };
     let tags = Tags::new(writer, tagged);
     let bookmarks: Vec[Bookmark] = Vec::new();
@@ -297,6 +310,15 @@ fn export_with_settings(
     }
     if profile.archival.starts_with("a-1") && resources.alpha.len() > 0 {
         return Err(f"{pdfformat::display(profile.archival)} error: transparency is not allowed")
+    }
+    if profile.archival.starts_with("a-1") {
+        for pattern in resources.patterns.ids {
+            if pattern.mask != 0 {
+                return Err(
+                    f"{pdfformat::display(profile.archival)} error: transparency is not allowed",
+                )
+            }
+        }
     }
     resources.emit(writer, resources_id);
     writer.define(tree, f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] >>");

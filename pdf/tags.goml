@@ -9,6 +9,7 @@ struct Tags {
     root: isize,
     children: text::StringBuilder,
     parents: Vec[string],
+    ids: text::StringBuilder,
 }
 
 impl Tags {
@@ -23,7 +24,14 @@ impl Tags {
         } else {
             0
         };
-        Tags { enabled, root, document, children: text::StringBuilder::new(), parents: Vec::new() }
+        Tags {
+            enabled,
+            root,
+            document,
+            ids: text::StringBuilder::new(),
+            children: text::StringBuilder::new(),
+            parents: Vec::new(),
+        }
     }
 
     fn parent_key(self: Tags, value: string) -> isize {
@@ -40,6 +48,12 @@ impl Tags {
         for k in 0..self.parents.len() {
             nums.write_string(f" {k} {self.parents[k]}");
         }
+        let ids = if self.ids.is_empty() {
+            ""
+        } else {
+            let id_tree = writer.object(f"<< /Names [{self.ids.finish()}] >>");
+            f"/IDTree {id_tree} 0 R"
+        };
         let lookup = writer.object(f"<< /Nums [{nums.finish()}] >>");
         writer.define(
             self.document,
@@ -47,7 +61,7 @@ impl Tags {
         );
         writer.define(
             self.root,
-            f"<< /Type /StructTreeRoot /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
+            f"<< /Type /StructTreeRoot {ids} /K [{self.document} 0 R] /ParentTree {lookup} 0 R /ParentTreeNextKey {self.parents.len()} >>",
         );
         f"/MarkInfo << /Marked true >> /StructTreeRoot {self.root} 0 R"
     }
@@ -133,7 +147,14 @@ impl PageContent {
                             || run.x < first_line.x) {
                         break
                     }
-                    write_run(self.commands, self.resources, run, self.page.height);
+                    write_run(
+                        self.writer,
+                        self.page,
+                        self.commands,
+                        self.resources,
+                        run,
+                        self.page.height,
+                    );
                     if run.x + run.width > right {
                         right = run.x + run.width;
                     }
@@ -229,9 +250,16 @@ impl PageContent {
                 f"<< /Type /StructElem /S /LI /P {parent} 0 R /K [{body} 0 R] >>",
             );
         } else {
+            let identity = if role == "Note" {
+                let label = "Note" + hex_number(id, 8);
+                self.tags.ids.write_string(f" ({label}) {id} 0 R");
+                f"/ID ({label})"
+            } else {
+                ""
+            };
             self.writer.define(
                 id,
-                f"<< /Type /StructElem /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
+                f"<< /Type /StructElem {identity} /S /{role} /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>",
             );
         }
         siblings.write_string(f" {id} 0 R")
@@ -272,7 +300,8 @@ impl PageContent {
                 } else {
                     "H"
                 }
-            } else if span.role == "LI" || span.role == "Formula" || span.role == "Header"
+            } else if span.role == "Note" || span.role == "LI" || span.role == "Formula"
+                || span.role == "Header"
                 || span.role == "Footer"
                 || span.role == "Background"
                 || span.role == "Foreground" {
@@ -307,6 +336,10 @@ impl PageContent {
             refs.write_string(f" {id} 0 R");
         }
         let key = self.tags.parent_key(f"[{refs.finish()}]");
-        f"/StructParents {key} /Tabs /S"
+        if self.writer.version == "1.4" {
+            f"/StructParents {key}"
+        } else {
+            f"/StructParents {key} /Tabs /S"
+        }
     }
 }
