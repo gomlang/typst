@@ -459,6 +459,9 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
         return values::construct_version(args)
     }
     if has(TYPES, name) {
+        if name == "int" && args.is_empty() {
+            return Err("missing argument: value")
+        }
         arity(args, 1, 1)?;
         named_keys(
             named,
