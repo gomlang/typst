@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise upstream Typst sections through the CLI.
 
-Each section is compiled independently. Typst's test and test-repr helpers
-are supplied as source bindings. Positive checks establish that compilation
+Each section is compiled independently with the test library enabled. Positive checks establish that compilation
 completes. Negative checks compare diagnostic messages.
 """
 import argparse
@@ -17,47 +16,99 @@ import subprocess
 import sys
 
 HEADER = re.compile(r"^--- ([\w-]+) ([^\n]*?) ---\s*$", re.M)
-PRELUDE = '#let conifer = rgb("#9feb52")\n' + "#let test-repr(a,b) = assert.eq(repr(a),repr(b))\n"
-
-
 NOTE = re.compile(r'^\s*// Error: (?:"[^"\n]+" )?(?:(?:\d+:)?\d+(?:-(?:\d+:)?\d+)? )?(.*)$', re.M)
 
 
-def sections(path, errors, stage, modifiers):
+ANNOTATION = re.compile(
+    r'^ *// (Error|Warning|Hint|Trace): (?:\"([^\"]+)\" )?'
+    r'((?:\d+:)?\d+(?:-(?:\d+:)?\d+)?) (?:\(\d+\) )?(.*)$'
+)
+
+
+def parse_annotations(body, root, target, mode):
+    lines, notes = [], []
+    for line in body.splitlines(keepends=True):
+        note = ANNOTATION.match(line)
+        if note:
+            notes.append((len(lines), note.groups()))
+        else:
+            lines.append(line)
+    wanted = []
+    for offset, (kind, external, bounds, message) in notes:
+        if mode == "external" and not external:
+            continue
+        file = root / external.lstrip("/") if external else target
+        source = file.read_text().splitlines(keepends=True) if external else lines
+
+        def byte_at(pos):
+            row, colon, column = pos.rpartition(":")
+            row = (int(row) if colon else 1) - 1 + (0 if external else offset)
+            return len(("".join(source[:row]) + ("".join(source[row:row+1]))[:int(column)-1]).encode())
+
+        lo, _, hi = bounds.partition("-")
+        severity = "help" if kind == "Trace" else kind.lower()
+        wanted.append((str(file.resolve()), byte_at(lo), byte_at(hi or lo), severity, message))
+    return "".join(lines), wanted
+
+
+def check_annotations(stderr, root, wanted, mode):
+    actual = []
+    for line in stderr.splitlines():
+        match = re.match(r"^(.*?):\d+:\d+: (error|help|hint|warning): \[(\d+)\.\.(\d+)\] (.*)$", line)
+        if match:
+            path, kind, start, end, msg = match.groups()
+            if mode == "external" and kind != "error":
+                continue
+            actual.append((str((root / path).resolve()), int(start), int(end), kind, msg))
+    # Help frames are emitted from the inner call outwards. The annotation
+    # rank is implicit in the fixture even when comments appear on earlier lines.
+    if sorted(actual) != sorted(wanted):
+        missing = [x for x in wanted if x not in actual]
+        extra = [x for x in actual if x not in wanted]
+        return f"missing {missing!r}, extra {extra!r}"
+    return None
+
+
+def sections(path, errors, stage, modifiers, annotations=None):
     source = path.read_text()
     headers = list(HEADER.finditer(source))
     for index, match in enumerate(headers):
         flags = match[2].split()
         end = headers[index + 1].start() if index + 1 < len(headers) else len(source)
         body = source[match.end():end]
-        if stage not in flags or not modifiers and stage == "eval" and flags != ["eval"]:
+        if annotations:
+            if annotations == "trace" and "trace" not in flags:
+                continue
+            if annotations == "external" and not re.search(r'^\s*// Error: "', body, re.M):
+                continue
+            stage = next((s for s in flags if s in {"eval","paged","html","bundle","pdf","pdftags"}), "paged")
+        elif stage not in flags or not modifiers and stage == "eval" and flags != ["eval"]:
             continue
         features = next((f[9:-1] for f in flags if f.startswith("features(")), "html,bundle,a11y-extras")
         fmt = {"html": "html", "bundle": "bundle", "paged": "pdf", "pdftags": "pdf",
                "pdf": "pdf", "eval": "html" if "html" in features else "pdf"}[stage]
         notes = [m.replace("VERSION", "0.15.1") for m in NOTE.findall(body)]
-        if errors and notes:
+        if (errors or annotations) and notes:
             yield match[1], body, path, notes, fmt, features
         elif not errors and not re.search(r"^[ \t]*// (?:Error|Warning):", body, re.M):
             yield match[1], body, path, [], fmt, features
 
 
-def run(case, binary, root, upstream):
+def run(case, binary, root, upstream, annotations=None):
     name, body, path, notes, fmt, features = case
     target = root / path.resolve().relative_to(upstream)
     body = body.removeprefix("\n")
-    if body.startswith("#!"):
-        first, _, rest = body.partition("\n")
-        target.write_text(first + "\n" + PRELUDE + rest)
-    else:
-        target.write_text(PRELUDE + body)
+    wanted = None
+    if annotations:
+        body, wanted = parse_annotations(body, root, target, annotations)
+    target.write_text(body)
     output = root / (".out-" + name)
     try:
         result = subprocess.run(
             [binary, "compile", "--creation-timestamp", "43200", "--root", root, "-f", fmt, target, output],
             text=True, capture_output=True, cwd=root,
             env={**os.environ, "TYPST_PACKAGE_PATH": str(root / "packages"),
-                 "TYPST_TEST_LIBRARY": "1", "TYPST_DIAGNOSTIC_FORMAT": "short", "TYPST_FEATURES": features},
+                 "TYPST_TEST_RANGES": "1" if annotations else "0", "TYPST_TEST_LIBRARY": "1", "TYPST_DIAGNOSTIC_FORMAT": "short", "TYPST_FEATURES": features},
             timeout=10, check=False,
         )
     except subprocess.TimeoutExpired:
@@ -67,6 +118,8 @@ def run(case, binary, root, upstream):
             shutil.rmtree(output)
         else:
             output.unlink(missing_ok=True)
+    if wanted is not None:
+        return name, check_annotations(result.stderr, root, wanted, annotations)
     if notes:
         if not result.returncode:
             return name, "unexpected success"
@@ -77,8 +130,8 @@ def run(case, binary, root, upstream):
                      re.match(r"^error: (.*)$", line))
             if match:
                 messages.append(match[1])
-            elif messages and not line.startswith(("hint:", "warning:")) and not re.match(
-                    r"^.*?:\d+:\d+: (?:hint|warning): ", line):
+            elif messages and not line.startswith(("hint:", "warning:", "help:")) and not re.match(
+                    r"^.*?:\d+:\d+: (?:hint|warning|help): ", line):
                 messages[-1] += r"\n" + line
         if sorted(messages) != sorted(notes):
             return name, f"expected {notes!r}, got {messages!r}"
@@ -99,15 +152,14 @@ def main():
                         help="compare negative sections by diagnostic message (excluding spans and hints)")
     parser.add_argument("--stage", choices=["eval", "paged", "html", "bundle", "pdf", "pdftags"], default="eval")
     parser.add_argument("--modifiers", action="store_true", help="include eval sections with extra flags")
+    parser.add_argument("--annotations", choices=["trace","external"], help="verify upstream byte ranges, paths and trace messages")
     args = parser.parse_args()
     files = sorted(f for path in args.files for f in (path.rglob("*.typ") if path.is_dir() else [path]))
-    cases = [case for f in files for case in sections(f, args.errors, args.stage, args.modifiers)]
+    cases = [case for f in files for case in sections(f, args.errors, args.stage, args.modifiers,args.annotations)]
     upstream = args.upstream.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         shutil.copytree(upstream / "tests/suite", root / "tests/suite")
-        module = root / "tests/suite/scripting/module.typ"
-        module.write_text('#let conifer = rgb("#9feb52")\n' + module.read_text())
         for pkg in (upstream / "tests/packages").iterdir():
             name, version = pkg.name.rsplit("-", 1)
             fixture = root / "tests/packages" / pkg.name
@@ -123,7 +175,7 @@ def main():
         binary = args.binary.resolve()
 
         def run_file(group):
-            return [run(case, binary, root, upstream) for case in group]
+            return [run(case, binary, root, upstream,args.annotations) for case in group]
 
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             results = [result for batch in pool.map(run_file, grouped.values()) for result in batch]

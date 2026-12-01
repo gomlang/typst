@@ -24,14 +24,8 @@ fn field_callee(vm: Vm, access: Node, field: Node, target: Value, name: string) 
     Option[Value],
     Error,
 ] {
-    if library::pdf_extra_disabled(target, name) {
-        return Err(
-            error(
-                field,
-                f"cannot access field `{name}` because the `a11y-extras` feature is not enabled",
-            ),
-        )
-    }
+    let feature = disabled_member(target,name);
+    if feature != "" { return Err(gated_error(field.start,field.end,"access field",name,feature)) }
     if let Some(member) = builtin_field(target, name) {
         return Ok(Some(callable(access, member)?))
     }
@@ -103,6 +97,8 @@ impl Vm {
         Value,
         Error,
     ] {
+        let feature = disabled_member(receiver,key);
+        if feature != "" { return Err(gated_error(start,end,"access field",key,feature)) }
         if let Some(v) = builtin_field(receiver, key) {
             return Ok(v)
         }

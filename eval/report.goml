@@ -11,6 +11,7 @@ impl Vm {
     }
 
     fn validate_named(self: Vm, name: string, source: string, root: parser::Node) -> Result[(), Error] {
+        self.sources.set(name,source);
         let Some(report) = self.reporter else { return validate(root); };
         let diagnostics = parser::diagnostics(source, root);
         if !diagnostics.is_empty() {
@@ -28,6 +29,7 @@ impl Vm {
 
     pub fn eval_named(self: Vm, name: string, source: string, root: parser::Node) -> Result[values::Value, Error] {
         self.validate_named(name, source, root)?;
-        self.expr(source, root)
+        let vm = Vm {origin:name,..self};
+        vm.expr(source, root).map_err(|e| e.located(name,source))
     }
 }

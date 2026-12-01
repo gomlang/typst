@@ -1,0 +1,40 @@
+package eval;
+
+use module::library;
+use module::values;
+use module::values::{Entry, Value};
+
+fn gated_error(start: isize, end: isize, operation: string, key: string, feature: string) -> Error {
+    let failure = diagnostic(start, end, f"cannot {operation} `{key}` because the `{feature}` feature is not enabled");
+    for message in [f"try enabling the `{feature}` feature", "see https://typst.app/help/compiler-features for more details"] {
+        failure.hints.push(Diagnostic {start,end,message});
+    }
+    failure
+}
+
+fn disabled_member(receiver: Value, key: string) -> string {
+    let feature = match receiver {
+        Value::Module(m) => m.get().gates.get(key).unwrap_or(""),
+        Value::Builtin("pdf") if library::pdf_extra("pdf." + key) => "a11y-extras",
+        Value::Builtin("__test") if key == "gated" => "html",
+        _ => "",
+    };
+    if feature != "" && !library::has_feature(feature) {feature} else {""}
+}
+
+// Bind the scoped helpers provided by Typst's upstream conformance test world.
+impl Vm {
+    pub fn test_library(self: Vm) -> Vm {
+        let fields = Vec::from_array([Entry {key:"deprecated",value:Value::None},
+            Entry {key:"red",value:values::named_color("red").unwrap_or(Value::None)}]);
+        if library::has_feature("html") {fields.push(Entry {key:"gated", value:Value::None});}
+        let check = values::builtin_module("check", fields);
+        if let Value::Module(m) = check {m.get().gates.set("gated","html");}
+        self.define_global("check",check);
+        self.define_global("test",Value::Builtin("__test"));
+        self.define_global("test-repr",Value::Builtin("__test-repr"));
+        self.define_global("conifer",values::rgb_color(159.0/255.0,235.0/255.0,82.0/255.0,1.0));
+        self.define_global("forest",values::rgb_color(67.0/255.0,161.0/255.0,39.0/255.0,1.0));
+        self
+    }
+}

@@ -25,6 +25,9 @@ fn message_at(
 ) -> string {
     let (line, col) = lines.byte_to_line_column(start).unwrap_or((0, 0));
     if DIAGNOSTIC_FORMAT.get_or_init(|| "human") == "short" {
+        if env::var_structured("TYPST_TEST_RANGES").unwrap_or("") == "1" {
+            return f"{name}:{line+1}:{col}: {severity}: [{start}..{end}] {message}"
+        }
         return f"{name}:{line+1}:{col}: {severity}: {message}"
     }
     if severity == "hint" {
@@ -49,6 +52,9 @@ fn message_at(
 }
 
 fn diagnostic(name: string, source: string, error: eval::Error) -> string {
+    let location = error.source.unwrap_or(eval::SourceText {name,text:source});
+    let name = location.name;
+    let source = location.text;
     let lines = syntax::Lines::new(source);
     let parts = Vec::from_array(
         [message_at(name, source, lines, "error", error.message, error.start, error.end)],
@@ -59,6 +65,11 @@ fn diagnostic(name: string, source: string, error: eval::Error) -> string {
     for item in error.hints {
         parts.push(message_at(name, source, lines, "hint", item.message, item.start, item.end));
     }
+    for point in error.trace {
+        let loc = point.source;
+        parts.push(message_at(loc.name,loc.text,syntax::Lines::new(loc.text),"help",point.message,point.start,point.end));
+    }
+    for related in error.related {parts.push(diagnostic(name,source,related));}
     parts.join("\n")
 }
 

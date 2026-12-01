@@ -7,6 +7,7 @@ pub struct PluginFunction {
 }
 
 pub struct Module {
+    pub gates: HashMap[string,string],
     pub plugin_id: string,
     pub name:string,
     pub fields:Vec[Entry],
@@ -14,13 +15,13 @@ pub struct Module {
 }
 
 pub fn builtin_module(name:string,fields:Vec[Entry])->Value {
-    Value::Module(Ref::new(Module{plugin_id:"",name,fields,body:Vec::new()}))
+    Value::Module(Ref::new(Module{gates:HashMap::new(),plugin_id:"",name,fields,body:Vec::new()}))
 }
 
 pub fn plugin_module(plugin_id:string, fields:Vec[Entry])->Value {
-    Value::Module(Ref::new(Module{plugin_id,name:"",fields,body:Vec::new()}))
+    Value::Module(Ref::new(Module{gates:HashMap::new(),plugin_id,name:"",fields,body:Vec::new()}))
 }
 
 pub fn file_module(name:string,fields:Vec[Entry],body:Vec[Element])->Value {
-    Value::Module(Ref::new(Module{plugin_id:"",name,fields,body}))
+    Value::Module(Ref::new(Module{gates:HashMap::new(),plugin_id:"",name,fields,body}))
 }

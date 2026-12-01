@@ -4,7 +4,7 @@ use module::parser::{Node};
 use module::values;
 use module::values::{Value, Entry, Element};
 
-pub type Introspect = (string, Value, Vec[Value], Vec[Entry]) -> Result[Value, string];
+pub type Introspect = (string, Value, Vec[Value], Vec[Entry]) -> Result[Value, Error];
 
 fn event(name: string, fields: Vec[Entry]) -> Value {
     Value::Content(Vec::from_array([Element { name, text: "", fields, children: Vec::new() }]))
@@ -26,7 +26,9 @@ impl Vm {
         let Some(inspect) = self.inspect else {
             return Err(error(node, "can only be used when context is known"))
         };
-        at(node, inspect(name, receiver, pos, named))
+        inspect(name, receiver, pos, named).map_err(|failure| {
+            self.trace_error(failure.at_site(node.start,node.end), node, f"while calling `{name}`")
+        })
     }
 
     fn introspection_method(self: Vm, node: Node, receiver: Value, name: string, args: Arguments) -> Result[

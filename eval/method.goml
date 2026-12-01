@@ -214,7 +214,8 @@ impl Vm {
             } else {
                 Vec::from_array([item])
             };
-            let v = self.invoke(node, callback, pos, Vec::new())?;
+            let site = positional_site(node,arity-1);
+            let v = self.invoke(site, callback, pos, Vec::new()).map_err(|e|self.trace_error(e,node,f"while calling `{name}`"))?;
             if name == "map" {
                 out.push(v);
                 continue;

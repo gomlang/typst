@@ -90,7 +90,7 @@ impl Vm {
                 params.push(Parameter { pattern: p, default_value: Option::None });
             }
         }
-        Ok(self.capture(source, name, params, parts[parts.len() - 1], false))
+        Ok(self.capture(source, name, params, params_node, parts[parts.len() - 1], false))
     }
 
     fn capture(
@@ -98,13 +98,14 @@ impl Vm {
         source: string,
         name: string,
         params: Vec[Parameter],
+        params_site: Node,
         body: Node,
         context_body: bool,
     ) -> Value {
         let captures = capture_scope(self, source, name, params, body);
         let index = self.closures.len();
         self.closures.push(
-            Closure { origin: self.origin, name, source, params, body, captures, context_body },
+            Closure { origin: self.origin, name, source, params, params_site, body, captures, context_body },
         );
         values::function(index, name)
     }
@@ -235,6 +236,13 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
+            "__test-repr" => {
+                let rendered:Vec[Value]=Vec::new();
+                for v in pos {rendered.push(Value::Str(values::repr(v)));}
+                at(node,library::call("assert.eq",rendered,named))
+            },
+            "__test" => at(node, library::call("assert.eq",pos,named)),
+            "__test.gated" | "__test.deprecated" => Ok(Value::None),
             "symbol" => symbol_call(node, pos),
             "eval" => self.dynamic(node, pos, named),
             "query" => {
@@ -374,6 +382,10 @@ impl Vm {
                     } else {
                         "pattern parameter"
                     };
+                    if node.kind != "FuncCall" {
+                        let err = missing_argument(closure.params_site,args,label).located(closure.origin,closure.source);
+                        return Err(self.trace_error(err,node,f"while calling `{closure.name}`"))
+                    }
                     return Err(missing_argument(node, args, label))
                 }
                 child.bind(closure.source, param.pattern, pos[i])?;
@@ -407,7 +419,11 @@ impl Vm {
                 child.bind(closure.source, parts[1], Value::Args(items))?;
             }
         }
-        let value = child.expr(closure.source, closure.body)?;
+        let value = child.expr(closure.source, closure.body).map_err(|failure| {
+            let err = failure.located(closure.origin,closure.source);
+            if closure.name == "" || closure.context_body {return err}
+            self.trace_error(err, node, f"while calling `{closure.name}`")
+        })?;
         match child.flow.get() {
             Flow::Return(Some(v)) => Result::Ok(v),
             _ => Result::Ok(value),

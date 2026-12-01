@@ -35,7 +35,7 @@ impl Vm {
             depth: 0,
             ..self,
         };
-        let content = child.eval_named(canonical, text, parse(text))?;
+        let content = child.eval_named(canonical, text, parse(text)).map_err(|err| self.trace_error(err,node,f"while importing `{path_name}`"))?;
         let fields = child.scopes[0].entries();
         let name = if path_name.starts_with("@") {
             let parts = path_name.split("/");
@@ -148,16 +148,18 @@ impl Vm {
                 },
                 "ImportItems" => {
                     let failures = Vec::new();
+                    let hints = Vec::new();
                     for field in significant(item) {
                         match import_item(source, module, field) {
                             Ok(entry) => self.define(entry.key, entry.value),
-                            Err(e) => failures.push(
-                                Diagnostic { start: e.start, end: e.end, message: e.message },
-                            ),
+                            Err(e) => {
+                                failures.push(Diagnostic {start:e.start,end:e.end,message:e.message});
+                                for h in e.hints {hints.push(h);}
+                            },
                         }
                     }
                     if failures.len() > 0 {
-                        return Err(aggregate(failures))
+                        return Err(Error { hints, ..aggregate(failures) })
                     }
                 },
                 _ => (),
@@ -182,6 +184,8 @@ fn import_item(source: string, module: Value, item: Node) -> Result[Entry, Error
             continue
         }
         bound = spelling(source, component);
+        let feature = disabled_member(binding,bound);
+        if feature != "" { return Err(gated_error(component.start,component.end,"import",bound,feature)) }
         binding = match binding {
             Value::Module(m) => values::lookup(m.get().fields, bound).ok_or(
                 error(component, "unresolved import"),

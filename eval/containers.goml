@@ -88,6 +88,6 @@ fn aggregate(failures: Vec[Diagnostic]) -> Error {
         end: first.end,
         message: first.message,
         secondary: failures.slice(1, failures.len()).to_vec(),
-        hints: Vec::new(),
+        ..diagnostic(first.start,first.end,first.message)
     }
 }
