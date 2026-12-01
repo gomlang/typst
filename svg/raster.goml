@@ -117,6 +117,13 @@ impl Canvas {
         self.pixels.set(index, clamp_coordinate(result + 0.5, 255).to_u8());
     }
 
+    // The vector scanner interpolates opaque colors on tiny-skia's 8-bit lanes.
+    fn mix_mask(self: Canvas, index: isize, value: u8, mask: isize) {
+        let dst = self.pixels.get(index).to_isize();
+        let weighted = dst * (255-mask) + value.to_isize() * mask;
+        self.pixels.set(index, ((weighted+255) >> 8).to_u8());
+    }
+
     fn cover(self:Canvas,pixel:isize,opacity:f64)->() {
         if self.alpha.is_empty() {return}
         let previous=self.alpha.get(pixel).to_f64();
@@ -172,9 +179,16 @@ impl Canvas {
                 let alpha=lower(255.0,coverage[x-x0])*color.alpha.to_f64()/(255.0*255.0);
                 if alpha > 0.0 {
                     self.cover(index/3,alpha);
-                    self.mix(index, color.red, alpha);
-                    self.mix(index + 1, color.green, alpha);
-                    self.mix(index + 2, color.blue, alpha);
+                    if color.alpha == 255 {
+                        let mask = clamp_coordinate(coverage[x-x0],255);
+                        self.mix_mask(index,color.red,mask);
+                        self.mix_mask(index+1,color.green,mask);
+                        self.mix_mask(index+2,color.blue,mask);
+                    } else {
+                        self.mix(index,color.red,alpha);
+                        self.mix(index+1,color.green,alpha);
+                        self.mix(index+2,color.blue,alpha);
+                    }
                 }
                 coverage[x - x0] = 0.0;
             }

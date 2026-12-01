@@ -15,7 +15,15 @@ impl Canvas {
         let opacity=(a*mask).to_f64()/65025.0;
         let i=y*self.width+x;
         self.cover(i,opacity);
-        self.mix(i*3,color.red,opacity);self.mix(i*3+1,color.green,opacity);self.mix(i*3+2,color.blue,opacity);
+        if a==255 {
+            self.mix_mask(i*3,color.red,mask);
+            self.mix_mask(i*3+1,color.green,mask);
+            self.mix_mask(i*3+2,color.blue,mask);
+        } else {
+            self.mix(i*3,color.red,opacity);
+            self.mix(i*3+1,color.green,opacity);
+            self.mix(i*3+2,color.blue,opacity);
+        }
     }
     fn hair_segment(self:Canvas,a:Vertex,b:Vertex,w:f64,brush:Brush)->() {
         let f=|v:f64|(v.to_f32().to_f64()*64.0).try_to_isize().unwrap_or(0);
