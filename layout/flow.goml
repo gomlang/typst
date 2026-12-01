@@ -92,11 +92,11 @@ impl Flow {
         }
     }
 
-    fn render(self: Flow, line: Line, indent: f64, align: string, justify: bool) {
+    fn render(self: Flow, line: Line, indent: f64, available: f64, align: string, justify: bool) {
         let remain = if self.geometry.fit_width {
             0.0
         } else {
-            max_length(0.0, self.span() - indent - line.width)
+            max_length(0.0, available - line.width)
         };
         let offset = if align.contains("center") {
             remain * 0.5
@@ -145,6 +145,7 @@ impl Flow {
                                     bold: item.style.bold,
                                     italic: item.style.italic,
                                     mono: false,
+                                    math: true,
                                     link: item.style.link,
                                 },
                             );
@@ -163,6 +164,7 @@ impl Flow {
                                 bold: item.style.bold,
                                 italic: item.style.italic,
                                 mono: item.style.mono,
+                                math: false,
                                 link: item.style.link,
                             },
                         );
@@ -180,6 +182,7 @@ impl Flow {
                             bold: item.style.bold,
                             italic: item.style.italic,
                             mono: item.style.mono,
+                            math: false,
                             link: item.style.link,
                         },
                     );
@@ -315,11 +318,12 @@ fn paragraph(
                     bold: style.bold,
                     italic: style.italic,
                     mono: style.mono,
+                    math: false,
                     link: "",
                 },
             );
         }
-        flow.render(line, indent, p.align, p.justify);
+        flow.render(line, indent, flow.span() - indent, p.align, p.justify);
         let end = page.runs.len();
         if end > start {
             if new_span {
@@ -387,6 +391,9 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 true,
                 "",
             );
+        },
+        "grid" | "table" => {
+            grid(flow, node, style, p, indent);
         },
         "enum" | "list" | "terms" => {
             let mut n = num::parse_int_structured(attr(node, "start", "1")).unwrap_or(1);

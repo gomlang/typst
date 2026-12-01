@@ -58,7 +58,14 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     }
     for i in start..args.len() {
         let content = children_of(args[i])?;
-        if name == "list" || name == "enum" {
+        if has("grid table grid.header grid.footer table.header table.footer", name) {
+            let prefix = if name.starts_with("grid") { "grid." } else { "table." };
+            if content.len() == 1 && content[0].name.starts_with(prefix) {
+                children.push(content[0]);
+            } else {
+                children.push(Element { name: prefix + "cell", text: "", fields: Vec::new(), children: content });
+            }
+        } else if name == "list" || name == "enum" {
             children.push(Element { name: "item", text: "", fields: Vec::new(), children: content });
         } else {
             for child in content {

@@ -165,6 +165,7 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    size_rule: string,
     size: f64,
     bold: bool,
     italic: bool,
@@ -173,12 +174,23 @@ struct Style {
 }
 
 fn regular() -> Style {
-    Style { size: 11.0, bold: false, italic: false, mono: false, link: "" }
+    Style { size_rule: "", size: 11.0, bold: false, italic: false, mono: false, link: "" }
 }
 
 fn styled(node: document::Content, style: Style) -> Style {
-    let size = dimension(attr(node, "text.size", ""), style.size, style.size, style.size);
+    let rule = attr(node, "text.size", style.size_rule);
+    let inherited = if rule == style.size_rule {
+        style.size
+    } else {
+        dimension(rule, style.size, style.size, style.size)
+    };
+    let size = if node.kind == "text" {
+        dimension(attr(node, "size", ""), inherited, inherited, inherited)
+    } else {
+        inherited
+    };
     Style {
+        size_rule: rule,
         size: max_length(size, 0.0),
         bold: match attr(node, "text.weight", "") {
             "bold" | "semibold" | "black" => true,

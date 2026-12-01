@@ -1,0 +1,48 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+fn cell(label: string) -> document::Content {
+    document::content("table.cell", "", Vec::from_array([leaf("text", label)]), 0, 0)
+}
+
+#[test]
+fn resolve_manual_and_automatic_cells() {
+    let a = cell("A");
+    a.attrs.set("x", "1");
+    a.attrs.set("y", "1");
+    let b = cell("B");
+    b.attrs.set("rowspan", "2");
+    let c = cell("C");
+    let d = cell("D");
+    let rows = document::content("table", "", Vec::from_array([a, b, c, d]), 0, 0);
+    rows.attrs.set("columns", "2");
+    let cells = resolve_grid(rows);
+    testing::assert_eq(cells.len(), 4);
+    testing::assert_eq(cells[0].row, 1);
+    testing::assert_eq(cells[1].row, 0);
+    testing::assert_eq(cells[1].col, 0);
+    testing::assert_eq(cells[2].col, 1);
+    testing::assert_eq(cells[3].row, 2);
+    rows.children.push(a);
+    testing::assert_eq(resolve_grid_checked(rows).is_err(), true);
+}
+
+#[test]
+fn tracks_spans_and_borders() {
+    let a = cell("A");
+    let b = cell("B");
+    let c = cell("C");
+    c.attrs.set("colspan", "2");
+    let table = document::content("table", "", Vec::from_array([a, b, c]), 0, 0);
+    table.attrs.set("columns", "(30pt, 1fr)");
+    table.attrs.set("gutter", "2pt");
+    let pages = paginate(body(Vec::from_array([table]), "100pt", "auto"));
+    testing::assert_eq(pages.len(), 1);
+    testing::assert_eq(pages[0].rules.len(), 12);
+    testing::assert_eq(pages[0].runs[0].x, 7.0);
+    testing::assert_eq(pages[0].runs[1].x, 39.0);
+    testing::assert_eq(pages[0].runs[2].y > pages[0].runs[1].y, true);
+    testing::assert_eq(pages[0].blocks[2].role, "TD");
+}

@@ -1,0 +1,302 @@
+package layout;
+
+use module::document;
+use std::num;
+use std::num::{ToFloat};
+use std::text;
+
+fn property(node: document::Content, key: string, fallback: string) -> string {
+    attr(node,key,attr(node,node.kind+"."+key,fallback))
+}
+
+fn track_list(spec: string) -> Vec[string] {
+    if let Ok(count) = num::parse_int_structured(spec) {
+        let result:Vec[string] = Vec::new();
+        for _ in 0..count { result.push("auto"); }
+        if !result.is_empty() { return result }
+    }
+    let result:Vec[string] = Vec::new();
+    for track in text::split(text::trim_chars(spec,"()"),",") {
+        if track.trim() != "" { result.push(track.trim()); }
+    }
+    if result.is_empty() { result.push("auto"); }
+    result
+}
+
+fn track_at(tracks:Vec[string], index:isize) -> string {
+    tracks[if index < tracks.len() {index} else {tracks.len()-1}]
+}
+
+fn span_width(tracks: Vec[f64], start:isize, count:isize, gutter:f64) -> f64 {
+    let mut size = gutter*(count-1).to_f64();
+    for i in start..start+count { size += tracks[i]; }
+    size
+}
+
+pub struct Cell {
+    pub node:document::Content,
+    pub row:isize,
+    pub col:isize,
+    pub rows:isize,
+    pub cols:isize,
+    pub header:bool,
+}
+
+fn collect_cells(node:document::Content, head:bool, nodes:Vec[(document::Content,bool)]) {
+    for c in node.children {
+        if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
+            collect_cells(c,c.kind.ends_with(".header"),nodes);
+        } else if !c.kind.ends_with(".hline") && !c.kind.ends_with(".vline") {
+            nodes.push((c,head));
+        }
+    }
+}
+
+fn coordinate(c:document::Content, key:string, fallback:isize) -> isize {
+    num::parse_int_structured(attr(c,key,"")).unwrap_or(fallback)
+}
+
+pub fn resolve_grid(node:document::Content) -> Vec[Cell] {
+    resolve_grid_checked(node).unwrap_or(Vec::new())
+}
+
+pub fn resolve_grid_checked(node:document::Content) -> Result[Vec[Cell],string] {
+    let count = track_list(property(node,"columns","1")).len();
+    let nodes:Vec[(document::Content,bool)] = Vec::new();
+    collect_cells(node,false,nodes);
+    let cells:Vec[Cell] = Vec::new();
+    let occupied:HashMap[isize,bool] = HashMap::new();
+    let mut auto_pos = 0;
+    for (child,header) in nodes {
+        let cols = coordinate(child,"colspan",1);
+        let rows = coordinate(child,"rowspan",1);
+        if cols <= 0 || rows <= 0 { return Err("cell spans must be positive") }
+        let x = coordinate(child,"x",-1);
+        let y = coordinate(child,"y",-1);
+        if x>=count { return Err(f"cell could not be placed at invalid column {x}") }
+        if y > (9223372036854775807-count)/count { return Err("cell position too large") }
+        let mut pos = if y>=0 { y*count + (if x>=0 {x} else {0}) } else if x>=0 { x } else {auto_pos};
+        if x < 0 || y < 0 {
+            while occupied.contains(pos) {
+                pos += if x<0 {1} else {count};
+                if y>=0 && pos/count != y { return Err(f"cell could not be placed in row {y} because it was full") }
+            }
+        }
+        let row = pos/count;
+        let col = pos%count;
+        if cols > count-col { return Err("cell's colspan exceeds the number of available columns") }
+        if rows > (9223372036854775807-pos-count)/count {return Err("cell position too large")}
+        for r in row..row+rows {
+            for c in col..col+cols {
+                let ix = r*count+c;
+                if occupied.contains(ix) { return Err(f"attempted to place a second cell at column {c}, row {r}") }
+                occupied.set(ix,true);
+            }
+        }
+        cells.push(Cell {node:child,row,col,rows,cols,header});
+        if x<0 && y<0 { auto_pos = pos+cols; }
+    }
+    Ok(cells)
+}
+
+struct Insets { left:f64, right:f64, top:f64, bottom:f64 }
+
+fn cell_insets(grid:document::Content, cell:Cell, size:f64, basis:f64) -> Insets {
+    let default = if grid.kind == "table" {5.0} else {0.0};
+    let spec = attr(cell.node,"inset",property(grid,"inset",""));
+    if spec.starts_with("(") && spec.contains(":") {
+        let dict:HashMap[string,string] = HashMap::new();
+        for pair in text::split(text::trim_chars(spec,"()"),",") {
+            if let Some((k,v)) = text::split_once(pair,":") {dict.set(k.trim(),v.trim());}
+        }
+        let rest = dict.get("rest").unwrap_or("");
+        let x = dict.get("x").unwrap_or(rest);
+        let y = dict.get("y").unwrap_or(rest);
+        return Insets {left:dimension(dict.get("left").unwrap_or(x),size,basis,default),
+            right:dimension(dict.get("right").unwrap_or(x),size,basis,default),
+            top:dimension(dict.get("top").unwrap_or(y),size,basis,default),
+            bottom:dimension(dict.get("bottom").unwrap_or(y),size,basis,default)}
+    }
+    let raw = if spec.starts_with("(") { track_at(track_list(spec),cell.col) } else { spec };
+    let all = dimension(raw,size,basis,default);
+    Insets {left:all,right:all,top:all,bottom:all}
+}
+
+struct PreparedCell {
+    cell:Cell,
+    items:Vec[Inline],
+    inset:Insets,
+}
+
+fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, gutter:f64, size:f64, fit:bool) -> Vec[f64] {
+    let widths:Vec[f64] = Vec::new();
+    let mut natural = 0.0;
+    let mut fixed = (tracks.len()-1).to_f64()*gutter;
+    let mut fractions = 0.0;
+    for t in tracks {
+        let abs = dimension(t,size,basis,0.0);
+        widths.push(abs);
+        fixed += abs;
+        if t.ends_with("fr") { fractions += dimension(t.byte_slice(0,t.byte_len()-2),size,basis,0.0); }
+    }
+    for entry in cells {
+        let c = entry.cell;
+        if c.cols == 1 && (tracks[c.col]=="auto" || (fit && tracks[c.col].ends_with("fr"))) {
+            let lines = break_lines(entry.items,1.0e100,size);
+            let mut longest = 0.0;
+            for l in lines {longest = max_length(longest,l.width);}
+            widths[c.col] = max_length(widths[c.col],longest+entry.inset.left+entry.inset.right);
+        }
+    }
+    // Distribute spanning cells' intrinsic width across their automatic tracks.
+    for entry in cells {
+        let c = entry.cell;
+        if c.cols == 1 { continue }
+        let mut longest = 0.0;
+        for l in break_lines(entry.items,1.0e100,size) { longest=max_length(longest,l.width); }
+        let extra = longest+entry.inset.left+entry.inset.right-span_width(widths,c.col,c.cols,gutter);
+        let mut autos:isize = 0;
+        for j in c.col..c.col+c.cols { if tracks[j]=="auto" { autos += 1; } }
+        if extra > 0.0 && autos > 0 {
+            for j in c.col..c.col+c.cols { if tracks[j]=="auto" { widths[j] += extra/autos.to_f64(); } }
+        }
+    }
+    for i in 0..tracks.len() { if tracks[i]=="auto" { natural += widths[i]; } }
+    if fit { return widths }
+    let available = max_length(0.0,basis-fixed);
+    // Shrink only the widest auto columns until all auto columns fit.
+    if natural > available {
+        let mut lo = 0.0;
+        let mut hi = natural;
+        for _ in 0..56 {
+            let mid = 0.5*(lo+hi);
+            let mut sum = 0.0;
+            for i in 0..tracks.len() { if tracks[i]=="auto" { sum += min_length(mid,widths[i]); } }
+            if sum > available {hi = mid;} else {lo = mid;}
+        }
+        for i in 0..tracks.len() { if tracks[i]=="auto" {widths[i] = min_length(hi,widths[i]);} }
+    }
+    for i in 0..tracks.len() {
+        let spec = tracks[i];
+        if spec.ends_with("fr") && fractions > 0.0 {
+            widths[i] = max_length(0.0,available-natural)*dimension(spec.byte_slice(0,spec.byte_len()-2),size,basis,0.0)/fractions;
+        }
+    }
+    widths
+}
+
+struct LaidCell {
+    prepared:PreparedCell,
+    lines:Vec[Line],
+    natural:f64,
+}
+
+fn border(page: Page,x:f64,y:f64,w:f64,h:f64,stroke:f64) {
+    if stroke <= 0.0 { return }
+    let a = x-stroke*0.5;
+    let b = y-stroke*0.5;
+    page.rules.push(Rule {x:a,y:b,width:w+stroke,height:stroke});
+    page.rules.push(Rule {x:a,y:b+h,width:w+stroke,height:stroke});
+    page.rules.push(Rule {x:a,y:b,width:stroke,height:h+stroke});
+    page.rules.push(Rule {x:a+w,y:b,width:stroke,height:h+stroke});
+}
+
+fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
+    let basis = flow.span()-indent;
+    let tracks = track_list(property(node,"columns","1"));
+    let row_tracks = track_list(property(node,"rows","auto"));
+    let gutter = property(node,"gutter","0pt");
+    let gx = dimension(property(node,"column-gutter",gutter),s.size,basis,0.0);
+    let gy = dimension(property(node,"row-gutter",gutter),s.size,basis,0.0);
+    let cells = resolve_grid(node);
+    if cells.is_empty() { return }
+    let input:Vec[PreparedCell] = Vec::new();
+    let mut rows = 0;
+    for c in cells {
+        if c.row+c.rows > rows { rows = c.row+c.rows; }
+        let items:Vec[Inline] = Vec::new();
+        collect_inline(flow.book,c.node,s,items);
+        input.push(PreparedCell {cell:c,items,inset:cell_insets(node,c,s.size,basis)});
+    }
+    let widths = columns(tracks,input,basis,gx,s.size,flow.geometry.fit_width);
+    let heights:Vec[f64] = Vec::new();
+    let laid:Vec[LaidCell] = Vec::new();
+    for r in 0..rows { heights.push(dimension(track_at(row_tracks,r),s.size,flow.geometry.height,0.0)); }
+    for entry in input {
+        let c = entry.cell;
+        let padding = entry.inset;
+        let w = span_width(widths,c.col,c.cols,gx);
+        let lines = break_lines(entry.items,max_length(0.0,w-padding.left-padding.right),s.size);
+        let mut natural = padding.top+padding.bottom;
+        for i in 0..lines.len() {natural += lines[i].ascent+lines[i].descent; if i>0 {natural += p.leading;} }
+        if c.rows==1 && track_at(row_tracks,c.row)=="auto" {heights[c.row] = max_length(heights[c.row],natural);}
+        laid.push(LaidCell {prepared:entry,lines,natural});
+    }
+    for entry in laid {
+        let c = entry.prepared.cell;
+        if c.rows > 1 {
+            let deficit = entry.natural - span_width(heights,c.row,c.rows,gy);
+            if deficit > 0.0 {heights[c.row+c.rows-1] += deficit;}
+        }
+    }
+    let full = span_width(widths,0,widths.len(),gx);
+    let offset = if !flow.geometry.fit_width && p.align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && p.align.contains("right") { basis-full } else { 0.0 };
+    let start_x = indent+offset;
+    let mut group_until = 0;
+    for r in 0..rows {
+        let gap = if r == 0 {max_length(flow.gap.get(),p.spacing)} else {gy};
+        if r >= group_until {
+            group_until = r+1;
+            for entry in laid {
+                let c=entry.prepared.cell;
+                if c.row>=r && c.row<group_until && c.row+c.rows>group_until { group_until=c.row+c.rows; }
+            }
+            let need = span_width(heights,r,group_until-r,gy)+gap;
+            if flow.used.get() && need>flow.room() {flow.next_region();}
+        }
+        if flow.used.get() {flow.cursor.set(flow.cursor.get()+gap);}
+        let y = flow.cursor.get();
+        for entry in laid {
+            let c = entry.prepared.cell;
+            if c.row != r {continue;}
+            let padding = entry.prepared.inset;
+            let x = if c.col==0 {start_x} else {start_x+span_width(widths,0,c.col,gx)+gx};
+            let w=span_width(widths,c.col,c.cols,gx);
+            let h=span_width(heights,c.row,c.rows,gy);
+            let mut align = attr(c.node,"align",property(node,"align","left"));
+            if align.starts_with("(") {align=track_at(track_list(align),c.col);}
+            let stroke = attr(c.node,"stroke",property(node,"stroke",if node.kind=="table" {"1pt"} else {"none"}));
+            border(flow.page.get(),flow.left()+x,y,w,h,dimension(stroke,s.size,w,0.0));
+            let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
+            flow.cursor.set(y+padding.top+valign);
+            let page = flow.page.get();
+            let first = page.runs.len();
+            for i in 0..entry.lines.len() {
+                if i>0 {flow.cursor.set(flow.cursor.get()+p.leading);}
+                flow.render(entry.lines[i],x+padding.left,w-padding.left-padding.right,align,p.justify);
+            }
+            if page.runs.len()>first {
+                page.blocks.push(BlockSpan {start:first,end:page.runs.len(),role:if c.header {"TH"} else {"TD"},title:"",level:0});
+            }
+        }
+        flow.used.set(true);
+        flow.cursor.set(y+heights[r]);
+        flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));
+        flow.extent_y.set(max_length(flow.extent_y.get(),flow.cursor.get()));
+    }
+    flow.gap.set(p.spacing);
+    flow.block_gap.set(true);
+}
+
+fn check_grids(node: document::Content) -> Result[(),string] {
+    if node.kind == "table" || node.kind == "grid" {
+        resolve_grid_checked(node)?;
+    }
+    for c in node.children { check_grids(c)?; }
+    Ok(())
+}
+
+pub fn paginate_checked(doc: document::Document) -> Result[Vec[Page],string] {
+    check_grids(doc.body)?;
+    Ok(paginate(doc))
+}
