@@ -13,8 +13,7 @@ struct Resources {
 }
 
 impl Resources {
-    fn index(self: Resources, run: layout::TextRun, scalar: isize) -> isize {
-        let face = self.book.select(scalar, run.bold, run.italic, run.mono);
+    fn index(self: Resources, run: layout::TextRun, face: fonts::Face, key: string) -> isize {
         let name = if face.data.is_empty() {
             base_font_name(run.bold, run.italic, run.mono)
         } else {
@@ -23,7 +22,7 @@ impl Resources {
         if let Some(index) = self.indices.get(name) {
             // A CID is two bytes. Start another encoding of the same face when needed.
             let font = self.faces[index];
-            if font.scalars.len() < 65535 || font.cids.get(scalar).is_some() {
+            if font.characters.len() < 65535 || font.cids.get(key).is_some() {
                 return index
             }
         }
@@ -53,21 +52,28 @@ fn write_run(
         return
     }
     let size = real(run.size);
-    commands.write_line(f"BT 1 0 0 1 {real(run.x)} {real(height - run.y)} Tm");
+    let shaped = if run.math {
+        fonts_used.book.shape_face(fonts_used.book.math_face(), run.text, run.size)
+    } else {
+        fonts_used.book.shape(run.text, run.size, run.bold, run.italic, run.mono)
+    };
+    commands.write_line("BT");
+    let mut x = run.x;
     let mut last = -1;
-    for character in run.text.chars() {
-        let scalar = character.to_u32().to_isize();
-        let index = fonts_used.index(run, scalar);
-        if last != index {
-            if last >= 0 {
-                commands.write_line("> Tj")
-            }
-            commands.write_string(f"/F{index} {size} Tf <");
+    for glyph in shaped {
+        let key = f"{glyph.glyph}/{glyph.text}";
+        let index = fonts_used.index(run, glyph.face, key);
+        if index != last {
+            commands.write_line(f"/F{index} {size} Tf");
             last = index;
         }
-        commands.write_string(fonts_used.faces[index].encode(scalar));
+        let code = fonts_used.faces[index].encode(glyph.glyph, glyph.text, key);
+        commands.write_line(
+            f"1 0 0 1 {real(x+glyph.x_offset)} {real(height-run.y+glyph.y_offset)} Tm <{code}> Tj",
+        );
+        x += glyph.advance;
     }
-    commands.write_line("> Tj ET")
+    commands.write_line("ET")
 }
 
 fn annotation(writer: Writer, run: layout::TextRun, height: f64, page: isize, parent_key: isize) -> isize {

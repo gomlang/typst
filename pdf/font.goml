@@ -4,28 +4,37 @@ use module::fonts;
 use std::bytes;
 use std::text;
 
+struct Character {
+    glyph: isize,
+    text: string,
+}
+
 struct PdfFont {
     face: fonts::Face,
     name: string,
-    scalars: Vec[isize],
-    cids: HashMap[isize, isize],
+    characters: Vec[Character],
+    cids: HashMap[string, isize],
 }
 
 impl PdfFont {
     fn new(face: fonts::Face, name: string) -> PdfFont {
-        PdfFont { face, name, scalars: Vec::new(), cids: HashMap::new() }
+        PdfFont { face, name, characters: Vec::new(), cids: HashMap::new() }
     }
 
-    fn encode(self: PdfFont, scalar: isize) -> string {
+    fn encode(self: PdfFont, glyph: isize, cluster: string, key: string) -> string {
         if self.face.data.is_empty() {
-            return hex_number(win_ansi(scalar), 2)
+            let output = text::StringBuilder::new();
+            for c in cluster.chars() {
+                output.write_string(hex_number(win_ansi(c.to_u32().to_isize()), 2));
+            }
+            return output.finish()
         }
-        if let Some(cid) = self.cids.get(scalar) {
+        if let Some(cid) = self.cids.get(key) {
             return hex_number(cid, 4)
         }
-        self.scalars.push(scalar);
-        let cid = self.scalars.len();
-        self.cids.set(scalar, cid);
+        self.characters.push(Character { glyph, text: cluster });
+        let cid = self.characters.len();
+        self.cids.set(key, cid);
         hex_number(cid, 4)
     }
 
@@ -35,18 +44,27 @@ impl PdfFont {
             "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
         );
         let mut i = 0;
-        while i < self.scalars.len() {
-            let count = if self.scalars.len() - i < 100 {
-                self.scalars.len() - i
-            } else {
-                100
-            };
-            cmap.write_line(f"{count} beginbfchar");
-            for j in i..(i + count) {
-                cmap.write_line(f"<{hex_number(j + 1, 4)}> <{unicode_hex(self.scalars[j])}>");
+        while i < self.characters.len() {
+            let mut count = 0;
+            let entries = text::StringBuilder::new();
+            while count < 100 && i < self.characters.len() {
+                let cluster = self.characters[i].text;
+                i += 1;
+                if cluster == "" {
+                    continue
+                }
+                entries.write_string(f"<{hex_number(i,4)}> <");
+                for scalar in cluster.chars() {
+                    entries.write_string(unicode_hex(scalar.to_u32().to_isize()));
+                }
+                entries.write_line(">");
+                count += 1;
             }
-            cmap.write_line("endbfchar");
-            i += count;
+            if count > 0 {
+                cmap.write_line(f"{count} beginbfchar");
+                cmap.write_string(entries.finish());
+                cmap.write_line("endbfchar");
+            }
         }
         cmap.write_string("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend");
         writer.stream("", bytes::Bytes::from_string(cmap.finish()))
@@ -59,7 +77,7 @@ impl PdfFont {
             )
         }
         let face = self.face;
-        let smaller = subset(face, self.scalars);
+        let smaller = subset(face, self.characters);
         let (name, font_data, ids) = match smaller {
             Some(sub) => (
                 subset_prefix(sub.program) + "+" + pdf_name(self.name),
@@ -92,8 +110,8 @@ impl PdfFont {
         glyphs.push(0);
         glyphs.push(0);
         let widths = text::StringBuilder::new();
-        for scalar in self.scalars {
-            let glyph = face.glyph_id(scalar);
+        for character in self.characters {
+            let glyph = character.glyph;
             let embedded = ids.get(glyph).unwrap_or(glyph);
             push_be(glyphs, embedded, 2);
             widths.write_string(f" {(face.advance(glyph) * 1000 + units / 2) / units}");

@@ -51,6 +51,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         bold: true,
         italic: false,
         mono: false,
+        math: false,
         link: "",
     };
     let heading = layout::BlockSpan { start: 0, end: 1, role: "H", level: 2, title: "Élan" };

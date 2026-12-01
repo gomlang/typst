@@ -195,7 +195,7 @@ fn sfnt(tables: HashMap[string, bytes::Bytes]) -> bytes::Bytes {
     data
 }
 
-fn subset(face: fonts::Face, scalars: Vec[isize]) -> Option[FontSubset] {
+fn subset(face: fonts::Face, characters: Vec[Character]) -> Option[FontSubset] {
     let head = table_data(face, "head");
     let hhea = table_data(face, "hhea");
     let maxp = table_data(face, "maxp");
@@ -219,8 +219,18 @@ fn subset(face: fonts::Face, scalars: Vec[isize]) -> Option[FontSubset] {
     let glyphs: Vec[isize] = Vec::new();
     let ids: HashMap[isize, isize] = HashMap::new();
     add_glyph(glyphs, ids, 0);
-    for scalar in scalars {
-        add_glyph(glyphs, ids, face.glyph_id(scalar));
+    let scalars:Vec[isize]=Vec::new();
+    let seen:HashMap[isize,bool]=HashMap::new();
+    for character in characters {
+        add_glyph(glyphs,ids,character.glyph);
+        for c in character.text.chars() {
+            let scalar=c.to_u32().to_isize();
+            if seen.get(scalar).is_none() {
+                seen.set(scalar,true);
+                scalars.push(scalar);
+                add_glyph(glyphs,ids,face.glyph_id(scalar));
+            }
+        }
     }
     let outlines = bytes::Bytes::new();
     let locations = bytes::Bytes::new();
