@@ -139,7 +139,7 @@ fn resolve_grid_settings(vm: eval::Vm, node: Content) -> Result[Content, eval::E
         settings.push((key, grid_field(node, key).unwrap_or(Value::Auto)));
     }
     let output = Content { children: copy_grid_cells(node.children), ..node };
-    for cell in grid_cells(output).map_err(|msg| at(node, msg))? {
+    for cell in place_grid_cells(output, true).map_err(|msg| at(node, msg))? {
         finished_cell(vm, node, cell, settings)?;
     }
     if values::lookup(node.fields, "__show").is_some() {

@@ -33,5 +33,21 @@ fn cell_show_can_inspect_resolved_fields_and_preserve_the_track() {
     testing::assert_eq(cells[1].col,0);
     let values=Vec::new();
     for run in paginate(doc)[0].runs {values.push(run.text);}
-    testing::assert_eq(values.join(""),"0,01,1");
+    testing::assert_eq(values.join(""),"0,01,00,11,1");
+}
+
+#[test]
+fn sparse_headers_and_extra_row_tracks_receive_cell_styles() {
+    let source = "#grid(columns:2,rows:3,fill:(x,y)=>if x==1 and y==2 {blue},grid.header[A])";
+    let doc = testing::expect_ok(document::compile(source),"grid with empty cells");
+    let cells = resolve_grid(doc.body.children[0]);
+    testing::assert_eq(cells.len(),6);
+    let mut headers = 0;
+    for cell in cells {
+        if cell.header {headers+=1;}
+        if cell.row==2 && cell.col==1 {
+            testing::assert_eq(cell.node.attrs.get("fill").unwrap_or(""),"#0074d9");
+        }
+    }
+    testing::assert_eq(headers,2);
 }

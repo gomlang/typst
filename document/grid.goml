@@ -41,13 +41,20 @@ struct InputCell {
     repeat: bool,
 }
 
-fn collect_cells(node: Content, state: InputCell, group: Ref[isize], nodes: Vec[InputCell]) {
+fn collect_cells(
+    node: Content,
+    state: InputCell,
+    groups: Vec[Vec[Content]],
+    nodes: Vec[InputCell],
+    complete: bool,
+) {
     for c in node.children {
         if c.kind.ends_with(".header") || c.kind.ends_with(".footer") {
-            group.set(group.get() + 1);
+            let index = groups.len();
+            groups.push(c.children);
             let h = c.kind.ends_with(".header");
             let grouped = InputCell {
-                group: group.get(),
+                group: index,
                 header: h,
                 footer: !h,
                 level: grid_coord(c, "level", 1),
@@ -55,7 +62,7 @@ fn collect_cells(node: Content, state: InputCell, group: Ref[isize], nodes: Vec[
                 ..state,
             };
             let before = nodes.len();
-            collect_cells(c, grouped, group, nodes);
+            collect_cells(c, grouped, groups, nodes, complete);
             if nodes.len() == before {
                 let empty = content(
                     if c.kind.starts_with("table") {
@@ -68,6 +75,9 @@ fn collect_cells(node: Content, state: InputCell, group: Ref[isize], nodes: Vec[
                     c.start,
                     c.end,
                 );
+                if complete {
+                    c.children.push(empty);
+                }
                 nodes.push(InputCell { node: empty, ..grouped });
             }
         } else if !c.kind.ends_with(".hline") && !c.kind.ends_with(".vline") {
@@ -81,9 +91,12 @@ fn grid_coord(c: Content, key: string, fallback: isize) -> isize {
 }
 
 pub fn grid_column_count(node: Content) -> isize {
-    let spec = node_property(node, "columns", "1");
+    greater_index(1, grid_track_count(node_property(node, "columns", "1")))
+}
+
+fn grid_track_count(spec: string) -> isize {
     if let Ok(count) = num::parse_int_structured(spec) {
-        return greater_index(1, count)
+        return count
     }
     let mut count = 0;
     for item in text::split(text::trim_chars(spec, "()"), ",") {
@@ -91,17 +104,23 @@ pub fn grid_column_count(node: Content) -> isize {
             count += 1;
         }
     }
-    greater_index(count, 1)
+    count
 }
 
 pub fn grid_cells(node: Content) -> Result[Vec[GridCell], string] {
+    place_grid_cells(node, false)
+}
+
+fn place_grid_cells(node: Content, complete: bool) -> Result[Vec[GridCell], string] {
+    let groups = Vec::from_array([node.children]);
     let count = grid_column_count(node);
     let nodes: Vec[InputCell] = Vec::new();
     collect_cells(
         node,
         InputCell { node, group: 0, level: 0, header: false, footer: false, repeat: false },
-        Ref::new(0),
+        groups,
         nodes,
+        complete,
     );
     let cells: Vec[GridCell] = Vec::new();
     let occupied: HashMap[isize, bool] = HashMap::new();
@@ -127,6 +146,7 @@ pub fn grid_cells(node: Content) -> Result[Vec[GridCell], string] {
             if current != 0 {
                 for r in start..end {
                     reserved.set(r, group_name);
+                    taken_rows.set(r, current);
                 }
                 if automatic {
                     next = end * count;
@@ -279,8 +299,60 @@ pub fn grid_cells(node: Content) -> Result[Vec[GridCell], string] {
             }
         }
     }
+    max_row = greater_index(max_row, grid_track_count(node_property(node, "rows", "")));
     if footer_end >= 0 && footer_end != max_row {
         return Err("footer must end at the last row")
+    }
+    if complete {
+        if max_row > 9223372036854775807 / count {
+            return Err("too many rows were specified")
+        }
+        if occupied.len() == max_row * count {
+            return Ok(cells)
+        }
+        let owners: HashMap[isize, GridCell] = HashMap::new();
+        for cell in cells {
+            if cell.group != 0 {
+                owners.set(cell.group, cell);
+            }
+        }
+        for row in 0..max_row {
+            let group = taken_rows.get(row).unwrap_or(0);
+            let owner = owners.get(group);
+            for col in 0..count {
+                if occupied.contains(row * count + col) {
+                    continue
+                }
+                let empty = content(node.kind + ".cell", "", Vec::new(), node.start, node.end);
+                empty.attrs.set("x", col.to_string());
+                empty.attrs.set("y", row.to_string());
+                groups[group].push(empty);
+                cells.push(
+                    match owner {
+                        Some(template) => GridCell {
+                            node: empty,
+                            row,
+                            col,
+                            cols: 1,
+                            rows: 1,
+                            ..template,
+                        },
+                        None => GridCell {
+                            node: empty,
+                            row,
+                            col,
+                            cols: 1,
+                            rows: 1,
+                            group: 0,
+                            level: 0,
+                            header: false,
+                            footer: false,
+                            repeat: false,
+                        },
+                    },
+                );
+            }
+        }
     }
     Ok(cells)
 }
