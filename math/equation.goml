@@ -5,6 +5,7 @@ use module::fonts;
 
 struct Style {
     book: fonts::FontBook,
+    mid_height: Option[f64],
     dotless: bool,
     flat: bool,
     settings: HashMap[string, string],
@@ -125,18 +126,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
     match n.kind {
         "Math" | "Equation" => sequence(src, n.children, s),
         "MathDelimited" if n.children.len() >= 3 => {
-            let mut body = empty();
-            for child in n.children {
-                if child.kind == "Math" {
-                    body = render(src, child, s);
-                }
-            }
-            fence(
-                body,
-                symbol(lexeme(src, n.children[0])),
-                symbol(lexeme(src, n.children[n.children.len() - 1])),
-                s,
-            )
+            marked_group(src, n.children, "", s)
         },
         "MathCall" if n.children.len() == 2 => call(
             src,
@@ -293,7 +283,16 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
     }
 }
 
-pub fn equation_styled(
+pub fn equation_styled(face:fonts::Face,source:string,size:f64,display:bool,settings:HashMap[string,string])->Formula {
+    styled_in(fonts::FontBook::system(),face,source,size,display,settings)
+}
+
+pub fn equation_book(book:fonts::FontBook,families:Vec[string],source:string,size:f64,display:bool,settings:HashMap[string,string])->Formula {
+    styled_in(book,book.math_face_with(families),source,size,display,settings)
+}
+
+fn styled_in(
+    book:fonts::FontBook,
     face: fonts::Face,
     source: string,
     size: f64,
@@ -312,7 +311,8 @@ pub fn equation_styled(
         },
     };
     let style = Style {
-        book: fonts::FontBook::system(),
+        book,
+        mid_height: None,
         dotless: false,
         flat: false,
         settings,

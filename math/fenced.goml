@@ -1,0 +1,59 @@
+package math;
+
+use module::parser;
+
+fn fence_character(src:string,n:parser::Node)->string {
+    if n.kind=="MathCall" || n.kind=="Math" || n.kind=="MathDelimited" {return ""}
+    let value=symbol(lexeme(src,n));
+    if let Some((ch,len))=value.decode_at(0) {
+        let kind=default_class(ch);
+        if len==value.byte_len() && (kind=="o" || kind=="c" || kind=="f") {return value}
+    }
+    ""
+}
+
+fn marked_group(src:string,raw:Vec[parser::Node],requested:string,s:Style)->Formula {
+    let nodes:Vec[parser::Node]=Vec::new();
+    for n in raw {
+        if n.kind=="Math" {nodes.extend(n.children);} else {nodes.push(n);}
+    }
+    let mut first=0;
+    let mut end=nodes.len();
+    while first<end && ignored(nodes[first].kind) {first+=1;}
+    while first<end && ignored(nodes[end-1].kind) {end-=1;}
+    if first==end {return empty()}
+    let mut open="";
+    let mut close="";
+    if end-first>1 {
+        open=fence_character(src,nodes[first]);
+        close=fence_character(src,nodes[end-1]);
+        if open!="" {first+=1;}
+        if close!="" {end-=1;}
+    } else if requested!="" {
+        let n=nodes[first];
+        if n.kind=="MathDelimited" {return marked_group(src,n.children,requested,s)}
+        let f=render(src,n,s);
+        if f.items.len()==1 {
+            let h=f.ascent+f.descent;
+            let size=points(s);
+            let target=measure(requested,size,h,h);
+            let mark=stretch_glyph(s,f.items[0].text,size,target,0.1*size,true);
+            return place(empty(),mark,0.0,(mark.ascent-mark.descent)/2.0-s.font.factor(5,0.25)*size)
+        }
+        return f
+    }
+    let inner=Vec::new();
+    let mut mid=false;
+    for i in first..end {
+        let n=nodes[i];
+        inner.push(n);
+        if n.kind=="MathCall" && lexeme(src,n.children[0])=="mid" {mid=true;}
+    }
+    let size=points(s);
+    let plain=sequence(src,inner,Style {mid_height:None,..s});
+    let axis=s.font.factor(5,0.25)*size;
+    let h=2.0*maximum(plain.ascent-axis,plain.descent+axis);
+    let target=measure(requested,size,h,h);
+    let body=if mid {sequence(src,inner,Style {mid_height:Some(target),..s})} else {plain};
+    sized_fence(body,open,close,target,s)
+}

@@ -260,13 +260,32 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             }
         },
         "lr" => {
-            let nodes = Vec::new();
+            let nodes=Vec::new();
+            let mut count=0;
+            let mut comma:Option[parser::Node]=None;
             for n in group.children {
-                if !ignored(n.kind) && n.kind != "Named" {
-                    nodes.push(n);
+                if n.kind=="Comma" {comma=Some(n);continue;}
+                if n.kind=="Named" || ignored(n.kind) {continue;}
+                if count>0 {if let Some(c)=comma {nodes.push(c);}}
+                comma=None;
+                count+=1;
+                if n.kind=="Math" {nodes.extend(n.children);} else {nodes.push(n);}
+            }
+            if nodes.len()==1 && nodes[0].kind=="MathDelimited" {
+                return marked_group(src,nodes[0].children,named_text(src,group,"size",""),s)
+            }
+            marked_group(src,nodes,named_text(src,group,"size",""),s)
+        },
+        "mid" if args.len()>0 => {
+            let raw=arg(src,args,0,s);
+            if let Some(target)=s.mid_height {
+                if raw.items.len()==1 {
+                    let mark=stretch_glyph(s,raw.items[0].text,size,target,0.1*size,true);
+                    let axis=s.font.factor(5,0.25)*size;
+                    return place(empty(),mark,0.0,(mark.ascent-mark.descent)/2.0-axis)
                 }
             }
-            sequence(src, nodes, s)
+            raw
         },
         "attach" if args.len() > 0 => {
             let base = arg(src, args, 0, s);
@@ -329,7 +348,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
             let target = measure(named_text(src, group, "size", ""), size, natural, natural);
             stretch_glyph(s, item.text, size, target, 0.0, !horizontal)
         },
-        "op" | "limits" | "scripts" | "mid" => arg(src, args, 0, s),
+        "op" | "limits" | "scripts" => arg(src, args, 0, s),
         _ => {
             let accent = accent_mark(symbol(name));
             if accent != "" {
@@ -343,14 +362,17 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
     }
 }
 
-fn attach_point(f: Formula, s: Style) -> f64 {
-    if f.items.len() == 1 && f.items[0].kind == "text" {
-        let item = f.items[0];
-        if let Some(x) = s.font.accent_attachment(item.glyph) {
-            return item.x + x * item.size
-        }
+fn script_base(f:Formula,s:Style)->ScriptBase {
+    if let Some(base)=f.base {return base}
+    if f.items.len()==1 && f.items[0].kind=="text" {
+        let item=f.items[0];
+        let italic=s.font.italics(item.glyph)*item.size;
+        let advance=s.font.face.advance(item.glyph).to_f64()*item.size/s.font.face.units.to_f64();
+        let bottom=(advance-italic)/2.0;
+        let top=match s.font.accent_attachment(item.glyph) {Some(x)=>x*item.size,None=>(advance+italic)/2.0};
+        return ScriptBase{ascent:f.ascent,descent:f.descent,italic,text_like:!s.font.extended(item.glyph),top:item.x+top,bottom:item.x+bottom}
     }
-    f.width / 2.0
+    ScriptBase{ascent:f.ascent,descent:f.descent,italic:0.0,text_like:false,top:f.width/2.0,bottom:f.width/2.0}
 }
 
 fn accent_on(src: string, args: Vec[parser::Node], group: parser::Node, mark: string, s: Style) -> Formula {
@@ -390,13 +412,15 @@ fn accent_on(src: string, args: Vec[parser::Node], group: parser::Node, mark: st
         0.5 * size,
         false,
     );
-    let x = attach_point(body, s) - attach_point(accent, s);
+    let metrics=script_base(body,s);
+    let x = (if below {metrics.bottom} else {metrics.top}) - script_base(accent,s).top;
     let y = if bottom_accent(mark) {
         body.descent
     } else {
         -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size)
     };
-    with_width(place(body, accent, x, y), body.width)
+    let frame=place(body,accent,x,y);
+    Formula {base:Some(metrics),width:body.width,..frame}
 }
 
 fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formula {

@@ -13,7 +13,17 @@ pub struct Item {
 }
 
 // Dimensions and item positions are in points, relative to the baseline.
+struct ScriptBase {
+    ascent:f64,
+    descent:f64,
+    italic:f64,
+    text_like:bool,
+    top:f64,
+    bottom:f64,
+}
+
 pub struct Formula {
+    base:Option[ScriptBase],
     pub width: f64,
     pub ascent: f64,
     pub descent: f64,
@@ -21,17 +31,19 @@ pub struct Formula {
 }
 
 fn empty() -> Formula {
-    Formula { width: 0.0, ascent: 0.0, descent: 0.0, items: Vec::new() }
+    Formula { base:None, width: 0.0, ascent: 0.0, descent: 0.0, items: Vec::new() }
 }
 
 fn maximum(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 
 fn place(target: Formula, child: Formula, x: f64, y: f64) -> Formula {
+    let base=if target.items.is_empty() && x==0.0 && y==0.0 {child.base} else {None};
     for item in child.items {
         target.items.push(Item {glyph:item.glyph,kind:item.kind, text:item.text, x:x+item.x, y:y+item.y,
             width:item.width, height:item.height, size:item.size});
     }
     Formula {
+        base,
         width: maximum(target.width, x+child.width),
         ascent: maximum(target.ascent, child.ascent-y),
         descent: maximum(target.descent, child.descent+y),
@@ -40,12 +52,12 @@ fn place(target: Formula, child: Formula, x: f64, y: f64) -> Formula {
 }
 
 fn with_width(frame: Formula, width: f64) -> Formula {
-    Formula {width, ascent:frame.ascent, descent:frame.descent, items:frame.items}
+    Formula {width,..frame}
 }
 
 fn rule(width: f64, thickness: f64) -> Formula {
     let item = Item {glyph:0,kind:"rule", text:"", x:0.0, y:0.0, width, height:thickness, size:0.0};
-    Formula {width, ascent:0.0, descent:thickness, items:Vec::from_array([item])}
+    Formula {base:None,width, ascent:0.0, descent:thickness, items:Vec::from_array([item])}
 }
 
 fn glyphs(s: Style, value: string, size: f64) -> Formula {
@@ -55,6 +67,7 @@ fn glyphs(s: Style, value: string, size: f64) -> Formula {
         let id = s.font.face.glyph_id(ch.to_u32().to_isize());
         let glyph = s.font.styled_glyph(id,s.level,s.dotless,s.flat);
         let item = fixed_glyph(s,ch.to_string(),glyph,size);
+        if value.byte_len()==ch.to_string().byte_len() {return item}
         out = place(out,item,out.width,0.0);
     }
     out
@@ -151,25 +164,25 @@ fn six_scripts(base:Formula,t:Formula,b:Formula,tl:Formula,bl:Formula,tr:Formula
     let size=points(s);
     let top=place(place(empty(),tl,0.0,0.0),tr,0.0,0.0);
     let bottom=place(place(empty(),bl,0.0,0.0),br,0.0,0.0);
-    let has_top=top.items.len()>0;
-    let has_bottom=bottom.items.len()>0;
     let mut up = maximum((if s.cramped {s.font.factor(12,0.289)} else {s.font.factor(11,0.363)})*size,top.descent+s.font.factor(13,0.108)*size);
     let mut down = maximum(s.font.factor(8,0.247)*size,bottom.ascent-s.font.factor(9,0.344)*size);
-    if base.items.len()>1 || (base.items.len()==1 && s.font.extended(base.items[0].glyph)) {
-        up = maximum(up,base.ascent-s.font.factor(14,0.25)*size);
-        down = maximum(down,base.descent+s.font.factor(10,0.2)*size);
+    let metrics=script_base(base,s);
+    if !metrics.text_like {
+        up = maximum(up,metrics.ascent-s.font.factor(14,0.25)*size);
+        down = maximum(down,metrics.descent+s.font.factor(10,0.2)*size);
     }
-    if has_top && has_bottom {
-        let gap = up-top.descent+down-bottom.ascent;
-        let increase = maximum(0.0,s.font.factor(15,0.16)*size-gap);
-        let sup_only = maximum(0.0,s.font.factor(16,0.344)*size-(up-top.descent));
-        let extra = if sup_only < increase { sup_only } else { increase };
-        let rest = (increase-extra)/2.0;
-        up += extra+rest;
-        down += rest;
+    for (upper,lower) in [(tl,bl),(tr,br)] {
+        if upper.items.is_empty() || lower.items.is_empty() {continue;}
+        let gap=up-upper.descent+down-lower.ascent;
+        let increase=maximum(0.0,s.font.factor(15,0.16)*size-gap);
+        let limit=maximum(0.0,s.font.factor(16,0.344)*size-(up-upper.descent));
+        let extra=if limit<increase {limit} else {increase};
+        let rest=(increase-extra)/2.0;
+        up+=extra+rest;
+        down+=rest;
     }
     let after=s.font.factor(17,0.056)*size;
-    let italic=if base.items.len()==1 {s.font.italics(base.items[0].glyph)*base.items[0].size} else {0.0};
+    let italic=metrics.italic;
     let mut pre=0.0;
     let mut post=0.0;
     let mut pos=Vec::new();
