@@ -1,6 +1,7 @@
 package values;
 
 use std::num;
+use std::math;
 use std::num::{ToFloat};
 use std::text;
 
@@ -28,7 +29,15 @@ fn quantity(v: Value) -> Option[Quantity] {
     Option::Some(Quantity { kind: type_name(v), base, em, ratio })
 }
 
+fn layout_scalar(x: f64) -> f64 {
+    if math::is_nan(x) {0.0} else {x}
+}
+
 fn pack(kind: string, base: f64, em: f64, ratio: f64) -> Value {
+    if scalar(kind) { return Value::Float(base) }
+    let base = layout_scalar(base);
+    let em = layout_scalar(em);
+    let ratio = layout_scalar(ratio);
     match kind {
         "length" => Value::Length(base, em),
         "angle" => Value::Angle(base),
@@ -323,6 +332,7 @@ pub fn contains(haystack: Value, needle: Value) -> Result[bool, string] {
                 }
                 false
             },
+            Value::Module(module) => return contains(Value::Dict(module.get().fields),needle),
             Value::Dict(es) => match needle {
                 Value::Str(s) => lookup(es, s).is_some(),
                 _ => return Result::Err("expected string key"),

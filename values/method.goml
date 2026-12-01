@@ -51,6 +51,7 @@ fn integer(v: Value) -> Result[i64, string] {
 fn string_value(v: Value) -> Result[string, string] {
     match v {
         Value::Str(s) => Result::Ok(s),
+        Value::Symbol(s) => Result::Ok(s.text),
         _ => Result::Err(f"expected string, found {type_name(v)}"),
     }
 }

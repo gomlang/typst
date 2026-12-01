@@ -63,6 +63,7 @@ pub fn custom_symbol(args: Vec[Value]) -> Result[Value, string] {
     for arg in args {
         let (key, s) = match arg {
             Value::Str(s) => ("", s),
+            Value::Symbol(s) => ("",s.text),
             Value::Array(pair) => {
                 if pair.len() != 2 {
                     return Err("variant array must contain exactly two entries")
