@@ -343,9 +343,9 @@ pub fn compile(source: string) -> Result[Document, string] {
 
 fn document_vm(inputs: Vec[values::Entry]) -> eval::Vm {
     let vm = eval::Vm::with_markup(markup_callback).with_rules(code_rule);
-    vm.define(
+    vm.define_global(
         "sys",
-        values::Value::Module(
+        values::builtin_module(
             "sys",
             Vec::from_array(
                 [

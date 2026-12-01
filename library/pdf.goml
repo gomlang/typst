@@ -4,7 +4,7 @@ use module::values;
 use module::values::{Value, Entry, Element};
 
 fn pdf_module() -> Value {
-    Value::Module(
+    values::builtin_module(
         "pdf",
         Vec::from_array([Entry { key: "attach", value: Value::Builtin("pdf.attach") }]),
     )

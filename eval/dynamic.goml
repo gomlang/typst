@@ -12,7 +12,7 @@ impl Vm {
             return Err(error(node, "expected string"))
         };
         let mut mode = "code";
-        let scope = HashMap::new();
+        let scope = Scope::new();
         for entry in named {
             match (entry.key, entry.value) {
                 ("scope", Value::Dict(fields)) => for field in fields {

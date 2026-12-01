@@ -111,10 +111,10 @@ impl Vm {
     }
 
     fn capture(self: Vm, source: string, name: string, params: Vec[Parameter], body: Node) -> Value {
-        let captures = HashMap::new();
+        let captures = Scope::new();
         for scope in self.scopes {
-            for (key, v) in scope.entries() {
-                captures.set(key, v);
+            for entry in scope.entries() {
+                captures.set(entry.key, entry.value);
             }
         }
         let index = self.closures.len();
@@ -153,7 +153,7 @@ impl Vm {
             if let Some(v) = builtin_field(receiver, name) {
                 return self.invoke_args(node, v, args)
             }
-            if let Value::Module(_, _) = receiver {
+            if let Value::Module(_) = receiver {
                 let v = at(field[2], values::field(receiver, name))?;
                 match v {
                     Value::Func(_) | Value::Builtin(_) | Value::Type(_) => return self.invoke_args(
@@ -182,6 +182,41 @@ impl Vm {
         let pos = args.pos;
         let named = args.named;
         match callee {
+            Value::Type("state") | Value::Builtin("state") => {
+                if pos.len() < 1 || pos.len() > 2 || named.len() != 0 {
+                    return Err(error(node, "expected state key and optional initial value"))
+                }
+                let Value::Str(key) = pos[0] else {
+                    return Err(error(node, "expected string key"))
+                };
+                Ok(
+                    Value::State(
+                        key,
+                        Vec::from_array(
+                            [
+                                if pos.len() == 2 {
+                                    pos[1]
+                                } else {
+                                    Value::None
+                                },
+                            ],
+                        ),
+                    ),
+                )
+            },
+            Value::Type("counter") | Value::Builtin("counter") => {
+                if pos.len() != 1 || named.len() != 0 {
+                    return Err(error(node, "expected counter key"))
+                }
+                match pos[0] {
+                    Value::Str(_) | Value::Builtin(_) | Value::Label(_) | Value::Selector(_, _) => Ok(
+                        Value::Counter(pos),
+                    ),
+                    _ => Err(error(node, "expected string or locatable selector")),
+                }
+            },
+            Value::Builtin("here") => self.inspect_at(node, "here", Value::None, pos, named),
+            Value::Builtin("locate") => self.inspect_at(node, "locate", Value::None, pos, named),
             Value::Builtin("target") => {
                 if pos.len() != 0 || named.len() != 0 {
                     return Err(error(node, "unexpected argument"))
@@ -242,7 +277,7 @@ impl Vm {
                     "image" | "read" | "cbor" | "json" | "csv" | "toml" | "yaml" | "xml" | "pdf.attach" if pos.len()
                         > 0
                         && (name != "pdf.attach" || pos.len() == 1) => {
-                        let location:Option[(string,string)] = match pos[0] {
+                        let location: Option[(string, string)] = match pos[0] {
                             Value::Str(name) => Some((self.origin, name)),
                             Value::Path(root, absolute) => Some((root, absolute)),
                             _ => None,
@@ -290,7 +325,7 @@ impl Vm {
                     return Result::Err(error(node, "maximum function call depth exceeded"))
                 }
                 let closure = self.closures[id];
-                let scopes = Vec::from_array([closure.captures, HashMap::new()]);
+                let scopes = Vec::from_array([closure.captures, Scope::new()]);
                 let child = Vm {
                     origin: closure.origin,
                     scopes,

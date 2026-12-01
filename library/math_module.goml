@@ -22,7 +22,7 @@ fn symbol_module(namespace: string) -> Value {
         };
         fields.push(Entry{key,value});
     }
-    Value::Module(if namespace == "" { "sym" } else { namespace },fields)
+    values::builtin_module(if namespace == "" { "sym" } else { namespace },fields)
 }
 
 pub fn math_binding(name: string) -> Option[Value] {
@@ -41,9 +41,9 @@ fn math_module() -> Value {
     for name in names {
         if let Some(value) = math_binding(name) { fields.push(Entry{key:name,value}); }
     }
-    let Value::Module(_,entries) = symbol_module("") else { return Value::Module("math",fields) };
-    for entry in entries { fields.push(entry); }
-    Value::Module("math",fields)
+    let Value::Module(sym) = symbol_module("") else { return values::builtin_module("math",fields) };
+    for entry in sym.get().fields { fields.push(entry); }
+    values::builtin_module("math",fields)
 }
 
 pub fn math_source(v: Value) -> string {

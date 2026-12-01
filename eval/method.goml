@@ -9,6 +9,21 @@ impl Vm {
         Value,
         Error,
     ] {
+        match receiver {
+            Value::State(_, _) | Value::Counter(_) | Value::Location(_) => return self.introspection_method(
+                node,
+                receiver,
+                name,
+                args,
+            ),
+            Value::Content(_) if name == "location" => return self.introspection_method(
+                node,
+                receiver,
+                name,
+                args,
+            ),
+            _ => (),
+        }
         if name == "where" {
             if let Value::Builtin(elem) = receiver {
                 if args.pos.len() != 0 {

@@ -1,0 +1,33 @@
+package eval;
+
+use module::values::{Value, Entry};
+
+// Keep declaration order for the dictionary obtained from module exports.
+
+struct Scope {
+    table: HashMap[string, Value],
+    names: Vec[string],
+}
+
+impl Scope {
+    fn new() -> Scope {
+        Scope { table: HashMap::new(), names: Vec::new() }
+    }
+
+    fn set(self: Scope, key: string, value: Value) {
+        if !self.table.contains(key) {
+            self.names.push(key);
+        }
+        self.table.set(key, value);
+    }
+
+    fn entries(self: Scope) -> Vec[Entry] {
+        let out = Vec::new();
+        for key in self.names {
+            if let Some(value) = self.table.get(key) {
+                out.push(Entry { key, value });
+            }
+        }
+        out
+    }
+}

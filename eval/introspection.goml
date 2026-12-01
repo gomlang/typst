@@ -1,0 +1,145 @@
+package eval;
+
+use module::parser::{Node};
+use module::values;
+use module::values::{Value, Entry, Element};
+
+pub type Introspect = (string, Value, Vec[Value], Vec[Entry]) -> Result[Value, string];
+
+fn event(name: string, fields: Vec[Entry]) -> Value {
+    Value::Content(Vec::from_array([Element { name, text: "", fields, children: Vec::new() }]))
+}
+
+impl Vm {
+    pub fn introspecting(self: Vm, callback: Introspect) -> Vm {
+        Vm { inspect: Some(callback), ..self }
+    }
+
+    fn inspect_at(
+        self: Vm,
+        node: Node,
+        name: string,
+        receiver: Value,
+        pos: Vec[Value],
+        named: Vec[Entry],
+    ) -> Result[Value, Error] {
+        let Some(inspect) = self.inspect else {
+            return Err(error(node, "can only be used when context is known"))
+        };
+        at(node, inspect(name, receiver, pos, named))
+    }
+
+    fn introspection_method(self: Vm, node: Node, receiver: Value, name: string, args: Arguments) -> Result[
+        Value,
+        Error,
+    ] {
+        let ty = values::type_name(receiver);
+        match name {
+            "update" if ty == "counter" || ty == "state" => {
+                if args.pos.len() != 1 || args.named.len() != 0 {
+                    return Err(error(node, "expected one update value"))
+                }
+                let payload = args.pos[0];
+                if ty == "counter" {
+                    match payload {
+                        Value::Array(items) => for item in items {
+                            let Value::Int(i) = item else {
+                                return Err(error(node, "expected nonnegative counter value"))
+                            };
+                            if i < 0 {
+                                return Err(error(node, "counter must be nonnegative"))
+                            }
+                        },
+                        Value::Int(i) if i >= 0 => (),
+                        Value::Builtin(_) | Value::Func(_) => (),
+                        _ => return Err(error(node, "expected counter value or function")),
+                    }
+                }
+                Ok(
+                    event(
+                        ty + ".update",
+                        Vec::from_array(
+                            [
+                                Entry { key: "key", value: receiver },
+                                Entry { key: "value", value: payload },
+                            ],
+                        ),
+                    ),
+                )
+            },
+            "step" if ty == "counter" => {
+                if args.pos.len() != 0 {
+                    return Err(error(node, "unexpected positional argument"))
+                }
+                let mut level = 1;
+                for arg in args.named {
+                    if arg.key != "level" {
+                        return Err(error(node, "unexpected argument: " + arg.key))
+                    }
+                    let Value::Int(i) = arg.value else {
+                        return Err(error(node, "expected integer level"))
+                    };
+                    if i < 1 {
+                        return Err(error(node, "level must be positive"))
+                    }
+                    level = i.to_isize();
+                }
+                Ok(
+                    event(
+                        "counter.step",
+                        Vec::from_array(
+                            [
+                                Entry { key: "key", value: receiver },
+                                Entry { key: "value", value: Value::Int(level.to_i64()) },
+                            ],
+                        ),
+                    ),
+                )
+            },
+            "display" if ty == "counter" && !self.has_context => {
+                if args.pos.len() > 1 {
+                    return Err(error(node, "unexpected positional argument"))
+                }
+                let fields = Vec::from_array([Entry { key: "key", value: receiver }]);
+                if args.pos.len() == 1 {
+                    fields.push(Entry { key: "numbering", value: args.pos[0] });
+                }
+                for entry in args.named {
+                    if entry.key != "both" && entry.key != "at" {
+                        return Err(error(node, "unexpected argument: " + entry.key))
+                    }
+                    fields.push(entry);
+                }
+                Ok(event("counter.display", fields))
+            },
+            "get" | "at" | "final" | "display" if ty == "counter" || ty == "state" => self.inspect_at(
+                node,
+                name,
+                receiver,
+                args.pos,
+                args.named,
+            ),
+            "page" | "position" | "page-numbering" if ty == "location" => self.inspect_at(
+                node,
+                name,
+                receiver,
+                args.pos,
+                args.named,
+            ),
+            "location" if ty == "content" => {
+                if args.pos.len() != 0 || args.named.len() != 0 {
+                    return Err(error(node, "unexpected argument"))
+                }
+                if let Value::Content(elems) = receiver {
+                    if elems.len() == 1 {
+                        if let Some(loc) = values::lookup(elems[0].fields, "__location") {
+                            return Ok(loc)
+                        }
+                    }
+                }
+                self.inspect_at(node, name, receiver, args.pos, args.named)
+            },
+            _ => at(node, values::method(receiver, name, args.pos, args.named)),
+        }
+    }
+}

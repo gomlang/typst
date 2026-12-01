@@ -60,7 +60,7 @@ struct Closure {
     source: string,
     params: Vec[Parameter],
     body: Node,
-    captures: HashMap[string, Value],
+    captures: Scope,
 }
 
 enum Flow {
@@ -94,11 +94,13 @@ pub struct Vm {
     reader: Option[Reader],
     resolver: Option[Resolver],
     query: Option[Query],
+    inspect: Option[Introspect],
     styles: HashMap[string, Value],
     has_context: bool,
     imports: HashMap[string, Loaded],
     route: Vec[string],
-    scopes: Vec[HashMap[string, Value]],
+    scopes: Vec[Scope],
+    globals: HashMap[string, Value],
     closures: Vec[Closure],
     partials: Vec[Partial],
     flow: Ref[Flow],
@@ -117,11 +119,13 @@ impl Vm {
             reader: Option::None,
             resolver: Option::None,
             query: None,
+            inspect: None,
             styles: HashMap::new(),
             has_context: false,
             imports: HashMap::new(),
             route: Vec::new(),
-            scopes: Vec::from_array([HashMap::new()]),
+            globals: HashMap::new(),
+            scopes: Vec::from_array([Scope::new()]),
             closures: Vec::new(),
             partials: Vec::new(),
             flow: Ref::new(Flow::Normal),
@@ -194,7 +198,7 @@ impl Vm {
         for scope in self.scopes {
             scopes.push(scope);
         }
-        scopes.push(HashMap::new());
+        scopes.push(Scope::new());
         Vm {
             scopes,
             loops: self.loops
@@ -207,6 +211,10 @@ impl Vm {
         }
     }
 
+    pub fn define_global(self: Vm, name: string, value: Value) {
+        self.globals.set(name, value);
+    }
+
     pub fn define(self: Vm, name: string, value: Value) {
         self.scopes[self.scopes.len() - 1].set(name, value);
     }
@@ -215,11 +223,18 @@ impl Vm {
         let mut i = self.scopes.len();
         while i > 0 {
             i -= 1;
-            if let Some(v) = self.scopes[i].get(name) {
+            if let Some(v) = self.scopes[i].table.get(name) {
                 return Result::Ok(v)
             }
         }
-        library::lookup(name).ok_or(error(node, "unknown variable: " + name))
+        if let Some(v) = self.globals.get(name) {
+            return Ok(v)
+        }
+        if let Some(v) = library::lookup(name) {
+            self.globals.set(name, v);
+            return Ok(v)
+        }
+        Err(error(node, "unknown variable: " + name))
     }
 
     fn assign(self: Vm, node: Node, name: string, value: Value) -> Result[(), Error] {
@@ -227,7 +242,7 @@ impl Vm {
         while i > 0 {
             i -= 1;
             let scope = self.scopes[i];
-            if scope.contains(name) {
+            if scope.table.contains(name) {
                 if self.depth > 0 && i == 0 {
                     return Result::Err(
                         error(node, "variables from outside the function are read-only"),
