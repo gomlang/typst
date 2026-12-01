@@ -139,5 +139,5 @@ fn signature_tracks_named_arguments_and_local_defaults() -> () {
     testing::assert_eq(sig.name, "f");
     testing::assert_eq(sig.parameters.len(), 2);
     testing::assert_eq(sig.parameters[1].default_value, "3");
-    testing::assert_eq(sig.active, Option::Some(1));
+    testing::assert(sig.active == Option::Some(1));
 }
