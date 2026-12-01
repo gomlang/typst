@@ -13,7 +13,7 @@ enum InlineKind {
     Anchor(string),
     Space,
     MathSpace,
-    Break,
+    Break(bool),
     Opportunity,
     Hyphen(string),
     Fraction(f64),
@@ -83,7 +83,7 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
         start = offset+c.to_string().byte_len();
         let space_style = range_style(style,length,offset,start);
         if c=='\n' && offset>0 && value.byte_get(offset-1)==13 {continue;}
-        if c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(Inline {kind:InlineKind::Break,..measured(book,"",space_style)}); }
+        if c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029' { output.push(Inline {kind:InlineKind::Break(c == '\u2028'),..measured(book,"",space_style)}); }
         else if preserve && c != '\r' { output.push(measured(book,if c == '\t' { "    " } else { " " },space_style)); }
         else if !preserve { output.push(Inline{kind:InlineKind::Space,..measured(book," ",space_style)}); }
     }
@@ -162,7 +162,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             }
             return
         },
-        "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break,..measured(book,"",style)}); return },
+        "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break(property(node,"justify","false")=="true"),..measured(book,"",style)}); return },
         "space" => { words(book," ",style,output,false); return },
         "cite" => {
             let anchor=attr(node,"citation-anchor","");
@@ -239,7 +239,7 @@ fn item_source(item:Inline) -> string {
     match item.kind {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space | InlineKind::MathSpace => " ",
-        InlineKind::Break => "\n",
+        InlineKind::Break(force) => if force {"\u2028"} else {"\n"},
         InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
@@ -286,9 +286,44 @@ struct Line {
     ascent: f64,
     descent: f64,
     justify: bool,
+    force_justify: bool,
 }
 
-fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, chosen:Option[Inline]) -> Line {
+// Only the reading-direction end of a text run hangs into the margin.
+fn punctuation_overhang(book: fonts::FontBook, line: Line, left: bool) -> f64 {
+    for n in 0..line.items.len() {
+        let i = if left { n } else { line.items.len() - 1 - n };
+        let item = line.items[i];
+        let value = match item.kind {
+            InlineKind::Anchor(_) | InlineKind::Note(_) => continue,
+            InlineKind::Text(value) => value,
+            _ => return 0.0,
+        };
+        if value == "" && item.width == 0.0 { continue; }
+        let style = item.style;
+        if !style.overhang || left != (style.level % 2 == 1) { return 0.0 }
+        let mut factor: f64 = 0.0;
+        for c in value.chars() {
+            factor = match c {
+                '–' | '—' => 0.2,
+                '-' | '\u00ad' => 0.55,
+                '.' | ',' => 0.8,
+                ';' | ':' => 0.3,
+                '،' | '۔' => 0.4,
+                _ => 0.0,
+            };
+        }
+        if factor == 0.0 { return 0.0 }
+        let glyphs = book.shape_with(style.families, value, style.size, style.bold,
+            style.italic, style.mono, left);
+        if glyphs.is_empty() || (line.items.len() == 1 && glyphs.len() == 1) { return 0.0 }
+        let glyph = glyphs[if left { 0 } else { glyphs.len() - 1 }];
+        return factor * glyph.advance
+    }
+    0.0
+}
+
+fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, force_justify: bool, chosen:Option[Inline]) -> Line {
     let visible: Vec[Inline] = Vec::new();
     let mut width = 0.0;
     let empty = start == stop && start < items.len();
@@ -296,7 +331,7 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
     let mut descent = if empty { items[start].descent } else { 0.0 };
     for index in start..stop {
         let item = items[index];
-        match item.kind { InlineKind::Opportunity | InlineKind::Break | InlineKind::Hyphen(_) => continue, _ => {} }
+        match item.kind { InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_) => continue, _ => {} }
         width += item.width;
         ascent = max_length(ascent,item.ascent);
         descent = max_length(descent,item.descent);
@@ -307,7 +342,7 @@ fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: 
     for item in visible {levels.push(item.style.level);}
     let ordered:Vec[Inline]=Vec::new();
     for i in bidi::reorder(levels) {ordered.push(visible[i]);}
-    Line {items:ordered,width,ascent,descent,justify}
+    Line {items:ordered,width,ascent,descent,justify,force_justify}
 }
 
 

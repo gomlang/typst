@@ -138,7 +138,10 @@ impl Flow {
     }
 
     fn render(self: Flow, line: Line, indent: f64, available: f64, align: string, justify: bool) {
-        let extra = if self.geometry.fit_width {0.0} else {available - line.width};
+        let left_hang = punctuation_overhang(self.book, line, true);
+        let right_hang = punctuation_overhang(self.book, line, false);
+        let extra = (if self.geometry.fit_width {0.0} else {available - line.width})
+            + left_hang + right_hang;
         let remain = max_length(0.0,extra);
         let mut fractions = 0.0;
         for item in line.items {
@@ -152,42 +155,54 @@ impl Flow {
                 _ => {},
             }
         }
+        let mut spaces: isize = 0;
+        let mut space_width = 0.0;
+        for item in line.items {
+            if let InlineKind::Space = item.kind {
+                spaces += 1;
+                space_width += item.width;
+            }
+        }
+        // First adjust each space within its natural limits. Any excess on
+        // an underfull justified line is distributed equally among spaces.
+        let mut remaining = extra;
+        let mut ratio = 0.0;
+        let mut expansion = 0.0;
+        if extra < 0.0 && space_width > 0.0 {
+            ratio = max_length(-1.0 / 3.0, extra / space_width);
+            remaining -= ratio * space_width;
+        } else if (justify && line.justify || line.force_justify) && fractions <= 0.0 && spaces > 0 {
+            if space_width > 0.0 { ratio = min_length(0.5, extra / space_width); }
+            expansion = (extra - ratio * space_width) / spaces.to_f64();
+            remaining = 0.0;
+        }
         let offset = if self.shrink_width || fractions > 0.0 {
             0.0
         } else if align.contains("center") {
-            extra * 0.5
+            remaining * 0.5
         } else if align.contains("right") || align.contains("end") {
-            extra
+            remaining
         } else {
             0.0
         };
-        let mut x = self.left() + indent + offset;
+        let mut x = self.left() + indent + offset - left_hang;
         let baseline = self.cursor.get() + line.ascent;
         if self.first_baseline.get().is_none() {
             self.first_baseline.set(Some(baseline));
         }
         let page = self.page.get();
-        let mut spaces: isize = 0;
-        if justify && line.justify && fractions <= 0.0 {
-            for item in line.items {
-                if let InlineKind::Space = item.kind {
-                    spaces += 1;
-                }
-            }
-        }
-        let stretch = if spaces > 0 {
-            (available - line.width) / spaces.to_f64()
-        } else {
-            0.0
-        };
         for item in line.items {
+            let width = match item.kind {
+                InlineKind::Space => item.width * (1.0 + ratio) + expansion,
+                _ => item.width,
+            };
             if item.style.hidden {
-                x += item.width;
+                x += width;
                 continue
             }
             let baseline = baseline + item.style.shift;
             let half_leading = dimension(item.style.leading_rule,item.style.size,item.style.size,0.65*item.style.size)*0.5;
-            decorate(page, item.style, x, baseline, item.width);
+            decorate(page, item.style, x, baseline, width);
             match item.kind {
                 InlineKind::Note(n) => {
                     self.note_height.set(
@@ -334,7 +349,7 @@ impl Flow {
                             text: " ",
                             x,
                             y: baseline,
-                            width: item.width + stretch,
+                            width,
                             size: item.style.size,
                             bold: item.style.bold,
                             italic: item.style.italic,
@@ -347,15 +362,19 @@ impl Flow {
                             fill: item.style.fill,
                         },
                     );
-                    x += stretch;
                 },
                 _ => {},
             }
-            x += item.width;
+            x += width;
         }
         self.used.set(true);
         self.cursor.set(baseline + line.descent);
-        self.extent_x.set(max_length(self.extent_x.get(), x - self.geometry.left));
+        // On an auto-width page the frame reports its natural advance, even
+        // when hanging punctuation protrudes beyond the frame.
+        let end = if self.geometry.fit_width {
+            self.left() + indent + line.width
+        } else { x };
+        self.extent_x.set(max_length(self.extent_x.get(), end - self.geometry.left));
         self.extent_y.set(max_length(self.extent_y.get(), self.cursor.get()));
     }
 }

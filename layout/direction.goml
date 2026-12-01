@@ -127,7 +127,7 @@ fn embedding_runs(book: fonts::FontBook, items: Vec[Inline], rtl: bool) -> Vec[I
     let out: Vec[Inline] = Vec::new();
     let mut start = 0;
     for i in 0..items.len() {
-        if let InlineKind::Break = items[i].kind {
+        if let InlineKind::Break(_) = items[i].kind {
             embed_paragraph(book, items, start, i, rtl, out);
             out.push(items[i]);
             start = i + 1;

@@ -167,7 +167,7 @@ fn cost(
     score * score
 }
 
-fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: bool) -> Vec[isize] {
+fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: bool, justify_end: bool) -> Vec[isize] {
     let totals = Vec::from_array([0.0]);
     let previous = Vec::from_array([0]);
     let mut active = 0;
@@ -187,7 +187,7 @@ fn optimized_cuts(cuts: Vec[Cut], e: Estimates, width: f64, size: f64, justify: 
                     stretch,
                     spaces,
                     size,
-                    last,
+                    last && !justify_end,
                     last && j == k - 1,
                     stop.tail.is_some(),
                     stop.tail.is_some() && cuts[j].tail.is_some(),
@@ -248,16 +248,16 @@ fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, 
     let e = estimate(items);
     let mut first = 0;
     for i in 0..items.len() + 1 {
-        if i < items.len() {
+        let justify_end = if i < items.len() {
             match items[i].kind {
-                InlineKind::Break => {},
+                InlineKind::Break(force) => force,
                 _ => continue,
             }
-        }
+        } else {false};
         if first == items.len() {break;}
         let cuts = cuts_for(items, first, i);
         let selected = if optimize {
-            optimized_cuts(cuts, e, available, size, justify)
+            optimized_cuts(cuts, e, available, size, justify, justify_end)
         } else {
             greedy_cuts(cuts, e, available)
         };
@@ -265,7 +265,8 @@ fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, 
         for k in selected {
             let c = cuts[k];
             result.push(
-                make_line(items, cuts[previous].next, c.end, size, k < cuts.len() - 1, c.tail),
+                make_line(items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
+                    justify_end && k == cuts.len() - 1, c.tail),
             );
             previous = k;
         }

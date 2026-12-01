@@ -429,3 +429,21 @@ fn centered_overfull_line_extends_past_both_margins() {
     testing::assert(run.x<2.0);
     testing::assert_eq(run.x,(20.0-run.width)*0.5);
 }
+
+#[test]
+fn justified_break_hangs_terminal_comma_and_respects_text_override() {
+    let first = leaf("text", "A B,");
+    let br = leaf("linebreak", "");
+    br.attrs.set("justify", "true");
+    let para = document::content("par", "",
+        Vec::from_array([first, br, leaf("text", "C")]), 0, 0);
+    let doc = body(Vec::from_array([para]), "90pt", "auto");
+    let page = paginate(doc)[0];
+    let last = page.runs[2];
+    let end = last.x + last.width;
+    testing::assert_eq(last.text, "B,");
+    testing::assert_eq(end > 88.0, true);
+    first.attrs.set("overhang", "false");
+    let plain = paginate(doc)[0].runs[2];
+    testing::assert_eq(plain.x + plain.width, 88.0);
+}
