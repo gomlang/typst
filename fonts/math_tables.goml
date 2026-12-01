@@ -202,3 +202,23 @@ impl MathFont {
         signed16(face.data,kern+2+4*(count+i)).to_f64()/units
     }
 }
+
+impl Face {
+    pub fn vertical_metric(self: Face, key: string) -> Option[f64] {
+        let os2 = self.table("OS/2");
+        let hhea = self.table("hhea");
+        let ascender = if os2 != 0 { signed16(self.data, os2 + 68) } else { signed16(self.data, hhea + 4) };
+        let units = match key {
+            "ascender" => ascender,
+            "cap-height" => return Some(self.cap_height()),
+            "x-height" => {
+                let x = if os2 != 0 && unsigned16(self.data, os2) >= 2 { signed16(self.data, os2 + 86) } else { 0 };
+                if x > 0 { x } else { ascender }
+            },
+            "descender" => if os2 != 0 { signed16(self.data, os2 + 70) } else { signed16(self.data, hhea + 6) },
+            "baseline" => 0,
+            _ => return None,
+        };
+        Some(units.to_f64() / self.units.to_f64())
+    }
+}

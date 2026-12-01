@@ -1,6 +1,7 @@
 package math;
 
 use std::testing;
+use module::fonts;
 
 #[test]
 fn resolution_preserves_modifier_semantics() {
@@ -84,4 +85,13 @@ fn matrix_augmentation_uses_row_and_column_boundaries() {
     }
     testing::assert_eq(horizontal, 1);
     testing::assert_eq(vertical, 1);
+}
+
+#[test]
+fn inline_equations_reserve_paragraph_edges() {
+    let face = fonts::FontBook::system().math_face();
+    let frame = equation_in(face, "x", 10.0, false);
+    testing::assert_eq(frame.ascent, face.cap_height() * 10.0);
+    testing::assert_eq(frame.descent, 0.0);
+    testing::assert_eq(frame.items[0].y, 0.0);
 }

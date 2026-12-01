@@ -321,7 +321,27 @@ pub fn equation_styled(
             _ => "auto",
         },
     };
-    render(source, parser::parse_math(source), style)
+    let frame = render(source, parser::parse_math(source), style);
+    if display {
+        return frame
+    }
+    let slack = 0.7 * measure(settings.get("par.leading").unwrap_or(""), size, size, 0.65 * size);
+    let edge = |key: string, bounds: f64| {
+        if key == "bounds" {
+            return bounds
+        }
+        if let Some(metric) = face.vertical_metric(key) {
+            return metric * size
+        }
+        measure(key, size, size, 0.0)
+    };
+    let top = edge(settings.get("text.top-edge").unwrap_or("cap-height"), frame.ascent);
+    let bottom = -edge(settings.get("text.bottom-edge").unwrap_or("baseline"), -frame.descent);
+    Formula {
+        ascent: maximum(top, frame.ascent - slack),
+        descent: maximum(bottom, frame.descent - slack),
+        ..frame,
+    }
 }
 
 pub fn equation_in(face: fonts::Face, source: string, size: f64, display: bool) -> Formula {
