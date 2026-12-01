@@ -440,3 +440,14 @@ fn styled_page_configuration_and_breaks_reach_document_flow() {
     let bad=testing::expect_err(compile_detailed("#box[#text(red)[#pagebreak()]]"),"break in box");
     testing::assert_eq(bad.message,"pagebreaks are not allowed inside of containers");
 }
+
+#[test]
+fn inherited_page_and_type_size_apply_before_any_set_rule() {
+    let vm = document_vm(Vec::new()).styled(Vec::from_array([
+        values::Entry {key: "text.size", value: values::Value::Length(14.0, 0.0)},
+        values::Entry {key: "page.width", value: values::Value::Length(250.0, 0.0)},
+    ]));
+    let doc = testing::expect_ok(compile_measured("A \\ B", vm, "paged", None), "inherited styles");
+    testing::assert_eq(attribute(doc.body, "text.size", ""), "14pt");
+    testing::assert_eq(attribute(doc.body, "page.width", ""), "250pt");
+}

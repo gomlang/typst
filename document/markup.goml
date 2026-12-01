@@ -372,6 +372,10 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
             set_field(styles,element,values::Entry{key,value},tree)?;
         }
     }
+    // Inherited world settings also apply to the root frame. A document
+    // without an explicit set rule must use the same em for paragraph
+    // leading and spacing as its text runs.
+    for (key, value) in styles.attrs.entries() { initial.set(key, value); }
     let nodes = sequence(vm, source, tree, styles, initial)?;
     let root_fields = Vec::new();
     if nodes.len() == 0 {
