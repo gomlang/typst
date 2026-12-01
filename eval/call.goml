@@ -462,7 +462,7 @@ impl Vm {
             self.trace_error(err, node, f"while calling `{closure.name}`")
         })?;
         match child.flow.get() {
-            Flow::Return(Some(v)) => Result::Ok(v),
+            Flow::Return(_, Some(v), _) => Result::Ok(v),
             _ => Result::Ok(value),
         }
     }

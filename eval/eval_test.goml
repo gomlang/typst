@@ -151,7 +151,7 @@ fn import_paths_and_mutable_slots_report_the_failed_access() {
 
 #[test]
 fn structured_elements_expose_typed_constructor_fields() {
-    expect("terms(terms.item([Key], [Value])).children.first().description == [Value]", "true");
-    expect("figure([Chart], caption: [Caption]).caption.body == [Caption]", "true");
-    expect("table.cell([]).body == []", "true");
+    expect("terms(terms.item(\"Key\", \"Value\")).children.first().description.text == \"Value\"", "true");
+    expect("figure(\"Chart\", caption: \"Caption\").caption.body.text == \"Caption\"", "true");
+    expect("table.cell(none).body.fields().children.len() == 0", "true");
 }

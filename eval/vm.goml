@@ -108,7 +108,7 @@ enum Flow {
     Normal,
     Break,
     Continue,
-    Return(Option[Value]),
+    Return(Node, Option[Value], bool),
 }
 
 pub type Query = (Value) -> Result[Value, string];

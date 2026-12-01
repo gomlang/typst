@@ -97,13 +97,15 @@ impl Vm {
             },
             "Conditional" => {
                 let parts = significant(node);
-                if self.condition(source, parts[1])? {
+                let value = if self.condition(source, parts[1])? {
                     self.expr(source, parts[2])
                 } else if parts.len() > 3 {
                     self.expr(source, parts[4])
                 } else {
                     Result::Ok(Value::None)
-                }
+                }?;
+                self.mark_conditional_return();
+                Ok(value)
             },
             "WhileLoop" | "ForLoop" => self.sequence_vm().loop_expr(source, node),
             "LoopBreak" | "LoopContinue" => {
@@ -132,7 +134,7 @@ impl Vm {
                     Option::None
                 };
                 if !self.in_flow() {
-                    self.flow.set(Flow::Return(v));
+                    self.flow.set(Flow::Return(node, v, false));
                 }
                 Result::Ok(Value::None)
             },
@@ -167,6 +169,16 @@ impl Vm {
             result = at(child, values::join(result, v))?;
             match self.flow.get() {
                 Flow::Normal => (),
+                Flow::Return(site, Some(_), false) => {
+                    if let Value::Content(body) = result {
+                        let hints = Vec::from_array(["try omitting the `return` to automatically join all values"]);
+                        if contains_update(body) {
+                            hints.push("state/counter updates are content that must end up in the document to have an effect");
+                        }
+                        self.warn(site, "this return unconditionally discards the content before it", hints);
+                    }
+                    break
+                },
                 _ => break,
             }
         }

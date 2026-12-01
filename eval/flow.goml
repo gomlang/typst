@@ -240,13 +240,20 @@ impl Vm {
                 }
             }
         }
+        self.mark_conditional_return();
         Result::Ok(result)
+    }
+
+    fn mark_conditional_return(self: Vm) {
+        if let Flow::Return(node, value, false) = self.flow.get() {
+            self.flow.set(Flow::Return(node, value, true));
+        }
     }
 
     fn end_iteration(self: Vm) -> bool {
         match self.flow.get() {
             Flow::Normal => false,
-            Flow::Return(_) => true,
+            Flow::Return(_, _, _) => true,
             Flow::Break => {
                 self.flow.set(Flow::Normal);
                 true
@@ -257,4 +264,13 @@ impl Vm {
             },
         }
     }
+}
+
+
+fn contains_update(body: Vec[values::Element]) -> bool {
+    for item in body {
+        if item.name == "state.update" || item.name == "counter.update" || item.name == "counter.step"
+            || contains_update(item.children) { return true }
+    }
+    false
 }
