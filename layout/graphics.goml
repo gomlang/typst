@@ -175,11 +175,7 @@ fn inline_line(node: document::Content, style: Style) -> Page {
 }
 
 fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Page {
-    shape_baseline(book,node,s).0
-}
-
-fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (Page,f64) {
-    if node.kind=="curve" || node.kind=="polygon" { let frame = inline_path(node,s); return (frame,frame.height) }
+    if node.kind=="curve" || node.kind=="polygon" {return inline_path(node,s)}
     if node.kind == "line" {
         return inline_line(node, s)
     }

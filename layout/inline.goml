@@ -129,8 +129,8 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             return
         },
         "curve" | "polygon" | "rect" | "square" | "ellipse" | "circle" | "line" | "box" => {
-            let (frame,baseline) = shape_baseline(book,node,style);
-            output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:baseline,descent:frame.height-baseline});
+            let frame = inline_shape(book,node,style);
+            output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:frame.height,descent:0.0});
             return
         },
         "h" => {

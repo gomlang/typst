@@ -434,13 +434,13 @@ pub fn call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, 
     if name == "range" || name == "array.range" {
         return range_value(args, named)
     }
+    if name=="curve" || name.starts_with("curve.") || name=="polygon" || name=="polygon.regular" {return curve_call(name,args,named)}
     if has(ELEMENTS, name) {
         if name == "asset" || name == "document" {
             return bundle_element(name, args, named)
         }
         return element(name, args, named)
     }
-    if name=="curve" || name.starts_with("curve.") || name=="polygon" || name=="polygon.regular" {return curve_call(name,args,named)}
     if name == "datetime" || name == "duration" {
         arity(args, 0, 0)?;
         if name == "datetime" {
