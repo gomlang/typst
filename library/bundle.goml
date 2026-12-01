@@ -17,27 +17,7 @@ fn bundle_element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[V
             },
         );
     }
-    if args.is_empty() {
-        return Err("missing argument: path")
-    }
-    if args.len() == 1 {
-        return Err(
-            "missing argument: "
-                + (if name == "asset" {
-                    "data"
-                } else {
-                    "body"
-                }),
-        )
-    }
     arity(args, 2, 2)?;
-    if let Some(format) = values::lookup(named, "format") {
-        match format {
-            Value::Auto => (),
-            Value::Str(s) if has("pdf png svg html", s) => (),
-            _ => return Err("expected \"pdf\", \"png\", \"svg\", \"html\", or auto"),
-        }
-    }
     let Value::Str(path) = args[0] else {
         return Err("expected bundle path string")
     };

@@ -285,6 +285,17 @@ fn text_setting(k: string, v: Value) -> Result[(), string] {
 }
 
 pub fn validate_setting(target: string, key: string, value: Value) -> Result[(), string] {
+    if has("html svg png bundle", target) {
+        if (target=="html" || target=="svg") && key=="pretty" {
+            if let Value::Bool(_)=value {return Ok(())}
+            return Err(expected("boolean",value))
+        }
+        if target=="png" && key=="ppi" {
+            let _=number(value)?;
+            return Ok(())
+        }
+        return Err("unexpected argument: "+key)
+    }
     if target.starts_with("grid") || target.starts_with("table") {
         return grid_setting(target, key, value)
     }

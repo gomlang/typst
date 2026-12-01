@@ -1,0 +1,12 @@
+package library;
+
+use module::values;
+use module::values::{Value, Entry};
+
+fn format_module() -> Value {
+    let formats = Vec::new();
+    for kind in["pdf", "png", "svg", "html", "bundle"] {
+        formats.push(Entry { key: kind, value: Value::Builtin(kind) });
+    }
+    values::builtin_module("format", formats)
+}

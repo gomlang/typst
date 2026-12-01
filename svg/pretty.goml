@@ -1,0 +1,59 @@
+package svg;
+
+use module::layout;
+use std::text;
+
+pub fn render_formatted(page: layout::Page, pretty: bool) -> Result[string, string] {
+    let source = render_checked(page)?;
+    if !pretty {
+        return Ok(source)
+    }
+    let out = text::StringBuilder::new();
+    let mut depth: isize = 0;
+    let mut cursor: isize = 0;
+    let mut previous_open = false;
+    while cursor < source.byte_len() {
+        if source.byte_get(cursor) != 60 {
+            let start = cursor;
+            while cursor < source.byte_len() && source.byte_get(cursor) != 60 {
+                cursor += 1;
+            }
+            out.write_string(source.byte_slice(start, cursor));
+            previous_open = true;
+            continue
+        }
+        let start = cursor;
+        let mut quote: u8 = 0;
+        cursor += 1;
+        while cursor < source.byte_len() {
+            let b = source.byte_get(cursor);
+            cursor += 1;
+            if quote != 0 {
+                if b == quote {
+                    quote = 0;
+                }
+            } else if b == 34 || b == 39 {
+                quote = b;
+            } else if b == 62 {
+                break;
+            }
+        }
+        let tag = source.byte_slice(start, cursor);
+        let closing = tag.starts_with("</");
+        if closing && depth > 0 {
+            depth -= 1;
+        }
+        if start != 0 && !(closing && previous_open) {
+            out.write_string("\n");
+            for _ in 0..depth {
+                out.write_string("  ");
+            }
+        }
+        out.write_string(tag);
+        previous_open = !closing && !tag.ends_with("/>");
+        if previous_open {
+            depth += 1;
+        }
+    }
+    Ok(out.finish())
+}

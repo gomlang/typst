@@ -16,6 +16,7 @@ pub struct CompileOptions {
     pub inputs: Vec[values::Entry],
     pub root: string,
     pub ppi: f64,
+    pub ppi_explicit: bool,
     pub creation_timestamp: Option[i64],
     pub deps: string,
     pub deps_format:string,
@@ -35,6 +36,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let mut deps="";
     let mut deps_format="json";
     let mut ppi = 144.0;
+    let mut ppi_explicit=false;
     let mut epoch:Option[string]=match env::var_structured("SOURCE_DATE_EPOCH") {Ok(s)=>Option::Some(s),Err(_)=>Option::None};
     let mut tagged:Option[bool]=None;
     let standards:Vec[string]=Vec::new();
@@ -97,6 +99,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
                 ranges = page_ranges(val)?;
             },
             "--ppi" => {
+                ppi_explicit=true;
                 ppi = num::parse_float64_structured(val).map_err(|_| "invalid pixels per inch")?;
                 if !math::is_finite(ppi) || ppi <= 0.0 {
                     return Err("pixels per inch must be positive")
@@ -156,6 +159,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             format: format,
             ranges: ranges,
             ppi: ppi,
+            ppi_explicit,
             pretty: pretty,
             tagged:tagged.unwrap_or(ranges.is_empty()),
         },

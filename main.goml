@@ -39,12 +39,16 @@ fn diagnostic(name:string,source:string,error:eval::Error) -> string {
         let (row,col)=lines.byte_to_line_column(diag.start).unwrap_or((0,0));
         result+=f"\nerror: {name}:{row+1}:{col+1}: {diag.message}";
     }
+    for hint in error.hints {
+        let (row,col)=lines.byte_to_line_column(hint.start).unwrap_or((0,0));
+        result+=f"\nhint: {name}:{row+1}:{col+1}: {hint.message}";
+    }
     result
 }
 
 fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,snapshot:clock::Clock) -> Result[document::Document,string] {
     let source=project.main_source();
-    let measure:Option[document::Measure]=if target=="paged" {Some(layout::locate)} else {None};
+    let measure:Option[document::Measure]=if target!="html" {Some(layout::locate)} else {None};
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
     document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
@@ -214,7 +218,7 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
     let snapshot=clock::snapshot(timestamp);
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
-    let measure: Option[document::Measure] = if target == "paged" {Some(layout::locate)} else {None};
+    let measure: Option[document::Measure] = if target != "html" {Some(layout::locate)} else {None};
     let doc = document::compile_measured(project.main_source(),vm.fresh_scope(),target,measure).map_err(|e|syntax_or_eval_error(errors,project.main,project.main_source(),e))?;
     let evaluated = document::evaluate_query_measured(vm, source, doc, measure).map_err(|e| syntax_or_eval_error(errors, "<input-expression>", source, e))?;
     let value=if query {query_result(doc,evaluated,field,one)?} else {evaluated};

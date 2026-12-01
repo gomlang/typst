@@ -3,12 +3,12 @@ package library;
 use module::values;
 use module::values::{Element, Entry, Value};
 
-fn html_module() -> Value {
+fn html_scope() -> Vec[Entry] {
     let entries = Vec::new();
     for name in(HTML_TAGS + " elem frame").split(" ") {
         entries.push(Entry { key: name, value: Value::Builtin("html." + name) });
     }
-    values::builtin_module("html", entries)
+    entries
 }
 
 fn html_tag(tag: string) -> Result[(), string] {
@@ -76,9 +76,9 @@ fn html_image_value(kind: string, entries: Vec[Entry]) -> Result[string, string]
             if let Value::Length(_, _) = size {
                 return Ok("(" + q + ") " + values::repr(size))
             }
-            return Err("expected length, found " + values::type_name(size))
+            return Err("expected length, found " + values::describe_type(size))
         }
-        return Err("expected string, found " + values::type_name(cond))
+        return Err("expected string, found " + values::describe_type(cond))
     }
     named_keys(entries, "src width density")?;
     let src = values::lookup(entries, "src").ok_or("missing key: src")?;
@@ -152,7 +152,7 @@ fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
         if kind.byte_get(5) == b'?' {
             return attr_type(inner, value)
         }
-        return Err("expected array, found " + values::type_name(value))
+        return Err("expected array, found " + values::describe_type(value))
     }
     if kind.starts_with("enum:") {
         if let Value::Str(s) = value {
@@ -164,7 +164,7 @@ fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
         }
         return Err("expected one of " + kind.byte_slice(5, kind.len()))
     }
-    let mismatch = "expected " + kind + ", found " + values::type_name(value);
+    let mismatch = "expected " + kind + ", found " + values::describe_type(value);
     let result = match kind {
         "Char" | "Str" => {
             let s = match value {
@@ -242,7 +242,7 @@ fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
         "Color" => color_css(value)?,
         "HorizontalDir" => {
             let Value::Direction(dir) = value else {
-                return Err("expected direction or auto, found " + values::type_name(value))
+                return Err("expected direction or auto, found " + values::describe_type(value))
             };
             if dir != "ltr" && dir != "rtl" {
                 return Err("direction must be horizontal")
@@ -276,40 +276,87 @@ fn attr_type(kind: string, value: Value) -> Result[Option[string], string] {
     Ok(Some(result))
 }
 
+fn attribute_choices(kind: string, options: Vec[string]) {
+    if kind.starts_with("space") || kind.starts_with("comma") {
+        options.push("array");
+        if kind.byte_get(5) == b'?' {
+            attribute_choices(kind.byte_slice(7, kind.len()), options);
+        }
+    } else if kind.starts_with("enum:") {
+        for option in kind.byte_slice(5, kind.len()).split(",") {
+            options.push(values::repr(Value::Str(option)));
+        }
+    } else {
+        options.push(match kind {
+            "Presence" | "TrueFalse" | "YesNo" | "OnOff" => "boolean",
+            "Int" | "PositiveInt" | "NonNegativeInt" => "integer",
+            "PositiveFloat" | "Float" => "float",
+            "Str" | "Char" => "string",
+            "None" | "NoneUndefined" | "NoneEmpty" => "none",
+            "SourceSize" | "ImageCandidate" => "dictionary",
+            "HorizontalDir" => "direction",
+            "IconSize" => "array",
+            _ => kind.to_ascii_lowercase(),
+        });
+    }
+}
+
+fn attribute_mismatch(schema: string, value: Value) -> string {
+    let choices = Vec::new();
+    for kind in schema.split("|") {
+        attribute_choices(kind, choices);
+    }
+    let last = choices.pop().unwrap_or("");
+    let joiner = if choices.len() > 1 { ", or " } else if choices.len() == 1 { " or " } else { "" };
+    let expected = "expected " + choices.join(", ") + joiner + last;
+    if schema.contains("enum:") && values::type_name(value) == "str" {
+        return expected
+    }
+    expected + ", found " + values::describe_type(value)
+}
+
+fn typed_attribute(tag: string, entry: Entry, types: HashMap[string, string]) -> Result[Option[string], string] {
+    let schema = types.get(tag + "." + entry.key).unwrap_or(types.get(entry.key).unwrap_or(""));
+    if schema == "" {
+        return Err("unexpected argument: " + entry.key)
+    }
+    let mut detail = "";
+    for kind in schema.split("|") {
+        match attr_type(kind, entry.value) {
+            Ok(result) => return Ok(result),
+            Err(s) => if detail == "" { detail = s; },
+        }
+    }
+    if schema.contains("|") || schema.contains("enum:") {
+        // A cast with the correct input type can still fail validation.
+        if !detail.starts_with("expected ") || detail == "expected exactly one character" {
+            return Err(detail)
+        }
+        return Err(attribute_mismatch(schema, entry.value))
+    }
+    if detail.starts_with("expected " + schema + ", found ") {
+        return Err(attribute_mismatch(schema, entry.value))
+    }
+    Err(detail)
+}
+
+pub fn html_attribute_errors(tag: string, named: Vec[Entry]) -> Vec[(isize, string)] {
+    let errors = Vec::new();
+    let types = html_schema();
+    for i in 0..named.len() {
+        if let Err(message) = typed_attribute(tag, named[i], types) {
+            errors.push((i, message));
+        }
+    }
+    errors
+}
+
 fn typed_attributes(tag: string, named: Vec[Entry]) -> Result[Vec[Entry], string] {
     let attrs = Vec::new();
     let types = html_schema();
     for entry in named {
-        let specific = types.get(tag + "." + entry.key).unwrap_or("");
-        let schema = if specific == "" {
-            types.get(entry.key).unwrap_or("")
-        } else {
-            specific
-        };
-        if schema == "" {
-            return Err("unexpected argument: " + entry.key)
-        }
-        let mut diag = "";
-        for kind in schema.split("|") {
-            match attr_type(kind, entry.value) {
-                Ok(Some(s)) => {
-                    attrs.push(Entry { key: entry.key, value: Value::Str(s) });
-                    diag = "";
-                    break;
-                },
-                Ok(None) => {
-                    diag = "";
-                    break;
-                },
-                Err(s) => {
-                    if diag == "" {
-                        diag = s;
-                    }
-                },
-            }
-        }
-        if diag != "" {
-            return Err(diag)
+        if let Some(s) = typed_attribute(tag, entry, types)? {
+            attrs.push(Entry { key: entry.key, value: Value::Str(s) });
         }
     }
     Ok(attrs)
@@ -356,7 +403,7 @@ fn html_call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value,
                 for e in entries {
                     html_key(e.key)?;
                     if values::type_name(e.value) != "str" {
-                        return Err("expected string, found " + values::type_name(e.value))
+                        return Err("expected string, found " + values::describe_type(e.value))
                     }
                 }
                 entries
@@ -368,7 +415,7 @@ fn html_call(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value,
     };
     let kids = if args.len() > offset {
         if !raw && (tag == "script" || tag == "style") && values::type_name(args[offset]) != "str" {
-            return Err("expected string")
+            return Err("expected string, found " + values::describe_type(args[offset]))
         }
         children_of(args[offset])?
     } else {

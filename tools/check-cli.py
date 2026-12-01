@@ -39,6 +39,17 @@ def check(binary, root):
     assert evaluate('lorem(4)') == "Lorem ipsum dolor sit."
     assert evaluate('numbering("1", 0)') == "0"
 
+    (root / "formats.typ").write_text("#set page(width: 72pt, height: 72pt, margin: 0pt)\n"
+                                      "#set format.png(ppi: 36)\n#set format.svg(pretty: true)\n"
+                                      "#set html(pretty: true)\nHi")
+    for fmt in ("png", "svg", "html"):
+        run("compile", "formats.typ", "settings." + fmt)
+    assert int.from_bytes((root / "settings.png").read_bytes()[16:20], "big") == 36
+    assert (root / "settings.svg").read_text().count("\n") > 2
+    assert (root / "settings.html").read_text().count("\n") > 2
+    run("compile", "--ppi", "96", "formats.typ", "settings.png")
+    assert int.from_bytes((root / "settings.png").read_bytes()[16:20], "big") == 96
+
     packages = root / "pkgs" / "local" / "story"
     for ver in ["0.2.0", "0.10.0"]:
         pkg = packages / ver

@@ -43,4 +43,4 @@ python3 tools/check-html.py _artifact/bin/typst ~/git/typst \
 
 The render runner in `tools/check-render.py` also compares PNG output with upstream fixtures using Pillow.
 
-The evaluation runner checks sections marked `eval`. It compares positive sections by default. Pass `--errors` to compare ordered diagnostic messages for negative sections. The parser and HTML runners compare against the Rust parser and stored HTML hashes respectively. Passing one comparison establishes compatibility only for the cases and properties it checks.
+The evaluation runner checks sections marked `eval`. It compares positive sections by default. Pass `--errors` to compare diagnostic messages for negative sections. The parser and HTML runners compare against the Rust parser and stored HTML hashes respectively. Passing one comparison establishes compatibility only for the cases and properties it checks.

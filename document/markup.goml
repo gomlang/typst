@@ -195,6 +195,7 @@ fn evaluate_node(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) 
             if n.children.len() > 1 {
                 reference.attrs.set("supplement-provided", "true");
             }
+            reference.fields.push(vm.source_span(n));
             reference.attrs.set("target", marker.byte_slice(1, marker.len()));
             reference
         },
@@ -288,7 +289,7 @@ fn sequence(
             }
             let first_locale = !initial.contains("text.lang") && !initial.contains("text.region");
             for (k, v) in styles.attrs.entries() {
-                if at_start || k.starts_with("document.") || first_locale && (k=="text.lang" || k=="text.region") {
+                if at_start || k.starts_with("document.") || k.starts_with("pdf.") || k=="svg.pretty" || k=="html.pretty" || k=="png.ppi" || first_locale && (k=="text.lang" || k=="text.region") {
                     initial.set(k, v);
                 }
             }
