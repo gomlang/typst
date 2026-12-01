@@ -1,0 +1,37 @@
+package numbering;
+
+use std::testing;
+
+#[test]
+fn script_numbering() {
+    for (pattern, number, expected) in[
+        ("α", 3398, "͵γτϟη"),
+        ("Ա", 2025, "ՍԻԵ"),
+        ("א", 15, "טו"),
+        ("イ", 2256, "スス"),
+        ("가", 47, "다마"),
+        ("①", 50, "㊿"),
+        ("১", 101, "১০১"),
+        ("أ", 5, "ه‍"),
+        ("壹", 17, "拾柒"),
+        ("一", 10001, "一万零一"),
+        ("i", 4000, "i̅v̅"),
+        ("I", 0, "N"),
+        ("*", 7, "**"),
+        ("A", 28, "AB"),
+    ] {
+        testing::assert_eq(
+            format(pattern, Vec::from_array([number]), false).unwrap_or("error"),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn pattern_prefixes_suffixes_and_depth() {
+    let counters = Vec::from_array([1, 2, 3]);
+    testing::assert_eq(format("1.1)", counters, false).unwrap_or("error"), "1.2.3)");
+    testing::assert_eq(format("(1.a)", counters, true).unwrap_or("error"), "1.b.c");
+    testing::assert_eq(format("1.", counters, false).unwrap_or("error"), "1.2.3.");
+    testing::assert(format("-", counters, false).is_err());
+}

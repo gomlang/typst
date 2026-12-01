@@ -1,0 +1,189 @@
+package numbering;
+
+use std::text;
+
+enum System {
+    Positional(Vec[string]),
+    Bijective(Vec[string]),
+    Additive(Vec[(string, isize)]),
+    Fixed(Vec[string]),
+    ZerolessFixed(Vec[string]),
+    Symbolic(Vec[string]),
+    Chinese(bool),
+}
+
+fn digits(alphabet: Vec[string], number: isize, bijective: bool) -> string {
+    if number == 0 {
+        return if bijective {
+            "0"
+        } else {
+            alphabet[0]
+        };
+    }
+    let mut n = number;
+    let mut result = "";
+    while n > 0 {
+        if bijective {
+            n -= 1;
+        }
+        result = alphabet[n % alphabet.len()] + result;
+        n /= alphabet.len();
+    }
+    result
+}
+
+fn chinese(n: isize, upper: bool) -> string {
+    let chars = if upper {
+        "零壹贰叁肆伍陆柒捌玖"
+    } else {
+        "零一二三四五六七八九"
+    };
+    if n == 0 {
+        return "零";
+    }
+    let small = if upper {
+        Vec::from_array(["", "拾", "佰", "仟"])
+    } else {
+        Vec::from_array(["", "十", "百", "千"])
+    };
+    let big = ["", "万", "亿", "兆", "京"];
+    let mut rest = n;
+    let groups = Vec::new();
+    while rest > 0 {
+        groups.push(rest % 10000);
+        rest /= 10000;
+    }
+    let mut pos = groups.len();
+    let out = text::StringBuilder::new();
+    let mut started = false;
+    let mut zero = false;
+    while pos > 0 {
+        pos -= 1;
+        let mut group = groups[pos];
+        if group == 0 {
+            zero = started;
+            continue;
+        }
+        if started && group < 1000 {
+            zero = true;
+        }
+        let mut place = 1000;
+        for i in 0..4 {
+            let d = group / place;
+            group %= place;
+            place /= 10;
+            if d == 0 {
+                if started && group > 0 {
+                    zero = true;
+                }
+                continue;
+            }
+            if zero {
+                out.write_string("零");
+                zero = false;
+            }
+            if d != 1 || i != 2 || started {
+                out.write_string(chars.slice_chars(d, d + 1).unwrap_or(""));
+            }
+            out.write_string(small[3 - i]);
+            started = true;
+        }
+        out.write_string(big[pos]);
+    }
+    out.finish()
+}
+
+fn represent(sys: System, n: isize) -> Result[string, string] {
+    if n < 0 {
+        return Err("number must be at least zero");
+    }
+    Ok(
+        match sys {
+            System::Chinese(upper) => chinese(n, upper),
+            System::Positional(set) => digits(set, n, false),
+            System::Bijective(set) => digits(set, n, true),
+            System::Fixed(set) => if n < set.len() {
+                set[n]
+            } else {
+                n.to_string()
+            },
+            System::ZerolessFixed(set) => if n > 0 && n <= set.len() {
+                set[n - 1]
+            } else {
+                n.to_string()
+            },
+            System::Symbolic(set) => if n == 0 {
+                "0"
+            } else {
+                text::repeat_checked(
+                    set[(n - 1) % set.len()],
+                    1 + (n - 1) / set.len(),
+                    9223372036854775807,
+                ).map_err(|_| "number is too large to display")?
+            },
+            System::Additive(set) => {
+                if n == 0 {
+                    let (last, weight) = set[set.len() - 1];
+                    return Ok(
+                        if weight == 0 {
+                            last
+                        } else {
+                            "0"
+                        },
+                    );
+                }
+                let out = text::StringBuilder::new();
+                let mut rest = n;
+                for (glyph, weight) in set {
+                    if weight > 0 && rest >= weight {
+                        out.write_string(
+                            text::repeat_checked(glyph, rest / weight, 9223372036854775807).map_err(
+                                |_| "number is too large to display",
+                            )?,
+                        );
+                        rest %= weight;
+                    }
+                }
+                out.finish()
+            },
+        },
+    )
+}
+
+pub fn format(pattern: string, numbers: Vec[isize], trimmed: bool) -> Result[string, string] {
+    let pieces: Vec[(string, System)] = Vec::new();
+    let mut start = 0;
+    for (pos, c) in pattern.char_indices() {
+        if let Some(sys) = system(c) {
+            pieces.push((pattern.byte_slice(start, pos), sys));
+            start = pos + c.to_string().len();
+        }
+    }
+    if pieces.len() == 0 {
+        return Err("invalid numbering pattern");
+    }
+    let suffix = pattern.byte_slice(start, pattern.len());
+    let out = text::StringBuilder::new();
+    for i in 0..numbers.len() {
+        let extra = i >= pieces.len();
+        let (prefix, sys) = pieces[if extra {
+            pieces.len() - 1
+        } else {
+            i
+        }];
+        if i > 0 || !trimmed {
+            out.write_string(
+                if extra && prefix == "" {
+                    suffix
+                } else {
+                    prefix
+                },
+            );
+        }
+        out.write_string(represent(sys, numbers[i])?);
+    }
+    if !trimmed {
+        out.write_string(suffix);
+    }
+    Ok(out.finish())
+}
