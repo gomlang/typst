@@ -25,6 +25,14 @@ impl Vm {
             ),
             _ => (),
         }
+        if let Value::Length(points, em) = receiver {
+            if name == "to-absolute" {
+                if !args.items.is_empty() { return Err(error(node, "unexpected argument")) }
+                let font = self.field_value(Value::Builtin("text"), "size", node.start, node.end)?;
+                let Value::Length(size, relative) = font else { return Err(error(node,"expected text size")) };
+                return Ok(Value::Length(points + em * (size + 11.0 * relative), 0.0))
+            }
+        }
         if let Value::Selector(_, _) = receiver {
             if library::selector_method(name) {
                 let operands = Vec::from_array([receiver]);
@@ -150,7 +158,15 @@ impl Vm {
                 _ => (),
             }
         }
-        at(node, values::method(receiver, name, args.pos, args.named))
+        at(node, values::method(receiver, name, args.pos, args.named)).map_err(|failure| {
+            if failure.message.starts_with("cannot convert a length with non-zero em units") {
+                for message in ["use `length.to-absolute()` to resolve its em component (requires context)",
+                    f"or use `length.abs.{name}()` instead to ignore its em component"] {
+                    failure.hints.push(Diagnostic {start:node.start, end:node.end, message});
+                }
+            }
+            failure
+        })
     }
 
     fn array_callback(self: Vm, node: Node, name: string, items: Vec[Value], args: Arguments) -> Result[

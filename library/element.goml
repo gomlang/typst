@@ -146,7 +146,8 @@ fn shape_stroke(value:Value) -> Result[Value,string] {
     }
     match value {
         Value::None|Value::Auto=>Ok(value),
-        _=>values::make_stroke(Vec::from_array([value]),Vec::new()),
+        Value::Color(_)|Value::Gradient(_)|Value::Tiling(_)|Value::Length(_,_)|Value::Dict(_)|Value::Stroke(_)=>values::make_stroke(Vec::from_array([value]),Vec::new()),
+        _=>Err("expected length, color, gradient, tiling, dictionary, stroke, none, or auto, found "+values::describe_type(value)),
     }
 }
 

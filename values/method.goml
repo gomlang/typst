@@ -489,9 +489,6 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
         },
         Value::Length(p, e) => {
             c.check(0, 0, "")?;
-            if e != 0.0 {
-                return Result::Err("cannot convert font-relative length")
-            }
             let factor = match name {
                 "pt" => 1.0,
                 "inches" => 1.0 / 72.0,
@@ -499,6 +496,9 @@ pub fn method(v: Value, name: string, args: Vec[Value], named: Vec[Entry]) -> Re
                 "cm" => 2.54 / 72.0,
                 _ => return Result::Err(f"length does not have method {name}"),
             };
+            if e != 0.0 {
+                return Err(f"cannot convert a length with non-zero em units (`{length_repr(p,e)}`) to {name}")
+            }
             return Result::Ok(Value::Float(p * factor))
         },
         _ => (),

@@ -63,6 +63,10 @@ fn has_stroke_field(key:string) -> bool {
     match key {"paint"|"thickness"|"cap"|"join"|"miter-limit"|"dash"=>true,_=>false}
 }
 
+fn dash_expected() -> string {
+    "expected \"solid\", \"dotted\", \"densely-dotted\", \"loosely-dotted\", \"dashed\", \"densely-dashed\", \"loosely-dashed\", \"dash-dotted\", \"densely-dash-dotted\", \"loosely-dash-dotted\", array, dictionary, none, or auto"
+}
+
 fn dash_pattern(v:Value) -> Result[Value,string] {
     if let Value::None=v {return Ok(v)}
     let mut phase=Value::Length(0.0,0.0);
@@ -77,13 +81,14 @@ fn dash_pattern(v:Value) -> Result[Value,string] {
             let parts=Vec::new();
             let gap=if s.starts_with("densely-") {1.0} else if s.starts_with("loosely-") {4.0} else {2.0};
             let pt=Value::Length(gap,0.0);
-            if s.ends_with("dash-dotted") {parts.push(Value::Length(3.0,0.0));parts.push(pt);parts.push(Value::Str("dot"));parts.push(pt);}
-            else if s.ends_with("dotted") {parts.push(Value::Str("dot"));parts.push(pt);}
-            else if s.ends_with("dashed") {parts.push(Value::Length(3.0,0.0));parts.push(Value::Length(if gap==1.0 {2.0} else if gap==4.0 {6.0} else {3.0},0.0));}
-            else if s!="solid" {return Err("unknown dash pattern")}
+            let kind = text::cut_prefix(s,"densely-").unwrap_or(text::cut_prefix(s,"loosely-").unwrap_or(s));
+            if kind=="dash-dotted" {parts.push(Value::Length(3.0,0.0));parts.push(pt);parts.push(Value::Str("dot"));parts.push(pt);}
+            else if kind=="dotted" {parts.push(Value::Str("dot"));parts.push(pt);}
+            else if kind=="dashed" {parts.push(Value::Length(3.0,0.0));parts.push(Value::Length(if gap==1.0 {2.0} else if gap==4.0 {6.0} else {3.0},0.0));}
+            else if s!="solid" {return Err(dash_expected())}
             parts
         },
-        _=>return Err("expected dash pattern"),
+        _=>return Err(dash_expected() + ", found " + describe_type(v)),
     };
     if type_name(phase)!="length" {return Err("expected length for dash phase")}
     for item in items {match item {Value::Length(_,_)|Value::Str("dot")=>(),_=>return Err("expected length or dot")}}
