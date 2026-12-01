@@ -118,34 +118,50 @@ impl Vm {
             }
             return err
         }
+        let site = self.native_argument_site(node, name, args.pos, msg);
+        if let Some(span) = site { return error(span, msg) }
+        native_call_error(node, name, args.named, msg)
+    }
+
+    fn native_argument_site(self: Vm, node: Node, name: string, pos: Vec[Value], msg: string) -> Option[Node] {
         match name {
-            "pdf.attach" if msg.starts_with("expected bytes,") => return error(positional_site(node, 1), msg),
-            "pdf.attach" if msg.starts_with("expected \"source\"") => return error(self.named_site(node, "relationship"), msg),
-            "upper" | "lower" if msg.starts_with("expected string or content") => return error(positional_site(node, 0), msg),
-            "document" | "asset" if msg.starts_with("path ") || msg == "expected bundle path string" => return error(positional_site(node, 0), msg),
-            "document" if msg.starts_with("expected \"pdf\"") => return error(self.named_site(node, "format"), msg),
-            "numbering" if msg == "number must be at least zero" => {
-                for i in 1..args.pos.len() {
-                    if let Value::Int(n) = args.pos[i] {
-                        if n < 0 { return error(positional_site(node, i), msg) }
+            "pdf.attach" => {
+                if msg.starts_with("expected bytes,") { return Some(positional_site(node, 1)) }
+                if msg.starts_with("expected \"source\"") { return Some(self.named_site(node, "relationship")) }
+            },
+            "upper" | "lower" => {
+                if msg.starts_with("expected string or content") { return Some(positional_site(node, 0)) }
+            },
+            "document" | "asset" => {
+                if msg.starts_with("path ") || msg == "expected bundle path string" { return Some(positional_site(node, 0)) }
+                if msg.starts_with("expected \"pdf\"") { return Some(self.named_site(node, "format")) }
+            },
+            "numbering" => {
+                if msg == "number must be at least zero" {
+                    for i in 1..pos.len() {
+                        if let Value::Int(n) = pos[i] {
+                            if n < 0 { return Some(positional_site(node, i)) }
+                        }
                     }
                 }
             },
-            "color.spot" if msg.starts_with("expected color, found") || msg == "spot color found where process color is required" => return error(positional_site(node, 1), msg),
-            "color.spot" if msg == "expected string or none" => return error(positional_site(node, 0), msg),
-            "direction.to" | "direction.from" | "link" if !args.pos.is_empty() => return error(positional_site(node, 0), msg),
-            "str.from-unicode" if msg.ends_with("is not a valid codepoint") => return error(node,msg),
-            "decimal" | "float" | "str" | "array" | "bytes" | "str.from-unicode" => if args.pos.len()
-                == 1 {
-                return error(positional_site(node, 0), msg)
+            "color.spot" => {
+                if msg.starts_with("expected color, found") || msg == "spot color found where process color is required" { return Some(positional_site(node, 1)) }
+                if msg == "expected string or none" { return Some(positional_site(node, 0)) }
             },
-            "assert" if msg.starts_with("expected boolean") => return error(
-                positional_site(node, 0),
-                msg,
-            ),
+            "direction.to" | "direction.from" | "link" => {
+                if !pos.is_empty() { return Some(positional_site(node, 0)) }
+            },
+            "decimal" | "float" | "str" | "array" | "bytes" | "str.from-unicode" => {
+                if name == "str.from-unicode" && msg.ends_with("is not a valid codepoint") { return Some(node) }
+                if pos.len() == 1 { return Some(positional_site(node, 0)) }
+            },
+            "assert" => {
+                if msg.starts_with("expected boolean") { return Some(positional_site(node, 0)) }
+            },
             _ => (),
         }
-        native_call_error(node, name, args.named, msg)
+        None
     }
 
     fn method_error(
