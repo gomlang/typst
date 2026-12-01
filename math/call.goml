@@ -311,7 +311,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                     key
                 },
             );
-            accent_on(arg(src, args, 0, cramped(s)), mark, s)
+            accent_on(src, args, group, mark, s)
         },
         "cancel" => cancelled(arg(src, args, 0, s), src, group, s),
         "stretch" if !args.is_empty() => {
@@ -333,7 +333,7 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
         _ => {
             let accent = accent_mark(symbol(name));
             if accent != "" {
-                return accent_on(arg(src, args, 0, cramped(s)), accent, s)
+                return accent_on(src, args, group, accent, s)
             }
             let mut out = glyphs(s, symbol(name), size);
             let inner = sequence(src, group.children, s);
@@ -353,26 +353,49 @@ fn attach_point(f: Formula, s: Style) -> f64 {
     f.width / 2.0
 }
 
-fn accent_on(body: Formula, mark: string, s: Style) -> Formula {
+fn accent_on(src: string, args: Vec[parser::Node], group: parser::Node, mark: string, s: Style) -> Formula {
+    let below = bottom_accent(mark);
+    let dotless = named_text(
+        src,
+        group,
+        "dotless",
+        s.settings.get("math.accent.dotless").unwrap_or("true"),
+    )
+        == "true";
+    let style = if below {
+        s
+    } else {
+        Style { cramped: true, dotless: dotless || s.dotless, ..s }
+    };
+    let body = arg(src, args, 0, style);
     if mark == "" {
         return body
     }
     let size = points(s);
     let normalized = accent_mark(mark);
     let accent = stretch_glyph(
-        s,
+        Style { flat: !below && body.ascent > s.font.factor(7, 0.66) * size, ..s },
         if normalized == "" {
             mark
         } else {
             normalized
         },
         size,
-        body.width,
+        measure(
+            named_text(src, group, "size", s.settings.get("math.accent.size").unwrap_or("")),
+            size,
+            body.width,
+            body.width,
+        ),
         0.5 * size,
         false,
     );
     let x = attach_point(body, s) - attach_point(accent, s);
-    let y=if bottom_accent(mark) {body.descent} else {-maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size)};
+    let y = if bottom_accent(mark) {
+        body.descent
+    } else {
+        -maximum(0.0, body.ascent - s.font.factor(6, 0.45) * size)
+    };
     with_width(place(body, accent, x, y), body.width)
 }
 

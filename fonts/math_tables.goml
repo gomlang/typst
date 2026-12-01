@@ -11,6 +11,8 @@ pub struct MathFont {
     info: isize,
     variants: isize,
     ssty: Vec[isize],
+    dtls: Vec[isize],
+    flac: Vec[isize],
     dimensions_cache: HashMap[isize,(f64,f64,f64)],
 }
 
@@ -35,6 +37,8 @@ impl Face {
             face:self,
             dimensions_cache:HashMap::new(),
             ssty:feature_lookups(self,"GSUB","math","ssty"),
+            dtls:feature_lookups(self,"GSUB","math","dtls"),
+            flac:feature_lookups(self,"GSUB","math","flac"),
             constants: offset16(self,table,4),
             info: offset16(self,table,6),
             variants: offset16(self,table,8),
@@ -137,11 +141,18 @@ impl MathFont {
 }
 
 impl MathFont {
-    pub fn script_glyph(self: MathFont, id: isize, level: isize) -> isize {
-        if level < 2 { return id }
+    pub fn styled_glyph(self:MathFont,id:isize,level:isize,dotless:bool,flat:bool)->isize {
+        let mut glyph=id;
+        if dotless {glyph=self.substitute(glyph,self.dtls,0);}
+        if flat {glyph=self.substitute(glyph,self.flac,0);}
+        if level>=2 {glyph=self.substitute(glyph,self.ssty,if level>=3 {1} else {0});}
+        glyph
+    }
+
+    fn substitute(self:MathFont,id:isize,lookups:Vec[isize],alternate:isize)->isize {
         let d = self.face.data;
         let mut glyph = id;
-        for lookup in self.ssty {
+        for lookup in lookups {
             for i in 0..unsigned16(d,lookup+4) {
                 let mut sub = lookup+unsigned16(d,lookup+6+2*i);
                 let mut kind = unsigned16(d,lookup);
@@ -155,7 +166,7 @@ impl MathFont {
                 if kind==3 && unsigned16(d,sub)==1 && coverage<unsigned16(d,sub+4) {
                     let alternates=sub+unsigned16(d,sub+6+2*coverage);
                     let count=unsigned16(d,alternates);
-                    if count>0 {glyph=unsigned16(d,alternates+2+(if level>=3 && count>=2 {2} else {0}));}
+                    if count>0 {glyph=unsigned16(d,alternates+2+(if alternate==1 && count>=2 {2} else {0}));}
                     break;
                 }
             }

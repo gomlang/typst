@@ -61,7 +61,7 @@ fn assembled(s: Style, value: string, size: f64, target: f64, vertical: bool, c:
 fn stretch_glyph(s: Style, value: string, size: f64, target: f64, shortfall: f64, vertical: bool) -> Formula {
     let base = glyphs(s,value,size);
     if value=="" || size<=0.0 { return base }
-    let id = s.font.face.glyph_id(value.get(0).to_u32().to_isize());
+    let id = if base.items.len()>0 {base.items[0].glyph} else {s.font.face.glyph_id(value.get(0).to_u32().to_isize())};
     let required = target-shortfall;
     let natural = if vertical {base.ascent+base.descent} else {base.width};
     if required<=natural { return base }

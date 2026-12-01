@@ -4,6 +4,8 @@ use ecosystem::typst::parser;
 use module::fonts;
 
 struct Style {
+    dotless: bool,
+    flat: bool,
     settings: HashMap[string, string],
     cramped: bool,
     font: fonts::MathFont,
@@ -304,6 +306,8 @@ pub fn equation_styled(
         },
     };
     let style = Style {
+        dotless: false,
+        flat: false,
         settings,
         font: face.math(),
         em: size,
