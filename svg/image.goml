@@ -38,6 +38,18 @@ fn sample(data: Image, x: isize, y: isize, w: isize, h: isize) -> Sample {
     Sample {r:color.red().to_f64(),g:color.green().to_f64(),b:color.blue().to_f64(),a:color.alpha().to_f64()}
 }
 
+// Snap the image rectangle to the same quarter-pixel scan grid as vector fills.
+fn image_edge(value: f64, limit: isize) -> isize {
+    let clipped = if value < 0.0 { 0.0 } else if value > limit.to_f64() { limit.to_f64() } else { value };
+    ((clipped.to_f32().to_f64() * 256.0).try_to_isize().unwrap_or(0) + 32) >> 6
+}
+
+fn image_span(pixel: isize, start: isize, end: isize) -> isize {
+    let left = if pixel*4 > start { pixel*4 } else { start };
+    let right = if pixel*4+4 < end { pixel*4+4 } else { end };
+    right - left
+}
+
 impl Canvas {
     fn draw_image(self: Canvas, item: layout::Image, scale: f64) -> Result[(),string] {
         if item.width <= 0.0 || item.height <= 0.0 || item.clip_width <= 0.0 || item.clip_height <= 0.0 { return Ok(()) }
@@ -58,17 +70,30 @@ impl Canvas {
         let t = self.origin_y + scale * if item.y > item.clip_y {item.y} else {item.clip_y};
         let r = self.origin_x + scale * if item.x + item.width < item.clip_x + item.clip_width {item.x + item.width} else {item.clip_x + item.clip_width};
         let b = self.origin_y + scale * if item.y + item.height < item.clip_y + item.clip_height {item.y + item.height} else {item.clip_y + item.clip_height};
-        for y in clamp_coordinate(math::ceil(t - 0.5),self.height)..clamp_coordinate(math::ceil(b - 0.5),self.height) {
+        let left = image_edge(l, self.width);
+        let right = image_edge(r, self.width);
+        let top = image_edge(t, self.height);
+        let bottom = image_edge(b, self.height);
+        if left >= right || top >= bottom { return Ok(()) }
+        for y in top/4..(bottom+3)/4 {
+            let rows = image_span(y, top, bottom);
             let sy = ((y.to_f64()+0.5-self.origin_y)/scale - item.y)*h.to_f64()/item.height - 0.5;
-            for x in clamp_coordinate(math::ceil(l - 0.5),self.width)..clamp_coordinate(math::ceil(r - 0.5),self.width) {
+            for x in left/4..(right+3)/4 {
+                let columns = image_span(x, left, right);
+                let mask = 16*columns*rows - (if columns==4 && bottom >= 4*y+4 {1} else {0});
                 let sx = ((x.to_f64()+0.5-self.origin_x)/scale - item.x)*w.to_f64()/item.width - 0.5;
                 let src = sample(img,math::floor(sx+0.5).try_to_isize().unwrap_or(0),math::floor(sy+0.5).try_to_isize().unwrap_or(0),w,h);
                 let i = 3 * (y*self.width+x);
-                self.cover(i/3,src.a/255.0);
-                let keep = 1.0 - src.a/255.0;
-                self.pixels.set(i,clamp_coordinate(src.r+keep*self.pixels.get(i).to_f64()+0.5,255).to_u8());
-                self.pixels.set(i+1,clamp_coordinate(src.g+keep*self.pixels.get(i+1).to_f64()+0.5,255).to_u8());
-                self.pixels.set(i+2,clamp_coordinate(src.b+keep*self.pixels.get(i+2).to_f64()+0.5,255).to_u8());
+                let alpha = (src.a.try_to_isize().unwrap_or(0)*mask+255)>>8;
+                self.cover(i/3,alpha.to_f64()/255.0);
+                let blend = |channel:f64, dest:u8| {
+                    let foreground = (channel.try_to_isize().unwrap_or(0)*mask+255)>>8;
+                    let background = (dest.to_isize()*(255-alpha)+255)>>8;
+                    (foreground+background).to_u8()
+                };
+                self.pixels.set(i,blend(src.r,self.pixels.get(i)));
+                self.pixels.set(i+1,blend(src.g,self.pixels.get(i+1)));
+                self.pixels.set(i+2,blend(src.b,self.pixels.get(i+2)));
             }
         }
         Ok(())
