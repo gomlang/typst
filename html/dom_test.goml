@@ -221,3 +221,29 @@ fn html_math_strings_and_noncharacters() {
         testing::assert(false);
     }
 }
+
+#[test]
+fn html_math_nested_script_slots() {
+    let nested = "attach(attach(attach(a, t: 1), b: 2), t: 3, b: 4)";
+    let expected = "<msubsup><msubsup><mi>𝑎</mi><mn>2</mn><mn>1</mn></msubsup><mn>4</mn><mn>3</mn></msubsup>";
+    testing::assert_eq(
+        encode(equation_for(nested, true), false).unwrap_or("error"),
+        "<!DOCTYPE html><math>" + expected + "</math>",
+    );
+}
+
+#[test]
+fn html_math_fraction_operand_styles() {
+    let config = HashMap::new();
+    config.set("math.frac.style", "skewed");
+    for source in ["a/b", "frac(a, b)"] {
+        testing::assert_eq(
+            encode(styled_equation(source, true, config), false).unwrap_or("error"),
+            "<!DOCTYPE html><math><mi displaystyle=\"false\">𝑎</mi></math>",
+        );
+    }
+    testing::assert_eq(
+        encode(equation_for("frac(a+b, c+d)", false), false).unwrap_or("error"),
+        encode(equation_for("(a+b)/(c+d)", false), false).unwrap_or("error"),
+    );
+}

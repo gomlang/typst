@@ -271,43 +271,14 @@ fn math_children(style: MathStyle, src: string, node: parser::Node) -> Vec[Node]
     Vec::from_array([table])
 }
 
-fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
-    let base = math_node(style, src, node.children[0]);
-    let mut sub: Option[Node] = None;
-    let mut sup: Option[Node] = None;
-    let mut next = "";
-    let mut primed = false;
-    for i in 1..node.children.len() {
-        let n = node.children[i];
-        if n.kind == "Hat" || n.kind == "Underscore" {
-            next = n.kind;
-            continue
-        }
-        if skip_math(n.kind) {
-            continue
-        }
-        if n.kind == "MathPrimes" {
-            primed = next == "";
-            let prime = primes(n.end - n.start);
-            if next == "Underscore" {sub = Some(prime);} else {sup = Some(prime);}
-        } else if next == "Underscore" {
-            sub = Some(math_node(MathStyle { cramped: true, ..script_style(style) }, src, n));
-        } else {
-            let exp = math_node(script_style(style), src, n);
-            if let Some(p) = sup {
-                p.attrs.push(("form", "postfix"));
-                sup = Some(grouped(Vec::from_array([p, exp])));
-            } else {
-                sup = Some(exp);
-            }
-        }
+fn script_operand(style: MathStyle, src: string, node: parser::Node, bottom: bool) -> Node {
+    let level = script_style(style);
+    let inner = MathStyle { cramped: bottom || level.cramped, ..level };
+    let result = math_node(inner, src, node);
+    if result.tag == "mo" {
+        tune_operator(result, math_class(result), "postfix", 0, 0, true, false);
     }
-    let base_text = src.byte_slice(node.children[0].start, node.children[0].end);
-    let center = uses_limits(base, base_text, style.level == 0);
-    if center && primed {
-        return scripted(scripted(base, None, sup, false), sub, None, true)
-    }
-    scripted(base, sub, sup, center)
+    result
 }
 
 fn horizontal_fraction(top: Node, bottom: Node) -> Node {
@@ -315,6 +286,27 @@ fn horizontal_fraction(top: Node, bottom: Node) -> Node {
     slash.attrs.push(("lspace", "0em"));
     slash.attrs.push(("rspace", "0em"));
     Node { flatten_math: true, ..grouped(Vec::from_array([top, slash, bottom])) }
+}
+
+fn fraction_style(style: MathStyle, denominator: bool) -> MathStyle {
+    MathStyle {
+        level: if style.level < 3 { style.level + 1 } else { 3 },
+        cramped: denominator || style.cramped,
+        ..style,
+    }
+}
+
+fn radical_node(body: Node, index: Option[Node]) -> Node {
+    if let Some(index) = index {
+        let result = wrapped_node("mroot", body);
+        result.children.push(index);
+        return result
+    }
+    if body.tag == "mrow" && body.operator_kind == "" {
+        Node { children: body.children, ..element("msqrt") }
+    } else {
+        wrapped_node("msqrt", body)
+    }
 }
 
 fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
@@ -326,8 +318,7 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             named.set(key, value);
         }
     }
-    let script_fields: HashMap[string, Node] = HashMap::new();
-    let mut base_source = "";
+    if name == "attach" { return attach(style, src, node) }
     let outer = style;
     let sizing = explicit_size(name, style, src, node.children[1]);
     let mut style = sizing.unwrap_or(style);
@@ -354,22 +345,21 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
             let last = arg.children[arg.children.len() - 1];
             let key = src.byte_slice(first.start, first.end);
             named.set(key, src.byte_slice(last.start, last.end));
-            if name == "attach" {
-                script_fields.set(key, math_node(script_style(style), src, last));
-            }
+        }
+    }
+    let frac_mode = std::text::trim_chars(named.get("style").unwrap_or("vertical"), "#\"");
+    for arg in node.children[1].children {
+        if arg.kind == "Named" || skip_math(arg.kind) || arg.kind == "Comma" || arg.kind == "Semicolon" {
             continue
-        }
-        if skip_math(arg.kind) || arg.kind == "Comma" {
-            continue;
-        }
-        if arg.kind == "Semicolon" {
-            continue
-        }
-        if args.len() == 0 {
-            base_source = src.byte_slice(arg.start, arg.end);
         }
         let body_style = if mark != "" && !args.is_empty() {
             MathStyle { cramped: name.starts_with("under"), ..script_style(style) }
+        } else if name == "binom" || name == "frac" && frac_mode != "horizontal" {
+            fraction_style(style, !args.is_empty())
+        } else if name == "root" && args.is_empty() {
+            MathStyle { level: 3, cramped: true, ..style }
+        } else if name == "root" || name == "sqrt" {
+            MathStyle { cramped: true, ..style }
         } else {style};
         let body = math_node(body_style, src, arg);
         args.push(body);
@@ -383,19 +373,13 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
         return size_attributes(first, outer, style)
     }
     match name {
-        "sqrt" => {
-            if first.tag == "mrow" {
-                Node { children: first.children, ..element("msqrt") }
-            } else {
-                wrapped_node("msqrt", first)
-            }
-        },
+        "sqrt" => radical_node(first, None),
         "bb" | "cal" | "scr" | "frak" | "mono" | "sans" | "serif" | "bold" | "upright" | "italic" | "cancel" | "underline" | "overline" => Node {
             flatten_math: first.tag == "mrow" && first.operator_kind == "", ..first
         },
         "binom" if args.len() >= 2 => {
             let numerator = Vec::from_array([first]);
-            operator_spacing(numerator, style.level, false);
+            operator_spacing(numerator, fraction_style(style, false).level, false);
             let lower = Vec::new();
             for i in 1..args.len() {
                 if i > 1 {
@@ -403,45 +387,24 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                 }
                 lower.push(args[i]);
             }
-            operator_spacing(lower, style.level, false);
+            operator_spacing(lower, fraction_style(style, true).level, false);
             let result = wrapped_node("mfrac", first);
             result.children.push(grouped(lower));
             result.attrs.push(("linethickness", "0"));
             fence("(", Vec::from_array([result]), ")")
         },
-        "frac" | "root" if args.len() == 2 => {
-            if name == "frac"
-                && std::text::trim_chars(named.get("style").unwrap_or("vertical"), "#\"")
-                    == "horizontal" {
-                return horizontal_fraction(first, args[1])
+        "root" if args.len() == 2 => radical_node(args[1], Some(first)),
+        "frac" if args.len() == 2 => {
+            if frac_mode == "horizontal" {
+                horizontal_fraction(first, args[1])
+            } else if frac_mode == "skewed" {
+                size_attributes(first, style, fraction_style(style, false))
+            } else {
+                let result = wrapped_node("mfrac", first);
+                result.children.push(args[1]);
+                result
             }
-            let is_root = name == "root";
-            let result = wrapped_node(
-                if is_root {
-                    "mroot"
-                } else {
-                    "mfrac"
-                },
-                if is_root {
-                    args[1]
-                } else {
-                    first
-                },
-            );
-            result.children.push(
-                if is_root {
-                    first
-                } else {
-                    args[1]
-                },
-            );
-            result
         },
-        "attach" => explicit_scripts(
-            first,
-            script_fields,
-            uses_limits(first, base_source, style.level == 0),
-        ),
         "mid" => Node {operator_kind: "r", stretch_size: style.delimiter_size, ..first},
         "stretch" => Node {
             stretch_size: stretch_size(first.stretch_size, named.get("size").unwrap_or("auto")),
@@ -562,26 +525,20 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             math::styled(raw, style.variant, style.bold, "upright"),
         ),
         "MathFrac" => {
-            let horizontal = style.settings.get("math.frac.style").unwrap_or("") == "horizontal";
-            let inner = MathStyle {
-                level: if style.level < 3 {
-                    style.level + 1
-                } else {
-                    3
-                },
-                ..style,
-            };
+            let mode = style.settings.get("math.frac.style").unwrap_or("vertical");
+            let horizontal = mode == "horizontal";
             let result = element("mfrac");
             for c in n.children {
                 if !skip_math(c.kind) {
                     let arg_style = if horizontal {
                         style
-                    } else if result.children.len() == 1 {
-                        MathStyle { cramped: true, ..inner }
                     } else {
-                        inner
+                        fraction_style(style, !result.children.is_empty())
                     };
                     let mut arg = math_node(arg_style, src, c);
+                    if mode == "skewed" {
+                        return size_attributes(arg, style, arg_style)
+                    }
                     if horizontal && c.kind == "Math" && c.children.len() > 1
                         && c.children[0].kind == "LeftParen" {
                         arg = fence("(", Vec::from_array([arg]), ")");
@@ -596,26 +553,14 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             }
         },
         "MathRoot" => {
-            let inner = math_node(style, src, n.children[n.children.len() - 1]);
+            let inner = MathStyle { cramped: true, ..style };
+            let body = math_node(inner, src, n.children[n.children.len() - 1]);
             let root = src.byte_slice(n.children[0].start, n.children[0].end);
-            if root == "√" {
-                if inner.tag == "mrow" && inner.operator_kind != "f" {
-                    Node {children: inner.children, ..element("msqrt")}
-                } else {wrapped_node("msqrt", inner)}
-            } else {
-                let result = wrapped_node("mroot", inner);
-                result.children.push(
-                    token(
-                        "mn",
-                        if root == "∛" {
-                            "3"
-                        } else {
-                            "4"
-                        },
-                    ),
-                );
-                result
-            }
+            radical_node(body, match root {
+                "√" => None,
+                "∛" => Some(token("mn", "3")),
+                _ => Some(token("mn", "4")),
+            })
         },
         "MathPrimes" => primes(raw.len()),
         "MathAttach" => attach(style, src, n),
@@ -628,6 +573,7 @@ fn math_node(style: MathStyle, src: string, n: parser::Node) -> Node {
             "quad" => mspace("1em"),
             "wide" => mspace("2em"),
             "med" => mspace("0.2222em"),
+            "thick" => mspace("0.2778em"),
             "thin" => mspace("0.1667em"),
             _ => symbol_node(style, raw),
         },

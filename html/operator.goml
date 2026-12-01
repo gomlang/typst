@@ -134,7 +134,8 @@ fn tune_operator(op:Node, kind:string, initial:string, l:isize, r:isize, inert:b
     let glyph=op.children[0].value;
     let mut form=match kind {
         "b" | "r"=>"infix","d" | "c"=>"postfix","v" | "u" | "l" | "o"=>"prefix",
-        _=>if "′″‴⁗!".contains(glyph) {"postfix"} else {initial},
+        "n" if "′″‴⁗!".contains(glyph) => "postfix",
+        _ => initial,
     };
     if kind=="f" {form=initial;}
     let explicit=form!=initial;

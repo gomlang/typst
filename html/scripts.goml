@@ -1,6 +1,7 @@
 package html;
 
 use module::math;
+use module::parser;
 
 fn scripted(base: Node, lower: Option[Node], upper: Option[Node], center: bool) -> Node {
     if lower.is_none() && upper.is_none() {
@@ -83,4 +84,82 @@ fn explicit_scripts(base: Node, fields: HashMap[string, Node], limits: bool) -> 
         scripted(base, br, tr, false)
     };
     scripted(inner, b, t, true)
+}
+
+fn is_attach_call(node: parser::Node, src: string) -> bool {
+    node.kind == "MathCall" && src.byte_slice(node.children[0].start, node.children[0].end) == "attach"
+}
+
+// Collect the six independent script positions before deciding which ones
+// become limits. Each position moves inwards to its first available layer.
+fn attach(style: MathStyle, src: string, node: parser::Node) -> Node {
+    let layers: Vec[HashMap[string, parser::Node]] = Vec::new();
+    let mut base = node;
+    while base.kind == "MathAttach" || is_attach_call(base, src) {
+        let fields = HashMap::new();
+        if base.kind == "MathAttach" {
+            let mut side = "tr";
+            for i in 1..base.children.len() {
+                let child = base.children[i];
+                if child.kind == "Underscore" { side = "b"; }
+                else if child.kind == "Hat" { side = "t"; }
+                else if !skip_math(child.kind) { fields.set(side, child); }
+            }
+            base = base.children[0];
+        } else {
+            let args = base.children[1];
+            let mut body: Option[parser::Node] = None;
+            for arg in args.children {
+                if arg.kind == "Named" {
+                    let key = arg.children[0];
+                    fields.set(src.byte_slice(key.start, key.end), arg.children[arg.children.len() - 1]);
+                } else if !skip_math(arg.kind) && arg.kind != "Comma" {
+                    body = Some(arg);
+                }
+            }
+            let Some(arg) = body else { return element("mrow") };
+            base = arg;
+        }
+        layers.push(fields);
+    }
+
+    let mut result = math_node(style, src, base);
+    let queues: HashMap[string, Vec[(isize, parser::Node)]] = HashMap::new();
+    for side in ["t", "b", "tl", "tr", "bl", "br"] {
+        let queue = Vec::new();
+        for i in 0..layers.len() {
+            if let Some(part) = layers[i].get(side) { queue.push((i, part)); }
+        }
+        queues.set(side, queue);
+    }
+    let mut limits = uses_limits(result, src.byte_slice(base.start, base.end), style.level == 0);
+    for _ in 0..layers.len() {
+        let fields: HashMap[string, Node] = HashMap::new();
+        let mut top_level = -1;
+        if let Some((level, _)) = queues.get("t").unwrap_or(Vec::new()).last() { top_level = level; }
+        for side in ["t", "b", "tl", "tr", "bl", "br"] {
+            let queue = queues.get(side).unwrap_or(Vec::new());
+            if let Some((level, part)) = queue.last() {
+                // An outer prime following an inner top script must remain outside it.
+                if side == "tr" && !limits && part.kind == "MathPrimes" && top_level > level {
+                    continue
+                }
+                let _ = queue.pop();
+                fields.set(side, script_operand(style, src, part, side.starts_with("b")));
+                if side == "tr" && !limits && part.kind == "MathPrimes" {
+                    if let Some(top) = fields.get("t") {
+                        let prime = primes(part.end - part.start);
+                        let pair = Vec::from_array([prime, top]);
+                        operator_spacing(pair, script_style(style).level, false);
+                        fields.set("tr", grouped(pair));
+                        let _ = fields.remove("t");
+                    }
+                }
+            }
+        }
+        if fields.len() == 0 { break }
+        result = explicit_scripts(result, fields, limits);
+        limits = false;
+    }
+    result
 }
