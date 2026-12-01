@@ -67,6 +67,7 @@ impl Canvas {
                 let sx = ((x.to_f64()+0.5)/scale - item.x)*w.to_f64()/item.width - 0.5;
                 let src = resample(img,sx,sy,w,h,item.scaling == "pixelated");
                 let i = 3 * (y*self.width+x);
+                self.cover(i/3,src.a/255.0);
                 let keep = 1.0 - src.a/255.0;
                 self.pixels.set(i,clamp_coordinate(src.r+keep*self.pixels.get(i).to_f64()+0.5,255).to_u8());
                 self.pixels.set(i+1,clamp_coordinate(src.g+keep*self.pixels.get(i+1).to_f64()+0.5,255).to_u8());

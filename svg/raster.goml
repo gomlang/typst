@@ -62,7 +62,7 @@ fn clamp_coordinate(value: f64, max: isize) -> isize {
     value.try_to_isize().unwrap_or(0)
 }
 
-struct Canvas { width: isize, height: isize, pixels: bytes::Bytes }
+struct Canvas { width: isize, height: isize, pixels: bytes::Bytes, alpha:bytes::Bytes }
 
 fn intersections(edges: Vec[Edge], y: f64) -> Vec[Crossing] {
     let result: Vec[Crossing] = Vec::new();
@@ -105,6 +105,12 @@ impl Canvas {
         self.pixels.set(index, clamp_coordinate(result + 0.5, 255).to_u8());
     }
 
+    fn cover(self:Canvas,pixel:isize,opacity:f64)->() {
+        if self.alpha.is_empty() {return}
+        let previous=self.alpha.get(pixel).to_f64();
+        self.alpha.set(pixel,clamp_coordinate(255.0*opacity+(1.0-opacity)*previous+0.5,255).to_u8());
+    }
+
     fn paint(self: Canvas, edges: Vec[Edge], brush: Brush) -> () {
         if edges.len() == 0 { return }
         let mut left = edges[0].a.x;
@@ -140,6 +146,7 @@ impl Canvas {
                 let color=brush.sample(x.to_f64()+0.5,y.to_f64()+0.5);
                 let alpha = coverage[x - x0] * color.alpha.to_f64() / 255.0;
                 if alpha > 0.0 {
+                    self.cover(index/3,alpha);
                     self.mix(index, color.red, alpha);
                     self.mix(index + 1, color.green, alpha);
                     self.mix(index + 2, color.blue, alpha);
@@ -162,8 +169,11 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
     let height = raster_dimension(page.height * pixels_per_pt)?;
     if width > 268435456 / height { return Err("raster dimensions exceed pixel buffer capacity") }
     let pixels = bytes::Bytes::with_capacity(3 * width * height);
-    for _ in 0..3 * width * height { pixels.push(255); }
-    let canvas = Canvas { width, height, pixels };
+    let initial=if page.transparent {0} else {255};
+    for _ in 0..3 * width * height { pixels.push(initial); }
+    let alpha=bytes::Bytes::new();
+    if page.transparent {for _ in 0..width*height {alpha.push(0);}}
+    let canvas = Canvas { width, height, pixels,alpha };
     let book = fonts::FontBook::system();
     let mut image_index = 0;
     let mut shape_index = 0;
@@ -200,5 +210,5 @@ pub fn render_png(page: layout::Page, pixels_per_pt: f64) -> Result[bytes::Bytes
             x += shaped.advance * pixels_per_pt;
         }
     }
-    encode_png(width, height, pixels)
+    encode_png(width,height,pixels,alpha)
 }

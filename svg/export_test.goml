@@ -9,7 +9,7 @@ use module::layout;
 use module::values;
 
 fn test_page() -> layout::Page {
-    layout::Page { paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+    layout::Page { transparent:false,paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 
@@ -73,4 +73,20 @@ fn gradient_coordinates_produce_matching_svg_and_png() -> () {
     testing::assert(render(page).contains("<radialGradient"));
     page.paints[base.fill]=values::Gradient{kind:"conic",..gradient};
     testing::assert(render(page).contains("<pattern"));
+}
+
+#[test]
+fn transparent_page_retains_straight_alpha_png_channels() -> () {
+    let shape=layout::Shape{kind:"rect",before:0,x:0.0,y:0.0,width:1.0,height:1.0,
+        fill:"#ff000080",stroke:"none",thickness:0.0};
+    let page=layout::Page{transparent:true,shapes:Vec::from_array([shape]),rules:Vec::new(),..test_page()};
+    let png=testing::expect_ok(render_png(page,1.0),"transparent PNG");
+    testing::assert_eq(png.get(25),6);
+    testing::assert(!render(page).contains("fill=\"white\""));
+    let len=png.get(36).to_isize();
+    let limits=compress::Limits{max_input_bytes:len,max_output_bytes:34,max_work:100000,max_blocks:1000};
+    let rows=testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(png.slice(41,41+len)),limits),"IDAT");
+    testing::assert_eq(rows.get(1),255);
+    testing::assert_eq(rows.get(4),128);
+    testing::assert_eq(rows.get(8),0);
 }
