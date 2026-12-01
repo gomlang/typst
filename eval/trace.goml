@@ -4,38 +4,53 @@ use module::values::{Value, Entry};
 use module::parser::{Node};
 
 struct ExprTrace {
-    file:string,
-    kind:string,
-    start:isize,
-    end:isize,
-    record:(Value,Option[Vec[Entry]])->(),
+    file: string,
+    kind: string,
+    start: isize,
+    end: isize,
+    record: (Value, Option[Vec[Entry]]) -> (),
 }
 
 impl Vm {
-    pub fn tracing(self:Vm,file:string,node:Node,record:(Value,Option[Vec[Entry]])->())->Vm {
-        Vm {expr_trace:Some(ExprTrace{file,kind:node.kind,start:node.start,end:node.end,record}),..self}
+    pub fn tracing(self: Vm, file: string, node: Node, record: (Value, Option[Vec[Entry]]) -> ()) -> Vm {
+        Vm {
+            expr_trace: Some(
+                ExprTrace { file, kind: node.kind, start: node.start, end: node.end, record },
+            ),
+            ..self,
+        }
     }
 
-    fn expr(self:Vm,source:string,node:Node)->Result[Value,Error] {
-        let result=self.eval_expression(source,node);
-        if let Some(trace)=self.expr_trace {
-            if self.origin==trace.file && node.start==trace.start && node.end==trace.end && node.kind==trace.kind {
-                if let Ok(value)=result {
-                    let styles=Vec::new();
-                    for (key,v) in self.styles.entries() {styles.push(Entry{key,value:v});}
-                    let record=trace.record;
-                    record(value,if self.has_context {Some(styles)} else {None});
+    fn expr(self: Vm, source: string, node: Node) -> Result[Value, Error] {
+        let result = self.eval_expression(source, node);
+        if let Some(trace) = self.expr_trace {
+            if self.origin == trace.file && node.start == trace.start && node.end == trace.end
+                && node.kind == trace.kind {
+                if let Ok(value) = result {
+                    let styles = Vec::new();
+                    for (key, v) in self.styles.entries() {
+                        styles.push(Entry { key, value: v });
+                    }
+                    let record = trace.record;
+                    record(
+                        value,
+                        if self.has_context {
+                            Some(styles)
+                        } else {
+                            None
+                        },
+                    );
                 }
             }
         }
         result
     }
 
-    pub fn analysis_import(self:Vm,from:string,path:string)->Result[Value,Error] {
-        self.load(module_node(),from,path).map(|m|m.module)
+    pub fn analysis_import(self: Vm, from: string, path: string) -> Result[Value, Error] {
+        self.load(module_node(), from, path).map(|m| m.module)
     }
 }
 
-fn module_node()->Node {
-    Node {kind:"Str",start:0,end:0,message:"",children:Vec::new()}
+fn module_node() -> Node {
+    Node { kind: "Str", start: 0, end: 0, message: "", children: Vec::new() }
 }

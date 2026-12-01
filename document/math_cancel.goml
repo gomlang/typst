@@ -6,55 +6,92 @@ use module::math;
 use module::fonts;
 use module::parser::{Node};
 use module::values;
-use module::values::{Value,Entry,Element};
+use module::values::{Value, Entry, Element};
 use std::math::complex;
 
-fn record_cancel_source(vm:eval::Vm,src:string,group:Node,value:Value) {
-    let Value::Content(items)=value else {return};
-    if items.len()!=1 {return}
-    let elem=items[0];
-    let Some(callback)=values::lookup(elem.fields,"angle") else {return};
-    match callback { Value::Func(_)|Value::Builtin(_)|Value::PluginFunc(_)=>(), _=>return }
-    let mut site=group;
-    let mut body="";
+fn record_cancel_source(vm: eval::Vm, src: string, group: Node, body: string, value: Value) {
+    let Value::Content(items) = value else {
+        return
+    };
+    if items.len() != 1 {
+        return
+    }
+    let elem = items[0];
+    let Some(callback) = values::lookup(elem.fields, "angle") else {
+        return
+    };
+    match callback {
+        Value::Func(_) | Value::Builtin(_) | Value::PluginFunc(_) => (),
+        _ => return,
+    }
+    let mut site = group;
     for child in group.children {
-        if child.kind=="Named" && child.children.len()>2 && spelling(src,child.children[0])=="angle" {
-            site=child.children[child.children.len()-1];
-        } else if child.kind!="Named" && !math_punctuation(child.kind) && !spaces(child.kind) && child.kind!="Comma" && body=="" {
-            body=spelling(src,child);
+        if child.kind == "Named" && child.children.len() > 2
+            && spelling(src, child.children[0]) == "angle" {
+            site = child.children[child.children.len() - 1];
         }
     }
-    values::insert_entry(elem.fields,"__site.math.cancel.angle",vm.source_span(site).value);
-    if body!="" {values::insert_entry(elem.fields,"__site.math.cancel.body",Value::Str(body));}
+    values::insert_entry(elem.fields, "__site.math.cancel.angle", vm.source_span(site).value);
+    if body != "" {
+        values::insert_entry(elem.fields, "__site.math.cancel.body", Value::Str(body));
+    }
 }
 
-fn resolve_cancel_angle(ctx:MathContext,element:Element,fields:Vec[Entry],body_changed:bool)->Result[bool,eval::Error] {
-    let Some(callback)=values::lookup(fields,"angle") else {return Ok(false)};
-    match callback { Value::Func(_)|Value::Builtin(_)|Value::PluginFunc(_)=>(), _=>return Ok(false) }
-    let contents=values::lookup(fields,"body").unwrap_or(Value::Content(element.children));
-    let body=if body_changed {library::math_source(contents)} else {match values::lookup(fields,"__site.math.cancel.body") {
-        Some(Value::Str(raw))=>raw,_=>library::math_source(contents),
-    }};
-    let mut site=span_for(ctx.origin);
-    let mut vm=ctx.vm.contextual().styled(ctx.styles);
-    if let Some(Value::Array(parts))=values::lookup(fields,"__site.math.cancel.angle") {
-        if parts.len()>=3 {
-            if let (Value::Str(file),Value::Int(a),Value::Int(b))=(parts[0],parts[1],parts[2]) {
-                vm=vm.at_origin(file);
-                site=Node{start:a.to_isize(),end:b.to_isize(),..site};
+fn resolve_cancel_angle(ctx: MathContext, element: Element, fields: Vec[Entry], body_changed: bool) -> Result[
+    bool,
+    eval::Error,
+] {
+    let Some(callback) = values::lookup(fields, "angle") else {
+        return Ok(false)
+    };
+    match callback {
+        Value::Func(_) | Value::Builtin(_) | Value::PluginFunc(_) => (),
+        _ => return Ok(false),
+    }
+    let contents = values::lookup(fields, "body").unwrap_or(Value::Content(element.children));
+    let body = if body_changed {
+        library::math_source(contents)
+    } else {
+        match values::lookup(fields, "__site.math.cancel.body") {
+            Some(Value::Str(raw)) => raw,
+            _ => library::math_source(contents),
+        }
+    };
+    let mut site = span_for(ctx.origin);
+    let mut vm = ctx.vm.contextual().styled(ctx.styles);
+    if let Some(Value::Array(parts)) = values::lookup(fields, "__site.math.cancel.angle") {
+        if parts.len() >= 3 {
+            if let (Value::Str(file), Value::Int(a), Value::Int(b)) = (parts[0], parts[1], parts[2]) {
+                vm = vm.at_origin(file);
+                site = Node { start: a.to_isize(), end: b.to_isize(), ..site };
             }
         }
     }
-    let settings=HashMap::new();
-    for field in ctx.styles {settings.set(field.key,scalar(field.value));}
-    let display=attribute(ctx.origin,"block","false")=="true";
-    if !settings.contains("math.equation.size") && !display {settings.set("math.equation.size","text");}
-    let font=fonts::FontBook::system().math_face();
-    let size=match vm.style_value("text.size") {Some(Value::Length(pt,em))=>pt+11.0*em,_=>11.0};
-    let frame=math::equation_styled(font,body,size,true,settings);
-    let diagonal=Value::Angle(complex::atan2(frame.width,frame.ascent+frame.descent));
-    let angle=vm.invoke(site,callback,Vec::from_array([diagonal]),Vec::new())?;
-    let Value::Angle(_) = angle else {return Err(eval::diagnostic(site.start,site.end,"expected angle, found "+values::describe_type(angle)))};
-    values::insert_entry(fields,"angle",angle);
+    let settings = HashMap::new();
+    for field in ctx.styles {
+        settings.set(field.key, scalar(field.value));
+    }
+    let display = attribute(ctx.origin, "block", "false") == "true";
+    if !settings.contains("math.equation.size") && !display {
+        settings.set("math.equation.size", "text");
+    }
+    let font = fonts::FontBook::system().math_face();
+    let size = match vm.style_value("text.size") {
+        Some(Value::Length(pt, em)) => pt + 11.0 * em,
+        _ => 11.0,
+    };
+    let frame = math::equation_styled(font, body, size, true, settings);
+    let diagonal = Value::Angle(complex::atan2(frame.width, frame.ascent + frame.descent));
+    let angle = vm.invoke(site, callback, Vec::from_array([diagonal]), Vec::new())?;
+    let Value::Angle(_) = angle else {
+        return Err(
+            eval::diagnostic(
+                site.start,
+                site.end,
+                "expected angle, found " + values::describe_type(angle),
+            ),
+        )
+    };
+    values::insert_entry(fields, "angle", angle);
     Ok(true)
 }

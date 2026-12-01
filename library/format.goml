@@ -36,6 +36,12 @@ pub fn has_feature(feature: string) -> bool {
     false
 }
 
+pub fn global_feature(name:string)->string {
+    if name=="asset" {return "bundle"}
+    if name=="html" {return "html"}
+    ""
+}
+
 pub fn format_feature(name: string) -> string {
     if name == "asset" || name == "bundle" {
         return "bundle"

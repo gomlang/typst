@@ -133,6 +133,7 @@ pub struct Vm {
     query: Option[Query],
     query_trace: Option[(Vm,Node,Value,Value)->()],
     inspect: Option[Introspect],
+    inspect_site: Option[(Vm,Node)->()],
     styles: HashMap[string, Value],
     has_context: bool,
     imports: HashMap[string, Loaded],
@@ -165,6 +166,7 @@ impl Vm {
             query: None,
             query_trace:None,
             inspect: None,
+            inspect_site: None,
             styles: HashMap::new(),
             has_context: false,
             imports: HashMap::new(),
@@ -306,7 +308,7 @@ impl Vm {
                 return Result::Ok(v)
             }
         }
-        let feature=library::format_feature(name);
+        let feature=library::global_feature(name);
         if feature!="" && !library::has_feature(feature) {
             return Err(gated_error(node.start,node.end,"access variable",name,feature))
         }

@@ -266,6 +266,7 @@ fn math_expr(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Erro
 }
 
 struct MathArguments {
+    first_source:string,
     content: Vec[Element],
     pos: Vec[Value],
     named: Vec[Entry],
@@ -304,6 +305,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
     let named = Vec::new();
     let tokens = Vec::new();
     let mut embedded = false;
+    let mut first_source="";
     let mut embedded_end = -1;
     for child in args.children {
         let k = child.kind;
@@ -323,7 +325,9 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
                 }
             }
             embedded_end = child.end;
-            tokens.push(library::math_source(value));
+            let rendered=library::math_source(value);
+            if first_source=="" {first_source=rendered;}
+            tokens.push(rendered);
             embedded = false;
             continue;
         }
@@ -414,6 +418,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
         } else {
             let v = math_expr(vm, src, child)?;
             row.push(v.value);
+            if first_source=="" {first_source=v.source;}
             tokens.push(v.source);
             if !callable {
                 for elem in math_elements(v.value) {
@@ -431,7 +436,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callable: bool) -> Resu
             pos.push(v);
         }
     }
-    Ok(MathArguments { content, pos, named, source: tokens.join("") })
+    Ok(MathArguments { first_source, content, pos, named, source: tokens.join("") })
 }
 
 fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
@@ -506,7 +511,7 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
             let rendered = vm.invoke(n, v, args.pos, args.named)?;
-            if builtin=="math.cancel" {record_cancel_source(vm,src,n.children[1],rendered);}
+            if builtin=="math.cancel" {record_cancel_source(vm,src,n.children[1],args.first_source,rendered);}
             let mut source=builtin.byte_slice(5, builtin.byte_len()) + args.source;
             if builtin=="math.mat" {
                 for child in n.children[1].children {

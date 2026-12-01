@@ -236,6 +236,7 @@ impl Vm {
                 }
                 Ok(Value::Str(self.target))
             },
+            "__test-lines" => self.fixture_lines(node,pos,named),
             "__test" | "__test-repr" => {
                 if pos.len()!=2 || !named.is_empty() {return Err(error(node,"expected two arguments"))}
                 let lhs=values::repr(pos[0]);
@@ -307,7 +308,7 @@ impl Vm {
             }
             native_call_error(node, name, named, message)
         })?;
-        if name=="grid" || name=="table" || name=="outline" {
+        if name=="grid" || name=="table" || name=="outline" || name=="math.cancel" {
             if let Value::Content(elements)=value {
                 for field in named {
                     if let Value::Func(_) = field.value {
