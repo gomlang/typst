@@ -82,10 +82,14 @@ fn collect_configuration(nodes:Vec[Content], shell:Content, target:string, insid
             result.push(n);
             continue;
         }
-        let transparent = n.kind=="sequence";
+        let styled=text_wrapper(n);
+        let transparent=n.kind=="sequence" || styled;
+        let lift=transparent && interrupts_text(n.children);
         if !transparent && !invisible(n) && n.kind!="space" && n.kind!="parbreak" {started.set(true);}
         let children=collect_configuration(n.children,shell,target,inside || !transparent,started)?;
-        result.push(Content {children,..n});
+        if lift {
+            lift_text_style(n,children,result);
+        } else {result.push(Content {children,..n});}
     }
     Ok(result)
 }

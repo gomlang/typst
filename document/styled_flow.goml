@@ -1,0 +1,33 @@
+package document;
+
+use module::values;
+
+fn text_wrapper(n:Content)->bool {
+    n.kind=="text" && n.text=="" && n.children.len()>0
+}
+
+fn interrupts_text(nodes:Vec[Content])->bool {
+    for n in nodes {
+        if n.kind=="parbreak" || block_node(n) {return true;}
+        if (n.kind=="sequence" || text_wrapper(n)) && interrupts_text(n.children){return true;}
+    }
+    false
+}
+
+fn lift_text_style(n:Content,children:Vec[Content],out:Vec[Content]) {
+    if let Some(anchor)=preserved_tag(n,Vec::new()){out.push(anchor);}
+    let styles=Styles::new();
+    for f in n.fields {
+        if f.key=="label" || f.key=="body" || f.key=="text" || f.key.starts_with("__"){continue;}
+        let key=if f.key.contains("."){f.key}else{"text."+f.key};
+        styles.typed.set(key,f.value);
+        styles.attrs.set(key,scalar(f.value));
+    }
+    for (key,value) in n.attrs.entries() {
+        if key.contains(".") && !styles.attrs.contains(key){styles.attrs.set(key,value);}
+    }
+    for child in children {
+        apply_outer_style(child,styles);
+        out.push(child);
+    }
+}
