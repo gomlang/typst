@@ -53,6 +53,8 @@ fn coordinates_and_unicode_scalars() -> () {
 #[test]
 fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
+        source_start: 0,
+        source_end: 5,
         text: "Title",
         x: 20.0,
         y: 30.0,
@@ -62,6 +64,8 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         italic: false,
         mono: false,
         math: false,
+        math_glyph: 0,
+        rtl: false,
         fill: "#000000",
         link: "",
     };
@@ -139,4 +143,20 @@ fn repeated_images_share_program_but_keep_separate_tags() {
     testing::assert(bytes::find(result, alt) != bytes::rfind(result, alt));
     testing::assert(bytes::contains(result, b"/Predictor 15".as_slice()));
     testing::assert(bytes::contains(result, b"/XYZ 4 52 null".as_slice()));
+}
+
+#[test]
+fn explicit_document_date_precedes_cli_timestamp() {
+    let attrs: HashMap[string, string] = HashMap::new();
+    testing::assert_ok(creation_time(attrs, Some(0)));
+    testing::assert(
+        creation_date(attrs) == Option::Some(("D:19700101000000Z", "1970-01-01T00:00:00Z")),
+    );
+    attrs.set("document.date", "custom");
+    attrs.set("document.date.year", "2000");
+    attrs.set("document.date.month", "2");
+    attrs.set("document.date.day", "29");
+    testing::assert(creation_date(attrs) == Option::Some(("D:20000229", "2000-02-29")));
+    attrs.set("document.date", "none");
+    testing::assert(creation_date(attrs).is_none());
 }

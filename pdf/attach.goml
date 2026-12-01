@@ -82,7 +82,11 @@ fn collect_files(node: document::Content, files: HashMap[string, Attachment]) ->
     Ok(())
 }
 
-fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> (string, string) {
+fn embedded_files(
+    writer: Writer,
+    files: HashMap[string, Attachment],
+    attrs: HashMap[string, string],
+) -> (string, string) {
     if files.len() == 0 {
         return ("", "")
     }
@@ -91,6 +95,10 @@ fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> (string
         keys.push(key);
     }
     collections::sort(keys);
+    let date = match creation_date(attrs) {
+        Some((when, _)) => f"/ModDate ({when})",
+        None => "",
+    };
     let names = text::StringBuilder::new();
     let refs = text::StringBuilder::new();
     for key in keys {
@@ -101,7 +109,7 @@ fn embedded_files(writer: Writer, files: HashMap[string, Attachment]) -> (string
                 ""
             };
             let stream = writer.stream(
-                f"/Type /EmbeddedFile {mime} /Params << /Size {file.data.len()} >>",
+                f"/Type /EmbeddedFile {mime} /Params << /Size {file.data.len()} {date} >>",
                 file.data,
             );
             let desc = if file.description == "" {

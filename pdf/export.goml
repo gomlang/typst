@@ -65,14 +65,14 @@ fn write_run(
     run: layout::TextRun,
     height: f64,
 ) -> () {
-    if run.text == "" {
+    if run.text == "" && run.math_glyph == 0 {
         return
     }
     let size = real(run.size);
     let shaped = if run.math {
-        fonts_used.book.shape_face(fonts_used.book.math_face(), run.text, run.size)
+        fonts_used.book.shape_math(run.text, run.size, run.math_glyph)
     } else {
-        fonts_used.book.shape(run.text, run.size, run.bold, run.italic, run.mono)
+        fonts_used.book.shape_direction(run.text, run.size, run.bold, run.italic, run.mono, run.rtl)
     };
     let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
     if styled {
@@ -89,6 +89,10 @@ fn write_run(
             },
             255,
         );
+    }
+    let actual = run.rtl || run.text == "";
+    if actual {
+        commands.write_line(f"/Span << /ActualText {pdf_text(run.text)} >> BDC");
     }
     commands.write_line("BT");
     let mut x = run.x;
@@ -107,6 +111,9 @@ fn write_run(
         x += glyph.advance;
     }
     commands.write_line("ET");
+    if actual {
+        commands.write_line("EMC");
+    }
     if styled {
         commands.write_line("Q");
     }
@@ -209,7 +216,7 @@ fn export_with_settings(
         tree,
         f"<< /Type /Pages /Count {pages.len()} /Kids [{kids.finish()}] /Resources {resources_id} 0 R >>",
     );
-    let (files_tree, associated) = embedded_files(writer, files);
+    let (files_tree, associated) = embedded_files(writer, files, attrs);
     let dest_tree = named_destinations(writer, targets);
     let names = if files_tree == "" && dest_tree == "" {
         ""

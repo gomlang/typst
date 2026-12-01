@@ -1,0 +1,123 @@
+package pdf;
+
+use ecosystem::datetime;
+use std::env;
+use std::fs;
+use std::num;
+use std::text;
+
+fn zone_file(path: string) -> Result[datetime::TimeZone, string] {
+    let data = fs::read_bytes_structured(path).map_err(|e| e.to_string())?;
+    datetime::TimeZone::from_tzif("local", data).map_err(|e| e.to_string())
+}
+
+fn local_offset(instant: datetime::UtcInstant) -> isize {
+    let zone = match env::var_structured("TZ") {
+        Ok(name) if name != "" => {
+            let name = text::cut_prefix(name, ":").unwrap_or(name);
+            if name.starts_with("/") {
+                zone_file(name)
+            } else {
+                match datetime::TimeZone::load(name) {
+                    Ok(z) => Ok(z),
+                    Err(_) => datetime::TimeZone::from_posix(name, name).map_err(|e| e.to_string()),
+                }
+            }
+        },
+        Ok(_) => return 0,
+        Err(_) => zone_file("/etc/localtime"),
+    };
+    let Ok(zone) = zone else {
+        return 0
+    };
+    match zone.offset_at(instant) {
+        Ok(info) => info.offset.seconds() / 60,
+        Err(_) => 0,
+    }
+}
+
+pub fn creation_time(attrs: HashMap[string, string], timestamp: Option[i64]) -> Result[(), string] {
+    let (instant, offset) = match timestamp {
+        Some(seconds) => (
+            datetime::UtcInstant::new(seconds, 0).map_err(|_| "creation timestamp is out of range")?,
+            0,
+        ),
+        None => {
+            let now = datetime::UtcInstant::now();
+            (now, local_offset(now))
+        },
+    };
+    let offset_value = datetime::Offset::from_seconds(offset * 60).map_err(|e| e.to_string())?;
+    let stamp = instant.with_offset(offset_value).map_err(|e| e.to_string())?.local();
+    let date = stamp.date();
+    let time = stamp.time();
+    for (key, value) in[
+        ("year", date.year()),
+        ("month", date.month()),
+        ("day", date.day()),
+        ("hour", time.hour()),
+        ("minute", time.minute()),
+        ("second", time.second()),
+        ("offset", offset),
+    ] {
+        attrs.set("pdf.timestamp." + key, value.to_string());
+    }
+    Ok(())
+}
+
+fn digits(value: string, width: isize) -> string {
+    text::repeat("0", width - value.byte_len()) + value
+}
+
+fn creation_date(attrs: HashMap[string, string]) -> Option[(string, string)] {
+    let setting = attrs.get("document.date").unwrap_or("auto");
+    if setting == "none" {
+        return None
+    }
+    let prefix = if setting == "auto" {
+        "pdf.timestamp."
+    } else {
+        "document.date."
+    };
+    let Some(year) = attrs.get(prefix + "year") else {
+        return None
+    };
+    if year.starts_with("-") || year.len() > 4 {
+        return None
+    }
+    let month = digits(attrs.get(prefix + "month").unwrap_or("1"), 2);
+    let day = digits(attrs.get(prefix + "day").unwrap_or("1"), 2);
+    let year = digits(year, 4);
+    let mut pdf = f"D:{year}{month}{day}";
+    let mut xmp = f"{year}-{month}-{day}";
+    if let Some(hour) = attrs.get(prefix + "hour") {
+        let h = digits(hour, 2);
+        let m = digits(attrs.get(prefix + "minute").unwrap_or("0"), 2);
+        let s = digits(attrs.get(prefix + "second").unwrap_or("0"), 2);
+        pdf += h + m + s;
+        xmp += f"T{h}:{m}:{s}";
+        if let Some(offset) = attrs.get(prefix + "offset") {
+            let minutes = num::parse_int_structured(offset).unwrap_or(0);
+            if minutes == 0 {
+                pdf += "Z";
+                xmp += "Z";
+            } else {
+                let sign = if minutes < 0 {
+                    "-"
+                } else {
+                    "+"
+                };
+                let absolute = if minutes < 0 {
+                    -minutes
+                } else {
+                    minutes
+                };
+                let hh = digits((absolute / 60).to_string(), 2);
+                let mm = digits((absolute % 60).to_string(), 2);
+                pdf += f"{sign}{hh}'{mm}'";
+                xmp += f"{sign}{hh}:{mm}";
+            }
+        }
+    }
+    Some((pdf, xmp))
+}
