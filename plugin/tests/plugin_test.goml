@@ -20,7 +20,9 @@ fn memory_plugin() -> Vec[byte] {
 #[test]
 fn wasm_exports_and_immutable_transitions() -> () {
     let vm = eval::Vm::new();
-    vm.define("base", testing::expect_ok(plugin::load(memory_plugin()), "load"));
+    let base = testing::expect_ok(plugin::load(memory_plugin()), "load");
+    testing::assert_eq(values::repr(base), "<module>");
+    vm.define("base", base);
     let input = "let p = plugin.transition(base.set, bytes((42,))); (base.get(), p.get(), p == plugin.transition(base.set, bytes((42,))), p == plugin.transition(base.set, bytes((43,))))";
     let result = testing::expect_ok(vm.eval(input, parser::parse_code(input)), "run");
     let expected = values::Value::Array(

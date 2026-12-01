@@ -287,7 +287,7 @@ pub fn repr(v: Value) -> string {
         Value::PluginFunc(f) => f.get().name,
         Value::Builtin(s) => s,
         Value::Selector(s, es) => f"{s}.where{repr(Value::Dict(es))}",
-        Value::Module(m) => "<module " + m.get().name + ">",
+        Value::Module(m) => if m.get().name == "" { "<module>" } else { "<module " + m.get().name + ">" },
         Value::Args(items) => arguments_repr(items),
         Value::Func(f) => if f.name=="" {"(..) => .."} else {f.name},
         Value::Length(p, e) => length_repr(p, e),
