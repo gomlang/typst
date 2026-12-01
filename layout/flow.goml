@@ -2,6 +2,7 @@ package layout;
 
 use module::document;
 use module::fonts;
+use module::values;
 use module::hyphenation;
 use std::num::{ToFloat};
 use std::num;
@@ -649,7 +650,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
     }
     match node.kind {
         "pdf.attach" | "metadata" | "context.anchor" | "state.update" | "counter.update" | "counter.step" => {
-            let label = attr(node, "label", "");
+            let label = attr(node, "label", attr(node, "outline-id", ""));
             if label != "" {
                 flow.page.get().anchors.push(
                     Anchor { label, x: flow.left() + indent, y: flow.cursor.get() },
@@ -758,7 +759,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                         child.end,
                     ),
                 );
-                let indent = indent + max_length(0.0, (level - 1).to_f64()) * style.size * 1.2;
+                let offset = match values::lookup(child.fields, "indent") {
+                    Some(values::Value::Auto) | None => max_length(0.0, (level - 1).to_f64()) * style.size * 1.2,
+                    Some(length) => path_length(length,style.size,style.available),
+                };
+                let indent = indent + offset;
                 paragraph(
                     flow,
                     document::Content { kind: "par", children, ..child },

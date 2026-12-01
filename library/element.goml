@@ -33,6 +33,16 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         values::insert_entry(fields,"key",Value::Label(key));
         return Ok(Value::Content(Vec::from_array([Element{name:name,text:"",fields:fields,children:Vec::new()}])))
     }
+    if name == "outline.entry" {
+        arity(args,2,2)?;
+        let Value::Int(level)=args[0] else {return Err(expected("integer",args[0]))};
+        if level < 1 {return Err("number must be positive")}
+        let element = Value::Content(children_of(args[1])?);
+        let fields=named.copy();
+        values::insert_entry(fields,"level",args[0]);
+        values::insert_entry(fields,"element",element);
+        return Ok(Value::Content(Vec::from_array([Element{name, fields, text:"",children:Vec::new()}])))
+    }
     if name == "footnote" {
         arity(args, 1, 1)?;
         if let Value::Label(_) = args[0] {

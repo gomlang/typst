@@ -119,7 +119,7 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             let field = if (target=="bibliography" || target=="cite") && field.key=="style" {
                 values::Entry {value:vm.citation_style_source(span, field.value)?, ..field}
             } else {field};
-            if target=="grid" || target=="table" {
+            if target=="grid" || target=="table" || target=="outline" {
                 if let values::Value::Func(_) = field.value {
                     styles.typed.set("__site."+target+"."+field.key, vm.source_span(span).value);
                 }

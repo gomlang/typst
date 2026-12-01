@@ -226,18 +226,26 @@ fn footnote_reference(node:Content,index:RefIndex,label:string)->Result[Content,
     Ok(Content{kind:"footnote",text:"",fields,children:Vec::new(),..node})
 }
 
+fn lookup_target(node: Content, index: RefIndex, label: string) -> Result[Content, eval::Error] {
+    let target = index.labels.get(label).ok_or(at(node, f"label `<{label}>` does not exist in the document"))?;
+    if index.duplicates.contains(label) {
+        return Err(at(node, f"label `<{label}>` occurs multiple times in the document"))
+    }
+    Ok(target)
+}
+
 fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, eval::Error] {
     if node.kind=="footnote" {
         if let Some(values::Value::Label(body))=values::lookup(node.fields,"body"){return footnote_reference(node,index,body);}
     }
+    if node.kind == "link" {
+        if let Some(values::Value::Label(label)) = values::lookup(node.fields, "dest") {
+            let _ = lookup_target(node, index, label)?;
+        }
+    }
     if node.kind == "ref" {
         let label = attribute(node, "target", node.text);
-        let target = index.labels.get(label).ok_or(
-            at(node, f"label `<{label}>` does not exist in the document"),
-        )?;
-        if index.duplicates.contains(label) {
-            return Err(at(node, f"label `<{label}>` occurs multiple times in the document"));
-        }
+        let target = lookup_target(node, index, label)?;
         if node_property(node, "form", "normal") == "page" {
             let Some(values::Value::Location(path)) = values::lookup(target.fields, "__location") else {
                 return Err(at(node, "element has no page location"));

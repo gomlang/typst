@@ -5,11 +5,47 @@ use module::values;
 use module::values::{Value};
 use std::num;
 
+fn outlineable(kind: string) -> bool {
+    kind == "heading" || kind == "figure" || kind == "equation"
+}
+
+fn entry_indent(vm: eval::Vm, node: Content, depth: isize) -> Result[Value, eval::Error] {
+    let setting = values::lookup(node.fields, "indent").unwrap_or(
+        values::lookup(node.fields, "outline.indent").unwrap_or(Value::Auto),
+    );
+    let site = grid_setting_site(node, "indent");
+    let n = Value::Int(depth.to_i64());
+    let indent = match setting {
+        Value::Auto => return Ok(Value::Auto),
+        Value::Func(_) | Value::Builtin(_) => vm.invoke(
+            site,
+            setting,
+            Vec::from_array([n]),
+            Vec::new(),
+        ).map_err(|e| vm.trace_error(e, span_for(node), "while processing entry element"))?,
+        _ => values::binary("*", setting, n).map_err(|m| at(node, m))?,
+    };
+    match indent {
+        Value::Length(_, _) | Value::Relative(_, _, _) | Value::Ratio(_) => Ok(indent),
+        _ => Err(
+            eval::diagnostic(
+                site.start,
+                site.end,
+                "expected relative length, found " + values::describe_type(indent),
+            ),
+        ),
+    }
+}
+
 fn navigation_nodes(node: Content, items: Vec[Content]) -> () {
+    if let Some(original) = tag_content(node) {
+        items.push(original);
+        return ()
+    }
     if node.kind == "outline" {
         return ()
     }
-    if node.kind == "heading" || node.kind == "figure" || node.kind == "equation" {
+    if locatable(node.kind) || node.attrs.contains("label") {
         items.push(node);
     }
     for child in node.children {
@@ -30,6 +66,40 @@ fn nav_body(
             return Err(at(node, "document title was not set"))
         }
         return Ok(Content { children: Vec::from_array([leaf(title, node)]), ..node })
+    }
+    if node.kind == "footnote.entry" && timeline.paged {
+        let e = at(node, "footnote entry must have a location");
+        e.hints.push(
+            eval::Diagnostic {
+                start: node.start,
+                end: node.end,
+                message: "try using a query or a show rule to customize the footnote instead",
+            },
+        );
+        return Err(e)
+    }
+    if node.kind == "outline.entry" {
+        if let Some(Value::Content(body)) = values::lookup(node.fields, "element") {
+            let kind = if body.len() == 1 {
+                body[0].name
+            } else {
+                "sequence"
+            };
+            if !outlineable(kind) {
+                return Err(at(node, "cannot outline " + kind))
+            }
+            if values::lookup(body[0].fields, "__location").is_none() {
+                let e = at(node, kind + " must have a location");
+                e.hints.push(
+                    eval::Diagnostic {
+                        start: node.start,
+                        end: node.end,
+                        message: "try using a show rule to customize the outline.entry instead",
+                    },
+                );
+                return Err(e)
+            }
+        }
     }
     if node.kind == "outline" {
         let selector = values::lookup(node.fields, "target").unwrap_or(Value::Builtin("heading"));
@@ -59,20 +129,34 @@ fn nav_body(
             h.attrs.set("outlined", "false");
             children.push(h);
         }
-        let parents:Vec[isize]=Vec::new();
+        let parents: Vec[isize] = Vec::new();
+        let mut ordinal = 0;
         for i in 0..items.len() {
             let item = items[i];
+            if outlineable(item.kind) {
+                ordinal += 1;
+            }
+            if let Value::Builtin(name) = selector {
+                if name != item.kind && !(name == "math.equation" && item.kind == "equation") {
+                    continue
+                }
+            }
             let e = query_elements(Vec::from_array([item]))[0];
             if !matches(e, selector).map_err(|m| at(node, m))? {
                 continue
             }
+            if !outlineable(item.kind) {
+                return Err(at(node, "cannot outline " + item.kind))
+            }
             let level = num::parse_int_structured(attribute(item, "depth", "1")).unwrap_or(1);
-            while !parents.is_empty() && parents[parents.len()-1]>=level {let _=parents.pop();}
-            if node_property(item,"outlined","true")=="false" || level > max_level {
+            while !parents.is_empty() && parents[parents.len() - 1] >= level {
+                let _ = parents.pop();
+            }
+            if node_property(item, "outlined", "true") == "false" || level > max_level {
                 continue
             }
             parents.push(level);
-            let token = attribute(item, "label", "outline-" + (i + 1).to_string());
+            let token = attribute(item, "label", "outline-" + ordinal.to_string());
             item.attrs.set("outline-id", token);
             let kids = if item.kind == "figure" {
                 figure_caption(item).children
@@ -80,7 +164,15 @@ fn nav_body(
                 item.children.copy()
             };
             let entry = content("outline.entry", "", kids, node.start, node.end);
-            entry.attrs.set("tree-level",parents.len().to_string());
+            values::insert_entry(entry.fields, "element", Value::Content(Vec::from_array([e])));
+            if timeline.paged {
+                values::insert_entry(
+                    entry.fields,
+                    "indent",
+                    entry_indent(timeline.vm, node, level - 1)?,
+                );
+            }
+            entry.attrs.set("tree-level", parents.len().to_string());
             entry.attrs.set("level", level.to_string());
             entry.attrs.set("target", token);
             let mut prefix = attribute(item, "number", "");
