@@ -252,7 +252,13 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
         }
         if !after {
             selector = show_selector(vm.eval(source, c)?, false).map_err(
-                |s| eval::diagnostic(c.start, c.end, s),
+                |s| {
+                    let err = eval::diagnostic(c.start, c.end, s);
+                    if s == "this selector cannot currently be used with show" {
+                        return err.with_hint("support for this is planned for the future")
+                    }
+                    err
+                },
             )?;
             let msg = match selector {
                 values::Value::Builtin(name) if !library::element_function(name) => "only element functions can be used as selectors",
@@ -265,7 +271,7 @@ fn read_recipe(vm: eval::Vm, source: string, rule: parser::Node) -> Result[Recip
                     + values::describe_type(selector),
             };
             if msg != "" {
-                return Err(eval::diagnostic(c.start, c.end, msg));
+                return Err(vm.hint_if_shadowed(source, c, eval::diagnostic(c.start, c.end, msg)));
             }
             continue;
         }

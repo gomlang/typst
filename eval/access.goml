@@ -191,9 +191,10 @@ fn mutable_slot(old: Value, step: Step, create: bool) -> Result[Slot, Error] {
                 let message = match old {
                     Value::Symbol(_) | Value::Content(_) | Value::Module(_) | Value::Func(_) | Value::PluginFunc(_) | Value::Builtin(_) | Value::Args(_) => "cannot mutate fields on "
                         + ty,
-                    Value::Length(_, _) | Value::Relative(_, _, _) | Value::Stroke(_) | Value::Alignment(_, _) | Value::Version(_) => "fields on "
-                        + ty
-                        + " are not yet mutable",
+                    Value::Length(_, _) | Value::Relative(_, _, _) | Value::Stroke(_) | Value::Alignment(_, _) | Value::Version(_) => return Err(
+                        error(significant(step.node)[0], "fields on " + ty + " are not yet mutable")
+                            .with_hint("try creating a new " + ty + " with the updated field value instead"),
+                    ),
                     _ => ty + " does not have accessible fields",
                 };
                 return Err(error(significant(step.node)[0], message))

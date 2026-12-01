@@ -90,13 +90,10 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
                 "only element functions can be used in set rules",
             ),
         ),
-        v => return Err(
-            eval::diagnostic(
-                function.start,
-                function.end,
-                "expected function, found " + values::describe_type(v),
-            ),
-        ),
+        v => {
+            let err = eval::diagnostic(function.start, function.end, "expected function, found " + values::describe_type(v));
+            return Err(vm.hint_if_shadowed(source, function, err))
+        },
     };
     for args in n.children {
         if args.kind != "Args" {

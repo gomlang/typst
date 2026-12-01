@@ -309,6 +309,20 @@ impl Vm {
         self.scopes[self.scopes.len() - 1].set(name, value);
     }
 
+    pub fn hint_if_shadowed(self: Vm, source: string, node: Node, err: Error) -> Error {
+        if node.kind == "Ident" {
+            let name = spelling(source, node);
+            if library::lookup(name).is_some() || self.globals.get(name).is_some() {
+                for scope in self.scopes {
+                    if scope.table.get(name).is_some() {
+                        return err.with_hint(f"use `std.{name}` to access the shadowed standard library function")
+                    }
+                }
+            }
+        }
+        err
+    }
+
     fn lookup(self: Vm, node: Node, name: string) -> Result[Value, Error] {
         let mut i = self.scopes.len();
         while i > 0 {

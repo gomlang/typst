@@ -143,7 +143,8 @@ impl Vm {
             }
             return self.method_call(node, receiver, name, args)
         }
-        let func = callable(parts[0], self.expr(source, parts[0])?)?;
+        let func = callable(parts[0], self.expr(source, parts[0])?)
+            .map_err(|err| self.hint_if_shadowed(source, parts[0], err))?;
         let args = self.arguments(source, parts[1])?;
         self.invoke_args(node, func, args)
     }
