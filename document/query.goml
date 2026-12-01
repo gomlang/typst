@@ -68,7 +68,7 @@ pub fn evaluate_query_measured(vm: eval::Vm, expression: string, doc: Document, 
     let scoped = vm.fresh_scope().contextual().querying(|selector| query(doc, selector));
     let located = scoped.introspecting(|method, receiver, args, named| {
         if method == "here" || method == "final" || method == "get" || method == "display" && values::lookup(named,"at").is_none() {
-            return Err("can only be used when context is known");
+            return Err(detached("can only be used when context is known"));
         }
         let physical = match receiver {
             Value::Location(_) => method == "page" || method == "position" || method == "page-numbering",
