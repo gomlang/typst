@@ -1,0 +1,14 @@
+package cli;
+
+use std::num;
+
+#[go_ffi("runtime","GOMAXPROCS")]
+extern fn set_parallelism(limit: isize) -> isize;
+
+pub fn configure_jobs(raw: string) -> Result[(), string] {
+    let jobs = num::parse_uint_bits(raw, 10, 31).map_err(|_| "invalid job count")?;
+    if jobs > 0 {
+        let _ = set_parallelism(jobs.to_isize());
+    }
+    Ok(())
+}

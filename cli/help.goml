@@ -4,9 +4,9 @@ use std::text;
 
 const COMMANDS: string = "compile watch init eval query fonts info completions";
 
-const COMPILE_FLAGS: string = "--format --pages --ppi --pretty --no-pdf-tags --pdf-standard --pdf-tagged --input --root --deps --deps-format --make-deps --creation-timestamp";
+const COMPILE_FLAGS: string = "--timings --open --format --pages --ppi --pretty --no-pdf-tags --pdf-standard --pdf-tagged --input --root --deps --deps-format --make-deps --creation-timestamp";
 
-const COMMON_FLAGS: string = "--help --features --font-path --ignore-system-fonts --ignore-embedded-fonts --package-path --package-cache-path";
+const COMMON_FLAGS: string = "--help --jobs --diagnostic-format --features --font-path --ignore-system-fonts --ignore-embedded-fonts --package-path --package-cache-path";
 
 fn flags(command: string) -> string {
     let specific = match command {

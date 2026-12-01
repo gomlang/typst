@@ -6,7 +6,49 @@ use module::values::{Value, Entry};
 fn format_module() -> Value {
     let formats = Vec::new();
     for kind in["pdf", "png", "svg", "html", "bundle"] {
+        let feature = format_feature(kind);
+        if feature != "" && !has_feature(feature) {
+            continue
+        }
         formats.push(Entry { key: kind, value: Value::Builtin(kind) });
     }
-    values::builtin_module("format", formats)
+    let module = values::builtin_module("format", formats);
+    if let Value::Module(m) = module {
+        for key in ["html", "bundle"] {m.get().gates.set(key,format_feature(key));}
+    }
+    module
+}
+
+static FORMAT_FEATURES: OnceCell[string] = OnceCell::new();
+
+pub fn configure_features(features: string) {
+    let _ = FORMAT_FEATURES.get_or_init(|| features);
+    configure_pdf_features(features);
+}
+
+pub fn has_feature(feature: string) -> bool {
+    let active = FORMAT_FEATURES.get_or_init(|| "html,bundle");
+    for item in active.split(",") {
+        if item == feature {
+            return true
+        }
+    }
+    false
+}
+
+pub fn format_feature(name: string) -> string {
+    if name == "asset" || name == "bundle" {
+        return "bundle"
+    }
+    if name == "html" {
+        return "html"
+    }
+    ""
+}
+
+pub fn target_enabled(target: string) -> Result[(), string] {
+    if (target == "html" || target == "bundle") && !has_feature(target) {
+        return Err(f"{target} export is only available when `--features {target}` is passed")
+    }
+    Ok(())
 }

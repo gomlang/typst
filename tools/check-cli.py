@@ -13,6 +13,7 @@ import urllib.request
 
 def check(binary, root):
     env = os.environ.copy()
+    env["TYPST_FEATURES"] = "html,bundle"
     env.setdefault("TYPST_ASSET_DIR", str(Path(__file__).resolve().parents[1] / "fonts/assets"))
 
     def run(*args):

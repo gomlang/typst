@@ -13,6 +13,8 @@ pub fn standard(globals: HashMap[string, Value]) -> Value {
             if key == "" || key.contains(".") || seen.contains(key) {
                 continue;
             }
+            let feature=format_feature(key);
+            if feature!="" && !has_feature(feature) {continue}
             seen.set(key, true);
             let binding = match globals.get(key) {
                 Some(v) => Option::Some(v),
@@ -24,7 +26,11 @@ pub fn standard(globals: HashMap[string, Value]) -> Value {
             }
         }
     }
-    values::builtin_module("global", fields)
+    let module = values::builtin_module("global", fields);
+    if let Value::Module(m) = module {
+        for key in ["html", "bundle", "asset"] {m.get().gates.set(key,format_feature(key));}
+    }
+    module
 }
 
 pub fn scope_of(name: string) -> Vec[Entry] {

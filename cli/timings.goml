@@ -1,0 +1,60 @@
+package cli;
+
+use std::json;
+use std::time;
+use std::text;
+
+pub struct Timings {
+    path: string,
+    start: time::Instant,
+    events: Vec[json::Value],
+}
+
+impl Timings {
+    pub fn new(file: string, iteration: isize) -> Result[Timings, string] {
+        if file != "" && iteration > 0 && !file.contains("{n}") {
+            return Err("cannot export multiple recordings without `{n}` in path")
+        }
+        Ok(
+            Timings {
+                path: text::replace(file, "{n}", iteration.to_string()),
+                start: time::Instant::now(),
+                events: Vec::new(),
+            },
+        )
+    }
+
+    pub fn span(self: Timings, name: string, begin: time::Instant) {
+        if self.path == "" {
+            return
+        }
+        self.events.push(
+            json::object(
+                Vec::from_array(
+                    [
+                        ("name", json::Value::String(name)),
+                        ("cat", json::Value::String("typst")),
+                        ("ph", json::Value::String("X")),
+                        ("pid", json::Value::Number("1")),
+                        ("tid", json::Value::Number("1")),
+                        (
+                            "ts",
+                            json::Value::Number(
+                                begin.duration_since(self.start).as_microseconds().to_string(),
+                            ),
+                        ),
+                        ("dur", json::Value::Number(begin.elapsed().as_microseconds().to_string())),
+                    ],
+                ),
+            ),
+        );
+    }
+
+    pub fn finish(self: Timings) -> Option[(string, string)] {
+        if self.path == "" {
+            return None
+        }
+        self.span("compile", self.start);
+        Some((self.path, json::encode(json::Value::Array(self.events))))
+    }
+}

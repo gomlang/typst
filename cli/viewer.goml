@@ -1,0 +1,48 @@
+package cli;
+
+use std::ffi;
+use std::fs;
+
+#[go_type("os/exec","Cmd")]
+extern type ViewerCommand;
+
+#[go_ffi("os/exec","Command")]
+extern fn viewer_command(program: string, target: string) -> ffi::Ptr[ViewerCommand];
+
+#[go_ffi("os/exec","Command")]
+extern fn windows_opener(program: string, action: string, target: string) -> ffi::Ptr[ViewerCommand];
+
+#[go_method("Start")]
+extern fn viewer_start(command: ffi::Ptr[ViewerCommand]) -> ffi::Error;
+
+#[go_method("Wait")]
+extern fn viewer_wait(command: ffi::Ptr[ViewerCommand]) -> ffi::Error;
+
+pub fn open_output(viewer: string, target: string, remote: bool) -> Result[(), string] {
+    if target == "-" {
+        return Ok(())
+    }
+    let dest = if remote {
+        target
+    } else {
+        fs::canonicalize(target).map_err(|e| e.to_string())?
+    };
+    let cmd = if viewer != "" {
+        viewer_command(viewer, dest)
+    } else {
+        match platform("-s") {
+            "darwin" => viewer_command("open", dest),
+            "unknown" => windows_opener("rundll32", "url.dll,FileProtocolHandler", dest),
+            _ => viewer_command("xdg-open", dest),
+        }
+    };
+    if let Some(error) = ffi::NonNilError::from_error(viewer_start(cmd)) {
+        return Err(
+            "failed to open " + dest + " (" + error.message().unwrap_or("viewer failed") + ")",
+        )
+    }
+    go || {
+        let _ = viewer_wait(cmd);
+    };
+    Ok(())
+}

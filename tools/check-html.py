@@ -89,7 +89,7 @@ def main():
             path, body = cases[name]
             path.write_text(SETUP + body)
             try:
-                proc = subprocess.run([binary, "compile", "--root", root, "--pretty", "-f",
+                proc = subprocess.run([binary, "compile", "--features", "html,bundle", "--root", root, "--pretty", "-f",
                                        "html", path, "-"], cwd=root, capture_output=True, timeout=20)
             except subprocess.TimeoutExpired:
                 return "timeout"

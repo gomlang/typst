@@ -9,36 +9,149 @@ use module::syntax;
 use module::values;
 use module::world;
 use std::io;
+use std::env;
+use std::text;
 
-fn syntax_location(lines: syntax::Lines, name: string, start: isize) -> string {
-    let (line, column) = lines.byte_to_line_column(start).unwrap_or((0, 0));
-    f"{name}:{line + 1}:{column + 1}"
+static DIAGNOSTIC_FORMAT: OnceCell[string] = OnceCell::new();
+
+fn message_at(
+    name: string,
+    source: string,
+    lines: syntax::Lines,
+    severity: string,
+    message: string,
+    start: isize,
+    end: isize,
+) -> string {
+    let (line, col) = lines.byte_to_line_column(start).unwrap_or((0, 0));
+    if DIAGNOSTIC_FORMAT.get_or_init(|| "human") == "short" {
+        return f"{name}:{line+1}:{col}: {severity}: {message}"
+    }
+    if severity == "hint" {
+        return "  = hint: " + message
+    }
+    let (lo, hi) = lines.line_to_range(line).unwrap_or((0, 0));
+    let mut stop = hi;
+    while stop > lo && (source.byte_get(stop - 1) == 10 || source.byte_get(stop - 1) == 13) {
+        stop -= 1;
+    }
+    let (last, last_col) = lines.byte_to_line_column(end).unwrap_or((line, col));
+    let width = if last == line && last_col > col {
+        last_col - col
+    } else {
+        1
+    };
+    let label = (line + 1).to_string();
+    let gutter = text::repeat(" ", label.len());
+    let mark = text::repeat(" ", col) + text::repeat("^", width);
+    let excerpt = source.byte_slice(lo, stop);
+    f"{severity}: {message}\n{gutter} ┌─ {name}:{line+1}:{col+1}\n{gutter} │\n{label} │ {excerpt}\n{gutter} │ {mark}"
 }
 
-fn report_syntax(errors: Vec[string], name: string, source: string, diagnostics: Vec[parser::Diagnostic]) {
+fn diagnostic(name: string, source: string, error: eval::Error) -> string {
+    let lines = syntax::Lines::new(source);
+    let parts = Vec::from_array(
+        [message_at(name, source, lines, "error", error.message, error.start, error.end)],
+    );
+    for item in error.secondary {
+        parts.push(message_at(name, source, lines, "error", item.message, item.start, item.end));
+    }
+    for item in error.hints {
+        parts.push(message_at(name, source, lines, "hint", item.message, item.start, item.end));
+    }
+    parts.join("\n")
+}
+
+fn print_error(message: string) {
+    let first = message.split("\n")[0];
+    io::eprintln(
+        if first.starts_with("error: ") || first.contains(": error: ") {
+            message
+        } else {
+            "error: " + message
+        },
+    );
+}
+
+fn report_syntax(
+    errors: Vec[string],
+    name: string,
+    source: string,
+    diagnostics: Vec[parser::Diagnostic],
+) {
     let lines = syntax::Lines::new(source);
     for d in diagnostics {
-        let location = syntax_location(lines, name, d.start);
-        let mut message = f"{location}: {d.message}";
+        let parts = Vec::from_array(
+            [
+                message_at(
+                    name,
+                    source,
+                    lines,
+                    if d.is_error {
+                        "error"
+                    } else {
+                        "warning"
+                    },
+                    d.message,
+                    d.start,
+                    d.end,
+                ),
+            ],
+        );
         for h in d.hints {
-            let loc = if h.start < 0 { location } else { syntax_location(lines, name, h.start) };
-            message += f"\nhint: {loc}: {h.message}";
+            parts.push(
+                message_at(
+                    name,
+                    source,
+                    lines,
+                    "hint",
+                    h.message,
+                    if h.start < 0 {
+                        d.start
+                    } else {
+                        h.start
+                    },
+                    if h.end < 0 {
+                        d.end
+                    } else {
+                        h.end
+                    },
+                ),
+            );
         }
         if d.is_error {
-            errors.push(message);
+            errors.push(parts.join("\n"));
         } else {
-            io::eprintln("warning: " + message);
+            io::eprintln(parts.join("\n"));
         }
     }
 }
 
-fn reporting_vm(project: world::World, inputs: Vec[values::Entry], target: string, snapshot: clock::Clock, errors: Vec[string]) -> eval::Vm {
-    document::world_vm(
-        project.main, |from, name| project.load(from, name),
-        |from, name| project.read(from, name), |from, name| project.resolve_path(from, name), inputs, target, snapshot,
-    ).measuring(layout::measure_content).reporting(|name, source, diagnostics| report_syntax(errors, name, source, diagnostics))
+fn reporting_vm(
+    project: world::World,
+    inputs: Vec[values::Entry],
+    target: string,
+    snapshot: clock::Clock,
+    errors: Vec[string],
+) -> eval::Vm {
+    let vm = document::world_vm(
+        project.main,
+        |from, name| project.load(from, name),
+        |from, name| project.read(from, name),
+        |from, name| project.resolve_path(from, name),
+        inputs,
+        target,
+        snapshot,
+    ).measuring(layout::measure_content).reporting(
+        |name, source, diagnostics| report_syntax(errors, name, source, diagnostics),
+    );
+    if env::var_structured("TYPST_TEST_LIBRARY").unwrap_or("") == "1" {vm.test_library()} else {vm}
 }
 
 fn syntax_or_eval_error(errors: Vec[string], name: string, source: string, err: eval::Error) -> string {
-    if errors.is_empty() { diagnostic(name, source, err) } else { errors.join("\nerror: ") }
+    if errors.is_empty() {
+        diagnostic(name, source, err)
+    } else {
+        errors.join("\n")
+    }
 }

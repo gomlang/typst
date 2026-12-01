@@ -31,21 +31,6 @@ fn write_output(name:string, data:bytes::Bytes) -> Result[(),string] {
     fs::atomic_write_bytes(name,data).map_err(|e|e.to_string())
 }
 
-fn diagnostic(name:string,source:string,error:eval::Error) -> string {
-    let lines=syntax::Lines::new(source);
-    let (line,column)=lines.byte_to_line_column(error.start).unwrap_or((0,0));
-    let mut result=f"{name}:{line+1}:{column+1}: {error.message}";
-    for diag in error.secondary {
-        let (row,col)=lines.byte_to_line_column(diag.start).unwrap_or((0,0));
-        result+=f"\nerror: {name}:{row+1}:{col+1}: {diag.message}";
-    }
-    for hint in error.hints {
-        let (row,col)=lines.byte_to_line_column(hint.start).unwrap_or((0,0));
-        result+=f"\nhint: {name}:{row+1}:{col+1}: {hint.message}";
-    }
-    result
-}
-
 fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,snapshot:clock::Clock) -> Result[document::Document,string] {
     let source=project.main_source();
     let measure:Option[document::Measure]=if target!="html" {Some(layout::locate)} else {None};
@@ -54,9 +39,14 @@ fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,sn
     document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
 }
 
-fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string],server:Option[preview::Server]) -> Result[(),string] {
+fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string],server:Option[preview::Server],timings:cli::Timings) -> Result[(),string] {
+    library::target_enabled(opts.format)?;
     let snapshot=clock::snapshot(opts.creation_timestamp);
+    let realizing=time::Instant::now();
     let doc=compile_world(project,opts.inputs,if opts.format=="html" || opts.format=="bundle" {opts.format} else {"paged"},snapshot)?;
+    timings.span("evaluate and realize",realizing);
+    let exporting=time::Instant::now();
+    defer timings.span("export "+opts.format,exporting);
     if opts.pdf_standard!="" {doc.body.attrs.set("pdf.standard",opts.pdf_standard);}
     if opts.pretty_explicit {doc.body.attrs.set("pdf.pretty",opts.pretty.to_string());}
     if opts.tagged_explicit {doc.body.attrs.set("pdf.tagged",opts.tagged.to_string());}
@@ -86,7 +76,9 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
         if let Some(s)=server {s.publish(Vec::from_array([preview::File{route:"/",data:data,html:true}]));}
         return Ok(())
     }
+    let arranging=time::Instant::now();
     let pages=layout::paginate_checked(doc)?;
+    timings.span("layout pages",arranging);
     let selected:Vec[layout::Page]=Vec::new();
     let indices:Vec[isize]=Vec::new();
     for i in 0..pages.len() {
@@ -120,9 +112,22 @@ fn compile(args:Vec[string],watching:bool,packages:Vec[string]) -> Result[(),str
     } else {None};
     let opened=world::open(opts.input,opts.root)?;
     let mut project=opened.with_packages(packages);
+    let mut viewer=opts.viewer;
+    let mut iteration=0;
     loop {
         let outputs=Vec::new();
-        let result=export_files(opts,project,outputs,server);
+        let timings=cli::Timings::new(opts.timings,iteration)?;
+        let result=export_files(opts,project,outputs,server,timings);
+        if let Some((file,body))=timings.finish() {write_output(file,bytes::Bytes::from_string(body))?;}
+        iteration+=1;
+        if result.is_ok() {
+            if let Some(app)=viewer {
+                if let Some(active)=server {cli::open_output(app,active.url,true)?;}
+                else if opts.format=="bundle" {cli::open_output(app,opts.output,false)?;}
+                else if !outputs.is_empty() {cli::open_output(app,outputs[0],false)?;}
+                viewer=None;
+            }
+        }
         if opts.deps!="" {
             let written=if result.is_ok() {Option::Some(outputs)} else {Option::None};
             if let Some(report)=cli::dependencies(project.dependencies(),written,opts.deps_format)? {
@@ -130,7 +135,7 @@ fn compile(args:Vec[string],watching:bool,packages:Vec[string]) -> Result[(),str
             }
         }
         if !watching {return result}
-        if let Err(message)=result {io::eprintln("error: "+message);}
+        if let Err(message)=result {print_error(message);}
         while !project.changed() {time::sleep(time::Duration::from_milliseconds(100));}
         loop {
             match project.refresh(opts.input,opts.root) {
@@ -213,6 +218,7 @@ fn evaluate(args:Vec[string], query:bool,packages:Vec[string]) -> Result[(),stri
         positionals[0]
     };
     if format=="" {format=if output=="-" {"json"} else {text::to_ascii_lowercase(path::extension(output).unwrap_or(""))};}
+    library::target_enabled(target)?;
     let opened=world::open(input,root)?;
     let project=opened.with_packages(packages);
     let timestamp:Option[i64]=match epoch {Some(s)=>Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?),None=>None};
@@ -240,6 +246,7 @@ fn run() -> Result[(),string] {
         return Ok(())
     }
     if argv[1]=="help" {println(cli::help(if argv.len()>2 {argv[2]} else {""})?);return Ok(())}
+    let mut diagnostic_format=env::var_structured("TYPST_DIAGNOSTIC_FORMAT").unwrap_or("human");
     let mut features=env::var_structured("TYPST_FEATURES").unwrap_or("");
     let unfiltered=Vec::new();
     let packages=world::package_dirs();
@@ -251,12 +258,14 @@ fn run() -> Result[(),string] {
         if arg=="--" {options=false;}
         if options && (arg=="--help" || arg=="-h") {println(cli::help(argv[1])?);return Ok(())}
         let (key,inline)=text::cut(arg,"=").map(|pair|(pair.0,Option::Some(pair.1))).unwrap_or((arg,Option::None));
-        if options && (key=="--package-path" || key=="--package-cache-path" || key=="--features") {
+        if options && (key=="--package-path" || key=="--package-cache-path" || key=="--features" || key=="--diagnostic-format" || key=="--jobs" || key=="-j") {
             let dir=match inline {
                 Some(dir)=>dir,
                 None=>{if idx>=argv.len() {return Err(f"missing value for {key}")} idx+=1;argv[idx-1]},
             };
-            if key=="--features" {
+            if key=="--diagnostic-format" {diagnostic_format=dir;}
+            else if key=="--jobs" || key=="-j" {cli::configure_jobs(dir)?;}
+            else if key=="--features" {
                 features=dir;
                 for feature in text::split(dir,",") {
                     if feature!="bundle" && feature!="html" && feature!="a11y-extras" {return Err(f"unknown feature '{feature}'")}
@@ -264,11 +273,14 @@ fn run() -> Result[(),string] {
             } else {packages[if key=="--package-path" {0} else {1}]=dir;}
         } else {unfiltered.push(arg);}
     }
-    library::configure_pdf_features(features);
+    if diagnostic_format!="short" && diagnostic_format!="human" {return Err("unknown diagnostic format: "+diagnostic_format)}
+    let _=DIAGNOSTIC_FORMAT.get_or_init(||diagnostic_format);
+    library::configure_features(features);
     let parsed=cli::font_args(unfiltered)?;
     fonts::configure(parsed.options);
     let args=parsed.rest;
     match argv[1] {
+        "update"=>Err("self-updating is not enabled for this executable, please update with the package manager or mechanism used for initial installation"),
         "info"=>{println(cli::info(args,packages,parsed.options,features)?);Ok(())},
         "completions"=>{
             if args.len()!=1 {return Err("expected one shell name")}
@@ -299,7 +311,7 @@ fn run() -> Result[(),string] {
 
 fn main() {
     if let Err(message)=run() {
-        io::eprintln("error: "+message);
+        print_error(message);
         process::exit(1);
     }
 }

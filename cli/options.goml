@@ -9,6 +9,8 @@ use std::path;
 use std::text;
 
 pub struct CompileOptions {
+    pub viewer:Option[string],
+    pub timings:string,
     pub input: string,
     pub output: string,
     pub format: string,
@@ -35,6 +37,8 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let mut root = env::var_structured("TYPST_ROOT").unwrap_or("");
     let mut deps="";
     let mut deps_format="json";
+    let mut viewer:Option[string]=None;
+    let mut timings="";
     let mut ppi = 144.0;
     let mut ppi_explicit=false;
     let mut epoch:Option[string]=match env::var_structured("SOURCE_DATE_EPOCH") {Ok(s)=>Option::Some(s),Err(_)=>Option::None};
@@ -59,6 +63,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             Some((key, val)) => (key, Option::Some(val)),
             None => (arg, Option::None),
         };
+        if flag=="--open" {viewer=Some(inline.unwrap_or(""));continue}
         if flag == "--no-pdf-tags" {tagged=Some(false);continue}
         if flag == "--pdf-tagged" {tagged=Some(num::parse_bool_structured(inline.unwrap_or("true")).map_err(|_| "invalid tagging option")?);continue}
         if flag == "--pretty" {
@@ -68,7 +73,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             )?;
             continue
         }
-        if flag != "--pdf-standard" && flag != "--creation-timestamp" && flag != "-f" && flag != "--format" && flag != "--deps" && flag != "--deps-format" && flag != "--make-deps" && flag != "-i" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" {
+        if flag != "--pdf-standard" && flag != "--creation-timestamp" && flag != "-f" && flag != "--format" && flag != "--deps" && flag != "--deps-format" && flag != "--make-deps" && flag != "-i" && flag != "--pages" && flag != "--input" && flag != "--root" && flag != "--ppi" && flag!="--timings" {
             return Err(f"unexpected argument '{flag}'")
         }
         let val = match inline {
@@ -82,6 +87,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
             },
         };
         match flag {
+            "--timings"=>{timings=val;},
             "--pdf-standard" => {for v in text::split(val,",") {standards.push(v);}},
             "--creation-timestamp" => {epoch=Some(val);},
             "--deps"=>{deps=val;},
@@ -146,6 +152,7 @@ pub fn compile_options(args: Vec[string]) -> Result[CompileOptions, string] {
     let creation_timestamp:Option[i64]=match epoch { Some(s)=>Option::Some(num::parse_int_bits(s,10,64).map_err(|_|"expected a UNIX creation timestamp")?), None=>Option::None };
     Ok(
         CompileOptions {
+            viewer,timings,
             pdf_standard:standards.join(","),
             tagged_explicit:tagged.is_some(),
             pretty_explicit,

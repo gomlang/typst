@@ -10,7 +10,7 @@ Use the stage 3 toolchain from `~/git/goml`. The paths in [goml.toml](goml.toml)
 ~/git/goml/stage3/bin/goml build
 _artifact/bin/typst eval 'range(1, 5).map(x => x * x)'
 _artifact/bin/typst compile example.typ example.pdf
-_artifact/bin/typst compile example.typ example.html
+_artifact/bin/typst compile --features html example.typ example.html
 _artifact/bin/typst compile example.typ 'page-{p}.svg'
 _artifact/bin/typst query example.typ heading --field body
 _artifact/bin/typst watch example.typ example.pdf --deps deps.json

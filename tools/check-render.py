@@ -34,7 +34,7 @@ def check(case, root, binary, env):
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         out = Path(tmp)
         try:
-            p = subprocess.run([binary, "compile", "--root", root, "--ppi", "72",
+            p = subprocess.run([binary, "compile", "--features", "html,bundle", "--root", root, "--ppi", "72",
                                 "--creation-timestamp", "43200", src, out / "{p}.png"],
                                cwd=root, capture_output=True, timeout=30, env=env)
         except subprocess.TimeoutExpired:

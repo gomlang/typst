@@ -21,6 +21,7 @@ struct Site {
 }
 
 pub struct Server {
+    pub url:string,
     current: Channel[Site],
     live: bool,
 }
@@ -191,10 +192,10 @@ pub fn start(port: Option[isize], live: bool) -> Result[Server, string] {
     for n in first..last + 1 {
         let addr = net::SocketAddr::parse(f"127.0.0.1:{n}").map_err(|e| e.to_string())?;
         if let Ok(listener) = net::TcpListener::bind(addr) {
-            let server = Server { live: live, current: Channel::new(1) };
-            server.current.send(Site { serial: 0, files: HashMap::new() });
             let actual = listener.local_addr().map_err(|e| e.to_string())?;
-            io::eprintln("Serving at http://" + actual.to_string() + "/");
+            let server = Server {url:"http://"+actual.to_string()+"/", live: live, current: Channel::new(1) };
+            server.current.send(Site { serial: 0, files: HashMap::new() });
+            io::eprintln("Serving at "+server.url);
             go || listen(server, listener);
             return Ok(server)
         }
