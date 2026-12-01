@@ -221,6 +221,7 @@ impl Vm {
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
             "layout" => layout_callback(node, pos, named),
             "tiling" => at(node, self.tile(pos, named)),
+            "color.mix" => mix_colors(node,pos,named),
             "measure" => self.inspect_at(node, "measure", Value::None, pos, named),
             "here" => self.inspect_at(node, "here", Value::None, pos, named),
             "locate" => self.inspect_at(node, "locate", Value::None, pos, named),

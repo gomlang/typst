@@ -103,7 +103,7 @@ pub fn make_stroke(args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
     }
     let out=Vec::new();
     for e in fields {
-        if !has_stroke_field(e.key) {return Err(f"unexpected key {e.key}")}
+        if !has_stroke_field(e.key) {return Err("unexpected key "+repr(Value::Str(e.key))+", valid keys are \"paint\", \"thickness\", \"cap\", \"join\", \"dash\", and \"miter-limit\"")}
         let normalized=match (e.key,e.value) {
             (_,Value::Auto)=>continue,
             ("paint",Value::Color(_))|("paint",Value::Gradient(_))|("paint",Value::Tiling(_))|("thickness",Value::Length(_,_))=>e.value,

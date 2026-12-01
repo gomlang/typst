@@ -390,6 +390,20 @@ fn named_space(c: Call) -> Result[string, string] {
     }
 }
 
+pub fn weighted_color(arg:Value) -> Result[(Color,f64),string] {
+    if let Value::Color(c)=arg {return Ok((c,1.0))}
+    if let Value::Array(pair)=arg && pair.len()==2 {
+        let Value::Color(c)=pair[0] else {return Err("expected color, found "+describe_type(pair[0]))};
+        let w=match pair[1] {
+            Value::Int(i)=>i.to_f64(),
+            Value::Float(x)|Value::Ratio(x)=>x,
+            v=>return Err("expected float or ratio, found "+describe_type(v)),
+        };
+        return Ok((c,w))
+    }
+    Err("expected a color or color-weight pair")
+}
+
 fn color_mix(c: Call) -> Result[Value, string] {
     c.check(1, 9223372036854775807, " space ")?;
     let mixing=mixing_space(c)?;
@@ -406,25 +420,8 @@ fn color_mix(c: Call) -> Result[Value, string] {
     }
     let mut first = 0.0;
     for arg in c.args {
-        let (v, weight) = match arg {
-            Value::Array(pair) => {
-                if pair.len() != 2 {
-                    return Err("expected a color or color-weight pair")
-                }
-                let w = match pair[1] {
-                    Value::Int(n) => n.to_f64(),
-                    Value::Float(x) => x,
-                    Value::Ratio(x) => x,
-                    v => return Err("expected float or ratio, found "+describe_type(v)),
-                };
-                (pair[0], w)
-            },
-            _ => (arg, 1.0),
-        };
-        let col = match v {
-            Value::Color(col) => color_to_space(col, mixing)?,
-            _ => return Err("expected color"),
-        };
+        let (source, weight) = weighted_color(arg)?;
+        let col = color_to_space(source, mixing)?;
         let cs = Vec::from_array([col.x, col.y, col.z, col.w]);
         if hue >= 0 {
             if total == 0.0 {

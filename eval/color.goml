@@ -1,0 +1,24 @@
+package eval;
+use module::values;
+use module::values::{Value,Entry};
+use module::parser::{Node};
+
+fn mix_colors(node:Node,args:Vec[Value],named:Vec[Entry]) -> Result[Value,Error] {
+    let spans=Vec::new();
+    for child in node.children {
+        if child.kind=="Args" {
+            for n in significant(child) {if n.kind!="Named" && n.kind!="LeftParen" && n.kind!="RightParen" && n.kind!="Comma" {spans.push(n);}}
+        }
+    }
+    let mut failure:Option[Error]=None;
+    for i in 0..args.len() {
+        if let Err(message)=values::weighted_color(args[i]) {
+            let span=if spans.len()==args.len() {spans[i]} else {node};
+            if let Some(first)=failure {
+                first.secondary.push(Diagnostic{start:span.start,end:span.end,message});
+            } else {failure=Some(error(span,message));}
+        }
+    }
+    if let Some(e)=failure {return Err(e)}
+    at(node,values::construct_color("color.mix",args,named))
+}

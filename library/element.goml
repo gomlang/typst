@@ -77,6 +77,21 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
     if name=="page" && !args.is_empty() {
         if let Value::Str(paper)=args[0] {values::insert_entry(fields,"paper",Value::Str(paper));start=1;}
     }
+    if args.len()>1 && name=="rotate" {
+        let Value::Angle(_)=args[0] else {return Err("expected angle, found "+values::describe_type(args[0]))};
+        values::insert_entry(fields,"angle",args[0]);
+        start=1;
+    }
+    if args.len()>1 && name=="scale" {
+        match args[0] {
+            Value::Length(_,_)|Value::Ratio(_)|Value::Auto=>(),
+            v=>return Err("expected auto, ratio, or length, found "+values::describe_type(v)),
+        }
+        for axis in ["x","y"] {
+            if values::lookup(fields,axis).is_none() {values::insert_entry(fields,axis,args[0]);}
+        }
+        start=1;
+    }
     if has("text align pad place", name) && args.len() > 1 {
         for i in 0..args.len() - 1 {
             let v = args[i];
