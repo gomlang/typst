@@ -220,11 +220,13 @@ fn call(src: string, name: string, group: parser::Node, s: Style) -> Formula {
                 "script" => 2,
                 _ => 3,
             };
-            arg(src, args, 0, at_level(s, level))
+            let default_cramped = if level >= 2 { "true" } else { "false" };
+            let value = named_text(src, group, "cramped", default_cramped);
+            arg(src, args, 0, Style { level, cramped: value == "true" || value == "#true", ..s })
         },
         "underline" | "overline" => {
-            let body = arg(src, args, 0, s);
             let under = name == "underline";
+            let body = arg(src, args, 0, if under { s } else { cramped(s) });
             let base = if under {
                 46
             } else {

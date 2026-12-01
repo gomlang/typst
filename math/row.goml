@@ -23,7 +23,12 @@ fn align_rows(rows: Vec[Vec[Formula]], s: Style) -> Formula {
     let mut out=empty();
     let mut previous=0.0;
     let mut baseline=0.0;
-    let leading=(if s.level>=2 {0.25} else {0.65})*points(s);
+    let size = points(s);
+    let leading = if s.level >= 2 {
+        0.25 * size
+    } else {
+        measure(s.settings.get("par.leading").unwrap_or(""), size, size, 0.65 * size)
+    };
     for row in 0..rows.len() {
         let cells=rows[row];
         let mut line=empty();

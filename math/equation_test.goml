@@ -116,3 +116,13 @@ fn spreader_annotations_extend_away_from_the_body_baseline() {
     testing::assert(top.ascent > plain.ascent);
     testing::assert_eq(top.items[0].y, labelled.items[0].y);
 }
+
+#[test]
+fn explicit_math_styles_apply_cramped_defaults_and_overrides() {
+    let tight = equation("script(x^2)", 10.0, true);
+    let loose = equation("script(x^2, cramped: #false)", 10.0, true);
+    testing::assert(tight.items[1].y > loose.items[1].y);
+    let nested = equation("overline(display(x^2))", 10.0, true);
+    let overline = equation("overline(x^2)", 10.0, true);
+    testing::assert(overline.items[1].y > nested.items[1].y);
+}
