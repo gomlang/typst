@@ -16,7 +16,7 @@ enum InlineKind {
     MathSpace,
     Break(bool),
     Opportunity,
-    Hyphen(string, f64),
+    Hyphen(string, f64, bool),
     Fraction(f64),
     Repeat(Page,f64,bool),
     Note(Note),
@@ -241,7 +241,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space | InlineKind::MathSpace => " ",
         InlineKind::Break(force) => if force {"\u2028"} else {"\n"},
-        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _) | InlineKind::Note(_) => "",
+        InlineKind::Anchor(_) | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
 }
@@ -324,15 +324,40 @@ fn punctuation_overhang(book: fonts::FontBook, line: Line, left: bool) -> f64 {
     0.0
 }
 
-fn make_line(items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, force_justify: bool, chosen:Option[Inline]) -> Line {
+fn make_line(book: fonts::FontBook, items: Vec[Inline], start: isize, stop: isize, size: f64, justify: bool, force_justify: bool, chosen:Option[Inline]) -> Line {
     let visible: Vec[Inline] = Vec::new();
     let mut width = 0.0;
     let empty = start == stop && start < items.len();
     let mut ascent = if empty { items[start].ascent } else if start == stop { 0.67*size } else { 0.0 };
     let mut descent = if empty { items[start].descent } else { 0.0 };
-    for index in start..stop {
-        let item = items[index];
-        match item.kind { InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_, _) => continue, _ => {} }
+    let mut index = start;
+    while index < stop {
+        let mut item = items[index];
+        index += 1;
+        match item.kind {
+            InlineKind::Opportunity | InlineKind::Break(_) | InlineKind::Hyphen(_, _, _) => continue,
+            InlineKind::Text(first) => {
+                // Recover the shaping run across hyphenation opportunities that
+                // the breaker passed over. In particular this preserves ligatures
+                // and kerning pairs spanning syllable boundaries.
+                let parts: Vec[string] = Vec::new();
+                let mut source_end = item.style.source_end;
+                while index + 1 < stop {
+                    let InlineKind::Hyphen(_, _, true) = items[index].kind else { break; };
+                    let next = items[index + 1];
+                    let InlineKind::Text(part) = next.kind else { break; };
+                    if next.style.level != item.style.level { break; }
+                    if parts.is_empty() { parts.push(first); }
+                    parts.push(part);
+                    source_end = next.style.source_end;
+                    index += 2;
+                }
+                if !parts.is_empty() {
+                    item = measured(book, parts.join(""), Style {source_end, ..item.style});
+                }
+            },
+            _ => {},
+        }
         width += item.width;
         ascent = max_length(ascent,item.ascent);
         descent = max_length(descent,item.descent);
@@ -380,8 +405,10 @@ fn add_discretionaries(book:fonts::FontBook,value:string,style:Style,out:Vec[Inl
         if pos>first {out.push(measured(book,value.byte_slice(first,pos),range_style(style,value.byte_len(),first,pos)));}
         let dash=match style.language {"as"|"bn"|"gu"|"hi"|"kn"|"ml"|"mr"|"or"|"pa"|"sa"|"ta"|"te" => "", _=>"-"};
         let hyphen=measured(book,dash,range_style(style,value.byte_len(),pos,pos));
-        out.push(Inline {kind:InlineKind::Hyphen(dash, boundaries.get(pos).unwrap_or(0.0)),..hyphen});
-        first=if ch=='\u00ad' {pos+2} else {pos};
+        let next = if ch=='\u00ad' {pos+2} else {pos};
+        let joins = pos > first && next < value.byte_len();
+        out.push(Inline {kind:InlineKind::Hyphen(dash, boundaries.get(pos).unwrap_or(0.0), joins),..hyphen});
+        first=next;
     }
     if first<value.byte_len() {out.push(measured(book,value.byte_slice(first,value.byte_len()),range_style(style,value.byte_len(),first,value.byte_len())));}
 }

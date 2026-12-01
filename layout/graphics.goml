@@ -268,7 +268,7 @@ fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (
     } else {
         for child in node.children {collect_inline(book,child,child_style,parts);}
     }
-    let lines = break_lines(opportunities(book, parts, s.rtl), inner, s.size);
+    let lines = break_lines(book,opportunities(book, parts, s.rtl), inner, s.size);
     let mut natural_width = 0.0;
     let mut natural_height = 0.0;
     let leading = s.size * 0.65;

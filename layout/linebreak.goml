@@ -1,5 +1,6 @@
 package layout;
 
+use module::fonts;
 use std::num::{ToFloat};
 
 struct Cut {
@@ -15,7 +16,7 @@ fn skip_at_start(items: Vec[Inline], i: isize, stop: isize) -> isize {
     let mut n = i;
     while n < stop {
         match items[n].kind {
-            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_, _) => {
+            InlineKind::Space | InlineKind::MathSpace | InlineKind::Opportunity | InlineKind::Hyphen(_, _, _) => {
                 n += 1;
             },
             _ => break,
@@ -36,7 +37,7 @@ fn cuts_for(items: Vec[Inline], a: isize, b: isize) -> Vec[Cut] {
         let mut hyphen_factor: f64 = 0.0;
         match item.kind {
             InlineKind::Opportunity => {},
-            InlineKind::Hyphen(value, factor) => {
+            InlineKind::Hyphen(value, factor, _) => {
                 hyphen_factor = factor;
                 tail = Some(Inline { kind: InlineKind::Text(value), ..item });
             },
@@ -87,7 +88,7 @@ fn estimate(items: Vec[Inline]) -> Estimates {
     for i in 0..items.len() {
         let item = items[i];
         let w = match item.kind {
-            InlineKind::Hyphen(_, _) => 0.0,
+            InlineKind::Hyphen(_, _, _) => 0.0,
             _ => item.width,
         };
         width.push(width[i] + w);
@@ -243,7 +244,7 @@ fn greedy_cuts(cuts: Vec[Cut], e: Estimates, width: f64) -> Vec[isize] {
     result
 }
 
-fn compose_with_costs(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool, costs: BreakCosts) -> Vec[
+fn compose_with_costs(book: fonts::FontBook, items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool, costs: BreakCosts) -> Vec[
     Line,
 ] {
     let result: Vec[Line] = Vec::new();
@@ -270,7 +271,7 @@ fn compose_with_costs(items: Vec[Inline], available: f64, size: f64, optimize: b
         for k in selected {
             let c = cuts[k];
             result.push(
-                make_line(items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
+                make_line(book, items, cuts[previous].next, c.end, size, k < cuts.len() - 1,
                     justify_end && k == cuts.len() - 1, c.tail),
             );
             previous = k;
@@ -280,10 +281,10 @@ fn compose_with_costs(items: Vec[Inline], available: f64, size: f64, optimize: b
     result
 }
 
-fn compose_lines(items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool) -> Vec[Line] {
-    compose_with_costs(items, available, size, optimize, justify, default_break_costs())
+fn compose_lines(book: fonts::FontBook, items: Vec[Inline], available: f64, size: f64, optimize: bool, justify: bool) -> Vec[Line] {
+    compose_with_costs(book, items, available, size, optimize, justify, default_break_costs())
 }
 
-fn break_lines(items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
-    compose_lines(items, available, size, false, false)
+fn break_lines(book: fonts::FontBook, items: Vec[Inline], available: f64, size: f64) -> Vec[Line] {
+    compose_lines(book, items, available, size, false, false)
 }

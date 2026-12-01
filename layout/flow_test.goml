@@ -74,7 +74,7 @@ fn line_breaks_respect_cjk_closing_punctuation_across_styles() {
     words(book, "中漢", s, out, false);
     words(book, "。文", Style { bold: true, ..s }, out, false);
     let lines = break_lines(
-        opportunities(book, out, false),
+        book, opportunities(book, out, false),
         book.measure("中漢", s.size, false, false, false) + 0.01,
         s.size,
     );
@@ -446,4 +446,15 @@ fn justified_break_hangs_terminal_comma_and_respects_text_override() {
     first.attrs.set("overhang", "false");
     let plain = paginate(doc)[0].runs[2];
     testing::assert_eq(plain.x + plain.width, 88.0);
+}
+
+#[test]
+fn unbroken_hyphenation_points_preserve_word_shaping() {
+    let word = leaf("text", "office");
+    word.attrs.set("hyphenate", "true");
+    let width = fonts::FontBook::system().measure("office", 11.0, false, false, false);
+    let page = paginate(body(Vec::from_array([word]), "100pt", "auto"))[0];
+    testing::assert_eq(page.runs.len(), 1);
+    testing::assert_eq(page.runs[0].text, "office");
+    testing::assert_eq(page.runs[0].width, width);
 }

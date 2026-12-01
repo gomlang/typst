@@ -483,7 +483,7 @@ fn paragraph(
     }
     let defaults = default_break_costs();
     let lines = compose_with_costs(
-        stream,
+        flow.book, stream,
         flow.span() - indent - hang,
         style.size,
         p.linebreaks == "optimized" || (p.linebreaks == "auto" && p.justify),
@@ -854,11 +854,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             let parts:Vec[Inline]=Vec::new();
             collect_inline(flow.book,node,style,parts);
             let stream=opportunities(flow.book,parts,style.rtl);
-            let natural=compose_lines(stream,1e100,style.size*0.8,false,false);
+            let natural=compose_lines(flow.book,stream,1e100,style.size*0.8,false,false);
             let mut w=0.0;
             for line in natural {w=max_length(w,line.width);}
             w=min_length(w,style.available);
-            let lines=compose_lines(stream,w,style.size*0.8,false,false);
+            let lines=compose_lines(flow.book,stream,w,style.size*0.8,false,false);
             let local=flow_in(canvas(w,1e100),flow.book);
             for j in 0..lines.len() {
                 if j>0 {local.cursor.set(local.cursor.get()+p.leading*0.8);}

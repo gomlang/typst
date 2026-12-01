@@ -104,7 +104,7 @@ struct PreparedCell {
     inset:Insets,
 }
 
-fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, available:f64, gutter:Vec[f64], gap_specs:Vec[string], size:f64, fit:bool) -> Vec[f64] {
+fn columns(book:fonts::FontBook,tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, available:f64, gutter:Vec[f64], gap_specs:Vec[string], size:f64, fit:bool) -> Vec[f64] {
     let widths:Vec[f64] = Vec::new();
 
     let mut fractions = 0.0;
@@ -152,7 +152,7 @@ fn columns(tracks:Vec[string], cells:Vec[PreparedCell], basis:f64, available:f64
             let inset = entry.inset.left+entry.inset.right;
             let inner = max_length(0.0,available-inset);
             let mut longest = 0.0;
-            for line in break_lines(entry.items,inner,size) {
+            for line in break_lines(book,entry.items,inner,size) {
                 longest = max_length(longest,line.width);
             }
             let covered = span_width(widths,c.col,c.cols,gutter);
@@ -247,7 +247,7 @@ fn layout_grid_cell(book:fonts::FontBook,entry:PreparedCell,width:f64,height:f64
         let inner_height=max_length(0.0,height-padding.top-padding.bottom);
         cell_stream(book,entry.cell,Style{available:inner,height:inner_height,region_height:inner_height,..s})
     } else {entry.items};
-    let lines=break_lines(stream,inner,s.size);
+    let lines=break_lines(book,stream,inner,s.size);
     let mut natural=padding.top+padding.bottom;
     for i in 0..lines.len() {
         natural+=lines[i].ascent+lines[i].descent;
@@ -285,7 +285,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         input.push(PreparedCell{cell:c,items:cell_stream(flow.book,c,cell_style),inset});
     }
     let gy=grid_gutters(row_gutters,rows,s.size,flow.region_height);
-    let widths=columns(tracks,input,basis,available,gx,col_gutters,s.size,flow.geometry.fit_width);
+    let widths=columns(flow.book,tracks,input,basis,available,gx,col_gutters,s.size,flow.geometry.fit_width);
     let heights:Vec[f64] = Vec::new();
     let laid:Vec[LaidCell] = Vec::new();
     for r in 0..rows { heights.push(dimension(track_at(row_tracks,r),s.size,flow.region_height,0.0)); }
