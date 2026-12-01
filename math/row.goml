@@ -110,7 +110,9 @@ fn sequence(src:string,nodes:Vec[parser::Node],s:Style)->Formula {
         previous=c;
         previous_text=text;had_space=false;
     }
-    cells.push(cell);
-    rows.push(cells);
+    if rows.is_empty() || !cell.items.is_empty() || cell.width!=0.0 || !cells.is_empty() {
+        cells.push(cell);
+        rows.push(cells);
+    }
     align_rows(rows,s)
 }

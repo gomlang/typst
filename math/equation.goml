@@ -4,6 +4,7 @@ use ecosystem::typst::parser;
 use module::fonts;
 
 struct Style {
+    book: fonts::FontBook,
     dotless: bool,
     flat: bool,
     settings: HashMap[string, string],
@@ -97,9 +98,13 @@ fn spacing(left: string, right: string, s: Style) -> f64 {
 }
 
 fn fence(body: Formula, left: string, right: string, s: Style) -> Formula {
+    let axis = s.font.factor(5, 0.25) * points(s);
+    sized_fence(body, left, right, maximum(body.ascent-axis,body.descent+axis)*2.0, s)
+}
+
+fn sized_fence(body: Formula, left: string, right: string, height: f64, s: Style) -> Formula {
     let size = points(s);
     let axis = s.font.factor(5, 0.25) * size;
-    let height = maximum(body.ascent - axis, body.descent + axis) * 2.0;
     let mut out = empty();
     if left != "" {
         let mark = stretch_glyph(s, left, size, height, 0.1 * size, true);
@@ -274,7 +279,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             alphabet(symbol(v), s, false),
             size,
         ),
-        "Str" if v.byte_len() >= 2 => glyphs(
+        "Str" if v.byte_len() >= 2 => word(
             s,
             alphabet(v.byte_slice(1, v.byte_len() - 1), s, true),
             size,
@@ -306,6 +311,7 @@ pub fn equation_styled(
         },
     };
     let style = Style {
+        book: fonts::FontBook::system(),
         dotless: false,
         flat: false,
         settings,

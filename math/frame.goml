@@ -60,6 +60,17 @@ fn glyphs(s: Style, value: string, size: f64) -> Formula {
     out
 }
 
+fn word(s: Style, value: string, size: f64) -> Formula {
+    let mut out = empty();
+    let mut x = 0.0;
+    for glyph in s.book.shape_face(s.font.face,value,size) {
+        let shape = fixed_glyph(s,glyph.text,glyph.glyph,size);
+        out = place(out,shape,x+glyph.x_offset,-glyph.y_offset);
+        x += glyph.advance;
+    }
+    with_width(out,x)
+}
+
 fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {
     let size = points(s);
     let display = s.level==0;

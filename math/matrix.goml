@@ -203,7 +203,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     let offset = height / 2.0 + s.font.factor(5, 0.25) * size;
     let content = place(empty(), out, 0.0, -offset);
     let centered = Formula { width, ascent: offset, descent: height - offset, ..content };
-    fence(centered, left, right, s)
+    sized_fence(centered, left, right, height*1.1, s)
 }
 
 fn augmentation_offsets(text: string, n: isize) -> Vec[isize] {
