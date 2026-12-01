@@ -1,29 +1,44 @@
 package library;
 
 use module::values;
-use module::values::{Entry,Element,Value};
+use module::values::{Entry, Element, Value};
 use std::text;
 
-fn bundle_element(name:string,args:Vec[Value],named:Vec[Entry]) -> Result[Value,string] {
-    arity(args,2,2)?;
-    let Value::Str(path)=args[0] else {return Err("expected bundle path string")};
-    let parts:Vec[string]=Vec::new();
-    if path.contains("\\") {return Err("path must not contain a backslash")}
-    for part in text::split(path,"/") {
-        if part=="" || part=="." {continue}
-        if part==".." {if parts.pop().is_none() {return Err("path would escape the bundle root")}}
-        else {parts.push(part);}
+fn bundle_element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    arity(args, 2, 2)?;
+    let Value::Str(path) = args[0] else {
+        return Err("expected bundle path string")
+    };
+    let parts: Vec[string] = Vec::new();
+    if path.contains("\\") {
+        return Err("path must not contain a backslash")
     }
-    if parts.is_empty() {return Err("path may not be the bundle root")}
-    let fields=named.copy();
-    values::insert_entry(fields,"path",Value::Str(parts.join("/")));
-    let children=if name=="asset" {
+    for part in text::split(path, "/") {
+        if part == "" || part == "." {
+            continue
+        }
+        if part == ".." {
+            if parts.pop().is_none() {
+                return Err("path would escape the bundle root")
+            }
+        } else {
+            parts.push(part);
+        }
+    }
+    if parts.is_empty() {
+        return Err("path may not be the bundle root")
+    }
+    let fields = named.copy();
+    values::insert_entry(fields, "path", Value::Str(parts.join("/")));
+    let children = if name == "asset" {
         match args[1] {
-            Value::Str(_)|Value::Bytes(_)=>values::insert_entry(fields,"data",args[1]),
-            _=>return Err("expected bytes or string for asset data"),
+            Value::Str(_) | Value::Bytes(_) => values::insert_entry(fields, "data", args[1]),
+            _ => return Err("expected bytes or string for asset data"),
         }
         Vec::new()
-    } else {children_of(args[1])?};
-    let item=Element{name:name,text:"",fields:fields,children:children};
+    } else {
+        children_of(args[1])?
+    };
+    let item = Element { name: name, text: "", fields: fields, children: children };
     Ok(Value::Content(Vec::from_array([item])))
 }

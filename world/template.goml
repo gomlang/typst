@@ -7,87 +7,129 @@ use std::text;
 use std::toml;
 use module::syntax;
 
-fn version_parts(version:string) -> Option[Vec[u64]] {
-    let parts=text::split(version,".");
-    if parts.len()!=3 {return None}
-    let numbers=Vec::new();
+fn version_parts(version: string) -> Option[Vec[u64]] {
+    let parts = text::split(version, ".");
+    if parts.len() != 3 {
+        return None
+    }
+    let numbers = Vec::new();
     for part in parts {
-        match num::parse_uint_bits(part,10,32) {
-            Ok(n)=>numbers.push(n),
-            Err(_)=>return None,
+        match num::parse_uint_bits(part, 10, 32) {
+            Ok(n) => numbers.push(n),
+            Err(_) => return None,
         }
     }
     Some(numbers)
 }
 
-fn newer(a:Vec[u64],b:Vec[u64]) -> bool {
-    for i in 0..3 {if a[i]!=b[i] {return a[i]>b[i]}}
+fn newer(a: Vec[u64], b: Vec[u64]) -> bool {
+    for i in 0..3 {
+        if a[i] != b[i] {
+            return a[i] > b[i]
+        }
+    }
     false
 }
 
-fn template_spec(name:string,dirs:Vec[string]) -> Result[string,string] {
-    if name.contains(":") {return Ok(name)}
-    let package_name=text::cut_prefix(name,"@").ok_or("package specification must start with @")?;
-    let (ns,id)=text::cut(package_name,"/").ok_or("expected package namespace and name")?;
-    for field in [ns,id] {
-        let t=syntax::next_token(field,0,"code");
-        if t.kind!="Ident" || t.end!=field.byte_len() {return Err("invalid package identifier")}
+fn template_spec(name: string, dirs: Vec[string]) -> Result[string, string] {
+    if name.contains(":") {
+        return Ok(name)
     }
-    if ns=="preview" {return Ok(name+":"+latest_preview(id)?)}
-    let mut latest:Option[Vec[u64]]=None;
-    let mut version="";
+    let package_name = text::cut_prefix(name, "@").ok_or("package specification must start with @")?;
+    let (ns, id) = text::cut(package_name, "/").ok_or("expected package namespace and name")?;
+    for field in[ns, id] {
+        let t = syntax::next_token(field, 0, "code");
+        if t.kind != "Ident" || t.end != field.byte_len() {
+            return Err("invalid package identifier")
+        }
+    }
+    if ns == "preview" {
+        return Ok(name + ":" + latest_preview(id)?)
+    }
+    let mut latest: Option[Vec[u64]] = None;
+    let mut version = "";
     for dir in dirs {
-        let base=path::join(dir,package_name);
-        if let Ok(entries)=fs::read_dir_names_structured(base) {
+        let base = path::join(dir, package_name);
+        if let Ok(entries) = fs::read_dir_names_structured(base) {
             for entry in entries {
-                if !fs::is_file(path::join(path::join(base,entry),"typst.toml")) {continue}
-                if let Some(parts)=version_parts(entry) {
-                    if latest.map(|v|newer(parts,v)).unwrap_or(true) {latest=Some(parts);version=entry;}
+                if !fs::is_file(path::join(path::join(base, entry), "typst.toml")) {
+                    continue
+                }
+                if let Some(parts) = version_parts(entry) {
+                    if latest.map(|v| newer(parts, v)).unwrap_or(true) {
+                        latest = Some(parts);
+                        version = entry;
+                    }
                 }
             }
         }
     }
-    if version=="" {return Err(f"no installed versions of package {name}")}
-    Ok(name+":"+version)
+    if version == "" {
+        return Err(f"no installed versions of package {name}")
+    }
+    Ok(name + ":" + version)
 }
 
-fn copy_template(base:string,src:string,dest:string,ancestors:Vec[string]) -> Result[(),string] {
-    let real=fs::canonicalize(src).map_err(|e|e.to_string())?;
-    contained(base,real)?;
-    for parent in ancestors {if parent==real {return Err("template contains a directory cycle")}}
-    let branch=ancestors.copy();
+fn copy_template(base: string, src: string, dest: string, ancestors: Vec[string]) -> Result[
+    (),
+    string,
+] {
+    let real = fs::canonicalize(src).map_err(|e| e.to_string())?;
+    contained(base, real)?;
+    for parent in ancestors {
+        if parent == real {
+            return Err("template contains a directory cycle")
+        }
+    }
+    let branch = ancestors.copy();
     branch.push(real);
-    for entry in fs::read_dir_structured(real).map_err(|e|e.to_string())? {
-        let original=fs::canonicalize(entry.path()).map_err(|e|e.to_string())?;
-        contained(base,original)?;
-        let output=path::join(dest,entry.name());
+    for entry in fs::read_dir_structured(real).map_err(|e| e.to_string())? {
+        let original = fs::canonicalize(entry.path()).map_err(|e| e.to_string())?;
+        contained(base, original)?;
+        let output = path::join(dest, entry.name());
         if fs::is_dir(original) {
-            fs::create_dir(output).map_err(|e|e.to_string())?;
-            copy_template(base,original,output,branch)?;
+            fs::create_dir(output).map_err(|e| e.to_string())?;
+            copy_template(base, original, output, branch)?;
         } else {
-            fs::copy(original,output).map_err(|e|e.to_string())?;
+            fs::copy(original, output).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
-pub fn init_project(name:string,destination:string,dirs:Vec[string]) -> Result[string,string] {
-    let spec=template_spec(name,dirs)?;
-    if !spec.starts_with("@") {return Err("package specification must start with @")}
-    let (base,_)=package_entry(spec,dirs)?;
-    let manifest=toml::parse(fs::read_file_structured(path::join(base,"typst.toml")).map_err(|e|e.to_string())?)?;
-    let template=toml::field(manifest,"template").ok_or(f"package {spec} is not a template")?;
-    let dir=toml::field(template,"path").and_then(toml::as_string).ok_or("missing template path")?;
-    let entry=toml::field(template,"entrypoint").and_then(toml::as_string).ok_or("missing template entrypoint")?;
-    let source=fs::canonicalize(path::join(base,resolve("",dir)?)).map_err(|e|e.to_string())?;
-    contained(base,source)?;
-    let pkg=toml::field(manifest,"package").ok_or("missing package section")?;
-    let output=if destination!="" {destination} else {toml::field(pkg,"name").and_then(toml::as_string).ok_or("missing package name")?};
-    if let Some(parent)=path::parent(output) {if parent!="" {fs::create_dir_all(parent).map_err(|e|e.to_string())?;}}
-    fs::create_dir(output).map_err(|e|e.to_string())?;
-    if let Err(message)=copy_template(base,source,output,Vec::new()) {
-        let _=fs::remove_dir_all(output);
+pub fn init_project(name: string, destination: string, dirs: Vec[string]) -> Result[string, string] {
+    let spec = template_spec(name, dirs)?;
+    if !spec.starts_with("@") {
+        return Err("package specification must start with @")
+    }
+    let (base, _) = package_entry(spec, dirs)?;
+    let manifest = toml::parse(
+        fs::read_file_structured(path::join(base, "typst.toml")).map_err(|e| e.to_string())?,
+    )?;
+    let template = toml::field(manifest, "template").ok_or(f"package {spec} is not a template")?;
+    let dir = toml::field(template, "path").and_then(toml::as_string).ok_or("missing template path")?;
+    let entry = toml::field(template, "entrypoint").and_then(toml::as_string).ok_or(
+        "missing template entrypoint",
+    )?;
+    let source = fs::canonicalize(path::join(base, resolve("", dir)?)).map_err(|e| e.to_string())?;
+    contained(base, source)?;
+    let pkg = toml::field(manifest, "package").ok_or("missing package section")?;
+    let output = if destination != "" {
+        destination
+    } else {
+        toml::field(pkg, "name").and_then(toml::as_string).ok_or("missing package name")?
+    };
+    if let Some(parent) = path::parent(output) {
+        if parent != "" {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::create_dir(output).map_err(|e| e.to_string())?;
+    if let Err(message) = copy_template(base, source, output, Vec::new()) {
+        let _ = fs::remove_dir_all(output);
         return Err(message)
     }
-    Ok(f"Successfully created new project from {spec}\nProject directory: {output}\nEntrypoint: {entry}")
+    Ok(
+        f"Successfully created new project from {spec}\nProject directory: {output}\nEntrypoint: {entry}",
+    )
 }

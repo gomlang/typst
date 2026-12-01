@@ -1,49 +1,92 @@
 package lorem;
 
 // rand_chacha 0.3 ChaCha20 stream using lipsum's fixed seed (97).
-struct Stream { block: Ref[Vec[u32]], index: Ref[isize], counter: Ref[u64] }
 
-fn rotate(v:u32,n:isize) -> u32 {(v<<n)|(v>>(32-n))}
-fn quarter(s:Vec[u32],a:isize,b:isize,c:isize,d:isize) {
-    s[a]+=s[b];s[d]=rotate(s[d]^s[a],16);
-    s[c]+=s[d];s[b]=rotate(s[b]^s[c],12);
-    s[a]+=s[b];s[d]=rotate(s[d]^s[a],8);
-    s[c]+=s[d];s[b]=rotate(s[b]^s[c],7);
+struct Stream {
+    block: Ref[Vec[u32]],
+    index: Ref[isize],
+    counter: Ref[u64],
 }
 
-fn block(counter:u64) -> Vec[u32] {
-    let initial:Vec[u32]=Vec::from_array([0x61707865,0x3320646e,0x79622d32,0x6b206574,
-        0x20f70ba, 0x63e4dbaf, 0xce1c46c3, 0x918eb9d7, 0x12e3437f, 0x11f63dac, 0x49c719ea, 0x74be5a67,
-        counter.to_u32(),(counter>>32).to_u32(),0,0]);
-    let working=initial.copy();
+fn rotate(v: u32, n: isize) -> u32 {
+    (v << n) | (v >> (32 - n))
+}
+
+fn quarter(s: Vec[u32], a: isize, b: isize, c: isize, d: isize) {
+    s[a] += s[b];
+    s[d] = rotate(s[d] ^ s[a], 16);
+    s[c] += s[d];
+    s[b] = rotate(s[b] ^ s[c], 12);
+    s[a] += s[b];
+    s[d] = rotate(s[d] ^ s[a], 8);
+    s[c] += s[d];
+    s[b] = rotate(s[b] ^ s[c], 7);
+}
+
+fn block(counter: u64) -> Vec[u32] {
+    let initial: Vec[u32] = Vec::from_array(
+        [
+            0x61707865,
+            0x3320646e,
+            0x79622d32,
+            0x6b206574,
+            0x20f70ba,
+            0x63e4dbaf,
+            0xce1c46c3,
+            0x918eb9d7,
+            0x12e3437f,
+            0x11f63dac,
+            0x49c719ea,
+            0x74be5a67,
+            counter.to_u32(),
+            (counter >> 32).to_u32(),
+            0,
+            0,
+        ],
+    );
+    let working = initial.copy();
     for _ in 0..10 {
-        for i in 0..4 {quarter(working,i,i+4,i+8,i+12);}
-        for i in 0..4 {quarter(working,i,(i+1)%4+4,(i+2)%4+8,(i+3)%4+12);}
+        for i in 0..4 {
+            quarter(working, i, i + 4, i + 8, i + 12);
+        }
+        for i in 0..4 {
+            quarter(working, i, (i + 1) % 4 + 4, (i + 2) % 4 + 8, (i + 3) % 4 + 12);
+        }
     }
-    for i in 0..16 {working[i]+=initial[i];}
+    for i in 0..16 {
+        working[i] += initial[i];
+    }
     working
 }
 
 impl Stream {
-    fn new() -> Stream {Stream{block:Ref::new(Vec::new()),index:Ref::new(16),counter:Ref::new(0)}}
-    fn next(self:Stream) -> u32 {
-        if self.index.get()==16 {
+    fn new() -> Stream {
+        Stream { block: Ref::new(Vec::new()), index: Ref::new(16), counter: Ref::new(0) }
+    }
+
+    fn next(self: Stream) -> u32 {
+        if self.index.get() == 16 {
             self.block.set(block(self.counter.get()));
             self.index.set(0);
-            self.counter.set(self.counter.get()+1);
+            self.counter.set(self.counter.get() + 1);
         }
-        let i=self.index.get();
-        self.index.set(i+1);
+        let i = self.index.get();
+        self.index.set(i + 1);
         self.block.get()[i]
     }
-    fn choose(self:Stream,n:isize) -> isize {
-        let range=n.to_u32();
-        let mut bound=range;
-        while bound < 0x80000000 {bound=bound<<1;}
-        let limit=bound-1;
+
+    fn choose(self: Stream, n: isize) -> isize {
+        let range = n.to_u32();
+        let mut bound = range;
+        while bound < 0x80000000 {
+            bound = bound << 1;
+        }
+        let limit = bound - 1;
         loop {
-            let product=self.next().to_u64()*range.to_u64();
-            if product.to_u32()<=limit {return (product>>32).to_isize()}
+            let product = self.next().to_u64() * range.to_u64();
+            if product.to_u32() <= limit {
+                return (product >> 32).to_isize()
+            }
         }
     }
 }

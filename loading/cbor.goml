@@ -13,161 +13,320 @@ struct CborReader {
 }
 
 impl CborReader {
-    fn take(self:CborReader) -> Result[byte,string] {
-        let i=self.pos.get();
-        if i>=self.data.len() {return Err("unexpected end of CBOR input")}
-        self.pos.set(i+1);
+    fn take(self: CborReader) -> Result[byte, string] {
+        let i = self.pos.get();
+        if i >= self.data.len() {
+            return Err("unexpected end of CBOR input")
+        }
+        self.pos.set(i + 1);
         Ok(self.data[i])
     }
 
-    fn argument(self:CborReader,ai:byte) -> Result[u64,string] {
-        if ai<24 {return Ok(ai.to_u64())}
-        if ai>27 {return Err("invalid CBOR argument")}
-        let count=1 << (ai.to_isize()-24);
-        let mut x:u64=0;
-        for i in 0..count {x=(x<<8)|self.take()?.to_u64();}
+    fn argument(self: CborReader, ai: byte) -> Result[u64, string] {
+        if ai < 24 {
+            return Ok(ai.to_u64())
+        }
+        if ai > 27 {
+            return Err("invalid CBOR argument")
+        }
+        let count = 1 << (ai.to_isize() - 24);
+        let mut x: u64 = 0;
+        for i in 0..count {
+            x = (x << 8) | self.take()?.to_u64();
+        }
         Ok(x)
     }
 
-    fn chunk(self:CborReader,size:u64,out:Vec[byte]) -> Result[(),string] {
-        if size>(self.data.len()-self.pos.get()).to_u64() {return Err("unexpected end of CBOR bytes")}
-        for i in 0..size.to_isize() {out.push(self.take()?);}
+    fn chunk(self: CborReader, size: u64, out: Vec[byte]) -> Result[(), string] {
+        if size > (self.data.len() - self.pos.get()).to_u64() {
+            return Err("unexpected end of CBOR bytes")
+        }
+        for i in 0..size.to_isize() {
+            out.push(self.take()?);
+        }
         Ok(())
     }
 
-    fn more(self:CborReader,indefinite:bool,count:u64,total:u64) -> Result[bool,string] {
-        if !indefinite {return Ok(count<total)}
-        let i=self.pos.get();
-        if i>=self.data.len() {return Err("unterminated indefinite CBOR item")}
-        if self.data[i]!=255 {return Ok(true)}
-        self.pos.set(i+1);
+    fn more(self: CborReader, indefinite: bool, count: u64, total: u64) -> Result[bool, string] {
+        if !indefinite {
+            return Ok(count < total)
+        }
+        let i = self.pos.get();
+        if i >= self.data.len() {
+            return Err("unterminated indefinite CBOR item")
+        }
+        if self.data[i] != 255 {
+            return Ok(true)
+        }
+        self.pos.set(i + 1);
         Ok(false)
     }
 
-    fn read(self:CborReader,depth:isize) -> Result[Value,string] {
-        if depth>128 {return Err("CBOR recursion limit exceeded")}
-        let head=self.take()?;
-        let kind=head>>5;
-        let ai=head&31;
-        let indefinite=ai==31;
-        if indefinite && (kind<2 || kind>5) {return Err("unexpected CBOR break")}
-        let size:u64=if indefinite {0} else {self.argument(ai)?};
+    fn read(self: CborReader, depth: isize) -> Result[Value, string] {
+        if depth > 128 {
+            return Err("CBOR recursion limit exceeded")
+        }
+        let head = self.take()?;
+        let kind = head >> 5;
+        let ai = head & 31;
+        let indefinite = ai == 31;
+        if indefinite && (kind < 2 || kind > 5) {
+            return Err("unexpected CBOR break")
+        }
+        let size: u64 = if indefinite {
+            0
+        } else {
+            self.argument(ai)?
+        };
         match kind {
-            0|1=> {
-                if size<=9223372036854775807 {
-                    return Ok(Value::Int(if kind==0 {size.to_i64()} else {-1-size.to_i64()}))
+            0 | 1 => {
+                if size <= 9223372036854775807 {
+                    return Ok(
+                        Value::Int(
+                            if kind == 0 {
+                                size.to_i64()
+                            } else {
+                                -1 - size.to_i64()
+                            },
+                        ),
+                    )
                 }
-                return Ok(Value::Float(if kind==0 {size.to_f64()} else {-1.0-size.to_f64()}))
+                return Ok(
+                    Value::Float(
+                        if kind == 0 {
+                            size.to_f64()
+                        } else {
+                            -1.0 - size.to_f64()
+                        },
+                    ),
+                )
             },
-            2|3=>{
-                let out=Vec::new();
+            2 | 3 => {
+                let out = Vec::new();
                 if indefinite {
-                    while self.more(true,0,0)? {
-                        let fragment=self.take()?;
-                        if fragment>>5!=kind {return Err("incompatible CBOR string chunk")}
-                        self.chunk(self.argument(fragment&31)?,out)?;
+                    while self.more(true, 0, 0)? {
+                        let fragment = self.take()?;
+                        if fragment >> 5 != kind {
+                            return Err("incompatible CBOR string chunk")
+                        }
+                        self.chunk(self.argument(fragment & 31)?, out)?;
                     }
-                } else {self.chunk(size,out)?;}
-                if kind==2 {return Ok(Value::Bytes(out))}
+                } else {
+                    self.chunk(size, out)?;
+                }
+                if kind == 2 {
+                    return Ok(Value::Bytes(out))
+                }
                 return Ok(Value::Str(utf8::decode(out).map_err(|_| "invalid UTF-8 text in CBOR")?))
             },
-            4|5=>{
-                let items=Vec::new();
-                let entries=Vec::new();
-                let mut n:u64=0;
-                while self.more(indefinite,n,size)? {
-                    let item=self.read(depth+1)?;
-                    if kind==4 {items.push(item);} else {
-                        let Value::Str(key)=item else {return Err("expected CBOR map with string keys")};
-                        values::insert_entry(entries,key,self.read(depth+1)?);
+            4 | 5 => {
+                let items = Vec::new();
+                let entries = Vec::new();
+                let mut n: u64 = 0;
+                while self.more(indefinite, n, size)? {
+                    let item = self.read(depth + 1)?;
+                    if kind == 4 {
+                        items.push(item);
+                    } else {
+                        let Value::Str(key) = item else {
+                            return Err("expected CBOR map with string keys")
+                        };
+                        values::insert_entry(entries, key, self.read(depth + 1)?);
                     }
-                    n+=1;
+                    n += 1;
                 }
-                return Ok(if kind==4 {Value::Array(items)} else {Value::Dict(entries)})
+                return Ok(
+                    if kind == 4 {
+                        Value::Array(items)
+                    } else {
+                        Value::Dict(entries)
+                    },
+                )
             },
-            6=>{
-                let item=self.read(depth+1)?;
-                if size!=2 && size!=3 {return Ok(item)}
-                let Value::Bytes(raw)=item else {return Err("expected bytes for CBOR bignum")};
-                let mut big=0.0;
-                let mut small:u64=0;
-                let mut fits=true;
+            6 => {
+                let item = self.read(depth + 1)?;
+                if size != 2 && size != 3 {
+                    return Ok(item)
+                }
+                let Value::Bytes(raw) = item else {
+                    return Err("expected bytes for CBOR bignum")
+                };
+                let mut big = 0.0;
+                let mut small: u64 = 0;
+                let mut fits = true;
                 for b in raw {
-                    big=big*256.0+b.to_u64().to_f64();
-                    if small>36028797018963967 {fits=false;}
-                    small=(small<<8)|b.to_u64();
+                    big = big * 256.0 + b.to_u64().to_f64();
+                    if small > 36028797018963967 {
+                        fits = false;
+                    }
+                    small = (small << 8) | b.to_u64();
                 }
-                if fits && small<=9223372036854775807 {return Ok(Value::Int(if size==2 {small.to_i64()} else {-1-small.to_i64()}))}
-                return Ok(Value::Float(if size==2 {big} else {-1.0-big}))
+                if fits && small <= 9223372036854775807 {
+                    return Ok(
+                        Value::Int(
+                            if size == 2 {
+                                small.to_i64()
+                            } else {
+                                -1 - small.to_i64()
+                            },
+                        ),
+                    )
+                }
+                return Ok(
+                    Value::Float(
+                        if size == 2 {
+                            big
+                        } else {
+                            -1.0 - big
+                        },
+                    ),
+                )
             },
-            _=>(),
+            _ => (),
         }
         match ai {
-            20=>Ok(Value::Bool(false)),21=>Ok(Value::Bool(true)),22|23=>Ok(Value::None),
-            25=>Ok(Value::Float(half_float(size.to_u16()))),
-            26=>Ok(Value::Float(float32_from_bits(size.to_u32()).to_f64())),
-            27=>Ok(Value::Float(float64_from_bits(size))),
-            _=>Err("unsupported CBOR simple value"),
+            20 => Ok(Value::Bool(false)),
+            21 => Ok(Value::Bool(true)),
+            22 | 23 => Ok(Value::None),
+            25 => Ok(Value::Float(half_float(size.to_u16()))),
+            26 => Ok(Value::Float(float32_from_bits(size.to_u32()).to_f64())),
+            27 => Ok(Value::Float(float64_from_bits(size))),
+            _ => Err("unsupported CBOR simple value"),
         }
     }
 }
 
-fn half_float(bits:u16) -> f64 {
-    let sign=if bits&32768!=0 {-1.0} else {1.0};
-    let exp=((bits>>10)&31).to_i64();
-    let mantissa=(bits&1023).to_i64().to_f64();
-    if exp==31 {return sign*float64_from_bits(if mantissa==0.0 {0x7ff0000000000000} else {0x7ff8000000000000})}
-    if exp==0 {return sign*mantissa*0.000000059604644775390625}
-    sign*(1.0+mantissa/1024.0)*math::pow(2.0,(exp-15).to_f64())
+fn half_float(bits: u16) -> f64 {
+    let sign = if bits & 32768 != 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let exp = ((bits >> 10) & 31).to_i64();
+    let mantissa = (bits & 1023).to_i64().to_f64();
+    if exp == 31 {
+        return sign
+            * float64_from_bits(
+                if mantissa == 0.0 {
+                    0x7ff0000000000000
+                } else {
+                    0x7ff8000000000000
+                },
+            )
+    }
+    if exp == 0 {
+        return sign * mantissa * 0.000000059604644775390625
+    }
+    sign * (1.0 + mantissa / 1024.0) * math::pow(2.0, (exp - 15).to_f64())
 }
 
-pub fn read_cbor(data:Vec[byte]) -> Result[Value,string] {
-    CborReader{data:data,pos:Ref::new(0)}.read(0)
+pub fn read_cbor(data: Vec[byte]) -> Result[Value, string] {
+    CborReader { data: data, pos: Ref::new(0) }.read(0)
 }
 
-fn write_word(out:bytes::Builder,x:u64,width:isize) {
-    for i in 0..width {out.push((x>>((width-i-1)*8)).to_u8());}
-}
-
-fn head(out:bytes::Builder,kind:byte,x:u64) {
-    let prefix=kind<<5;
-    if x<24 {out.push(prefix|x.to_u8());return}
-    let (ai,width)=if x<=255 {(24.to_u8(),1)} else if x<=65535 {(25.to_u8(),2)} else if x<=4294967295 {(26.to_u8(),4)} else {(27.to_u8(),8)};
-    out.push(prefix|ai);
-    write_word(out,x,width);
-}
-
-fn write_float(out:bytes::Builder,v:f64) {
-    let bits=v.to_bits();
-    let exp=((bits>>52)&2047).to_i64()-1023;
-    let sign=((bits>>48)&32768).to_u16();
-    let half:u16=if math::is_nan(v) {0x7e00} else if math::is_infinite(v) {sign|0x7c00} else if v==0.0 {sign}
-        else if exp >= -14 && exp<=15 {sign|((exp+15).to_u16()<<10)|((bits>>42)&1023).to_u16()}
-        else if exp >= -24 && exp < -14 {sign|(((bits&0xfffffffffffff)|0x10000000000000)>>(28-exp)).to_u16()}
-        else {0};
-    if math::is_nan(v) || half_float(half).to_bits()==bits {out.push(249);write_word(out,half.to_u64(),2);}
-    else if v.to_f32().to_f64()==v {out.push(250);write_word(out,v.to_f32().to_bits().to_u64(),4);}
-    else {out.push(251);write_word(out,bits,8);}
-}
-
-fn encode_cbor(out:bytes::Builder,v:Value) {
-    match v {
-        Value::None=>out.push(246),
-        Value::Bool(b)=>out.push(if b {245} else {244}),
-        Value::Int(i)=>if i<0 {head(out,1,(-1-i).to_u64());} else {head(out,0,i.to_u64());},
-        Value::Float(x)=>write_float(out,x),
-        Value::Bytes(data)=>{head(out,2,data.len().to_u64()); for b in data {out.push(b);}},
-        Value::Str(s)=>{head(out,3,s.byte_len().to_u64());out.extend(bytes::Bytes::from_string(s).as_slice());},
-        Value::Array(xs)=>{head(out,4,xs.len().to_u64());for item in xs {encode_cbor(out,item);}},
-        Value::Dict(es)=>{head(out,5,es.len().to_u64());for e in es {encode_cbor(out,Value::Str(e.key));encode_cbor(out,e.value);}},
-        Value::Symbol(s)=>encode_cbor(out,Value::Str(s.text)),
-        Value::Content(_)=>if let Ok(data)=from_json(json_value(v)) {encode_cbor(out,data);},
-        _=>encode_cbor(out,Value::Str(values::repr(v))),
+fn write_word(out: bytes::Builder, x: u64, width: isize) {
+    for i in 0..width {
+        out.push((x >> ((width - i - 1) * 8)).to_u8());
     }
 }
 
-pub fn write_cbor(v:Value) -> Value {
-    let out=bytes::Builder::new();
-    encode_cbor(out,v);
+fn head(out: bytes::Builder, kind: byte, x: u64) {
+    let prefix = kind << 5;
+    if x < 24 {
+        out.push(prefix | x.to_u8());
+        return
+    }
+    let (ai, width) = if x <= 255 {
+        (24.to_u8(), 1)
+    } else if x <= 65535 {
+        (25.to_u8(), 2)
+    } else if x <= 4294967295 {
+        (26.to_u8(), 4)
+    } else {
+        (27.to_u8(), 8)
+    };
+    out.push(prefix | ai);
+    write_word(out, x, width);
+}
+
+fn write_float(out: bytes::Builder, v: f64) {
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 2047).to_i64() - 1023;
+    let sign = ((bits >> 48) & 32768).to_u16();
+    let half: u16 = if math::is_nan(v) {
+        0x7e00
+    } else if math::is_infinite(v) {
+        sign | 0x7c00
+    } else if v == 0.0 {
+        sign
+    } else if exp >= -14 && exp <= 15 {
+        sign | ((exp + 15).to_u16() << 10) | ((bits >> 42) & 1023).to_u16()
+    } else if exp >= -24 && exp < -14 {
+        sign | (((bits & 0xfffffffffffff) | 0x10000000000000) >> (28 - exp)).to_u16()
+    } else {
+        0
+    };
+    if math::is_nan(v) || half_float(half).to_bits() == bits {
+        out.push(249);
+        write_word(out, half.to_u64(), 2);
+    } else if v.to_f32().to_f64() == v {
+        out.push(250);
+        write_word(out, v.to_f32().to_bits().to_u64(), 4);
+    } else {
+        out.push(251);
+        write_word(out, bits, 8);
+    }
+}
+
+fn encode_cbor(out: bytes::Builder, v: Value) {
+    match v {
+        Value::None => out.push(246),
+        Value::Bool(b) => out.push(
+            if b {
+                245
+            } else {
+                244
+            },
+        ),
+        Value::Int(i) => if i < 0 {
+            head(out, 1, (-1 - i).to_u64());
+        } else {
+            head(out, 0, i.to_u64());
+        },
+        Value::Float(x) => write_float(out, x),
+        Value::Bytes(data) => {
+            head(out, 2, data.len().to_u64());
+            for b in data {
+                out.push(b);
+            }
+        },
+        Value::Str(s) => {
+            head(out, 3, s.byte_len().to_u64());
+            out.extend(bytes::Bytes::from_string(s).as_slice());
+        },
+        Value::Array(xs) => {
+            head(out, 4, xs.len().to_u64());
+            for item in xs {
+                encode_cbor(out, item);
+            }
+        },
+        Value::Dict(es) => {
+            head(out, 5, es.len().to_u64());
+            for e in es {
+                encode_cbor(out, Value::Str(e.key));
+                encode_cbor(out, e.value);
+            }
+        },
+        Value::Symbol(s) => encode_cbor(out, Value::Str(s.text)),
+        Value::Content(_) => if let Ok(data) = from_json(json_value(v)) {
+            encode_cbor(out, data);
+        },
+        _ => encode_cbor(out, Value::Str(values::repr(v))),
+    }
+}
+
+pub fn write_cbor(v: Value) -> Value {
+    let out = bytes::Builder::new();
+    encode_cbor(out, v);
     Value::Bytes(out.to_vec())
 }

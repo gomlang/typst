@@ -8,49 +8,72 @@ use std::path;
 use std::time;
 use std::text;
 
-const PREVIEW:string="https://packages.typst.org/preview/";
+const PREVIEW: string = "https://packages.typst.org/preview/";
 
-fn preview_response(file:string) -> Result[request::Response,string] {
-    request::get(PREVIEW+file).and_then(|r|r.error_for_status()).map_err(|e|e.to_string())
+fn preview_response(file: string) -> Result[request::Response, string] {
+    request::get(PREVIEW + file).and_then(|r| r.error_for_status()).map_err(|e| e.to_string())
 }
 
-fn latest_preview(name:string) -> Result[string,string] {
-    let body=preview_response("index.json")?.text().map_err(|e|e.to_string())?;
-    let entries=json::as_array(json::parse(body)?).ok_or("invalid package index")?;
-    let mut best:Option[Vec[u64]]=None;
-    let mut version="";
+fn latest_preview(name: string) -> Result[string, string] {
+    let body = preview_response("index.json")?.text().map_err(|e| e.to_string())?;
+    let entries = json::as_array(json::parse(body)?).ok_or("invalid package index")?;
+    let mut best: Option[Vec[u64]] = None;
+    let mut version = "";
     for entry in entries {
-        if json::field(entry,"name").and_then(json::as_string).unwrap_or("")!=name {continue}
-        if let Some(s)=json::field(entry,"version").and_then(json::as_string) {
-            if let Some(parts)=version_parts(s) {
-                if best.map(|v|newer(parts,v)).unwrap_or(true) {best=Some(parts);version=s;}
+        if json::field(entry, "name").and_then(json::as_string).unwrap_or("") != name {
+            continue
+        }
+        if let Some(s) = json::field(entry, "version").and_then(json::as_string) {
+            if let Some(parts) = version_parts(s) {
+                if best.map(|v| newer(parts, v)).unwrap_or(true) {
+                    best = Some(parts);
+                    version = s;
+                }
             }
         }
     }
-    if version=="" {return Err(f"package @preview/{name} was not found")}
+    if version == "" {
+        return Err(f"package @preview/{name} was not found")
+    }
     Ok(version)
 }
 
-fn obtain_preview(name:string,version:string,cache:string) -> Result[(),string] {
-    let response=preview_response(name+"-"+version+".tar.gz")?;
-    let entries=archive::decode_tar_gz(response.bytes(),archive::Limits::standard()).map_err(|e|e.to_string())?;
-    let parent=path::join(cache,"preview/"+name);
-    fs::create_dir_all(parent).map_err(|e|e.to_string())?;
-    let dest=path::join(parent,version);
-    let stage=path::join(parent,f".download-{time::SystemTime::now().unix_nanoseconds()}");
-    fs::create_dir(stage).map_err(|e|e.to_string())?;
-    defer {let _=fs::remove_dir_all(stage);};
-    let contents=Vec::new();
+fn obtain_preview(name: string, version: string, cache: string) -> Result[(), string] {
+    let response = preview_response(name + "-" + version + ".tar.gz")?;
+    let entries = archive::decode_tar_gz(response.bytes(), archive::Limits::standard()).map_err(
+        |e| e.to_string(),
+    )?;
+    let parent = path::join(cache, "preview/" + name);
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let dest = path::join(parent, version);
+    let stage = path::join(parent, f".download-{time::SystemTime::now().unix_nanoseconds()}");
+    fs::create_dir(stage).map_err(|e| e.to_string())?;
+    defer {
+        let _ = fs::remove_dir_all(stage);
+    };
+    let contents = Vec::new();
     for entry in entries {
-        let mut name=entry.header.path;
-        while name.starts_with("./") {name=text::cut_prefix(name,"./").unwrap_or(name);}
-        if (name=="." || name=="") && entry.header.kind==archive::EntryKind::Directory {continue}
-        contents.push(archive::Entry{header:archive::Header{path:name,..entry.header},..entry});
+        let mut name = entry.header.path;
+        while name.starts_with("./") {
+            name = text::cut_prefix(name, "./").unwrap_or(name);
+        }
+        if (name == "." || name == "") && entry.header.kind == archive::EntryKind::Directory {
+            continue
+        }
+        contents.push(
+            archive::Entry { header: archive::Header { path: name, ..entry.header }, ..entry },
+        );
     }
-    archive::extract(contents,stage,archive::ExtractOptions::standard()).map_err(|e|e.to_string())?;
-    if !fs::is_file(path::join(stage,"typst.toml")) {return Err("downloaded package is missing its manifest")}
-    if let Err(error)=fs::rename(stage,dest) {
-        if !fs::is_file(path::join(dest,"typst.toml")) {return Err(error.to_string())}
+    archive::extract(contents, stage, archive::ExtractOptions::standard()).map_err(
+        |e| e.to_string(),
+    )?;
+    if !fs::is_file(path::join(stage, "typst.toml")) {
+        return Err("downloaded package is missing its manifest")
+    }
+    if let Err(error) = fs::rename(stage, dest) {
+        if !fs::is_file(path::join(dest, "typst.toml")) {
+            return Err(error.to_string())
+        }
     }
     Ok(())
 }
