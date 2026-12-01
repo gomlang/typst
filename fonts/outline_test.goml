@@ -21,3 +21,16 @@ fn implied_points_at_contour_seam() -> () {
         _ => testing::assert(false),
     }
 }
+
+#[test]
+fn original_cff_font_converts_to_a_simple_quadratic_outline() -> () {
+    let face = FontBook::system().face(false, false, false);
+    testing::assert(face.is_cff());
+    let outline = face.quadratic_glyph(face.glyph_id(65));
+    // The original cubic contour has bounds (2.5, -2, 689.5, 658).
+    testing::assert_eq(unsigned16(outline, 0), 2);
+    testing::assert_eq(signed16(outline, 2), 3);
+    testing::assert_eq(signed16(outline, 4), -2);
+    testing::assert_eq(signed16(outline, 6), 690);
+    testing::assert_eq(signed16(outline, 8), 658);
+}

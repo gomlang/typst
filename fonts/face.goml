@@ -30,6 +30,7 @@ pub struct Face {
     locations: isize,
     short_locations: bool,
     outlines: isize,
+    cff:Option[Cff],
 }
 
 fn lookup(data: bytes::Bytes, tag: string) -> isize {
@@ -80,7 +81,8 @@ impl Face {
         let hhea = lookup(data, "hhea");
         let hmtx = lookup(data, "hmtx");
         let loca = lookup(data, "loca");
-        if head == 0 || cmap == 0 || glyf == 0 || maxp == 0 || hhea == 0 || hmtx == 0 || loca == 0 {
+        let cff = if glyf == 0 {read_cff(data,lookup(data,"CFF "))} else {None};
+        if head == 0 || cmap == 0 || ((loca == 0 || glyf == 0) && cff.is_none()) || maxp == 0 || hhea == 0 || hmtx == 0 {
             return None
         }
         let mut cmap4 = 0;
@@ -99,10 +101,12 @@ impl Face {
         let units = unsigned16(data, head + 18);
         let metric_count = unsigned16(data, hhea + 34);
         if units == 0 || metric_count == 0 || (cmap4 == 0 && cmap12 == 0) { return None }
-        Some(Face { data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
+        Some(Face { cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12,
             metrics: hmtx, metric_count, count: unsigned16(data, maxp + 4), locations: loca,
             short_locations: unsigned16(data, head + 50) == 0, outlines: glyf })
     }
+
+    pub fn is_cff(self:Face)->bool {self.cff.is_some()}
 
     pub fn table(self: Face, tag: string) -> isize { lookup(self.data, tag) }
 
@@ -165,6 +169,6 @@ impl Face {
 }
 
 fn empty_face() -> Face {
-    Face { data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
+    Face { cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0,
         metrics: 0, metric_count: 0, count: 0, locations: 0, short_locations: true, outlines: 0 }
 }

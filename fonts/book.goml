@@ -21,7 +21,7 @@ pub struct FontBook {
 }
 
 fn system_face(family: string, style: string) -> Option[Face] {
-    let pattern = family + ":style=" + style + ":fontformat=TrueType";
+    let pattern = family + ":style=" + style;
     match_system(pattern)
 }
 
@@ -47,7 +47,7 @@ fn locate_assets() -> string {
     let mut parent = path::parent(exe);
     while let Some(dir) = parent {
         let assets = path::join(dir, "fonts/assets");
-        if fs::is_file(path::join(assets, "LibertinusSerif-Regular.ttf")) { return assets }
+        if fs::is_file(path::join(assets, "LibertinusSerif-Regular.otf")) { return assets }
         parent = path::parent(dir);
     }
     "fonts/assets"
@@ -55,15 +55,15 @@ fn locate_assets() -> string {
 
 fn bundled_face(dir: string, index: isize) -> Option[Face] {
     let name = match index {
-        0 => "LibertinusSerif-Regular.ttf",
-        1 => "LibertinusSerif-Bold.ttf",
-        2 => "LibertinusSerif-Italic.ttf",
-        3 => "LibertinusSerif-BoldItalic.ttf",
+        0 => "LibertinusSerif-Regular.otf",
+        1 => "LibertinusSerif-Bold.otf",
+        2 => "LibertinusSerif-Italic.otf",
+        3 => "LibertinusSerif-BoldItalic.otf",
         4 => "DejaVuSansMono.ttf",
         5 => "DejaVuSansMono-Bold.ttf",
         6 => "DejaVuSansMono-Oblique.ttf",
         7 => "DejaVuSansMono-BoldOblique.ttf",
-        9 => "TypstCMMath-Regular.ttf",
+        9 => "NewCMMath-Regular.otf",
         _ => return None,
     };
     match fs::read_bytes_structured(path::join(dir, name)) {
@@ -99,7 +99,9 @@ impl FontBook {
             3 => "Bold Italic,Bold Oblique",
             _ => "Regular,Book",
         };
-        let bundled = if self.options.embedded {bundled_face(self.assets,index)} else {None};
+        let default_name = if index==9 {"New Computer Modern Math"} else if index==8 {"DejaVu Sans"} else if index>=4 {"DejaVu Sans Mono"} else {"Libertinus Serif"};
+        let custom = custom_face(self.custom,default_name,index%2==1 && index!=9,index%4>=2 && index<8);
+        let bundled = if custom.is_some() {custom} else if self.options.embedded {bundled_face(self.assets,index)} else {None};
         let face = match bundled {
             Some(bundled) => bundled,
             None => if self.options.system {system_face(family, style).unwrap_or(empty_face())} else {empty_face()},
@@ -113,9 +115,7 @@ impl FontBook {
         if let Some(cached)=self.requested[key] {return cached}
         let mut found=custom_face(self.custom,name,bold,italic);
         if found.is_none() && self.options.embedded {
-            if text::equal_fold(name,"Libertinus Serif") {found=Some(self.face(bold,italic,false));}
-            else if text::equal_fold(name,"DejaVu Sans Mono") {found=Some(self.face(bold,italic,true));}
-            else if text::equal_fold(name,"New Computer Modern Math") {found=Some(self.math_face());}
+            found=custom_face(embedded_records(self.assets),name,bold,italic);
         }
         if found.is_none() && self.options.system {
             // fc-match substitutes a default for an unknown family. Scan the
@@ -159,9 +159,16 @@ impl FontBook {
             for candidate in self.fallback {
                 if candidate.glyph_id(codepoint) != 0 { return candidate }
             }
+            if self.unavailable.get(codepoint).is_none() {
+                for candidate in self.custom {
+                    if let Some(alt)=self.family(candidate.family,bold,italic) {
+                        if alt.glyph_id(codepoint)!=0 {self.fallback.push(alt);return alt}
+                    }
+                }
+            }
             if self.options.system && self.unavailable.get(codepoint).is_none() {
                 let hex = num::format_uint(codepoint.to_u64(),16).unwrap_or("");
-                if let Some(candidate) = match_system("serif:fontformat=TrueType:charset=" + hex) {
+                if let Some(candidate) = match_system("serif:charset=" + hex) {
                     if candidate.glyph_id(codepoint) != 0 {
                         self.fallback.push(candidate);
                         return candidate

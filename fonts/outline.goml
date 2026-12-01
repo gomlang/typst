@@ -157,6 +157,7 @@ impl Face {
     }
 
     pub fn outline(self: Face, glyph: isize) -> Outline {
+        if let Some(cff)=self.cff {return cff_outline(self.data,cff,glyph).unwrap_or(empty_outline())}
         self.load_outline(glyph, 0, Ref::new(1024)).unwrap_or(empty_outline())
     }
 }

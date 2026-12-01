@@ -63,7 +63,7 @@ fn records(cmd: process::Command, embedded:bool, out:Vec[Record]) -> () {
         if parts.len()!=6 || !font_file(parts[1]) {continue}
         let slant=num::parse_int_structured(parts[5]).unwrap_or(0);
         let style=if slant>=110 {"Oblique"} else if slant>0 {"Italic"} else {"Normal"};
-        let family=if embedded && parts[0]=="Typst CM Math" {"New Computer Modern Math"} else {parts[0]};
+        let family=text::replace(parts[0],"NewComputerModern","New Computer Modern");
         out.push(Record{family,file:parts[1],index:num::parse_int_structured(parts[2]).unwrap_or(0),
             weight:ot_weight(num::parse_int_structured(parts[3]).unwrap_or(80)),
             stretch:num::parse_int_structured(parts[4]).unwrap_or(100),style,embedded});
@@ -93,10 +93,35 @@ fn scan_paths(paths:Vec[string], embedded:bool) -> Vec[Record] {
     records_out
 }
 
+fn embedded_records(dir:string)->Vec[Record] {
+    let found:Vec[Record]=Vec::new();
+    let add=|file:string,family:string,style:string,weight:isize| {
+        found.push(Record{family,style,weight,stretch:100,file:path::join(dir,file),index:0,embedded:true});
+    };
+    add("DejaVuSansMono-Bold.ttf","DejaVu Sans Mono","Normal",700);
+    add("DejaVuSansMono-BoldOblique.ttf","DejaVu Sans Mono","Oblique",700);
+    add("DejaVuSansMono-Oblique.ttf","DejaVu Sans Mono","Oblique",400);
+    add("DejaVuSansMono.ttf","DejaVu Sans Mono","Normal",400);
+    add("LibertinusSerif-Bold.otf","Libertinus Serif","Normal",700);
+    add("LibertinusSerif-BoldItalic.otf","Libertinus Serif","Italic",700);
+    add("LibertinusSerif-Italic.otf","Libertinus Serif","Italic",400);
+    add("LibertinusSerif-Regular.otf","Libertinus Serif","Normal",400);
+    add("LibertinusSerif-Semibold.otf","Libertinus Serif","Normal",600);
+    add("LibertinusSerif-SemiboldItalic.otf","Libertinus Serif","Italic",600);
+    add("NewCM10-Bold.otf","New Computer Modern","Normal",700);
+    add("NewCM10-BoldItalic.otf","New Computer Modern","Italic",700);
+    add("NewCM10-Italic.otf","New Computer Modern","Italic",400);
+    add("NewCM10-Regular.otf","New Computer Modern","Normal",400);
+    add("NewCMMath-Bold.otf","New Computer Modern Math","Normal",700);
+    add("NewCMMath-Book.otf","New Computer Modern Math","Normal",450);
+    add("NewCMMath-Regular.otf","New Computer Modern Math","Normal",400);
+    found
+}
+
 pub fn listing(options:Options, variants:bool) -> string {
     let all:Vec[Record]=Vec::new();
     if options.system {records(process::Command::new("fc-list").arg("-f").arg(FONT_FIELDS),false,all);}
-    if options.embedded {all.extend(scan_paths(Vec::from_array([locate_assets()]),true));}
+    if options.embedded {all.extend(embedded_records(locate_assets()));}
     all.extend(scan_paths(options.paths,false));
     let groups:HashMap[string,Vec[Record]]=HashMap::new();
     let names:Vec[string]=Vec::new();

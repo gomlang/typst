@@ -1,0 +1,404 @@
+package fonts;
+
+use std::bytes;
+use std::math;
+use std::num::{ToFloat, TryToInt};
+
+// Compact Font Format, version 1. Offsets stored in INDEX records are
+// one-based and relative to the beginning of their data payload.
+struct CffIndex { count:isize, offset_size:isize, offsets:isize, data:isize, end:isize }
+struct Cff {
+    base:isize,
+    glyphs:CffIndex,
+    global_subrs:CffIndex,
+    local_subrs:CffIndex,
+    fd_array:CffIndex,
+    fd_select:isize,
+}
+
+fn no_index()->CffIndex { CffIndex{count:0,offset_size:0,offsets:0,data:0,end:0} }
+
+fn cff_offset(d:bytes::Bytes,p:isize,n:isize)->isize {
+    if p<0 || n<1 || n>4 || p+n>d.len() {return 0}
+    let mut v=0;
+    for i in p..p+n {v=v*256+d.get(i).to_isize();}
+    v
+}
+
+fn cff_index(d:bytes::Bytes,p:isize)->Option[CffIndex] {
+    if p<0 || p+2>d.len() {return None}
+    let count=unsigned16(d,p);
+    if count==0 {return Some(CffIndex{end:p+2,..no_index()})}
+    if p+3>d.len() {return None}
+    let width=d.get(p+2).to_isize();
+    let offsets=p+3;
+    let data=offsets+(count+1)*width;
+    if width<1 || width>4 || data>d.len() {return None}
+    let last=cff_offset(d,offsets+count*width,width);
+    if last<1 || last>d.len()-data+1 {return None}
+    Some(CffIndex{count,offset_size:width,offsets,data,end:data+last-1})
+}
+
+fn entry(d:bytes::Bytes,index:CffIndex,i:isize)->Option[(isize,isize)] {
+    if i<0 || i>=index.count {return None}
+    let p=index.offsets+i*index.offset_size;
+    let first=cff_offset(d,p,index.offset_size);
+    let last=cff_offset(d,p+index.offset_size,index.offset_size);
+    if first<1 || first>last || index.data+last-1>index.end {return None}
+    Some((index.data+first-1,index.data+last-1))
+}
+
+fn cff_int(d:bytes::Bytes,op:isize,p:isize,end:isize)->Option[(isize,isize)] {
+    if op>=32 && op<=246 {return Some((op-139,p))}
+    if op>=247 && op<=254 && p<end {
+        let x=d.get(p).to_isize();
+        return Some((if op<251 {(op-247)*256+x+108} else {-(op-251)*256-x-108},p+1))
+    }
+    if op==28 && p+2<=end {return Some((signed16(d,p),p+2))}
+    if op==29 && p+4<=end {return Some((unsigned32(d,p).to_i32().to_isize(),p+4))}
+    None
+}
+
+fn dict(d:bytes::Bytes,range:(isize,isize),wanted:isize)->Vec[isize] {
+    let args:Vec[isize]=Vec::new();
+    let (mut p,end)=range;
+    while p<end {
+        let mut op=d.get(p).to_isize();
+        p+=1;
+        if op==30 {
+            while p<end {
+                let byte=d.get(p);
+                p+=1;
+                if byte & 15 == 15 || byte >> 4 == 15 {break}
+            }
+            // Offsets and sizes are integer operands. Reals can occur in
+            // unrelated entries such as FontMatrix.
+            args.push(0);
+        } else if let Some((v,next))=cff_int(d,op,p,end) {
+            args.push(v);p=next;
+        } else {
+            if op==12 && p<end {op=1200+d.get(p).to_isize();p+=1;}
+            if op==wanted {return args}
+            args.clear();
+        }
+    }
+    Vec::new()
+}
+
+fn private_subrs(d:bytes::Bytes,base:isize,range:(isize,isize))->CffIndex {
+    let v=dict(d,range,18);
+    if v.len()!=2 {return no_index()}
+    let start=base+v[1];
+    if start<base || v[0]<0 || start+v[0]>d.len() {return no_index()}
+    let sub=dict(d,(start,start+v[0]),19);
+    if sub.is_empty() {return no_index()}
+    cff_index(d,start+sub[0]).unwrap_or(no_index())
+}
+
+fn read_cff(d:bytes::Bytes,base:isize)->Option[Cff] {
+    if base<=0 || base+4>d.len() || d.get(base)!=1 {return None}
+    let names=cff_index(d,base+d.get(base+2).to_isize())?;
+    let tops=cff_index(d,names.end)?;
+    let strings=cff_index(d,tops.end)?;
+    let global_subrs=cff_index(d,strings.end)?;
+    let top=entry(d,tops,0)?;
+    let charstrings=dict(d,top,17);
+    if charstrings.len()!=1 {return None}
+    let glyphs=cff_index(d,base+charstrings[0])?;
+    let arrays=dict(d,top,1236);
+    let selects=dict(d,top,1237);
+    let fd_array=if arrays.len()==1 {cff_index(d,base+arrays[0])?} else {no_index()};
+    let fd_select=if selects.len()==1 {base+selects[0]} else {0};
+    Some(Cff{base,glyphs,global_subrs,local_subrs:private_subrs(d,base,top),fd_array,fd_select})
+}
+
+fn fd_index(d:bytes::Bytes,pos:isize,glyph:isize)->isize {
+    if pos<=0 || pos>=d.len() {return -1}
+    if d.get(pos)==0 && pos+1+glyph<d.len() {return d.get(pos+1+glyph).to_isize()}
+    if d.get(pos)==3 {
+        let n=unsigned16(d,pos+1);
+        let mut lo=0;
+        let mut hi=n;
+        while lo<hi {
+            let mid=(lo+hi)/2;
+            let at=pos+3+mid*3;
+            if unsigned16(d,at)>glyph {hi=mid;}
+            else if unsigned16(d,at+3)<=glyph {lo=mid+1;}
+            else if at+3<=d.len() {return d.get(at+2).to_isize()}
+            else {break}
+        }
+    }
+    return -1
+}
+
+struct Pen {
+    outline:Outline, x:Ref[f64], y:Ref[f64], start:Ref[isize],
+    stack:Vec[f64], storage:Vec[f64], stems:Ref[isize], width_seen:Ref[bool],
+    budget:Ref[isize], local_subrs:CffIndex, global_subrs:CffIndex,
+}
+
+fn add_point(x:f64,y:f64,on:bool)->Point {Point{x,y,on_curve:on}}
+fn average(a:Point,b:Point)->Point {add_point((a.x+b.x)*0.5,(a.y+b.y)*0.5,true)}
+
+fn quadratize(points:Vec[Point],a:Point,b:Point,c:Point,d:Point,depth:isize)->() {
+    // Two quadratic controls inferred from the cubic tangents. Their
+    // separation bounds the error of using their midpoint as control.
+    let x1=1.5*b.x-0.5*a.x;
+    let y1=1.5*b.y-0.5*a.y;
+    let x2=1.5*c.x-0.5*d.x;
+    let y2=1.5*c.y-0.5*d.y;
+    let dx=x1-x2;
+    let dy=y1-y2;
+    if dx*dx+dy*dy<4.0 || depth>=10 {
+        points.push(add_point((x1+x2)*0.5,(y1+y2)*0.5,false));
+        points.push(d);
+        return
+    }
+    let ab=average(a,b);
+    let bc=average(b,c);
+    let cd=average(c,d);
+    let abc=average(ab,bc);
+    let bcd=average(bc,cd);
+    let middle=average(abc,bcd);
+    quadratize(points,a,ab,abc,middle,depth+1);
+    quadratize(points,middle,bcd,cd,d,depth+1);
+}
+
+impl Pen {
+    fn close(self:Pen)->() {
+        if self.outline.points.len()>self.start.get() {
+            self.outline.ends.push(self.outline.points.len()-1);
+            self.start.set(self.outline.points.len());
+        }
+    }
+    fn line(self:Pen,dx:f64,dy:f64)->() {
+        self.x.set(self.x.get()+dx); self.y.set(self.y.get()+dy);
+        self.outline.points.push(add_point(self.x.get(),self.y.get(),true));
+    }
+    fn curve(self:Pen,dx1:f64,dy1:f64,dx2:f64,dy2:f64,dx3:f64,dy3:f64)->() {
+        let a=add_point(self.x.get(),self.y.get(),true);
+        let b=add_point(a.x+dx1,a.y+dy1,false);
+        let c=add_point(b.x+dx2,b.y+dy2,false);
+        let d=add_point(c.x+dx3,c.y+dy3,true);
+        quadratize(self.outline.points,a,b,c,d,0);
+        self.x.set(d.x);self.y.set(d.y);
+    }
+    fn move_to(self:Pen,dx:f64,dy:f64)->() {
+        self.close();
+        self.line(dx,dy);
+    }
+    fn skip_width(self:Pen,expected:isize)->isize {
+        if self.width_seen.get() {return 0}
+        self.width_seen.set(true);
+        if self.stack.len()>expected {1} else {0}
+    }
+}
+
+fn bias(n:isize)->isize {if n<1240 {107} else if n<33900 {1131} else {32768}}
+
+fn draw_charstring(pen:Pen,d:bytes::Bytes,stream:(isize,isize),depth:isize)->Option[bool] {
+    if depth>16 {return None}
+    let (mut pos,end)=stream;
+    let a=pen.stack;
+    while pos<end {
+        if pen.budget.get()<=0 {return None}
+        pen.budget.set(pen.budget.get()-1);
+        let op=d.get(pos).to_isize();
+        pos+=1;
+        if op>=32 || op==28 {
+            if a.len()>=513 {return None}
+            if op==255 {
+                if pos+4>end {return None}
+                a.push(unsigned32(d,pos).to_i32().to_f64()/65536.0);
+                pos+=4;
+            } else {
+                let (v,next)=cff_int(d,op,pos,end)?;
+                a.push(v.to_f64());pos=next;
+            }
+            continue
+        }
+        let n=a.len();
+        match op {
+            1|3|18|23|19|20=>{
+                let skip=pen.skip_width(n-(n%2));
+                pen.stems.set(pen.stems.get()+(n-skip)/2);
+                if op==19 || op==20 {pos+=(pen.stems.get()+7)/8;if pos>end {return None}}
+            },
+            4|21|22=>{
+                let expected=if op==21 {2} else {1};
+                let skip=pen.skip_width(expected);
+                if n-skip!=expected {return None}
+                if op==21 {pen.move_to(a[skip],a[skip+1]);}
+                else if op==22 {pen.move_to(a[skip],0.0);}
+                else {pen.move_to(0.0,a[skip]);}
+            },
+            5=>{
+                if n<2 || n%2!=0 {return None}
+                for i in 0..n/2 {pen.line(a[i*2],a[i*2+1]);}
+            },
+            6|7=>{
+                let mut horizontal=op==6;
+                for v in a {if horizontal {pen.line(v,0.0);} else {pen.line(0.0,v);} horizontal=!horizontal;}
+            },
+            8|24|25=>{
+                let mut i=0;
+                if op==25 {
+                    if n<8 || (n-6)%2!=0 {return None}
+                    while i<n-6 {pen.line(a[i],a[i+1]);i+=2;}
+                }
+                let lim=if op==24 {n-2} else {n};
+                if lim-i<6 || (lim-i)%6!=0 {return None}
+                while i<lim {pen.curve(a[i],a[i+1],a[i+2],a[i+3],a[i+4],a[i+5]);i+=6;}
+                if op==24 {pen.line(a[i],a[i+1]);}
+            },
+            26|27=>{
+                let odd=n%4==1;
+                let mut i=if odd {1} else {0};
+                let mut first=if odd {a[0]} else {0.0};
+                if n-i<4 || (n-i)%4!=0 {return None}
+                while i<n {
+                    if op==26 {pen.curve(first,a[i],a[i+1],a[i+2],0.0,a[i+3]);}
+                    else {pen.curve(a[i],first,a[i+1],a[i+2],a[i+3],0.0);}
+                    i+=4;first=0.0;
+                }
+            },
+            30|31=>{
+                let mut horiz=op==31;
+                let mut i=0;
+                if n<4 || n%4>1 {return None}
+                while i+4<=n {
+                    let last=if i+5==n {a[i+4]} else {0.0};
+                    if horiz {pen.curve(a[i],0.0,a[i+1],a[i+2],last,a[i+3]);}
+                    else {pen.curve(0.0,a[i],a[i+1],a[i+2],a[i+3],last);}
+                    horiz=!horiz;i+=4;
+                }
+            },
+            10|29=>{
+                let subrs=if op==10 {pen.local_subrs} else {pen.global_subrs};
+                let i=operand_int(a.pop()?)?+bias(subrs.count);
+                if draw_charstring(pen,d,entry(d,subrs,i)?,depth+1)? {return Some(true)}
+                continue
+            },
+            11=>return Some(false),
+            14=>{pen.close();return Some(true)},
+            12=>{
+                if pos>=end {return None}
+                let escaped=d.get(pos).to_isize();
+                pos+=1;
+                if escaped>=34 && escaped<=37 {cff_flex(pen,escaped)?;}
+                else {cff_arithmetic(pen,escaped)?;continue}
+            },
+            _=>return None,
+        }
+        a.clear();
+    }
+    Some(false)
+}
+
+fn cff_flex(pen:Pen,op:isize)->Option[()] {
+    let a=pen.stack;
+    match op {
+        34 if a.len()==7=>{
+            pen.curve(a[0],0.0,a[1],a[2],a[3],0.0);
+            pen.curve(a[4],0.0,a[5],-a[2],a[6],0.0);
+        },
+        35 if a.len()==13=>{
+            pen.curve(a[0],a[1],a[2],a[3],a[4],a[5]);pen.curve(a[6],a[7],a[8],a[9],a[10],a[11]);
+        },
+        36 if a.len()==9=>{
+            pen.curve(a[0],a[1],a[2],a[3],a[4],0.0);
+            pen.curve(a[5],0.0,a[6],a[7],a[8],-a[1]-a[3]-a[7]);
+        },
+        37 if a.len()==11=>{
+            let dx=a[0]+a[2]+a[4]+a[6]+a[8];let dy=a[1]+a[3]+a[5]+a[7]+a[9];
+            let horiz=dx*dx>dy*dy;
+            pen.curve(a[0],a[1],a[2],a[3],a[4],a[5]);
+            pen.curve(a[6],a[7],a[8],a[9],if horiz {a[10]} else {-dx}, if horiz {-dy} else {a[10]});
+        },
+        _=>return None,
+    }
+    Some(())
+}
+
+fn cff_arithmetic(pen:Pen,op:isize)->Option[()] {
+    let a=pen.stack;
+    match op {
+        0=>{},
+        3|4|10|11|12|15|24=>{
+            let v=a.pop()?;let u=a.pop()?;
+            a.push(match op {3=>if u!=0.0 && v!=0.0 {1.0} else {0.0},
+                4=>if u!=0.0 || v!=0.0 {1.0} else {0.0},10=>u+v,11=>u-v,12=>u/v,
+                15=>if u==v {1.0} else {0.0},_=>u*v});
+        },
+        5|9|14|26=>{let v=a.pop()?;a.push(match op {5=>if v==0.0 {1.0} else {0.0},9=>if v<0.0 {-v} else {v},14=> -v,_=>math::sqrt(v)});},
+        18=>{let _=a.pop()?;},
+        20=>{let i=operand_int(a.pop()?)?;let value=a.pop()?;if i<0 || i>=32 {return None} pen.storage[i]=value;},
+        21=>{let i=operand_int(a.pop()?)?;if i<0 || i>=32 {return None} a.push(pen.storage[i]);},
+        22=>{let v2=a.pop()?;let v1=a.pop()?;let s2=a.pop()?;let s1=a.pop()?;a.push(if v1<=v2 {s1} else {s2});},
+        23=>a.push(0.5),
+        27=>{if a.len()==0 {return None} a.push(a[a.len()-1]);},
+        28=>{let v=a.pop()?;let u=a.pop()?;a.push(v);a.push(u);},
+        29=>{let n=operand_int(a.pop()?)?;if n<0 || n>=a.len() {return None} a.push(a[a.len()-1-n]);},
+        30=>{let j=operand_int(a.pop()?)?;let n=operand_int(a.pop()?)?;if n<=0 || n>a.len() {return None}
+            let values=a.copy();let start=a.len()-n;
+            for k in 0..n {a[start+(k+j%n+n)%n]=values[start+k];}
+        },
+        _=>return None,
+    }
+    Some(())
+}
+
+fn cff_outline(d:bytes::Bytes,cff:Cff,glyph:isize)->Option[Outline] {
+    let stream=entry(d,cff.glyphs,glyph)?;
+    let mut locals=cff.local_subrs;
+    if cff.fd_select!=0 {
+        let fd=fd_index(d,cff.fd_select,glyph);
+        locals=private_subrs(d,cff.base,entry(d,cff.fd_array,fd)?);
+    }
+    let storage:Vec[f64]=Vec::new();
+    for _ in 0..32 {storage.push(0.0);}
+    let pen=Pen{outline:empty_outline(),x:Ref::new(0.0),y:Ref::new(0.0),start:Ref::new(0),
+        stack:Vec::new(),storage,stems:Ref::new(0),width_seen:Ref::new(false),budget:Ref::new(100000),
+        local_subrs:locals,global_subrs:cff.global_subrs};
+    let _=draw_charstring(pen,d,stream,0)?;
+    pen.close();
+    Some(pen.outline)
+}
+
+fn operand_int(value:f64)->Option[isize] {
+    match value.try_to_isize() {Ok(i)=>Some(i),Err(_)=>None}
+}
+
+fn write_i16(out:bytes::Bytes,value:isize)->() {
+    out.push((value>>8).to_u8());
+    out.push(value.to_u8());
+}
+
+impl Face {
+    // Serialize an unhinted, simple TrueType outline for a CFF glyph being
+    // included in a quadratic PDF subset. Original font data stays intact.
+    pub fn quadratic_glyph(self:Face,glyph:isize)->bytes::Bytes {
+        let out=bytes::Bytes::new();
+        let path=self.outline(glyph);
+        if path.points.is_empty() {return out}
+        let xs:Vec[isize]=Vec::new();
+        let ys:Vec[isize]=Vec::new();
+        let mut xmin=32767;let mut ymin=32767;let mut xmax= -32768;let mut ymax= -32768;
+        for pt in path.points {
+            let x=math::round(pt.x).try_to_isize().unwrap_or(0);
+            let y=math::round(pt.y).try_to_isize().unwrap_or(0);
+            xs.push(x);ys.push(y);
+            if x<xmin {xmin=x;} if x>xmax {xmax=x;}
+            if y<ymin {ymin=y;} if y>ymax {ymax=y;}
+        }
+        for n in [path.ends.len(),xmin,ymin,xmax,ymax] {write_i16(out,n);}
+        for n in path.ends {write_i16(out,n);}
+        write_i16(out,0);
+        for pt in path.points {out.push(if pt.on_curve {1} else {0});}
+        for coords in [xs,ys] {
+            let mut prev=0;
+            for value in coords {write_i16(out,value-prev);prev=value;}
+        }
+        out
+    }
+}
