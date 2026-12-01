@@ -9,7 +9,7 @@ use module::layout;
 use module::values;
 
 fn test_page() -> layout::Page {
-    layout::Page { line_markers:Vec::new(), number:None, groups:Vec::new(),tiles:HashMap::new(),transparent:false,colors:HashMap::new(),paints:HashMap::new(), width: 4.0, height: 2.0, anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
+    layout::Page { line_markers:Vec::new(), number:None, groups:Vec::new(),tiles:HashMap::new(),transparent:false,colors:HashMap::new(),paints:HashMap::new(), width: 4.0, height: 2.0, link_regions:Vec::new(), anchors:Vec::new(), images:Vec::new(), blocks: Vec::new(), shapes: Vec::new(), runs: Vec::new(),
         rules: Vec::from_array([layout::Rule { before: 0, x: 0.0, y: 0.0, width: 2.0, height: 1.0 }]) }
 }
 

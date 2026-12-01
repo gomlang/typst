@@ -44,6 +44,7 @@ fn empty(w: f64, h: f64) -> layout::Page {
         shapes: Vec::new(),
         groups: Vec::new(),
         images: Vec::new(),
+        link_regions: Vec::new(),
         anchors: Vec::new(),
         rules: Vec::new(),
         runs: Vec::new(),

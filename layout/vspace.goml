@@ -9,6 +9,7 @@ struct VSpace {
     images: isize,
     rules: isize,
     anchors: isize,
+    links: isize,
     markers: isize,
 }
 
@@ -22,6 +23,7 @@ fn vertical_cut(p: Page, share: f64) -> VSpace {
         images: p.images.len(),
         rules: p.rules.len(),
         anchors: p.anchors.len(),
+        links: p.link_regions.len(),
         markers: p.line_markers.len(),
     }
 }
@@ -102,6 +104,10 @@ fn translate_range(p: Page, cut: VSpace, end: VSpace, delta: f64) {
     for j in cut.markers..end.markers {
         let m = p.line_markers[j];
         p.line_markers[j] = LineMarker { y: m.y + delta, ..m };
+    }
+    for j in cut.links..end.links {
+        let link = p.link_regions[j];
+        p.link_regions[j] = LinkRegion { y: link.y + delta, ..link };
     }
     for j in cut.anchors..end.anchors {
         let v = p.anchors[j];

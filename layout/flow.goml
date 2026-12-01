@@ -18,6 +18,7 @@ fn blank_page(g: Geometry) -> Page {
         paints: HashMap::new(),
         tiles: HashMap::new(),
         colors: HashMap::new(),
+        link_regions: Vec::new(),
         anchors: Vec::new(),
         images: Vec::new(),
         shapes: Vec::new(),
@@ -84,6 +85,7 @@ impl Flow {
             page.height
         };
         if g.background != "none" {
+            shift_link_shapes(page, 0, 1);
             page.shapes.insert(
                 0,
                 Shape {
@@ -314,7 +316,15 @@ impl Flow {
                     x += fill;
                 },
                 InlineKind::Frame(frame) => {
-                    insert_frame(page, frame, x, baseline - item.ascent);
+                    let start = frame_cursor(page);
+                    let top = baseline - item.ascent;
+                    insert_frame(page, frame, x, top);
+                    if (item.style.link != "" || item.style.link_position.is_some()) && frame.width > 0.0 && frame.height > 0.0 {
+                        page.link_regions.push(LinkRegion { start, end: frame_cursor(page), x, y: top,
+                            width: frame.width, height: frame.height, dest: item.style.link,
+                            position: item.style.link_position, alt: item.style.link_alt,
+                            source_start: item.style.source_start, source_end: item.style.source_end });
+                    }
                 },
                 InlineKind::Equation(f) => {
                     for glyph in f.items {

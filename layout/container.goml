@@ -293,6 +293,7 @@ fn decorate_container(child: Page, node: document::Content, s: Style, w: f64, h:
             thickness: thick,
         };
         let layers = rect_layers(node, s.size, shape);
+        shift_link_shapes(raw, 0, layers.len());
         for i in 0..layers.len() {
             raw.shapes.insert(i, layers[i]);
         }
@@ -541,6 +542,7 @@ fn mark_bounds(frame: Page, baseline: f64) {
         kind: "rect", x: 0.0, y: 0.0, width: frame.width, height: frame.height,
         fill: "#39cccc80", stroke: "none", thickness: 0.0,
     };
+    shift_link_shapes(frame, 0, 2);
     frame.shapes.insert(0, rect);
     frame.shapes.insert(1, Shape { kind: "line", y: baseline, height: 0.0,
         fill: "none", stroke: "#ff4136", thickness: 1.0, ..rect });

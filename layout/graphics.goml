@@ -105,7 +105,12 @@ fn canvas(w: f64, h: f64) -> Geometry {
 }
 
 fn insert_frame(page: Page, child: Page, x: f64, y: f64) {
-    let at = page.runs.len();
+    let base = frame_cursor(page);
+    let at = base.runs;
+    for link in child.link_regions {
+        page.link_regions.push(LinkRegion { x: x + link.x, y: y + link.y,
+            start: offset_cursor(link.start, base), end: offset_cursor(link.end, base), ..link });
+    }
     for g in child.groups {page.groups.push(Group{before:at+g.before,e:x+g.e,f:y+g.f,..g});}
     for m in child.line_markers {
         page.line_markers.push(LineMarker { x: x + m.x, y: y + m.y, ..m });
@@ -354,9 +359,11 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
                 thickness,
             };
         if round {
+            shift_link_shapes(page, 0, 1);
             page.shapes.insert(0, shape);
         } else {
             let layers = rect_layers(node, s.size, shape);
+            shift_link_shapes(page, 0, layers.len());
             for i in 0..layers.len() { page.shapes.insert(i, layers[i]); }
         }
     }

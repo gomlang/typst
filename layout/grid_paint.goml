@@ -28,6 +28,7 @@ struct GridPaint {
     fills: Page,
     strokes: Vec[GridStroke],
     first_shape: isize,
+    first_link: isize,
     first_run: isize,
 }
 
@@ -36,6 +37,7 @@ fn grid_layers(page: Page) -> GridPaint {
         fills: blank_page(canvas(0.0, 0.0)),
         strokes: Vec::new(),
         first_shape: page.shapes.len(),
+        first_link: page.link_regions.len(),
         first_run: page.runs.len(),
     }
 }
@@ -324,6 +326,7 @@ fn finish_grid_layers(page: Page, layers: GridPaint) {
             },
         );
     }
+    shift_link_shapes(page, layers.first_link, page.shapes.len() - layers.first_shape);
     for shape in foreground {
         page.shapes.push(shape);
     }

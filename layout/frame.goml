@@ -212,7 +212,39 @@ pub struct LineMarker {
     pub style: LineNumberStyle,
 }
 
+// Each cursor refers to the half-open prefix of all five drawing lists.
+pub struct FrameCursor {
+    pub runs: isize, pub shapes: isize, pub images: isize, pub groups: isize, pub rules: isize,
+}
+
+fn frame_cursor(page: Page) -> FrameCursor {
+    FrameCursor { runs: page.runs.len(), shapes: page.shapes.len(), images: page.images.len(),
+        groups: page.groups.len(), rules: page.rules.len() }
+}
+
+fn offset_cursor(cursor: FrameCursor, base: FrameCursor) -> FrameCursor {
+    FrameCursor { runs: cursor.runs + base.runs, shapes: cursor.shapes + base.shapes,
+        images: cursor.images + base.images, groups: cursor.groups + base.groups, rules: cursor.rules + base.rules }
+}
+
+pub struct LinkRegion {
+    pub dest: string, pub position: Option[values::PagedPosition], pub alt: string,
+    pub x: f64, pub y: f64, pub width: f64, pub height: f64,
+    pub source_start: isize, pub source_end: isize,
+    pub start: FrameCursor, pub end: FrameCursor,
+}
+
+fn shift_link_shapes(page: Page, first_link: isize, count: isize) {
+    for i in first_link..page.link_regions.len() {
+        let link = page.link_regions[i];
+        let start = FrameCursor { shapes: link.start.shapes + count, ..link.start };
+        let end = FrameCursor { shapes: link.end.shapes + count, ..link.end };
+        page.link_regions[i] = LinkRegion { start, end, ..link };
+    }
+}
+
 pub struct Page {
+    pub link_regions: Vec[LinkRegion],
     pub line_markers: Vec[LineMarker],
     pub number: Option[PageNumber],
     pub groups:Vec[Group],
