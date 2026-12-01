@@ -35,12 +35,18 @@ fn quote_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(),
     } else {
         ctx
     };
-    convert_children(c, target.children, nested)?;
+    let body=c.children.copy();
+    let mut citation=Vec::new();
+    if !body.is_empty() && body[body.len()-1].kind=="quote.attribution" {
+        citation=body[body.len()-1].children;
+        let _=body.pop();
+    }
+    convert_children(document::Content{children:body,..c}, target.children, nested)?;
     if marks {
         target.children.push(characters(pair.closing));
     }
     if block {
-        let attrib = field_body(c, "attribution");
+        let attrib = if citation.is_empty() {field_body(c, "attribution")} else {citation};
         if attrib.len() == 1 && attrib[0].kind == "link" {
             let dest = property(attrib[0], "dest", "");
             if dest != "" && !dest.starts_with("#") {
@@ -56,8 +62,10 @@ fn quote_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(),
             out.push(p);
         }
     } else {
-        for child in target.children {
-            out.push(child);
+        for child in target.children { out.push(child); }
+        if !citation.is_empty() {
+            out.push(characters(" "));
+            for child in citation {append(child,out,ctx)?;}
         }
     }
     Ok(())

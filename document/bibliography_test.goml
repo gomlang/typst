@@ -156,3 +156,15 @@ fn ambiguous_dates_get_suffixes_in_first_citation_order() -> () {
     bibliography_rows(doc.body, "cite", rows);
     testing::assert_eq(rows.join(";"), "0/z=Lee, 2000a;0/a=Lee, 2000b");
 }
+
+#[test]
+fn quoted_label_is_cited_even_when_the_bibliography_is_empty() -> () {
+    let s = "= Heading <h>\n#quote(attribution:<h>,block:true)[Quoted]\n#bibliography(bytes(\"\"))";
+    match compile_detailed(s) {
+        Err(err) => testing::assert_eq(
+            err.message,
+            "citation key `h` is not present in the bibliography",
+        ),
+        Ok(_) => testing::assert(false),
+    }
+}

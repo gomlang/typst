@@ -52,6 +52,18 @@ fn normalize_work(value: Value, key: string, implied: string) -> Result[Value, s
 }
 
 pub fn parse_yaml(data: Vec[byte]) -> Result[Vec[Entry], string] {
+    let source = utf8::decode(data).map_err(|_| "bibliography is not UTF-8")?;
+    let mut empty = true;
+    for line in source.split("\n") {
+        let trimmed = text::trim(line);
+        if trimmed != "" && !trimmed.starts_with("#") && trimmed != "---" {
+            empty = false;
+            break;
+        }
+    }
+    if empty {
+        return Ok(Vec::new());
+    }
     let raw = loading::builtin("yaml", Vec::from_array([Value::Bytes(data)]), Vec::new())?;
     let Value::Dict(entries) = raw else {
         return Err("bibliography must contain a mapping of keys to works");

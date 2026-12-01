@@ -386,6 +386,41 @@ fn render_bibliography(node: Content, w: Works) -> Content {
     Content { children: group_citations(children, w), ..node }
 }
 
+fn prepare_quote_attributions(node: Content, depth:isize) -> Content {
+    let block=node_property(node,"block","false")=="true";
+    let quotes=node_property(node,"quotes","auto");
+    let nested=if node.kind=="quote" && (quotes=="true" || quotes=="auto" && !block) {depth+1} else {depth};
+    if node.kind=="quote" {node.attrs.set("quote-double",(depth%2==0).to_string());}
+    let children = Vec::new();
+    for child in node.children {
+        children.push(prepare_quote_attributions(child,nested));
+    }
+    if node.kind == "quote" {
+        if let Value::Label(key) = values::lookup(node.fields, "attribution").unwrap_or(
+            values::lookup(node.fields, "quote.attribution").unwrap_or(Value::None),
+        ) {
+            let cite = content("cite", "", Vec::new(), node.start, node.end);
+            cite.fields.push(Entry { key: "key", value: Value::Label(key) });
+            cite.attrs.set("key", key);
+            if node_property(node, "block", "false") == "true" {
+                cite.attrs.set("form", "prose");
+            }
+            for field in node.fields {
+                if field.key.starts_with("cite.") || field.key.starts_with("text.") {
+                    cite.fields.push(field);
+                    if let Some(v) = node.attrs.get(field.key) {
+                        cite.attrs.set(field.key, v);
+                    }
+                }
+            }
+            children.push(
+                content("quote.attribution", "", Vec::from_array([cite]), node.start, node.end),
+            );
+        }
+    }
+    Content { children, ..node }
+}
+
 fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
     let w = Works {
         dictionaries: Vec::new(),
@@ -400,8 +435,9 @@ fn prepare_citations(nodes: Vec[Content]) -> Result[(), eval::Error] {
         seen: HashMap::new(),
         group_serial: Ref::new(0),
     };
-    for node in nodes {
-        find_bibliographies(node, w);
+    for i in 0..nodes.len() {
+        nodes[i] = prepare_quote_attributions(nodes[i],0);
+        find_bibliographies(nodes[i], w);
     }
     if w.keys.len() > 0 {
         check_ambiguous_citations(nodes, w)?;
