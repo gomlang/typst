@@ -1,0 +1,33 @@
+package values;
+
+use std::testing;
+
+fn dec(s: string) -> Value {
+    testing::expect_ok(construct_decimal(Value::Str(s)), "decimal")
+}
+
+#[test]
+fn decimal_retains_binary_float_conversion_and_explicit_scale() -> () {
+    let f = testing::expect_ok(construct_decimal(Value::Float(3.141592653)), "from float");
+    testing::assert_eq(equal(f, dec("3.141592653000000012752934707")), true);
+    testing::assert_eq(equal(dec("3.140"), dec("3.14000")), true);
+    testing::assert_eq(repr(dec("3.14000")), "decimal(\"3.14000\")");
+    testing::assert_eq(equal(dec("−10"), Value::Int(-10)), true);
+    testing::assert_err(construct_decimal(Value::Str("79228162514264337593543950336")));
+}
+
+#[test]
+fn decimal_division_rounds_to_28_places_and_avoids_float_coercion() -> () {
+    let third = testing::expect_ok(binary("/", dec("1"), Value::Int(3)), "divide");
+    testing::assert_eq(equal(third, dec("0.3333333333333333333333333333")), true);
+    testing::assert_err(binary("+", third, Value::Float(0.1)));
+    let result = testing::expect_ok(
+        decimal_calc(
+            "round",
+            Vec::from_array([dec("-0.25")]),
+            Vec::from_array([Entry { key: "digits", value: Value::Int(1) }]),
+        ),
+        "round",
+    );
+    testing::assert_eq(equal(result, dec("-0.3")), true);
+}

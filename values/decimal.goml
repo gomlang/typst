@@ -1,0 +1,307 @@
+package values;
+
+use ecosystem::decimal::{Decimal, Rounding, Context};
+use ecosystem::bigint::{BigInt};
+use std::text;
+use std::math;
+
+fn decimal_fit(v: Decimal) -> Result[Decimal, string] {
+    let mut scale = v.scale();
+    if scale < 0 {
+        scale = 0;
+    }
+    if scale > 28 {
+        scale = 28;
+    }
+    loop {
+        let x = v.rescale(scale, Rounding::HalfEven).map_err(|_| "number too large")?;
+        if x.coefficient().bits() <= 96 {
+            return Ok(x)
+        }
+        if scale == 0 {
+            return Err("number too large")
+        }
+        scale -= 1;
+    }
+}
+
+fn from_binary64(n: f64) -> Result[Decimal, string] {
+    if !math::is_finite(n) {
+        return Err(f"float is not a valid decimal: {repr(Value::Float(n))}")
+    }
+    if n == 0.0 {
+        return Ok(Decimal::zero())
+    }
+    let raw = float64_to_bits(n);
+    let exponent = ((raw >> 52) & 2047).to_isize();
+    let payload = raw & 0xfffffffffffff;
+    let mut coeff = BigInt::from_u64(
+        if exponent > 0 {
+            payload | 0x10000000000000
+        } else {
+            payload
+        },
+    );
+    let mut e10 = if exponent == 0 {
+        -1074
+    } else {
+        exponent - 1075
+    };
+    let mut five = -e10;
+    let five_int = BigInt::from_u64(5);
+    while five > 0 {
+        let product = coeff.mul(five_int);
+        if coeff.is_odd() && product.bits() <= 96 {
+            coeff = product;
+        } else {
+            coeff = coeff.shr(1).map_err(|_| "number too large")?;
+            e10 += 1;
+        }
+        five -= 1;
+    }
+    while five < 0 {
+        if coeff.bits() < 96 {
+            coeff = coeff.shl(1).map_err(|_| "number too large")?;
+            e10 -= 1;
+        } else {
+            coeff = coeff.div_rem(five_int).map_err(|_| "number too large")?.0;
+        }
+        five += 1;
+    }
+    while e10 > 0 {
+        coeff = coeff.mul(BigInt::from_u64(10));
+        if coeff.bits() > 96 {
+            return Err("float is not a valid decimal")
+        }
+        e10 -= 1;
+    }
+    while e10 < -28 {
+        let (q, r) = coeff.div_rem(BigInt::from_u64(10)).map_err(|_| "number too large")?;
+        if q.is_zero() {
+            return Ok(Decimal::zero())
+        }
+        coeff = if r.cmp(five_int) != Ordering::Less {
+            q.add(BigInt::one())
+        } else {
+            q
+        };
+        e10 += 1;
+    }
+    Decimal::new(
+        if n < 0.0 {
+            coeff.neg()
+        } else {
+            coeff
+        },
+        -e10,
+    ).map_err(|_| "number too large")
+}
+
+pub fn construct_decimal(v: Value) -> Result[Value, string] {
+    Ok(
+        Value::Decimal(
+            match v {
+                Value::Decimal(d) => d,
+                Value::Int(i) => Decimal::from_i64(i),
+                Value::Bool(b) => Decimal::from_i64(
+                    if b {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+                Value::Float(n) => from_binary64(n)?,
+                Value::Str(s) => {
+                    let parsed = Decimal::parse(text::replace(s, "−", "-")).map_err(
+                        |_| f"invalid decimal: {s}",
+                    )?;
+                    decimal_fit(parsed)?
+                },
+                _ => return Err(
+                    f"expected decimal, integer, boolean, float, or string, found {type_name(v)}",
+                ),
+            },
+        ),
+    )
+}
+
+fn as_decimal(v: Value) -> Result[Decimal, string] {
+    match v {
+        Value::Int(i) => Ok(Decimal::from_i64(i)),
+        Value::Decimal(d) => Ok(d),
+        _ => Err(f"cannot apply to decimal and {type_name(v)}"),
+    }
+}
+
+fn decimal_compare(a: Value, b: Value) -> Result[isize, string] {
+    Ok(
+        match as_decimal(a)?.cmp(as_decimal(b)?) {
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
+        },
+    )
+}
+
+fn decimal_div(a: Decimal, b: Decimal) -> Result[Decimal, string] {
+    if b.is_zero() {
+        return Err("cannot divide by zero")
+    }
+    if let Ok(value) = a.div_exact(b) {
+        let scale = a.scale() - b.scale();
+        if scale > value.scale() {
+            return decimal_fit(
+                value.rescale(scale, Rounding::HalfEven).map_err(|_| "number too large")?,
+            )
+        }
+        return decimal_fit(value)
+    }
+    let ctx = Context::new(64, Rounding::HalfEven).map_err(|_| "number too large")?;
+    decimal_fit(ctx.div(a, b).map_err(|_| "number too large")?)
+}
+
+fn decimal_binary(op: string, left: Value, right: Value) -> Result[Value, string] {
+    let a = as_decimal(left)?;
+    let b = as_decimal(right)?;
+    let x = match op {
+        "+" => a.add(b),
+        "-" => a.sub(b),
+        "*" => a.mul(b),
+        "/" => return Ok(Value::Decimal(decimal_div(a, b)?)),
+        _ => return Err(f"invalid decimal operator: {op}"),
+    }.map_err(|_| "number too large")?;
+    Ok(Value::Decimal(decimal_fit(x)?))
+}
+
+pub fn decimal_calc(key: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let a = as_decimal(args[0])?;
+    if key == "abs" {
+        return Ok(Value::Decimal(a.abs()))
+    }
+    if key == "round" {
+        let digits = integer(lookup(named, "digits").unwrap_or(Value::Int(0)))?;
+        if digits >= a.scale().to_i64() {
+            return Ok(Value::Decimal(a))
+        }
+        if digits < -29 {
+            return Ok(Value::Decimal(Decimal::zero()))
+        }
+        return Ok(
+            Value::Decimal(
+                decimal_fit(
+                    a.rescale(digits.to_isize(), Rounding::HalfUp).map_err(|_| "number too large")?,
+                )?,
+            ),
+        )
+    }
+    if key == "ceil" || key == "floor" || key == "trunc" || key == "fract" {
+        let v = match key {
+            "floor" => a.floor(),
+            "ceil" => a.ceil(),
+            _ => a.trunc(),
+        }.map_err(|_| "number too large")?;
+        if key == "fract" {
+            return Ok(Value::Decimal(a.sub(v).map_err(|_| "number too large")?))
+        }
+        return Ok(Value::Int(v.to_i64().map_err(|_| "number too large")?))
+    }
+    if key == "pow" {
+        let exponent = integer(args[1])?;
+        if exponent > 2147483647 || exponent < -2147483648 {
+            return Err("exponent is too large")
+        }
+        let mut b = a;
+        let mut e = if exponent < 0 {
+            -exponent
+        } else {
+            exponent
+        };
+        if b.is_zero() && e == 0 {
+            return Err("zero to the power of zero is undefined")
+        }
+        let mut product = Decimal::one();
+        while e > 0 {
+            if e % 2 == 1 {
+                product = decimal_fit(product.mul(b).map_err(|_| "number too large")?)?;
+            }
+            e /= 2;
+            if e > 0 {
+                b = decimal_fit(b.mul(b).map_err(|_| "number too large")?)?;
+            }
+        }
+        return Ok(
+            Value::Decimal(
+                if exponent < 0 {
+                    decimal_div(Decimal::one(), product)?
+                } else {
+                    product
+                },
+            ),
+        )
+    }
+    if key == "clamp" {
+        let lo = as_decimal(args[1])?;
+        let hi = as_decimal(args[2])?;
+        if lo.cmp(hi) == Ordering::Greater {
+            return Err("minimum must not be greater than maximum")
+        }
+        return Ok(
+            Value::Decimal(
+                if a.cmp(lo) == Ordering::Less {
+                    lo
+                } else if a.cmp(hi) == Ordering::Greater {
+                    hi
+                } else {
+                    a
+                },
+            ),
+        )
+    }
+    if key == "rem" || key == "rem-euclid" || key == "div-euclid" || key == "quo" {
+        let b = as_decimal(args[1])?;
+        if b.is_zero() {
+            return Err("divisor must not be zero")
+        }
+        let (q, r) = a.div_rem(b).map_err(|_| "number too large")?;
+        if key == "rem" {
+            return Ok(Value::Decimal(r))
+        }
+        if key == "quo" {
+            let rounded = if !r.is_zero() && a.is_negative() != b.is_negative() {
+                q.sub(Decimal::one()).map_err(|_| "number too large")?
+            } else {
+                q
+            };
+            return Ok(Value::Int(rounded.to_i64().map_err(|_| "number too large")?))
+        }
+        if key == "rem-euclid" {
+            return Ok(
+                Value::Decimal(
+                    if r.is_negative() {
+                        r.add(b.abs()).map_err(|_| "number too large")?
+                    } else {
+                        r
+                    },
+                ),
+            )
+        }
+        return Ok(
+            Value::Decimal(
+                if r.is_negative() {
+                    q.sub(
+                        Decimal::from_i64(
+                            if b.is_negative() {
+                                -1
+                            } else {
+                                1
+                            },
+                        ),
+                    ).map_err(|_| "number too large")?
+                } else {
+                    q
+                },
+            ),
+        )
+    }
+    Err(f"cannot apply {key} to decimal")
+}

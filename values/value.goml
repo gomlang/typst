@@ -1,6 +1,7 @@
 package values;
 
 use ecosystem::regexp;
+use ecosystem::decimal::{Decimal};
 use std::math;
 use std::num;
 use std::text;
@@ -11,6 +12,7 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
+    Decimal(Decimal),
     Str(string),
     Label(string),
     Array(Vec[Value]),
@@ -53,6 +55,7 @@ pub fn type_name(v: Value) -> string {
         Value::Bool(_) => "bool",
         Value::Int(_) => "int",
         Value::Float(_) => "float",
+        Value::Decimal(_) => "decimal",
         Value::Str(_) => "str",
         Value::Label(_) => "label",
         Value::Array(_) => "array",
@@ -197,6 +200,7 @@ pub fn repr(v: Value) -> string {
             "false"
         },
         Value::Int(i) => f"{i}",
+        Value::Decimal(d) => f"decimal({repr(Value::Str(d.to_fixed()))})",
         Value::Float(x) => {
             let s = number(x);
             if math::is_finite(x) && !s.contains(".") && !s.contains("e") {

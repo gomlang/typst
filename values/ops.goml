@@ -59,7 +59,19 @@ fn checked(i: Option[i64]) -> Result[Value, string] {
 }
 
 pub fn unary(op: string, v: Value) -> Result[Value, string] {
-    if op=="-" {if let Value::Duration(s)=v {return Ok(Value::Duration(negate_span(s)?))}}
+    if let Value::Decimal(d) = v {
+        if op == "-" {
+            return Ok(Value::Decimal(d.neg()))
+        }
+        if op == "+" {
+            return Ok(v)
+        }
+    }
+    if op == "-" {
+        if let Value::Duration(s) = v {
+            return Ok(Value::Duration(negate_span(s)?))
+        }
+    }
     if op == "not" {
         if let Value::Bool(x) = v {
             return Result::Ok(Value::Bool(!x))
@@ -106,10 +118,14 @@ pub fn join(a: Value, b: Value) -> Result[Value, string] {
             (Value::None, v) => v,
             (v, Value::None) => v,
             (Value::Str(x), Value::Str(y)) => Value::Str(x + y),
-            (Value::Args(a,x),Value::Args(b,y))=>{
-                let entries=Vec::new();
-                for e in x {if lookup(y,e.key).is_none() {entries.push(e);}}
-                Value::Args(append(a,b),append(entries,y))
+            (Value::Args(a, x), Value::Args(b, y)) => {
+                let entries = Vec::new();
+                for e in x {
+                    if lookup(y, e.key).is_none() {
+                        entries.push(e);
+                    }
+                }
+                Value::Args(append(a, b), append(entries, y))
             },
             (Value::Array(x), Value::Array(y)) => Value::Array(append(x, y)),
             (Value::Bytes(x), Value::Bytes(y)) => Value::Bytes(append(x, y)),
@@ -246,7 +262,16 @@ pub fn binary(op: string, a: Value, b: Value) -> Result[Value, string] {
             ),
         )
     }
-    if (type_name(a)=="duration" || type_name(b)=="duration" || type_name(a)=="datetime" || type_name(b)=="datetime") && type_name(a)!="none" && type_name(b)!="none" {return temporal_binary(op,a,b)}
+    if (type_name(a) == "duration" || type_name(b) == "duration" || type_name(a) == "datetime"
+        || type_name(b) == "datetime")
+        && type_name(a) != "none"
+        && type_name(b) != "none" {
+        return temporal_binary(op, a, b)
+    }
+    if (type_name(a) == "decimal" || type_name(b) == "decimal") && type_name(a) != "none"
+        && type_name(b) != "none" {
+        return decimal_binary(op, a, b)
+    }
     if let (Value::Bool(x), Value::Bool(y)) = (a, b) {
         if op == "and" {
             return Result::Ok(Value::Bool(x && y))
@@ -297,7 +322,7 @@ pub fn contains(haystack: Value, needle: Value) -> Result[bool, string] {
             },
             Value::Str(s) => match needle {
                 Value::Str(p) => s.contains(p),
-                Value::Regex(_,re)=>re.find(s).map_err(|e|e.to_string())?.is_some(),
+                Value::Regex(_, re) => re.find(s).map_err(|e| e.to_string())?.is_some(),
                 _ => return Result::Err("expected string pattern"),
             },
             _ => return Result::Err(

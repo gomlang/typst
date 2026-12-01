@@ -33,6 +33,7 @@ fn elements_equal(x: Vec[Element], y: Vec[Element]) -> bool {
 pub fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::None, Value::None) => true,
+        (Value::Decimal(_), _) | (_, Value::Decimal(_)) => decimal_compare(a, b).unwrap_or(1) == 0,
         (Value::Selector(x, a), Value::Selector(y, b)) => x == y && entries_equal(a, b),
         (Value::Regex(a, _), Value::Regex(b, _)) => a == b,
         (Value::Duration(a), Value::Duration(b)) => span_cmp(a, b) == 0,
@@ -103,6 +104,7 @@ pub fn compare(a: Value, b: Value) -> Result[isize, string] {
             == calendar_kind(b.kind) {
             return Ok(span_cmp(a.stamp, b.stamp))
         },
+        (Value::Decimal(_), _) | (_, Value::Decimal(_)) => return decimal_compare(a, b),
         (Value::Bool(x), Value::Bool(y)) => return Result::Ok(order(!x && y, x == y)),
         (Value::Str(x), Value::Str(y)) => return Result::Ok(order(x < y, x == y)),
         (Value::Array(x), Value::Array(y)) => {
