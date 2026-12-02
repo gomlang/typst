@@ -412,7 +412,9 @@ fn equation_style(book: fonts::FontBook, face: fonts::Face, size: f64,
     };
     let align = settings.get("align.alignment").unwrap_or(if display { "center" } else { "start" });
     let rtl = settings.get("text.dir").unwrap_or("") == "rtl";
-    let row_align = if align == "end" && !rtl || align == "start" && rtl { "right" } else { align };
+    let row_align = if align.contains("center") { "center" }
+        else if align.contains("right") || align.contains("end") && !rtl || align.contains("start") && rtl { "right" }
+        else { "left" };
     Style {
         book,
         relative_width: None,

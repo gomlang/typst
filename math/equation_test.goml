@@ -284,3 +284,17 @@ fn display_fragments_preserve_columns_and_restart_at_the_first_row_baseline() {
     testing::assert_eq(first.items[1].y, next.items[3].y);
     testing::assert(next.items[next.items.len()-1].y > 0.0);
 }
+
+#[test]
+fn multiline_alignment_resolves_both_axes_and_text_direction() {
+    let settings = HashMap::new();
+    let book = fonts::FontBook::system();
+    let frame = || equation_book(book, Vec::new(), "x x \\ x", 10.0, false, settings);
+    settings.set("align.alignment", "center + top");
+    let centered = frame();
+    testing::assert_eq(centered.items[2].x, centered.items[1].x / 2.0);
+    settings.set("align.alignment", "start + bottom");
+    settings.set("text.dir", "rtl");
+    let right = frame();
+    testing::assert_eq(right.items[2].x, right.items[1].x);
+}
