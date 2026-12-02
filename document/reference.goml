@@ -18,7 +18,8 @@ fn ref_cardinality(index:RefIndex,label:string)->isize {
 }
 
 fn at(node: Content, message: string) -> eval::Error {
-    eval::diagnostic(node.start, node.end, message)
+    let (start, end) = source_range(node);
+    eval::diagnostic(start, end, message)
 }
 
 fn text_value(node: Content) -> string {
@@ -263,7 +264,9 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             };
             let numbering = placement(t, path).numbering;
             if numbering == "none" || numbering == "" {
-                return Err(at(node, "cannot reference without page numbering"));
+                return Err(at(node, "cannot reference without page numbering").with_hint(
+                    "you can enable page numbering with `#set page(numbering: \"1\")`",
+                ));
             }
             let page = physical_page_counter(t, path).map_err(|e| e.at_site(node.start,node.end))?;
             let label = display_counter(
@@ -295,11 +298,17 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             return footnote_reference(node,index,label);
         }
         if target.kind != "heading" && target.kind != "figure" && target.kind != "equation" {
-            return Err(at(node, "cannot reference " + target.kind));
+            let message = "cannot reference " + target.kind;
+            if target.kind == "table" || target.kind == "image" || target.kind == "raw" {
+                return Err(at(node, message + " directly, try putting it into a figure"));
+            }
+            return Err(at(node, message));
         }
-        let number = target.attrs.get("reference-number").ok_or(
-            at(node, "cannot reference " + target.kind + " without numbering"),
-        )?;
+        let Some(number) = target.attrs.get("reference-number") else {
+            let name = if target.kind == "equation" { "math.equation" } else { target.kind };
+            return Err(at(node, "cannot reference " + target.kind + " without numbering")
+                .with_hint("you can enable " + target.kind + " numbering with `#set " + name + "(numbering: \"1.\")`"));
+        };
         let kind = if target.kind == "figure" {
             figure_kind(target)
         } else {
