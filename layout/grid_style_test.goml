@@ -51,3 +51,16 @@ fn sparse_headers_and_extra_row_tracks_receive_cell_styles() {
     }
     testing::assert_eq(headers,2);
 }
+
+#[test]
+fn cell_body_replacement_keeps_fill_and_uses_the_replacement_padding() {
+    let shown = testing::expect_ok(document::compile("#show table.cell: it => [Z]\n#table(inset:12pt, fill:red, [A])"), "replacement");
+    let plain = testing::expect_ok(document::compile("#table(inset:0pt, fill:red, [Z])"), "plain cell");
+    let result = paginate(shown)[0];
+    let expected = paginate(plain)[0];
+    testing::assert_eq(result.runs[0].x, expected.runs[0].x);
+    testing::assert_eq(result.runs[0].y, expected.runs[0].y);
+    testing::assert_eq(result.shapes[0].fill, expected.shapes[0].fill);
+    testing::assert_eq(result.shapes[0].width, expected.shapes[0].width);
+    testing::assert_eq(result.shapes[0].height, expected.shapes[0].height);
+}

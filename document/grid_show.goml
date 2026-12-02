@@ -88,6 +88,12 @@ fn cell_breakable(grid: Content, cell: GridCell) -> bool {
         || spans_auto(gutters, cell.row, cell.rows - 1, false)
 }
 
+fn fold_cell_alignment(base: Value, over: Value) -> Value {
+    let Value::Alignment(x, y) = over else { return base };
+    let Value::Alignment(bx, by) = base else { return over };
+    Value::Alignment(if x=="" {bx} else {x}, if y=="" {by} else {y})
+}
+
 fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(string, Value)]) -> Result[
     (),
     eval::Error,
@@ -127,6 +133,8 @@ fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(str
         let value = if key == "stroke" || key == "inset" {
             let base = fold_cell_sides(key, fallback, inherited);
             fold_cell_sides(key, fold_cell_sides(key, base, set), explicit)
+        } else if key=="align" {
+            fold_cell_alignment(inherited,fold_cell_alignment(set,explicit))
         } else if !values::equal(explicit, Value::Auto) {
             explicit
         } else if !values::equal(set, Value::Auto) {
@@ -134,7 +142,12 @@ fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(str
         } else {
             inherited
         };
-        values::insert_entry(fields, key, value);
+        let left = cell_side(value,"left");
+        let uniform_inset = key=="inset" && !values::equal(left,Value::Auto)
+            && values::equal(left,cell_side(value,"right"))
+            && values::equal(left,cell_side(value,"top"))
+            && values::equal(left,cell_side(value,"bottom"));
+        values::insert_entry(fields, key, if uniform_inset {left} else {value});
         cell.node.attrs.set(key, scalar(value));
         if key == "stroke" {
             for side in["left", "right", "top", "bottom"] {
@@ -163,6 +176,16 @@ fn finished_cell(vm: eval::Vm, grid: Content, cell: GridCell, settings: Vec[(str
     Ok(())
 }
 
+// A selector may preserve the cell by wrapping it, for example in emph.
+// Its native show rule still supplies the inset and alignment in that case.
+fn contains_shown_cell(nodes:Vec[Content], kind:string)->bool {
+    for node in nodes {
+        if node.kind==kind {return true}
+        if node.kind!="grid" && node.kind!="table" && contains_shown_cell(node.children,kind) {return true}
+    }
+    false
+}
+
 fn shown_grid_cells(vm: eval::Vm, grid: Content, children: Vec[Content]) -> Result[
     Vec[Content],
     eval::Error,
@@ -173,12 +196,12 @@ fn shown_grid_cells(vm: eval::Vm, grid: Content, children: Vec[Content]) -> Resu
             result.push(Content { children: shown_grid_cells(vm, grid, c.children)?, ..c });
         } else if c.kind.ends_with(".cell") {
             let shown = apply_deferred(vm, grid, Vec::from_array([c]))?;
-            let body = if shown.len() == 1 && shown[0].kind == c.kind {
-                shown[0].children
+            if shown.len()==1 && shown[0].kind==c.kind {
+                result.push(Content{children:shown[0].children,..c});
             } else {
-                shown
-            };
-            result.push(Content { children: body, ..c });
+                if !contains_shown_cell(shown,c.kind) {c.attrs.set("cell-body-replaced","true");}
+                result.push(Content{children:shown,..c});
+            }
         } else {
             result.push(c);
         }
