@@ -23,16 +23,18 @@ fn html_positions_use_character_indices_and_source_bytes() -> () {
 
 #[test]
 fn imported_text_uses_its_own_file_for_browser_navigation() {
-    let root = html::element("p");
-    root.children.push(html::Node {
-        source: document::SourceSite { file: "other.typ", start: 1, end: 4 },
-        ..html::characters("Ça")
-    });
-    let main = source::Source::new("main.typ", "main");
-    let other = source::Source::new("other.typ", " Ça");
-    let point = browser::Position { path: Vec::from_array([0]), character: Some(1) };
-    testing::assert_eq(browser::jump_from_click(root, main, point), Some(("other.typ", 1)));
-    testing::assert_eq(browser::jump_from_click(root, other, point), Some(("other.typ", 3)));
+    let main = source::Source::new("main.typ", "#include \"other.typ\"");
+    let other = source::Source::new("other.typ", "Ça");
+    let doc = testing::expect_ok(document::compile_with_loader(main.text(), main.id,
+        |_, _| Ok((other.id, other.text()))), "compile include");
+    let root = testing::expect_ok(html::document_tree(doc), "DOM");
+    let point = browser::Position { path: Vec::from_array([1, 0, 0]), character: Some(1) };
+    let (file, start) = testing::expect_some(browser::jump_from_click(root, main, point), "imported span");
+    testing::assert_eq(file, other.id);
+    testing::assert_eq(start, 0);
+    let (file, byte) = testing::expect_some(browser::jump_from_click(root, other, point), "source character");
+    testing::assert_eq(file, other.id);
+    testing::assert_eq(byte, 2);
     testing::assert_eq(browser::jump_from_cursor(root, main, 1).len(), 0);
     testing::assert_eq(browser::jump_from_cursor(root, other, 2).len(), 1);
 }
