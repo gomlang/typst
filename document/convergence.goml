@@ -46,7 +46,7 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
     let count=changed.len()+to_report.len()+refs.len();
     if count==0{return;}
     let plural=if count==1 {""}else{"s"};
-    vm.warn(span_for(shell),"document did not converge within five attempts",Vec::from_array([
+    vm.warn(parser::Node { start: -1, end: -1, ..span_for(shell) },"document did not converge within five attempts",Vec::from_array([
         f"see {count} additional warning{plural} for more details","see https://typst.app/help/convergence for help"]));
     for r in changed {
         let current=array_count(query(doc,r.selector).unwrap_or(Value::None));
@@ -114,4 +114,21 @@ fn observed_value(read:Result[Value,eval::Error],state:bool)->string {
         }
     }
     "`"+values::repr(value)+"`"
+}
+
+fn warn_html_headings(vm: eval::Vm, nodes: Vec[Content]) {
+    for node in nodes {
+        if node.kind == "heading" {
+            let level = std::num::parse_int_structured(attribute(node, "depth", "1")).unwrap_or(1);
+            if level >= 6 {
+                let aria = level + 1;
+                let message = f"heading of level {level} was transformed to <div role=\"heading\" aria-level=\"{aria}\">, which is not supported by all assistive technology";
+                vm.warn(context_site(node), message, Vec::from_array([
+                    f"HTML only supports <h1> to <h6>, not <h{aria}>",
+                    "you may want to restructure your document so that it doesn't contain deep headings",
+                ]));
+            }
+        }
+        warn_html_headings(vm, node.children);
+    }
 }

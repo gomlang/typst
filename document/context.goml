@@ -312,7 +312,10 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
             if bundle.is_some() {
                 for read in observed { vm.record_query(read.caller, read.site, read.selector, read.value); }
             }
-            if target=="html"{warn_page_styles(vm,expanded);}
+            if target == "html" {
+                warn_page_styles(vm, expanded);
+                warn_html_headings(vm, blocks);
+            }
             if !stable && target=="html" {
                 shell.attrs.set("__unstable","true");
                 prior_link_requests(before.body,shell.attrs);
