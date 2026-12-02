@@ -10,6 +10,7 @@ use module::values::{Value,Entry,Element};
 // Math arguments such as attachment slots and matrix cells live in typed
 // fields. They share the same contextual scope as ordinary element children.
 struct MathContext {
+    ignored_html: Vec[Element],
     level: isize,
     vm:eval::Vm,
     styles:Vec[Entry],
@@ -63,7 +64,7 @@ impl MathContext {
             let fields = Vec::from_array([Entry { key: "body", value: body }]);
             copy.push(Element { name: "math.context-result", text: "lr(/*context*/" + library::math_body_text(body) + ")",
                 fields, children: Vec::new() });
-        } else { copy.extend(elements); }
+        } else { for elem in elements { if !self.ignored_paged_html(elem) { copy.push(elem); } } }
     }
 
     fn site(self: MathContext, span: Option[Value]) -> (eval::Vm, Node) {
@@ -153,6 +154,7 @@ impl MathContext {
                         continue;
                     }
                 }
+                if self.ignored_paged_html(element) { changed = true; continue }
                 let fields=Vec::new();
                 let mut modified=false;
                 for f in element.fields {
@@ -168,9 +170,9 @@ impl MathContext {
                     changed=true;
                     Element{text:library::math_rebuilt_source(element,next),..next}
                 } else { element };
-                if self.vm.target_name() == "html" && library::math_element_name(updated.name) {
+                if library::math_element_name(updated.name) {
                     if let Some(shown) = show_native_math(self, updated)? {
-                        copy.extend(shown);
+                        for elem in shown { if !self.ignored_paged_html(elem) { copy.push(elem); } }
                         changed = true;
                         continue
                     }
@@ -191,5 +193,6 @@ fn expand_equation(ctx:MathContext,path:string)->Result[Content,eval::Error] {
     if !changed{return Ok(n);}
     let fields=n.fields.copy();
     values::insert_entry(fields,"body",body);
+    if !ctx.ignored_html.is_empty() { values::insert_entry(fields, "__ignored_html", Value::Content(ctx.ignored_html)); }
     Ok(Content{fields,text:library::math_source(body),..n})
 }

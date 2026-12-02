@@ -11,16 +11,6 @@ struct MathFragment {
     body: Option[string],
 }
 
-fn mathml_tag(name: string) -> bool {
-    match name {
-        "annotation" | "annotation-xml" | "maction" | "math" | "merror" | "mfrac" | "mi" | "mmultiscripts"
-        | "mn" | "mo" | "mover" | "mpadded" | "mphantom" | "mprescripts" | "mroot" | "mrow" | "ms"
-        | "mspace" | "msqrt" | "mstyle" | "msub" | "msubsup" | "msup" | "mtable" | "mtd" | "mtext"
-        | "mtr" | "munder" | "munderover" | "semantics" => true,
-        _ => false,
-    }
-}
-
 fn math_fragment_node(style: MathStyle, src: string, args: parser::Node) -> Node {
     let index = std::num::parse_int_structured(src.byte_slice(args.start + 1, args.end - 1)).unwrap_or(-1);
     if index < 0 || index >= style.fragments.len() { return grouped(Vec::new()) }
@@ -74,7 +64,7 @@ fn external_math(value: Value, origin: document::Content, ctx: Context, fragment
                 let child = document::from_elements(Vec::from_array([item]), origin.start, origin.end)[0];
                 let tag = property(child, "tag", "");
                 let mut body: Option[string] = None;
-                if item.name == "html.elem" && mathml_tag(tag) {
+                if item.name == "html.elem" && library::mathml_tag(tag) {
                     let empty = document::Content { children: Vec::new(), ..child };
                     append(empty, rendered, ctx)?;
                     let (inner, _) = external_math(Value::Content(item.children), origin, ctx, fragments)?;

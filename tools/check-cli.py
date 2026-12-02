@@ -81,6 +81,19 @@ def check(binary, root):
     )
     assert result.returncode != 0 and "bad.typ:3:14: error:" in result.stderr, result.stderr
 
+    (root / "discard.typ").write_text(
+        '#let hidden(it) = html.elem("mrow")[#context panic("hidden")]\n'
+    )
+    (root / "paged.typ").write_text('#import "discard.typ": hidden\n#show math.frac: hidden\n$ a/b $')
+    result = subprocess.run(
+        [binary, "compile", "--diagnostic-format", "short", "paged.typ", "discard.svg"],
+        cwd=root, env=env, text=True, capture_output=True, check=True,
+    )
+    assert "discard.typ:1:18: warning: MathML element was ignored during paged export" in result.stderr, result.stderr
+    assert not ET.parse(root / "discard.svg").findall(".//{http://www.w3.org/2000/svg}use")
+    (root / "frame.typ").write_text('#html.frame[#context assert.eq(target(), "paged")]')
+    run("compile", "frame.typ", "frame.html")
+
     (root / "formats.typ").write_text("#set page(width: 72pt, height: 72pt, margin: 0pt)\n"
                                       "#set format.png(ppi: 36)\n#set format.svg(pretty: true)\n"
                                       "#set html(pretty: true)\nHi")

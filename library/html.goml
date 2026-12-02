@@ -11,6 +11,16 @@ fn html_scope() -> Vec[Entry] {
     entries
 }
 
+pub fn mathml_tag(name: string) -> bool {
+    match name {
+        "annotation" | "annotation-xml" | "maction" | "math" | "merror" | "mfrac" | "mi" | "mmultiscripts"
+        | "mn" | "mo" | "mover" | "mpadded" | "mphantom" | "mprescripts" | "mroot" | "mrow" | "ms"
+        | "mspace" | "msqrt" | "mstyle" | "msub" | "msubsup" | "msup" | "mtable" | "mtd" | "mtext"
+        | "mtr" | "munder" | "munderover" | "semantics" => true,
+        _ => false,
+    }
+}
+
 fn html_tag(tag: string) -> Result[(), string] {
     if tag == "" {
         return Err("tag name must not be empty")

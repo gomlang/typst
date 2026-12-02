@@ -22,10 +22,14 @@ fn expand(
         let path = nodes[i].attrs.get("__measure-location").unwrap_or(child_path(prefix, i));
         let n = traced(nodes[i], path);
         if vm.target_name()=="bundle" && n.kind=="document" {result.push(detached_member(n));continue;}
+        if vm.target_name() == "paged" && n.kind == "html.elem" {
+            result.push(Content { text: "", children: Vec::new(), ..n });
+            continue
+        }
         let fields=contextual_fields(n,inherited);
         if n.kind=="equation" {
             let level = if attribute(n, "block", "false") == "true" { 0 } else { 1 };
-            let ctx=MathContext{level,vm,styles:fields,origin:n,depth,timeline,reads:readings,errors};
+            let ctx=MathContext{ignored_html:Vec::new(),level,vm,styles:fields,origin:n,depth,timeline,reads:readings,errors};
             result.push(expand_equation(ctx,path)?);
             continue;
         }
@@ -151,7 +155,8 @@ fn expand(
                 }
             }
             let child_styles = if n.kind == "footnote" && vm.target_name() == "html" { endnote_child_styles(n, fields) } else { fields };
-            result.push(Content{children:expand(vm,prepared.children,child_styles,depth,path,timeline,readings,errors)?,..prepared});
+            let child_vm = if n.kind == "html.frame" { vm.targeting("paged") } else { vm };
+            result.push(Content{children:expand(child_vm,prepared.children,child_styles,depth,path,timeline,readings,errors)?,..prepared});
         }
     }
     Ok(result)
@@ -335,6 +340,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                 }
             }
             if target=="bundle"{return Ok(doc);}
+            warn_paged_html(vm, blocks, target == "paged");
             let refs=if stable {index}else{prior_refs.unwrap_or(index)};
             let lookup=if stable {current}else{timeline};
             for i in 0..blocks.len() {

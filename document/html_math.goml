@@ -5,7 +5,50 @@ use module::library;
 use module::values;
 use module::values::{Value};
 
+fn ignored_html_message(block: bool) -> string {
+    if block { "elem was ignored during paged export" } else { "elem may not occur inside of a paragraph and was ignored" }
+}
+
+fn warn_html_at(vm: eval::Vm, node: Content, message: string) {
+    let site = source_site(node);
+    let origin = if site.file == "" { vm } else { vm.at_origin(site.file) };
+    origin.warn(context_site(node), message, Vec::new());
+}
+
+fn warn_paged_html(vm: eval::Vm, nodes: Vec[Content], paged: bool) {
+    let math = Vec::new();
+    collect_ignored_html(vm, nodes, paged, false, math);
+    // Flow collection visits regular elements before laying out the equations.
+    for marker in math { warn_html_at(vm, marker, marker.text); }
+}
+
+fn collect_ignored_html(vm: eval::Vm, nodes: Vec[Content], paged: bool, paragraph: bool, math: Vec[Content]) {
+    for node in nodes {
+        if paged && node.kind == "html.elem" {
+            warn_html_at(vm, node, ignored_html_message(!paragraph && block_node(node)));
+        } else if paged && node.kind == "equation" {
+            if let Some(Value::Content(markers)) = values::lookup(node.fields, "__ignored_html") {
+                math.extend(from_elements(markers, node.start, node.end));
+            }
+        } else {
+            collect_ignored_html(vm, node.children, paged || node.kind == "html.frame", node.kind == "par", math);
+        }
+    }
+}
+
 impl MathContext {
+    fn ignored_paged_html(self: MathContext, item: values::Element) -> bool {
+        if self.vm.target_name() != "paged" || item.name != "html.elem" { return false }
+        let node = from_elements(Vec::from_array([item]), self.origin.start, self.origin.end)[0];
+        let tag = attribute(node, "tag", "");
+        let message = if library::mathml_tag(tag) { "MathML element was ignored during paged export" }
+            else { ignored_html_message(block_node(node)) };
+        let (vm, site) = self.site(values::lookup(item.fields, "__source"));
+        self.ignored_html.push(values::Element { name: "metadata", text: message, children: Vec::new(),
+            fields: Vec::from_array([vm.source_span(site)]) });
+        true
+    }
+
     fn warn_mathml(self: MathContext, value: Value) {
         if let Value::Array(items) = value {
             for item in items { self.warn_mathml(item); }
@@ -102,8 +145,8 @@ fn with_html_realizer(doc: Document, t: Timeline, refs: RefIndex) -> Document {
     Document { html_realizer: Some(realize), ..doc }
 }
 
-// Apply a math element's own show rules to its typed fields before creating
-// MathML. A transform can return ordinary Typst content or another formula.
+// Apply a math element's own show rules to its typed fields before rendering
+// the equation. A transform can return ordinary Typst content or another formula.
 fn show_native_math(ctx: MathContext, elem: values::Element) -> Result[Option[Vec[values::Element]], eval::Error] {
     let origin = ctx.origin;
     let Some(Value::Array(stored)) = values::lookup(origin.fields, "__show") else { return Ok(None) };
