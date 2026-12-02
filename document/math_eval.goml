@@ -285,6 +285,7 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
 }
 
 struct MathArguments {
+    sites: Vec[Node],
     first_source:string,
     content: Vec[Element],
     pos: Vec[Value],
@@ -320,6 +321,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
     let content = Vec::new();
     let pos = Vec::new();
     let mut row = Vec::new();
+    let sites = Vec::new();
     let mut has_rows = false;
     let named = Vec::new();
     let tokens = Vec::new();
@@ -339,6 +341,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
         if embedded {
             let value = vm.eval(src, child)?;
             row.push(value);
+            sites.push(child);
             if !callable {
                 for elem in math_elements(value) {
                     content.push(elem);
@@ -415,6 +418,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
                 match v.value {
                     Value::Array(items) => for item in items {
                         row.push(item);
+                        sites.push(child);
                         expansion.push(library::math_source(item));
                     },
                     Value::Dict(entries) => for entry in entries {
@@ -425,6 +429,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
                         let (items, entries) = values::argument_parts(arguments);
                         for item in items {
                             row.push(item);
+                            sites.push(child);
                             expansion.push(library::math_source(item));
                         }
                         for entry in entries {
@@ -442,6 +447,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
         } else {
             let v = math_expr(vm, src, child)?;
             row.push(v.value);
+            sites.push(child);
             if first_source=="" {first_source=v.source;}
             tokens.push(v.source);
             if !callable {
@@ -465,7 +471,7 @@ fn math_arguments(vm: eval::Vm, src: string, args: Node, callee: Node, callable:
             pos.push(v);
         }
     }
-    Ok(MathArguments { first_source, content, pos, named, source: tokens.join("") })
+    Ok(MathArguments { sites, first_source, content, pos, named, source: tokens.join("") })
 }
 
 fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval::Error] {
@@ -544,7 +550,15 @@ fn resolved_math_call(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, e
     let args = math_arguments(vm, src, n.children[1], target, callable)?;
     if let Value::Builtin(builtin) = v {
         if builtin.starts_with("math.") {
-            let rendered = vm.invoke(n, v, args.pos, args.named)?;
+            let rendered = vm.invoke(n, v, args.pos, args.named).map_err(|err| {
+                if builtin == "math.mat" && err.message.starts_with("expected array, found ") && args.sites.len() == args.pos.len() {
+                    for i in 0..args.pos.len() {
+                        if let Value::Array(_) = args.pos[i] { continue }
+                        return math_error(args.sites[i], err.message)
+                    }
+                }
+                err
+            })?;
             if builtin=="math.cancel" {record_cancel_source(vm,src,n.children[1],args.first_source,rendered);}
             let mut source=builtin.byte_slice(5, builtin.byte_len()) + args.source;
             if builtin=="math.mat" {

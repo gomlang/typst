@@ -159,7 +159,9 @@ impl Vm {
     fn invoke_args(self: Vm, node: Node, callee: Value, args: Arguments) -> Result[Value, Error] {
         match callee {
             Value::PluginFunc(f) => plugin_call(node, f.get(), args.pos, args.named, false),
-            Value::Symbol(sym) => at(node, library::symbol_call(sym, args.pos, args.named)),
+            Value::Symbol(sym) => library::symbol_call(sym, args.pos, args.named).map_err(
+                |msg| self.argument_error(node, "symbol", args, msg),
+            ),
             Value::Type(name) => self.invoke_native(node, name, args),
             Value::Builtin(name) => self.invoke_native(node, name, args),
             Value::Func(f) if f.id < 0 => self.invoke_partial(node, f.id, args),

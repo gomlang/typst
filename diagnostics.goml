@@ -139,6 +139,7 @@ fn print_error(message: string) {
 
 fn report_syntax(
     errors: Vec[string],
+    warnings: HashMap[string, bool],
     name: string,
     source: string,
     diagnostics: Vec[parser::Diagnostic],
@@ -192,7 +193,17 @@ fn report_syntax(
         if d.is_error {
             errors.push(parts.join("\n"));
         } else {
-            io::eprintln(parts.join("\n"));
+            let rendered = parts.join("\n");
+            let key = f"{name.byte_len()}:{name}:{d.start}:{d.end}:{d.message.byte_len()}:{d.message}";
+            let identity = Vec::from_array([key]);
+            for hint in d.hints {
+                identity.push(f"{hint.start}:{hint.end}:{hint.message.byte_len()}:{hint.message}");
+            }
+            let id = identity.join("|");
+            if !warnings.contains(id) {
+                warnings.set(id, true);
+                io::eprintln(rendered);
+            }
         }
     }
 }
@@ -204,6 +215,7 @@ fn reporting_vm(
     snapshot: clock::Clock,
     errors: Vec[string],
 ) -> eval::Vm {
+    let warnings = HashMap::new();
     let vm = document::world_vm(
         project.main,
         |from, name| project.load(from, name),
@@ -213,7 +225,7 @@ fn reporting_vm(
         target,
         snapshot,
     ).measuring(layout::measure_content).reporting(
-        |name, source, diagnostics| report_syntax(errors, name, source, diagnostics),
+        |name, source, diagnostics| report_syntax(errors, warnings, name, source, diagnostics),
     );
     if env::var_structured("TYPST_TEST_LIBRARY").unwrap_or("") == "1" {vm.test_library()} else {vm}
 }

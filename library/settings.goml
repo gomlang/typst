@@ -99,6 +99,8 @@ pub fn setting_hints(name: string, field: Entry, message: string) -> Vec[string]
     let hints = Vec::new();
     if name == "text" && (field.key == "features" || field.key == "variations") {
         let _ = font_tags(field.value, field.key == "variations", hints);
+    } else if name == "text" && field.key == "fill" && message == "gradients and tilings on text must be relative to the parent" {
+        hints.push("make sure to set `relative: auto` on your text fill");
     } else if name == "line" && (field.key == "start" || field.key == "end") && message == "array must contain exactly two items" {
         hints.push(point_hint());
     } else if message == "coverage regex may only use dot, letters, and character classes" {
