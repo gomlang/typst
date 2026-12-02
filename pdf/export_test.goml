@@ -629,6 +629,6 @@ fn accessible_export_reports_the_element_that_failed_validation() {
     body.attrs.set("pdf.standard", "ua-1");
     let site = Ref::new((0, 40));
     let result = export_document_spanned(Vec::new(), document::unformatted(body), true, site);
-    testing::assert(result == Err("PDF/UA-1 error: cannot combine underline, overline, or strike"));
+    testing::assert(testing::expect_err(result, "invalid nested decorations") == "PDF/UA-1 error: cannot combine underline, overline, or strike");
     testing::assert(site.get() == (22, 37));
 }
