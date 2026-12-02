@@ -234,7 +234,7 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
             shape_index += 1;
         }
         while group_index<page.groups.len() && page.groups[group_index].before<=i {
-            canvas.group(page.groups[group_index],pixels_per_pt)?;
+            canvas.group(page.groups[group_index],pixels_per_pt,page)?;
             group_index+=1;
         }
         while image_index < page.images.len() && page.images[image_index].before <= i {

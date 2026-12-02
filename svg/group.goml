@@ -71,14 +71,87 @@ fn filtered(c:Canvas,x:f64,y:f64,k:isize)->f64 {
     (channel_at(c,ix,iy,k)*(1.0-dx)+channel_at(c,ix+1,iy,k)*dx)*(1.0-dy)
         +(channel_at(c,ix,iy+1,k)*(1.0-dx)+channel_at(c,ix+1,iy+1,k)*dx)*dy
 }
+// Fill path-only affine groups directly on the destination. Rasterizing an
+// intermediate surface would filter the outline and move parent-relative paint.
+fn direct_fills(page: layout::Page) -> bool {
+    if !page.runs.is_empty() || !page.groups.is_empty() || !page.images.is_empty()
+        || !page.rules.is_empty() {
+        return false
+    }
+    for shape in page.shapes {
+        if (shape.stroke != "none" && shape.stroke != "" && shape.thickness > 0.0)
+            || (shape.kind != "rect" && shape.kind != "ellipse" && shape.kind != "path") {
+            return false
+        }
+    }
+    !page.shapes.is_empty()
+}
+
+fn affine_path(shape: layout::Shape, g: layout::Group) -> layout::Shape {
+    let src = if shape.kind == "path" { shape } else { primitive_path(shape) };
+    let point = |x: f64, y: f64| vertex(
+        g.a * (x + shape.x) + g.c * (y + shape.y) + g.e,
+        g.b * (x + shape.x) + g.d * (y + shape.y) + g.f,
+    );
+    let path: Vec[layout::Segment] = Vec::with_capacity(src.path.len());
+    for command in src.path {
+        match command {
+            Move(x, y) => { let p = point(x, y); path.push(layout::Segment::Move(p.x, p.y)); },
+            Line(x, y) => { let p = point(x, y); path.push(layout::Segment::Line(p.x, p.y)); },
+            Cubic(a, b, c, d, x, y) => {
+                let p = point(a, b);
+                let q = point(c, d);
+                let r = point(x, y);
+                path.push(layout::Segment::Cubic(p.x, p.y, q.x, q.y, r.x, r.y));
+            },
+            Close => path.push(layout::Segment::Close),
+        }
+    }
+    layout::Shape { kind: "path", x: 0.0, y: 0.0, path, ..shape }
+}
+
 impl Canvas {
-    fn group(self:Canvas,g:layout::Group,scale:f64)->Result[(),string] {
+    fn affine_fills(self: Canvas, g: layout::Group, parent: layout::Page, scale: f64, det: f64) -> Result[(),string] {
+        let page = g.frame.get();
+        for s in page.shapes {
+            let relative = match page.paints[s.fill] {
+                Some(gradient) => gradient.relative,
+                None => match page.tiles[s.fill] { Some(tile) => tile.relative, None => "" },
+            };
+            let paint_page = if relative == "parent" {
+                layout::Page { width: parent.width, height: parent.height, ..page }
+            } else { page };
+            let fill = brush(self, paint_page, s.fill, area(s.x,s.y,s.width,s.height), false, scale)?;
+            if !fill.visible() { continue }
+            let aa = if s.kind == "rect" && !self.vector_image { false }
+                else { match fill.ramp { Some(r) => r.gradient.smooth, None => true } };
+            let edges = path_fill_edges(affine_path(s, g), scale, aa);
+            self.scan_coverage(edges, s.even_odd, aa, |x,y,mask| {
+                let px = x.to_f64() + 0.5 - self.origin_x;
+                let py = y.to_f64() + 0.5 - self.origin_y;
+                let (u, v) = if relative == "parent" { (px, py) } else {
+                    let dx = px - g.e * scale;
+                    let dy = py - g.f * scale;
+                    ((g.d*dx - g.c*dy)/det, (g.a*dy - g.b*dx)/det)
+                };
+                self.blend_vector(y*self.width+x, fill.pixel(u,v,255,true), mask);
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Canvas {
+    fn group(self:Canvas,g:layout::Group,scale:f64,parent:layout::Page)->Result[(),string] {
         if g.clip_width<0.0 && g.clip_height<0.0 && g.a>0.0 && g.a==g.d && g.b==0.0 && g.c==0.0 {
             let target=Canvas{origin_x:self.origin_x+g.e*scale,origin_y:self.origin_y+g.f*scale,textures:HashMap::new(),..self};
             return paint_page(target,g.frame.get(),scale*g.a,self.fonts)
         }
         let det=g.a*g.d-g.b*g.c;
         if det==0.0 {return Ok(())}
+        if g.clip_width<0.0 && g.clip_height<0.0 && direct_fills(g.frame.get()) {
+            return self.affine_fills(g,parent,scale,det)
+        }
         let local=group_box(g);
         if local.width<=0.0 || local.height<=0.0 {return Ok(())}
         let device=transformed(g,local);
