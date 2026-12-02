@@ -164,26 +164,23 @@ fn collect_math(style: MathStyle, src: string, input: Vec[parser::Node]) -> Vec[
         while boundary > 0 && nodes[boundary - 1].tag == "#align" {
             boundary -= 1;
         }
-        if space && boundary > 0 && nodes[boundary-1].tag != "#line" && added.len() > 0
-            && (nodes[boundary - 1].tag == "mtext" || added[0].tag == "mtext"
-                || core_operator(nodes[boundary - 1]).is_some() && math_class(nodes[boundary - 1]) == "f"
-                || core_operator(added[0]).is_some() && math_class(added[0]) == "f") {
-            let before = math_class(nodes[boundary - 1]);
-            let after = math_class(added[0]);
-            if !"sbvrolp".contains(before) && !"sbvrlcp".contains(after) {
+        let next = nodes.len();
+        for n in added {
+            if n.flatten_math { nodes.extend(n.children); } else { nodes.push(n); }
+        }
+        if space && boundary > 0 && nodes[boundary - 1].tag != "#line" && next < nodes.len() {
+            let left = nodes[boundary - 1];
+            let right = nodes[next];
+            let before = math_class(left);
+            let after = math_class(right);
+            let spaced = left.tag == "mtext" || right.tag == "mtext"
+                || core_operator(left).is_some() && before == "f"
+                || core_operator(right).is_some() && after == "f";
+            if spaced && !"sbvrolp".contains(before) && !"sbvrlcp".contains(after) {
                 nodes.insert(boundary, mspace("0.2222em"));
             }
         }
         space = false;
-        for n in added {
-            if n.flatten_math {
-                for part in n.children {
-                    nodes.push(part);
-                }
-            } else {
-                nodes.push(n);
-            }
-        }
     }
     nodes
 }
