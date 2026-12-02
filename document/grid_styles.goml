@@ -23,9 +23,21 @@ fn infinite_track(value: Value) -> bool {
     }
 }
 
+// A callback or a column array replaces the outer setting. Uniform
+// settings inherit each unspecified side from the previous uniform value.
+fn fold_grid_setting(key: string, outer: Value, inner: Value) -> Value {
+    if key != "inset" && key != "stroke" { return inner }
+    match (inner,outer) {
+        (Value::Array(_) | Value::Func(_) | Value::Builtin(_), _)
+            | (_, Value::Auto | Value::Array(_) | Value::Func(_) | Value::Builtin(_)) => inner,
+        _ => fold_cell_sides(key,outer,inner),
+    }
+}
+
 fn grid_field(node: Content, key: string) -> Option[Value] {
     if let Some(v) = values::lookup(node.fields, key) {
-        return Some(v)
+        let outer = values::lookup(node.fields, node.kind + "." + key).unwrap_or(Value::Auto);
+        return Some(fold_grid_setting(key, outer, v))
     }
     values::lookup(node.fields, node.kind + "." + key)
 }
