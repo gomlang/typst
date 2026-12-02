@@ -61,6 +61,7 @@ fn export_member(
     ppi: Option[f64],
     snapshot: clock::Clock,
     hints: Vec[string],
+    site: Ref[(isize, isize)],
 ) -> Result[bytes::Bytes, string] {
     if node.kind == "asset" {
         return match values::lookup(node.fields, "data") {
@@ -80,7 +81,7 @@ fn export_member(
         if !library::has_feature("html") {
             return Err("html export is only available when the `html` feature is enabled")
         }
-        return Ok(bytes::Bytes::from_string(html::export(doc, pretty)?))
+        return Ok(bytes::Bytes::from_string(html::export_spanned(doc, pretty, site, hints)?))
     }
     if format != "pdf" && format != "png" && format != "svg" {
         return Err("unknown document format")
@@ -88,7 +89,7 @@ fn export_member(
     let pages = layout::paginate_checked(doc)?;
     if format == "pdf" {
         pdf::creation_time_at(doc.body.attrs, snapshot)?;
-        return pdf::export_document(pages, doc, tagged)
+        return pdf::export_document_spanned(pages, doc, tagged, site)
     }
     if pages.len() != 1 {
         hints.push(f"the document resulted in {pages.len()} pages");
@@ -168,13 +169,15 @@ pub fn export(
             && (format == "html"
                 || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
         let hints = Vec::new();
-        match export_member(node, name, pretty, tagged, ppi, snapshot, hints) {
+        let site = Ref::new((node.start, node.end));
+        match export_member(node, name, pretty, tagged, ppi, snapshot, hints, site) {
             Ok(data) => result.push(File { name, html: html_file, data }),
             Err(message) => {
-                let failure = member_error(node, message);
+                let (start, end) = site.get();
+                let failure = eval::diagnostic(start, end, message);
                 for hint in hints {
                     failure.hints.push(
-                        eval::Diagnostic { start: node.start, end: node.end, message: hint },
+                        eval::Diagnostic { start, end, message: hint },
                     );
                 }
                 errors.push(failure);
