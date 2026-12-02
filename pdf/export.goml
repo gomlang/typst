@@ -230,7 +230,7 @@ pub fn export_with_options(
     book: fonts::FontBook,
     attrs: HashMap[string, string],
 ) -> Result[bytes::Bytes, string] {
-    export_with_settings(pages, book, attrs, true, HashMap::new(), HashMap::new())
+    export_with_settings(pages, book, attrs, true, HashMap::new(), HashMap::new(), None, Ref::new((0, 0)))
 }
 
 fn export_with_settings(
@@ -240,6 +240,8 @@ fn export_with_settings(
     tagged: bool,
     files: HashMap[string, Attachment],
     descriptions: HashMap[string, string],
+    root: Option[document::Content],
+    site: Ref[(isize, isize)],
 ) -> Result[bytes::Bytes, string] {
     let standards = attrs.get("pdf.standard").unwrap_or("");
     let profile = pdfformat::standards(
@@ -273,7 +275,7 @@ fn export_with_settings(
             )
         }
     }
-    check_files(files, attrs, profile)?;
+    check_files(files, attrs, profile, site)?;
     let pages = if range == "none" || range == "selected" {
         pages
     } else {
@@ -289,7 +291,7 @@ fn export_with_settings(
         chosen
     };
     if profile.accessible {
-        check_headings(pages)?;
+        check_headings(pages, root, site)?;
         if attrs.get("document.title").unwrap_or("") == "" {return Err("PDF/UA-1 error: missing document title")}
     }
     let writer = Writer {
@@ -323,9 +325,9 @@ fn export_with_settings(
             for block in page.blocks {
                 if let Some(cell) = block.cell {
                     if cell.header {
-                        return Err(
+                        return Err(report_at(site, block_source(page, block),
                             "PDF/UA-1 error: table header cell cannot be accessibly tagged in PDF 1.4 files",
-                        )
+                        ))
                     }
                 }
                 if block.role == "Header" || block.role == "Footer" {
@@ -446,5 +448,7 @@ pub fn export_configured(pages: Vec[layout::Page], attrs: HashMap[string, string
         tagged,
         HashMap::new(),
         HashMap::new(),
+        None,
+        Ref::new((0, 0)),
     )
 }

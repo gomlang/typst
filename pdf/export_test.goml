@@ -550,6 +550,7 @@ fn cmyk_jpeg_keeps_its_dct_stream_and_inverts_samples() {
 fn attachment_names_and_relationships_follow_the_pdf_version() {
     let data = bytes::Bytes::from_string("test file");
     let file = Attachment {
+        source: (0, 0),
         name: "résumé.txt",
         mime: "text/plain",
         description: Some("Notes"),
@@ -617,4 +618,17 @@ fn transparent_frame_links_preserve_rectangles_and_tagged_annotation_parents() {
         testing::assert(bytes::count(data, b"/Type /OBJR".as_slice()).unwrap_or(0) == references);
         testing::assert(bytes::count(data, b"/StructParent ".as_slice()).unwrap_or(0) == references);
     }
+}
+
+
+#[test]
+fn accessible_export_reports_the_element_that_failed_validation() {
+    let inner = document::content("overline", "text", Vec::new(), 22, 37);
+    let outer = document::content("underline", "", Vec::from_array([inner]), 12, 38);
+    let body = document::content("document", "", Vec::from_array([outer]), 0, 40);
+    body.attrs.set("pdf.standard", "ua-1");
+    let site = Ref::new((0, 40));
+    let result = export_document_spanned(Vec::new(), document::unformatted(body), true, site);
+    testing::assert(result == Err("PDF/UA-1 error: cannot combine underline, overline, or strike"));
+    testing::assert(site.get() == (22, 37));
 }

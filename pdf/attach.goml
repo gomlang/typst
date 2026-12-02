@@ -12,6 +12,7 @@ use std::path;
 use std::text;
 
 struct Attachment {
+    source: (isize, isize),
     name: string,
     mime: string,
     description: Option[string],
@@ -39,21 +40,21 @@ fn media_type(value: string) -> bool {
     true
 }
 
-fn collect_files(node: document::Content, files: HashMap[string, Attachment]) -> Result[(), string] {
+fn collect_files(node: document::Content, files: HashMap[string, Attachment], site: Ref[(isize, isize)]) -> Result[(), string] {
     if node.kind == "pdf.attach" {
         let raw = document::attribute(node, "path", "");
         let path = path::clean("/" + raw);
         let name = text::cut_prefix(path, "/").unwrap_or(path);
         let key = "<" + hex::encode_upper(bytes::Bytes::from_string(name)) + ">";
         if files.get(key).is_some() {
-            return Err(f"attempted to attach file {name} twice")
+            return Err(report_at(site, document::source_range(node), f"attempted to attach file {name} twice"))
         }
         let mime = document::attribute(node, "mime-type", "");
         if node.attrs.contains("mime-type") && !media_type(mime) {
-            return Err("invalid mime type")
+            return Err(report_at(site, document::source_range(node), "invalid mime type"))
         }
         let Some(values::Value::Bytes(data)) = values::lookup(node.fields, "data") else {
-            return Err("missing attachment data")
+            return Err(report_at(site, document::source_range(node), "missing attachment data"))
         };
         let rel = document::attribute(node, "relationship", "");
         let relationship = match rel {
@@ -66,6 +67,7 @@ fn collect_files(node: document::Content, files: HashMap[string, Attachment]) ->
         files.set(
             key,
             Attachment {
+                source: document::source_range(node),
                 name,
                 mime,
                 description: node.attrs.get("description"),
@@ -75,7 +77,7 @@ fn collect_files(node: document::Content, files: HashMap[string, Attachment]) ->
         );
     }
     for child in node.children {
-        collect_files(child, files)?;
+        collect_files(child, files, site)?;
     }
     Ok(())
 }
@@ -84,21 +86,22 @@ fn check_files(
     files: HashMap[string, Attachment],
     attrs: HashMap[string, string],
     profile: pdfformat::Standards,
+    site: Ref[(isize, isize)],
 ) -> Result[(), string] {
     if files.len() == 0 { return Ok(()) }
     let archive = profile.archival;
-    if archive.starts_with("a-1") || archive.starts_with("a-2") || archive == "a-4" {
-        return Err(f"{pdfformat::display(archive)} error: document contains an attached file")
-    }
     for (_, file) in files.entries() {
+        if archive.starts_with("a-1") || archive.starts_with("a-2") || archive == "a-4" {
+            return Err(report_at(site, file.source, f"{pdfformat::display(archive)} error: document contains an attached file"))
+        }
         if archive.starts_with("a-3") {
             let name = pdfformat::display(archive);
-            if file.mime == "" { return Err(f"{name} error: the file mime type is missing") }
-            if creation_date(attrs).is_none() { return Err(f"{name} error: document date is missing") }
-            if file.description.is_none() { return Err(f"{name} error: the file description is missing") }
+            if file.mime == "" { return Err(report_at(site, file.source, f"{name} error: the file mime type is missing")) }
+            if creation_date(attrs).is_none() { return Err(report_at(site, file.source, f"{name} error: document date is missing")) }
+            if file.description.is_none() { return Err(report_at(site, file.source, f"{name} error: the file description is missing")) }
         }
         if profile.accessible && file.description.is_none() {
-            return Err("PDF/UA-1 error: the file description is missing")
+            return Err(report_at(site, file.source, "PDF/UA-1 error: the file description is missing"))
         }
     }
     Ok(())
@@ -155,12 +158,16 @@ pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged
     bytes::Bytes,
     string,
 ] {
+    export_document_spanned(pages, doc, tagged, Ref::new((0, 0)))
+}
+
+pub fn export_document_spanned(pages: Vec[layout::Page], doc: document::Document, tagged: bool, site: Ref[(isize, isize)]) -> Result[bytes::Bytes, string] {
     let standards = document::attribute(doc.body, "pdf.standard", "");
     if standards.split(",").contains("ua-1") {
-        check_structure(doc.body, false, "")?;
+        check_structure(doc.body, false, "", site)?;
     }
     let files = HashMap::new();
-    collect_files(doc.body, files)?;
+    collect_files(doc.body, files, site)?;
     let labels = HashMap::new();
     let lang = document::attribute(doc.body, "text.lang", "en");
     let region = document::attribute(doc.body, "text.region", "");
@@ -171,7 +178,7 @@ pub fn export_document(pages: Vec[layout::Page], doc: document::Document, tagged
         }
     }
     describe_targets(doc.body, labels);
-    export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files, labels)
+    export_with_settings(pages, fonts::FontBook::system(), doc.body.attrs, tagged, files, labels, Some(doc.body), site)
 }
 
 fn describe_targets(node: document::Content, labels: HashMap[string, string]) {
