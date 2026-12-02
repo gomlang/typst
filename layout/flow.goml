@@ -919,11 +919,11 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         },
         "rect" | "ellipse" | "box" if property(node, "height", "auto").contains("%")
             && float_height(flow, true) + float_height(flow, false) > 0.0 => {
-            let mut base_height = float_region_base(flow);
+            let mut base_height = float_region_base(flow, flow.pages.len(), flow.column.get());
             let height = dimension(property(node, "height", "auto"), style.size, base_height, 0.0);
             if height + frame_gap(flow, p.spacing) > flow.room() {
                 flow.next_region();
-                base_height = float_region_base(flow);
+                base_height = float_region_base(flow, flow.pages.len(), flow.column.get());
             }
             paragraph(flow, node, Style { height: base_height, ..style }, p, indent, p.spacing, p.spacing, false, None);
         },

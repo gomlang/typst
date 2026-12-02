@@ -39,12 +39,12 @@ fn float_height(flow: Flow, top: bool) -> f64 {
     reserved_floats(plan.entries, flow.pages.len(), flow.column.get(), top)
 }
 
-fn float_region_base(flow: Flow) -> f64 {
-    if flow.column.get() == 0 { return flow.region_height; }
+fn float_region_base(flow: Flow, page: isize, column: isize) -> f64 {
+    if column == 0 { return flow.region_height; }
     let Some(plan) = flow.floats else { return flow.region_height };
     let mut height = flow.region_height;
     for e in plan.entries {
-        if e.parent && e.page == flow.pages.len() { height -= e.frame.height + e.clearance; }
+        if e.parent && e.page == page { height -= e.frame.height + e.clearance; }
     }
     max_length(0.0, height)
 }
@@ -78,37 +78,46 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
     let width = if parent && !g.fit_width { g.width - g.left - g.right } else { flow.span() };
     let clearance = dimension(if node.kind == "figure" { attr(node, "place.clearance", "1.5em") }
         else { property(node, "clearance", "1.5em") }, s.size, width, 1.5 * s.size);
-    let base = if parent { flow.region_height } else { float_region_base(flow) };
     let horizontal = if node.kind == "figure" || align == "auto" || align.contains("center") { "center" }
         else if align.contains("end") { "end" } else if align.contains("right") { "right" }
         else if align.contains("left") { "left" } else { "start" };
-    let body = Style { available: width, height: base, region_height: base, horizontal_align: horizontal, ..s };
-    let mut frame = container_frame(flow.book, node, body, p);
-    if node.kind == "figure" && width < 1e90 { frame = Page { width, ..frame }; }
+    let measure = |base: f64| {
+        let body = Style { available: width, height: base, region_height: base, horizontal_align: horizontal, ..s };
+        let frame = container_frame(flow.book, node, body, p);
+        if node.kind == "figure" && width < 1e90 { Page { width, ..frame } } else { frame }
+    };
     let mut page = flow.pages.len();
     let mut col = flow.column.get();
     let column_room = flow.room();
     let mut remaining = column_room;
     if parent && !g.fit_height {
         for c in col + 1..g.columns {
-            remaining += base - reserved_floats(plan.entries, page, c, true) - reserved_floats(plan.entries, page, c, false);
+            remaining += flow.region_height - reserved_floats(plan.entries, page, c, true) - reserved_floats(plan.entries, page, c, false);
         }
         remaining /= g.columns.to_f64();
     }
-    let mut need = frame.height + if flow.used.get() { clearance } else { 0.0 };
+    let mut required_clearance = if flow.used.get() { clearance } else { 0.0 };
     if i > 0 {
         let last = plan.entries[i - 1];
         if last.page > page || last.page == page && last.column > col {
             page = last.page;
             col = last.column;
             remaining = flow.region_height - reserved_floats(plan.entries, page, col, true) - reserved_floats(plan.entries, page, col, false);
-            need = frame.height;
+            required_clearance = 0.0;
         }
     }
+    let mut base = if parent { flow.region_height } else { float_region_base(flow, page, col) };
+    let mut frame = measure(base);
+    let mut need = frame.height + required_clearance;
     while !g.fit_height && need > remaining + 0.000001 && remaining < flow.region_height - 0.000001 {
         col += 1;
         if parent || col >= g.columns { page += 1; col = 0; }
         remaining = flow.region_height - reserved_floats(plan.entries, page, col, true) - reserved_floats(plan.entries, page, col, false);
+        let next_base = if parent { flow.region_height } else { float_region_base(flow, page, col) };
+        if base != next_base {
+            base = next_base;
+            frame = measure(base);
+        }
         need = frame.height;
     }
     let top = if align == "auto" {

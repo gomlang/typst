@@ -38,3 +38,11 @@ fn page_wide_float_in_explicit_columns_reserves_space_in_both_columns() {
     testing::assert_eq(page.runs[1].x, 62.0);
     testing::assert_eq(page.runs[2].y > page.runs[1].y, true);
 }
+
+#[test]
+fn queued_float_resolves_percentage_height_in_its_destination_region() {
+    let source = "#set page(width:120pt,height:100pt,columns:2,margin:10pt)\n#set place(float:true,clearance:5pt)\n#place(top,scope:\"parent\",rect(height:20pt,width:100%))\n#colbreak()\n#block(height:45pt,width:100%,fill:green)\n#place(top,rect(height:50%,width:10pt))";
+    let pages = paginate(testing::expect_ok(document::compile(source), "queue a relative float"));
+    testing::assert_eq(pages.len(), 2);
+    testing::assert_eq(pages[1].shapes[0].height, 40.0);
+}
