@@ -5,7 +5,7 @@ use module::svg;
 use module::document;
 use std::num;
 
-fn frame_content(c: document::Content) -> document::Content {
+fn frame_content(c: document::Content, context: Option[Context]) -> document::Content {
     let attrs: HashMap[string, string] = HashMap::new();
     for (key, value) in c.attrs.entries() {
         if !key.starts_with("page.") {
@@ -14,13 +14,22 @@ fn frame_content(c: document::Content) -> document::Content {
     }
     let children = Vec::new();
     for child in c.children {
-        children.push(frame_content(child));
+        children.push(frame_content(child, context));
     }
-    document::Content { attrs, children, ..c }
+    let mut kind = c.kind;
+    if let Some(ctx) = context {
+        let id = anchor_for(c, ctx.locations);
+        if id != "" { attrs.set("label", id); } else { let _ = attrs.remove("label"); }
+        if kind == "link" || kind == "ref" {
+            attrs.set("dest", href(c, ctx));
+            kind = "link";
+        }
+    }
+    document::Content { kind, attrs, children, ..c }
 }
 
-fn frame_document(c: document::Content) -> document::Document {
-    let root = frame_content(c);
+fn frame_document(c: document::Content, context: Option[Context]) -> document::Document {
+    let root = frame_content(c, context);
     root.attrs.set("page.width", "auto");
     root.attrs.set("page.height", "auto");
     root.attrs.set("page.margin", "0pt");
@@ -34,7 +43,7 @@ fn frame_document(c: document::Content) -> document::Document {
 
 fn collect_frame_positions(node: document::Content, result: document::Placements) {
     if node.kind == "html.frame" {
-        let measured = layout::locate(frame_document(node));
+        let measured = layout::locate(frame_document(node, None));
         for (path, placement) in measured.locations.entries() {
             result.locations.set(path, placement);
         }
@@ -55,7 +64,7 @@ pub fn locate_frames(doc: document::Document) -> document::Placements {
 }
 
 fn embedded_frame(c: document::Content, ctx: Context) -> Result[Node, string] {
-    let pages = layout::paginate_checked(frame_document(c))?;
+    let pages = layout::paginate_checked(frame_document(c, Some(ctx)))?;
     if pages.len() != 1 {
         return Err("content does not fit inside a single HTML frame")
     }

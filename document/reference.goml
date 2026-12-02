@@ -240,6 +240,11 @@ fn lookup_target(node: Content, index: RefIndex, label: string) -> Result[Conten
     Ok(target)
 }
 
+fn reference_body(node: Content, body: Vec[Content], t: Timeline) -> Result[Content, eval::Error] {
+    let shown = apply_deferred(t.vm, node, body)?;
+    Ok(Content { text: "", children: shown, ..node })
+}
+
 fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, eval::Error] {
     if node.kind=="footnote" {
         if let Some(values::Value::Label(body))=values::lookup(node.fields,"body"){return footnote_reference(node,index,body);}
@@ -284,15 +289,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             } else {
                 sup + " " + scalar(label)
             };
-            return Ok(
-                Content {
-                    text: "",
-                    children: Vec::from_array(
-                        [content("text", text, Vec::new(), node.start, node.end)],
-                    ),
-                    ..node,
-                },
-            )
+            return reference_body(node, Vec::from_array([content("text", text, Vec::new(), node.start, node.end)]), t)
         }
         if target.kind == "footnote" {
             return footnote_reference(node,index,label);
@@ -327,7 +324,7 @@ fn resolve_ref(node: Content, index: RefIndex, t: Timeline) -> Result[Content, e
             body.push(content("text", " ", Vec::new(), node.start, node.end));
         }
         body.push(content("text", number, Vec::new(), node.start, node.end));
-        return Ok(Content { text: "", children: body, ..node })
+        return reference_body(node, body, t)
     }
     let children = Vec::new();
     for child in node.children {

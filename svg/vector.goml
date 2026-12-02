@@ -64,33 +64,55 @@ impl VectorOutput {
     fn page_items(self: VectorOutput, page: layout::Page, background: bool, embedded: bool) -> Result[(),string] {
         let out = self.body;
         if background && !page.transparent { out.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>"); }
-        for anchor in page.anchors {
-            out.write_string(f"<g id=\"{xml(anchor.label)}\" transform=\"translate({anchor.x} {anchor.y})\"/>");
+        if !embedded {
+            for anchor in page.anchors {
+                out.write_string(f"<g id=\"{xml(anchor.label)}\" transform=\"translate({anchor.x} {anchor.y})\"/>");
+            }
         }
+        let next_link = Ref::new(0);
+        let emit_links = |runs: isize, shapes: isize, groups: isize, images: isize, rules: isize| {
+            if !embedded { return }
+            while next_link.get() < page.link_regions.len() {
+                let link = page.link_regions[next_link.get()];
+                let end = link.end;
+                if end.runs > runs || end.shapes > shapes || end.groups > groups || end.images > images || end.rules > rules { break }
+                if link.dest != "" && link.position.is_none() {
+                    let dest = xml(link.dest);
+                    let transform = frame_translation(link.x, link.y);
+                    out.write_string(f"<a{transform} href=\"{dest}\" xlink:href=\"{dest}\"><rect width=\"{link.width}\" height=\"{link.height}\" fill=\"transparent\" stroke=\"none\"/></a>");
+                }
+                next_link.set(next_link.get() + 1);
+            }
+        };
         let mut group_index=0;
         let mut image_index = 0;
         let mut shape_index = 0;
         let mut rule_index = 0;
         for i in 0..page.runs.len() + 1 {
+            emit_links(i, shape_index, group_index, image_index, rule_index);
             while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
                 let shape=page.shapes[shape_index];
                 let bounds=area(shape.x,shape.y,shape.width,shape.height);
                 let shape = layout::Shape{fill:self.shape_paint(page,shape.fill,bounds)?,stroke:self.shape_paint(page,shape.stroke,bounds)?,..shape};
                 out.write_string(if embedded && shape.kind=="rect" {frame_rect(shape)} else {shape_element(shape)});
                 shape_index += 1;
+                emit_links(i, shape_index, group_index, image_index, rule_index);
             }
             while group_index<page.groups.len() && page.groups[group_index].before<=i {
-                self.group(page.groups[group_index])?;
+                self.group(page.groups[group_index], embedded)?;
                 group_index+=1;
+                emit_links(i, shape_index, group_index, image_index, rule_index);
             }
             while image_index < page.images.len() && page.images[image_index].before <= i {
                 out.write_string(embed_image(page.images[image_index])?);
                 image_index += 1;
+                emit_links(i, shape_index, group_index, image_index, rule_index);
             }
             while rule_index < page.rules.len() && page.rules[rule_index].before <= i {
                 let rule = page.rules[rule_index];
                 out.write_string(f"<rect x=\"{rule.x}\" y=\"{rule.y}\" width=\"{rule.width}\" height=\"{rule.height}\"/>");
                 rule_index += 1;
+                emit_links(i, shape_index, group_index, image_index, rule_index);
             }
             if i == page.runs.len() { break }
             let run = page.runs[i];
@@ -126,13 +148,18 @@ impl VectorOutput {
     }
 }
 
+fn frame_translation(x: f64, y: f64) -> string {
+    if x == 0.0 && y == 0.0 { "" } else { f" transform=\"translate({x} {y})\"" }
+}
+
 fn frame_rect(s: layout::Shape) -> string {
     let fill = if s.fill=="none" {" fill=\"none\""} else {f" fill=\"{xml(s.fill)}\" fill-rule=\"nonzero\""};
     let stroke = if s.stroke=="none" {""} else {
         let pen = match s.pen {Some(p)=>pen_attrs(p),None=>" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\""};
         f" stroke=\"{xml(s.stroke)}\" stroke-width=\"{s.thickness}\"" + pen
     };
-    f"<path{fill}{stroke} d=\"M {s.x} {s.y}v {s.height}h {s.width}v {-s.height}Z \"/>"
+    let transform = frame_translation(s.x, s.y);
+    f"<path{fill}{stroke}{transform} d=\"M 0 0v {s.height}h {s.width}v {-s.height}Z \"/>"
 }
 
 fn svg_error(error:string)->string {
@@ -180,7 +207,20 @@ pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: stri
     let h = if page.height <= 0.0 {1.0} else {page.height};
     let root = f"<svg{id_attr} style=\"{xml(css)}\" viewBox=\"0 0 {w} {h}\" width=\"{w}pt\" height=\"{h}pt\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:h5=\"http://www.w3.org/1999/xhtml\"";
     let defs = output.defs.finish();
-    let body = output.body.finish();
+    let mut body = output.body.finish();
+    if !page.anchors.is_empty() {
+        let annotated = text::StringBuilder::new();
+        if body != "" { annotated.write_string("<g>" + body + "</g>"); }
+        let emitted: HashMap[string, bool] = HashMap::new();
+        for anchor in page.anchors {
+            if emitted.contains(anchor.label) { continue }
+            emitted.set(anchor.label, true);
+            let id = xml(anchor.label);
+            let transform = frame_translation(anchor.x, anchor.y);
+            annotated.write_string(f"<g id=\"{id}\"{transform}/>");
+        }
+        body = annotated.finish();
+    }
     if body == "" && defs == "" {
         return Ok(if page.width > 0.0 || page.height > 0.0 || !page.blocks.is_empty() {root+"><g/></svg>"} else {root+"/>"})
     }

@@ -41,7 +41,7 @@ fn group_box(g:layout::Group)->paintgradient::Area {
 }
 
 impl VectorOutput {
-    fn group(self:VectorOutput,g:layout::Group)->Result[(),string] {
+    fn group(self:VectorOutput,g:layout::Group,embedded:bool)->Result[(),string] {
         self.body.write_string(f"<g transform=\"matrix({g.a} {g.b} {g.c} {g.d} {g.e} {g.f})\">");
         let clip=g.clip_width>=0.0 && g.clip_height>=0.0;
         if clip {
@@ -51,7 +51,7 @@ impl VectorOutput {
             self.body.write_string(f"<g clip-path=\"url(#{id})\">");
         }
         let frame=layout::Page{anchors:Vec::new(),..g.frame.get()};
-        self.page_inner(frame,0.0,false,true)?;
+        if embedded { self.page_items(frame, false, true)?; } else { self.page_inner(frame,0.0,false,true)?; }
         if clip {self.body.write_string("</g>");}
         self.body.write_string("</g>");
         Ok(())

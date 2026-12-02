@@ -144,6 +144,10 @@ fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,
             i += 1;
         }
         if already_shown(n,guard) {out.push(n);continue;}
+        if text_match && n.kind == "ref" {
+            out.push(defer_recipe(n, r));
+            continue
+        }
         if text_match && textual(n) {
             let run = Vec::from_array([n]);
             while i < nodes.len() && textual(nodes[i]) {
