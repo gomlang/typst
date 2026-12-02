@@ -260,7 +260,7 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
     };
     let frame = decorate_container(child, node, s, w, h, padding, 0.0);
     if attr(node, "__frame_bounds", "") == "true" {
-        mark_bounds(frame, local.first_baseline.get().unwrap_or(h));
+        mark_bounds(frame, node, local.first_baseline.get().unwrap_or(h));
     }
     frame
 }
@@ -389,7 +389,7 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
         let height = if expand { max_length(full, child.height) } else { child.height };
         let h = grow_axis(height - skip, padding.top, padding.bottom, s.size, 0.0);
         let frame = decorate_container(child, node, s, w, h, padding, skip);
-        if let Some(lines) = baselines { mark_bounds(frame, lines[i].unwrap_or(child.height) - skip); }
+        if let Some(lines) = baselines { mark_bounds(frame, node, lines[i].unwrap_or(child.height) - skip); }
         place_frame(flow, node, s, p, indent, frame);
     }
 }
@@ -544,11 +544,11 @@ fn place_frame(
     }
 }
 
-fn mark_bounds(frame: Page, baseline: f64) {
+fn mark_bounds(frame: Page, node: document::Content, baseline: f64) {
     let rect = Shape {
         figure: None, path: Vec::new(), even_odd: false, pen: None, before: 0,
         kind: "rect", x: 0.0, y: 0.0, width: frame.width, height: frame.height,
-        fill: "#39cccc80", stroke: "none", thickness: 0.0,
+        fill: attr(node,"__bounds_fill","#39cccc80"), stroke: "none", thickness: 0.0,
     };
     shift_link_shapes(frame, 0, 2);
     frame.shapes.insert(0, rect);

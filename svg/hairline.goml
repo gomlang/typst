@@ -9,21 +9,10 @@ use std::num::{ToFloat,TryToInt};
 impl Canvas {
     fn hair_pixel(self:Canvas,x:isize,y:isize,mask:isize,width:f64,brush:Brush)->() {
         if mask<=0 || x<0 || x>=self.width || y<0 || y>=self.height {return}
-        let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
-        let modulation=(width*256.0).try_to_isize().unwrap_or(256);
-        let a=(color.alpha.to_isize()*modulation)>>8;
-        let opacity=(a*mask).to_f64()/65025.0;
-        let i=y*self.width+x;
-        self.cover(i,opacity);
-        if a==255 {
-            self.mix_mask(i*3,color.red,mask);
-            self.mix_mask(i*3+1,color.green,mask);
-            self.mix_mask(i*3+2,color.blue,mask);
-        } else {
-            self.mix(i*3,color.red,opacity);
-            self.mix(i*3+1,color.green,opacity);
-            self.mix(i*3+2,color.blue,opacity);
-        }
+        let scale=(width*256.0).try_to_isize().unwrap_or(256);
+        let modulation=(255*scale)>>8;
+        let color=brush.pixel(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y,modulation,true);
+        self.blend_vector(y*self.width+x,color,mask);
     }
     fn hair_segment(self:Canvas,a:Vertex,b:Vertex,w:f64,brush:Brush)->() {
         let f=|v:f64|(v.to_f32().to_f64()*64.0).try_to_isize().unwrap_or(0);

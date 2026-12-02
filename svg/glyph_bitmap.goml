@@ -222,6 +222,6 @@ impl Canvas {
     fn horizontal_hairline(self: Canvas, x: f64, y: f64, width: f64, thickness: f64) -> () {
         let center=y+thickness*0.5;
         self.hair_segment(vertex(x,center),vertex(x+width,center),thickness,
-            Brush {solid:paint("black"),ramp:None,tile:None,scale:1.0});
+            Brush {precise:None,solid:paint("black"),ramp:None,tile:None,scale:1.0});
     }
 }

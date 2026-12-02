@@ -116,7 +116,6 @@ fn write_run(
     let shaped = run.shape(fonts_used.book);
     let styled = run.fill != "" && run.fill != "#000000" && run.fill != "black";
     if styled {
-        let fill = paint(run.fill);
         commands.write_line("q");
         let area = Area { x: run.x, y: run.y - run.size, width: run.width, height: run.size };
         commands.write_line(painted(writer, fonts_used, page, run.fill, area, false, true));
@@ -126,7 +125,7 @@ fn write_run(
             if run.fill == "none" {
                 0
             } else {
-                fill.alpha
+                paint_alpha(page,run.fill)
             },
             255,
         );

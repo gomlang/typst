@@ -42,7 +42,7 @@ fn raster_gradient(page:layout::Page,key:string,bounds:paintgradient::Area,on_te
     Some(RasterGradient{gradient,ramp:paintgradient::Ramp::geometry(gradient,target),x,y,on_text})
 }
 
-struct Brush { tile:Option[TileInk],solid:Paint, ramp:Option[RasterGradient], scale:f64 }
+struct Brush { tile:Option[TileInk],solid:Paint, precise:Option[(f64,f64,f64,f64)], ramp:Option[RasterGradient], scale:f64 }
 
 fn solid_key(page:layout::Page,key:string)->string {
     if let Some(c)=page.colors[key] {return values::color_hex(values::Value::Color(c)).unwrap_or("#000000")}
@@ -51,22 +51,35 @@ fn solid_key(page:layout::Page,key:string)->string {
 
 fn brush(canvas:Canvas,page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Result[Brush,string] {
     let tile=match page.tiles[key] {Some(t)=>canvas.tile_ink(key,t,bounds,on_text,scale)?,None=>None};
-    Ok(Brush{tile,solid:paint(solid_key(page,key)),ramp:raster_gradient(page,key,bounds,on_text,scale),scale})
+    let precise:Option[(f64,f64,f64,f64)]=if let Some(c)=page.colors[key] && let Ok(raw)=values::color_to_srgb_floats(c) {Some(raw)} else {None};
+    Ok(Brush{precise,tile,solid:paint(solid_key(page,key)),ramp:raster_gradient(page,key,bounds,on_text,scale),scale})
 }
 
 impl Brush {
     fn visible(self:Brush)->bool {self.solid.alpha!=0 || self.ramp.is_some() || self.tile.is_some()}
     fn sample(self:Brush,px:f64,py:f64)->Paint {
-        if let Some(tile)=self.tile {return tile.sample(px/self.scale,py/self.scale)}
-        let Some(r)=self.ramp else {return self.solid};
-        let ramp=r.ramp;
-        let (x,y)=if r.on_text {((px-0.5)/self.scale,(py-0.5)/self.scale)} else {
-            (texel(px,r.x,ramp.area.width),texel(py,r.y,ramp.area.height))
+        self.pixel(px,py,255,false)
+    }
+
+    fn pixel(self:Brush,px:f64,py:f64,modulation:isize,premultiply:bool)->Paint {
+        let rgba=if let Some(r)=self.ramp {
+            let ramp=r.ramp;
+            let (x,y)=if r.on_text {((px-0.5)/self.scale,(py-0.5)/self.scale)} else {
+                (texel(px,r.x,ramp.area.width),texel(py,r.y,ramp.area.height))
+            };
+            let Ok(color)=values::gradient_sample(r.gradient,ramp.position(x,y)) else {return self.solid};
+            let Ok(raw)=values::color_to_srgb_floats(color) else {return self.solid};
+            raw
+        } else if let Some(raw)=self.precise {raw} else {
+            let c=match self.tile {Some(tile)=>tile.sample(px/self.scale,py/self.scale),None=>self.solid};
+            if modulation==255 && (!premultiply || c.alpha==255) {return c};
+            (c.red.to_f64()/255.0,c.green.to_f64()/255.0,c.blue.to_f64()/255.0,c.alpha.to_f64()/255.0)
         };
-        let Ok(color)=values::gradient_sample(r.gradient,ramp.position(x,y)) else {return self.solid};
-        let Ok((a,b,c,d))=values::color_to_srgb_floats(color) else {return self.solid};
-        let channel=|v:f64|clamp_coordinate(v*255.0+0.5,255).to_u8();
-        Paint{red:channel(a),green:channel(b),blue:channel(c),alpha:channel(d)}
+        let alpha=rgba.3.to_f32()*(modulation.to_f32()/255.0);
+        let factor=if premultiply {alpha} else {1.0};
+        let channel=|v:f32|clamp_coordinate((v*255.0+0.5).to_f64(),255).to_u8();
+        Paint{red:channel(rgba.0.to_f32()*factor),green:channel(rgba.1.to_f32()*factor),
+            blue:channel(rgba.2.to_f32()*factor),alpha:channel(alpha)}
     }
 }
 

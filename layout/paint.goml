@@ -13,9 +13,10 @@ struct Paints {
 
 fn frame_paint(v: values::Value, paints: Paints) -> Option[string] {
     match v {
-        values::Value::Color(c) if c.space == "cmyk" || c.colorant.is_some() => {
+        values::Value::Color(c) if c.space == "cmyk" || c.colorant.is_some() || c.w<1.0 => {
             for (key, known) in paints.colors.entries() {
-                if known.space == c.space && values::equal(v, values::Value::Color(known)) {
+                if known.space == c.space && known.x==c.x && known.y==c.y && known.z==c.z && known.w==c.w
+                    && values::equal(v, values::Value::Color(known)) {
                     return Some(key);
                 }
             }
@@ -91,6 +92,12 @@ fn resolve_paints(n: document::Content, paints: Paints) -> document::Content {
     let attrs: HashMap[string, string] = HashMap::new();
     for (k, v) in n.attrs.entries() {
         attrs.set(k, v);
+    }
+    if attrs.get("__frame_bounds").unwrap_or("")=="true" {
+        if let Some(values::Value::Color(teal))=values::named_color("teal") {
+            let debug_fill=values::Value::Color(values::Color{w:0.5,..teal});
+            if let Some(key)=frame_paint(debug_fill,paints) {attrs.set("__bounds_fill",key);}
+        }
     }
     for entry in n.fields {
         if entry.key == "stroke" && (n.kind == "grid.cell" || n.kind == "table.cell") {

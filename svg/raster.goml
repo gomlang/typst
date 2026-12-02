@@ -110,11 +110,26 @@ fn cover_span(coverage:Vec[f64],x0:isize,x1:isize,lo:f64,hi:f64,resolution:isize
 }
 
 impl Canvas {
-    fn mix(self: Canvas, index: isize, value: u8, alpha: f64) -> () {
-        if alpha >= 1.0 { self.pixels.set(index, value); return }
-        let dst = self.pixels.get(index).to_f64();
-        let result = dst + alpha * (value.to_f64() - dst);
-        self.pixels.set(index, clamp_coordinate(result + 0.5, 255).to_u8());
+    fn blend_vector(self:Canvas,pixel:isize,color:Paint,mask:isize) {
+        if color.alpha==0 {return}
+        let ix=pixel*3;
+        let mul=|a:isize,b:isize|(a*b+255)>>8;
+        let alpha=mul(color.alpha.to_isize(),mask);
+        if !self.alpha.is_empty() {
+            let dst=self.alpha.get(pixel).to_isize();
+            self.alpha.set(pixel,(alpha+mul(dst,255-alpha)).to_u8());
+        }
+        if color.alpha==255 {
+            self.mix_mask(ix,color.red,mask);
+            self.mix_mask(ix+1,color.green,mask);
+            self.mix_mask(ix+2,color.blue,mask);
+        } else {
+            let over=|i:isize,source:u8|{
+                let dst=self.pixels.get(i).to_isize();
+                self.pixels.set(i,(mul(source.to_isize(),mask)+mul(dst,255-alpha)).to_u8());
+            };
+            over(ix,color.red);over(ix+1,color.green);over(ix+2,color.blue);
+        }
     }
 
     // The vector scanner interpolates opaque colors on tiny-skia's 8-bit lanes.
@@ -139,21 +154,8 @@ impl Canvas {
 
     fn paint_scan(self: Canvas, input: Vec[Edge], brush: Brush, even_odd:bool, aa:bool) -> () {
         self.scan_coverage(input, even_odd, aa, |x, y, mask| {
-            let index = 3 * (y * self.width + x);
-            let color=brush.sample(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y);
-            let alpha=mask.to_f64()*color.alpha.to_f64()/(255.0*255.0);
-            if alpha > 0.0 {
-                self.cover(index/3,alpha);
-                if color.alpha == 255 {
-                    self.mix_mask(index,color.red,mask);
-                    self.mix_mask(index+1,color.green,mask);
-                    self.mix_mask(index+2,color.blue,mask);
-                } else {
-                    self.mix(index,color.red,alpha);
-                    self.mix(index+1,color.green,alpha);
-                    self.mix(index+2,color.blue,alpha);
-                }
-            }
+            let color=brush.pixel(x.to_f64()+0.5-self.origin_x,y.to_f64()+0.5-self.origin_y,255,true);
+            self.blend_vector(y*self.width+x,color,mask);
         });
     }
 
@@ -258,7 +260,7 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
             }
             let edges: Vec[Edge] = Vec::new();
             boundary(edges, rule.x * pixels_per_pt, rule.y * pixels_per_pt, rule.width * pixels_per_pt, rule.height * pixels_per_pt, false, false);
-            canvas.paint(edges, Brush{solid:paint("black"),ramp:None,tile:None,scale:1.0});
+            canvas.paint(edges, Brush{precise:None,solid:paint("black"),ramp:None,tile:None,scale:1.0});
             rule_index += 1;
         }
         if i == page.runs.len() { break }

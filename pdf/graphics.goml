@@ -4,7 +4,7 @@ use module::layout;
 use module::svgscene;
 use module::paintgradient::{Area};
 use std::num;
-use std::num::{ToFloat};
+use std::num::{ToFloat,TryToInt};
 use std::text;
 
 struct Paint {
@@ -32,6 +32,13 @@ fn paint(value: string) -> Paint {
             255
         },
     }
+}
+
+fn paint_alpha(page:layout::Page,key:string)->isize {
+    if let Some(c)=page.colors[key] && c.space!="cmyk" && c.colorant.is_none() {
+        return (c.w*255.0+0.5).try_to_isize().unwrap_or(255)
+    }
+    paint(key).alpha
 }
 
 fn component(n: isize) -> string {
@@ -97,8 +104,6 @@ fn draw(
         return
     }
     let area = Area { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
-    let f = paint(shape.fill);
-    let s = paint(shape.stroke);
     out.write_line("q");
     if fill {
         out.write_line(painted(writer, resources, page, shape.fill, area, false, false));
@@ -126,7 +131,7 @@ fn draw(
             );
         }
     }
-    opacity(resources, out, f.alpha, s.alpha);
+    opacity(resources, out, paint_alpha(page,shape.fill), paint_alpha(page,shape.stroke));
     let y = height - shape.y - shape.height;
     match shape.kind {
         "path" => {
