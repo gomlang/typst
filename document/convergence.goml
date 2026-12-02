@@ -37,6 +37,21 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
     let to_report=Vec::new();
     for r in introspections {
         let Some((caller,site))=r.site else {continue};
+        if let Value::Location(path) = r.receiver {
+            if r.method != "page" && r.method != "position" { continue }
+            let position = r.method == "position";
+            if old.is_empty() || observed_place(old[old.len() - 1], path, position) == observed_place(timeline, path, position) { continue }
+            let key = values::repr(caller.source_span(site).value) + r.method + path;
+            if !seen.contains(key) { to_report.push(r); seen.set(key, true); }
+            continue
+        }
+        if r.method == "locate" && !r.args.is_empty() {
+            if array_count(query(doc, r.args[0]).unwrap_or(Value::None)) != 1 {
+                let key = values::repr(caller.source_span(site).value) + values::repr(r.args[0]) + "locate";
+                if !seen.contains(key) { to_report.push(r); seen.set(key, true); }
+            }
+            continue
+        }
         match r.receiver {Value::State(_,_) | Value::Counter(_) => (),_=>continue,}
         let current=replay_read(timeline,r);
         if current.is_ok() && values::equal(current.unwrap_or(Value::None),r.actual){continue;}
@@ -75,6 +90,25 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
     }
     for r in to_report {
         let Some((caller,site))=r.site else {continue};
+        if let Value::Location(path) = r.receiver {
+            warn_place(caller, site, r, path, old, timeline);
+            continue
+        }
+        if r.method == "locate" {
+            let selector = r.args[0];
+            let lines = Vec::from_array(["the following numbers of elements were observed:"]);
+            for i in 0..history.len() {
+                lines.push(f"- run {i+1}: " + array_count(query(history[i], selector).unwrap_or(Value::None)).to_string());
+            }
+            lines.push("- final: " + array_count(query(doc, selector).unwrap_or(Value::None)).to_string());
+            let description = match selector {
+                Value::Builtin(name) => "a unique " + name + " element",
+                Value::Label(_) => "a unique element labelled `" + values::repr(selector) + "`",
+                _ => "a unique element matching `" + values::repr(selector) + "`",
+            };
+            caller.warn(site, "query for " + description + " did not stabilize", Vec::from_array([lines.join("\n")]));
+            continue
+        }
         let (name,is_state)=match r.receiver {
             Value::State(k,_) => ("state("+values::repr(Value::Str(k))+")",true),
             _ => (values::repr(r.receiver),false),
@@ -131,4 +165,36 @@ fn warn_html_headings(vm: eval::Vm, nodes: Vec[Content]) {
         }
         warn_html_headings(vm, node.children);
     }
+}
+
+fn observed_place(t: Timeline, path: string, position: bool) -> string {
+    let Some(p) = t.places.locations.get(path) else { return "none" };
+    let page = f"page {p.page}";
+    if !position { return page }
+    let x = values::repr(Value::Length(p.x, 0.0));
+    let y = values::repr(Value::Length(p.y, 0.0));
+    return page + " at (" + x + ", " + y + ")"
+}
+
+fn warn_place(caller: eval::Vm, site: parser::Node, r: Reading, path: string, old: Vec[Timeline], current: Timeline) {
+    let position = r.method == "position";
+    let mut name = "the element";
+    let hints = Vec::new();
+    for point in current.points {
+        if point.path == path {
+            name = point.node.kind;
+            let (start, end) = source_range(point.node);
+            hints.push(parser::Hint { start, end, message: name + " was created here" });
+            break;
+        }
+    }
+    let kind = if position { "positions" } else { "page numbers" };
+    let lines = Vec::from_array(["the following " + kind + " were observed:"]);
+    for i in 0..old.len() {
+        lines.push(f"- run {i+1}: " + observed_place(old[i], path, position));
+    }
+    lines.push("- final: " + observed_place(current, path, position));
+    hints.push(parser::Hint { start: site.start, end: site.end, message: lines.join("\n") });
+    let message = if position { name + " position did not stabilize" } else { "page number of " + name + " did not stabilize" };
+    caller.warn_with_sites(site, message, hints);
 }

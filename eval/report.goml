@@ -39,6 +39,14 @@ impl Vm {
         self.warn_at(node.start, node.end, message, hints);
     }
 
+    pub fn warn_with_sites(self: Vm, site: parser::Node, message: string, hints: Vec[parser::Hint]) {
+        if let Some(report) = self.reporter {
+            report(self.origin, self.sources.get(self.origin).unwrap_or(""), Vec::from_array([
+                parser::Diagnostic { is_error: false, message, start: site.start, end: site.end, hints },
+            ]));
+        }
+    }
+
     fn warn_at(self: Vm, start: isize, end: isize, message: string, hints: Vec[string]) {
         if let Some(report)=self.reporter {
             let details=Vec::new();
