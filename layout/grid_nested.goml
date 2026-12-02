@@ -1,0 +1,131 @@
+package layout;
+
+use module::document;
+use module::fonts;
+
+fn grid_cell_body(cell: Cell) -> document::Content {
+    let mut node = cell.node;
+    while node.kind == "grid.cell" || node.kind == "table.cell" || node.kind == "par"
+        || node.kind == "sequence" {
+        if node.children.len() != 1 {
+            break;
+        }
+        node = node.children[0];
+    }
+    node
+}
+
+// Lay out the first fragment in the available remainder, then use full
+// continuation regions. Keep the nested grid's own repeating bands intact.
+
+fn nested_grid_bodies(
+    book: fonts::FontBook,
+    node: document::Content,
+    style: Style,
+    par: Paragraph,
+    first: f64,
+    later: f64,
+) -> Vec[Page] {
+    let width = style.available;
+    let height = later;
+    let geometry = Geometry {
+        fit_width: width >= 1e90,
+        fit_height: height >= 1e90,
+        ..canvas(width, height),
+    };
+    let local = Flow { size_fragments: true, ..flow_in(geometry, book) };
+    let start = height - first;
+    local.cursor.set(start);
+    local.extent_y.set(start);
+    block(
+        local,
+        node,
+        Style {
+            height,
+            region_height: if geometry.fit_height {
+                style.region_height
+            } else {
+                later
+            },
+            ..style,
+        },
+        par,
+        0.0,
+    );
+    local.add_page();
+    if start != 0.0 {
+        let initial = local.pages[0];
+        local.pages[0] = offset_page(
+            initial,
+            initial.width,
+            max_length(0.0, initial.height - start),
+            0.0,
+            -start,
+        );
+    }
+    local.pages
+}
+
+fn nested_grid_inline(book: fonts::FontBook, cell: Cell, style: Style) -> Option[Inline] {
+    let node = grid_cell_body(cell);
+    if node.kind != "grid" && node.kind != "table" {
+        return None
+    }
+    let par = paragraph_style(
+        cell.node,
+        style.size,
+        Paragraph {
+            align: "start",
+            justify: false,
+            linebreaks: "auto",
+            leading: 0.65 * style.size,
+            spacing: 1.2 * style.size,
+        },
+    );
+    let frame = nested_grid_bodies(book, node, style, par, 1.0e100, 1.0e100)[0];
+    Some(
+        Inline {
+            kind: InlineKind::Frame(frame),
+            style,
+            width: frame.width,
+            ascent: frame.height,
+            descent: 0.0,
+        },
+    )
+}
+
+fn flow_cell_block(cell: LaidCell) -> Option[document::Content] {
+    if cell.fragmented || cell.lines.len() != 1 || cell.lines[0].items.len() != 1 {
+        return None
+    }
+    let InlineKind::Frame(_) = cell.lines[0].items[0].kind else {
+        return None
+    };
+    let node = grid_cell_body(cell.prepared.cell);
+    let nested = node.kind == "grid" || node.kind == "table";
+    let block = node.kind == "block" && !node.children.is_empty()
+        && property(node, "height", "auto") == "auto"
+        && property(node, "breakable", "true") != "false";
+    if nested || block {
+        Some(node)
+    } else {
+        None
+    }
+}
+
+fn nested_grid_line(line: Line, frame: Page) -> Line {
+    let item = Inline {
+        kind: InlineKind::Frame(frame),
+        ascent: frame.height,
+        descent: 0.0,
+        width: frame.width,
+        ..line.items[0],
+    };
+    Line {
+        items: Vec::from_array([item]),
+        ascent: frame.height,
+        descent: 0.0,
+        width: frame.width,
+        ..line,
+    }
+}

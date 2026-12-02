@@ -49,7 +49,7 @@ fn block_fragment(book: fonts::FontBook, node: document::Content, line: Line, he
 
 // Each column starts its own line sequence in the next region. Keep the
 // original track widths and cell insets on every fragment.
-fn split_row(book: fonts::FontBook, row: RowPiece, space: f64, par: Paragraph, can_skip: bool) -> Option[(RowPiece, RowPiece)] {
+fn split_row(book: fonts::FontBook, row: RowPiece, space: f64, par: Paragraph, can_skip: bool, next_space:f64) -> Option[(RowPiece, RowPiece)] {
     let head = Vec::new();
     let tail = Vec::new();
     let mut progress = false;
@@ -60,6 +60,23 @@ fn split_row(book: fonts::FontBook, row: RowPiece, space: f64, par: Paragraph, c
         let before = Vec::new();
         let after = Vec::new();
         let inner = space - height;
+        if let Some(node)=flow_cell_block(cell) {
+            let line=cell.lines[0];
+            if inner>0.000001 && line.ascent>inner {
+                let pages=nested_grid_bodies(book,node,line.items[0].style,par,inner,max_length(0.000001,next_space-height));
+                if pages.len()>1 {
+                    if pages[0].height>0.000001 {
+                        before.push(nested_grid_line(line,pages[0]));
+                        progress=true;
+                    } else if can_skip {return None}
+                    for i in 1..pages.len() {after.push(nested_grid_line(line,pages[i]));}
+                    head.push(LaidCell {lines:before,fragmented:true,..cell});
+                    tail.push(LaidCell {lines:after,fragmented:true,..cell});
+                    remaining=true;
+                    continue;
+                }
+            }
+        }
         if let Some(node) = breakable_cell_block(cell) {
             let line = cell.lines[0];
             if inner > 0.000001 && line.ascent > inner {
@@ -100,7 +117,7 @@ fn breakable_row(cells: Vec[LaidCell], row: isize) -> bool {
         if cell.rows != 1 || cell.group != 0 || property(cell.node, "breakable", "true") == "false" {
             return false
         }
-        if entry.lines.len() > 1 || !breakable_cell_block(entry).is_none() { multiple = true; }
+        if entry.lines.len() > 1 || !breakable_cell_block(entry).is_none() || flow_cell_block(entry).is_some() { multiple = true; }
     }
     multiple
 }
@@ -117,6 +134,7 @@ fn draw_row_pieces(
     next_region: (isize, bool) -> f64,
     drawn: bool,
     may_progress: bool,
+    next_space: f64,
 ) {
     let mut piece = row_piece(cells, par.leading);
     let mut top = gap;
@@ -124,7 +142,7 @@ fn draw_row_pieces(
     while true {
         let available = flow.room() - reserve - (if flow.used.get() { top } else { 0.0 });
         if piece.height > available {
-            if let Some((front, rest)) = split_row(flow.book, piece, available, par, !fresh && may_progress) {
+            if let Some((front, rest)) = split_row(flow.book, piece, available, par, !fresh && may_progress,next_space) {
                 let sizes = heights.copy();
                 sizes[row] = available;
                 draw(row, top, false, front.cells, sizes);

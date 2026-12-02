@@ -2,11 +2,17 @@ package layout;
 
 use module::document;
 use module::fonts;
+use module::values;
 use std::num;
 use std::text;
 
 fn property(node: document::Content, key: string, fallback: string) -> string {
     attr(node,key,attr(node,node.kind+"."+key,fallback))
+}
+
+fn typed_property(node:document::Content,key:string)->Option[values::Value] {
+    if let Some(v)=values::lookup(node.fields,key) {return Some(v)}
+    values::lookup(node.fields,node.kind+"."+key)
 }
 
 fn track_list(spec: string) -> Vec[string] {
@@ -40,9 +46,15 @@ fn gap_before(gaps:Vec[f64],index:isize)->f64 {
     if index>0 && index<=gaps.len() {gaps[index-1]} else {0.0}
 }
 
-fn grid_gutters(specs:Vec[string],tracks:isize,em:f64,basis:f64)->Vec[f64] {
+fn grid_gutters(specs:Vec[string],tracks:isize,em:f64,basis:f64,raw:Option[values::Value])->Vec[f64] {
     let gaps=Vec::new();
-    for i in 0..tracks-1 {gaps.push(dimension(track_at(specs,i),em,basis,0.0));}
+    for i in 0..tracks-1 {
+        let setting:Option[values::Value]=match raw {
+            Some(values::Value::Array(parts))=>if parts.is_empty() {None} else {Some(parts[min_index(i,parts.len()-1)])},
+            _=>raw,
+        };
+        gaps.push(stored_dimension(setting,em,basis,dimension(track_at(specs,i),em,basis,0.0)));
+    }
     gaps
 }
 
@@ -198,6 +210,7 @@ fn grid_item_region(node:document::Content)->bool {
 }
 
 fn cell_stream(book:fonts::FontBook,c:Cell,s:Style)->Vec[Inline] {
+    if let Some(item)=nested_grid_inline(book,c,s) {return Vec::from_array([item])}
     let items=Vec::new();
     collect_inline(book,c.node,s,items);
     opportunities(book,items,s.rtl)
@@ -235,6 +248,7 @@ fn fill_fractional_rows(heights:Vec[f64],specs:Vec[string],gutter:Vec[f64],gap_s
 }
 
 struct LaidCell {
+    fragmented:bool,
     prepared:PreparedCell,
     lines:Vec[Line],
     natural:f64,
@@ -253,7 +267,7 @@ fn layout_grid_cell(book:fonts::FontBook,entry:PreparedCell,width:f64,height:f64
         natural+=lines[i].ascent+lines[i].descent;
         if i>0 {natural+=leading;}
     }
-    LaidCell{prepared:entry,lines,natural}
+    LaidCell{prepared:entry,lines,natural,fragmented:false}
 }
 
 fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
@@ -266,7 +280,10 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let col_gutters=track_list(col_spec);
     let row_gutters=track_list(row_spec);
     let has_gutter=col_spec!="()" || row_spec!="()";
-    let gx=grid_gutters(col_gutters,tracks.len(),s.size,basis);
+    let common=typed_property(node,"gutter");
+    let col_setting=match typed_property(node,"column-gutter") {None=>common,setting=>setting};
+    let row_setting=match typed_property(node,"row-gutter") {None=>common,setting=>setting};
+    let gx=grid_gutters(col_gutters,tracks.len(),s.size,basis,col_setting);
     let cells = resolve_grid(node);
     if cells.is_empty() {
         if node.kind=="table" {
@@ -287,7 +304,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         let cell_style = Style{available:max_length(0.0,available-inset.left-inset.right),..s};
         input.push(PreparedCell{cell:c,items:cell_stream(flow.book,c,cell_style),inset});
     }
-    let gy=grid_gutters(row_gutters,rows,s.size,flow.region_height);
+    let gy=grid_gutters(row_gutters,rows,s.size,flow.region_height,row_setting);
     let widths=columns(flow.book,tracks,input,basis,available,gx,col_gutters,s.size,flow.geometry.fit_width);
     let heights:Vec[f64] = Vec::new();
     let laid:Vec[LaidCell] = Vec::new();
@@ -362,7 +379,18 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let layers=Ref::new(grid_layers(flow.page.get()));
     let spans=grid_spans(laid,row_tracks,rows,tracks.len());
     let queue:Vec[GridDrawRow]=Vec::new();
-    let paint_cell=|entry:LaidCell,y:f64,h:f64,repeated:bool|{
+    let bands=grid_bands(cells);
+    let footer=footer_band(bands,rows);
+    let footer_start=match footer {Some(f)=>f.start,None=>rows};
+    let header_end=Ref::new(0);
+    let region_row=Ref::new(-1);
+    let top_cells:Vec[Cell]=Vec::new();
+    let bottom_cells:Vec[Cell]=Vec::new();
+    for cell in cells {
+        if cell.row==0 {top_cells.push(cell);}
+        if cell.row+cell.rows==rows {bottom_cells.push(cell);}
+    }
+    let paint_cell=|entry:LaidCell,y:f64,h:f64,repeated:bool,first_row:isize,end_row:isize|{
         let c = entry.prepared.cell;
         let padding = entry.prepared.inset;
         let logical_x=start_track(widths,c.col,gx);
@@ -378,7 +406,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if fg.starts_with("(") {fg=track_at(track_list(fg),c.col);}
         let fill=paint(fg,"none");
         if fill!="none" {decoration_rect(layers.get().fills,flow.left()+x,y,w,h,fill);}
-        cell_strokes(layers.get().strokes,c,flow.left()+x,y,w,h,widths,heights,stroke,s.size,s.rtl,has_gutter);
+        cell_strokes(layers.get().strokes,Cell{row:first_row,rows:end_row-first_row,..c},flow.left()+x,y,w,h,widths,heights,stroke,s.size,s.rtl,has_gutter,repeated,header_end.get(),footer_start);
         let valign = if align.contains("horizon") {(h-entry.natural)*0.5} else if align.contains("bottom") {h-entry.natural} else {0.0};
         flow.cursor.set(y+padding.top+valign);
         let page = flow.page.get();
@@ -411,13 +439,17 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let draw=|r:isize,gap:f64,repeated:bool,entries:Vec[LaidCell],sizes:Vec[f64]|{
         if flow.used.get() {flow.cursor.set(flow.cursor.get()+gap);}
         let y=flow.cursor.get();
+        if region_row.get()<0 && r>0 {
+            grid_region_border(layers.get().strokes,node,top_cells,explicit,flow.left()+start_x,y,widths,gx,rows,r,false,s.size,s.rtl,has_gutter);
+        }
+        region_row.set(r);
         if !repeated && r==0 && attr(node,"label","")!="" {
             flow.page.get().anchors.push(Anchor {label:attr(node,"label",""),x:flow.left()+start_x,y});
         }
         if spans.remaining.is_empty() {
             for entry in entries {
                 let c=entry.prepared.cell;
-                paint_cell(entry,y,span_width(sizes,c.row,c.rows,gy),repeated);
+                paint_cell(entry,y,span_width(sizes,c.row,c.rows,gy),repeated,c.row,c.row+c.rows);
             }
         } else {queue.push(GridDrawRow { row:r, y, height:sizes[r], repeated, entries });}
         explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl,has_gutter);
@@ -426,8 +458,6 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));
         flow.extent_y.set(max_length(flow.extent_y.get(),flow.cursor.get()));
     };
-    let bands=grid_bands(cells);
-    let footer=footer_band(bands,rows);
     let short=short_lived_headers(bands,rows);
     let headers:HashMap[isize,GridBand]=HashMap::new();
     for b in bands {if b.header {headers.set(b.start,b);}}
@@ -436,10 +466,16 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if drawn {
             if let Some(f)=footer {if r<f.start {for j in f.start..f.end {draw(j,gap_before(gy,j),true,rows_to_draw[j],heights);}}}
         }
+        if region_row.get()>=0 && region_row.get()+1<rows {
+            grid_region_border(layers.get().strokes,node,bottom_cells,explicit,flow.left()+start_x,flow.cursor.get(),widths,gx,rows,region_row.get()+1,true,s.size,s.rtl,has_gutter);
+        }
         flush(r);
         finish_grid_layers(flow.page.get(),layers.get());
         flow.next_region();
         layers.set(grid_layers(flow.page.get()));
+        region_row.set(-1);
+        header_end.set(0);
+        for b in active {if b.repeat && !(b.start<=r && r<b.end) {header_end.set(b.end);}}
         let mut trailing=0.0;
         for b in active {
             if b.repeat && !(b.start<=r && r<b.end) {
@@ -513,7 +549,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 }
                 let may_progress=flow.used.get() && fresh_room>flow.room()-gap+0.000001;
                 if group_until==r+1 && track_at(row_tracks,r)=="auto" && breakable_row(laid,r) {
-                    draw_row_pieces(flow,r,rows_to_draw[r],heights,p,gap,reserve,draw,next_region,drawn,may_progress);
+                    draw_row_pieces(flow,r,rows_to_draw[r],heights,p,gap,reserve,draw,next_region,drawn,may_progress,fresh_room-reserve);
                     drawn=true;
                     continue;
                 }
@@ -530,7 +566,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     flush(rows);
     finish_grid_layers(flow.page.get(),layers.get());
     flow.gap.set(p.spacing);
-    flow.block_gap.set(true);
+    flow.gap_kind.set(GapKind::Block);
 }
 
 fn validate_assets_and_grids(node: document::Content) -> Result[(),string] {

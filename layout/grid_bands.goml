@@ -75,7 +75,7 @@ fn first_row_height(cells: Vec[LaidCell], height: f64, breakable: bool) -> f64 {
     for entry in cells {
         let inset = entry.prepared.inset;
         let mut h = inset.top + inset.bottom;
-        if entry.lines.len() > 0 && breakable_cell_block(entry).is_none() {
+        if entry.lines.len() > 0 && breakable_cell_block(entry).is_none() && flow_cell_block(entry).is_none() {
             h += entry.lines[0].ascent + entry.lines[0].descent;
         }
         first = max_length(first, h);

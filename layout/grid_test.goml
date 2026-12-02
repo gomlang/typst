@@ -245,3 +245,55 @@ fn grid_keeps_both_edges_of_zero_height_gutter() {
     testing::assert_eq(shared,2);
     testing::assert_eq(vertical,2);
 }
+
+#[test]
+fn grid_outer_rules_repeat_at_region_edges() {
+    let top=leaf("table.hline","");
+    top.attrs.set("y","0");top.attrs.set("stroke","2pt + blue");
+    let bottom=leaf("table.hline","");
+    bottom.attrs.set("y","4");bottom.attrs.set("stroke","2pt + red");
+    let grid=document::content("table","",Vec::from_array([top,bottom,cell("1"),cell("2"),cell("3"),cell("4")]),0,0);
+    grid.attrs.set("rows","10pt");
+    let pages=paginate(body(Vec::from_array([grid]),"80pt","26pt"));
+    testing::assert_eq(pages.len(),2);
+    for page in pages {
+        let mut first=false;
+        let mut last=false;
+        for shape in page.shapes {
+            if shape.kind=="line" && shape.height==0.0 && shape.thickness==2.0 {
+                if shape.y==3.0 && shape.stroke=="#0074d9" {first=true;}
+                if shape.y==23.0 && shape.stroke=="#ff4136" {last=true;}
+            }
+        }
+        testing::assert(first && last);
+    }
+}
+
+#[test]
+fn nested_grid_keeps_inner_and_outer_headers_across_a_page_break() {
+    let doc=testing::expect_ok(document::compile("#set page(width:100pt,height:65pt,margin:5pt)\n#table(inset:0pt,table.header[Outer],table(inset:0pt,table.header[Inner],[A\\ B\\ C\\ D\\ E]))"),"nested grid");
+    let pages=paginate(doc);
+    testing::assert(pages.len()>1);
+    let mut body_rows=0;
+    for page in pages {
+        testing::assert_eq(page.runs[0].text,"Outer");
+        testing::assert_eq(page.runs[1].text,"Inner");
+        body_rows+=page.runs.len()-2;
+    }
+    testing::assert_eq(body_rows,5);
+}
+
+#[test]
+fn grid_gutters_and_box_heights_keep_physical_unit_precision() {
+    let doc=testing::expect_ok(document::compile("#set page(width:90pt,height:auto,margin:0pt)\n#grid(columns:(10pt,10pt),column-gutter:0.5cm,box(width:5pt,height:4cm,fill:red),[B])"),"physical dimensions");
+    let page=paginate(doc)[0];
+    testing::assert(grid_abs(page.runs[0].x-(10.0+36.0/2.54))<0.000001);
+    let mut red=false;
+    for shape in page.shapes {
+        if shape.fill=="#ff4136" {
+            red=true;
+            testing::assert(grid_abs(shape.height-288.0/2.54)<0.000001);
+        }
+    }
+    testing::assert(red);
+}

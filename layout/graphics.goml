@@ -188,6 +188,10 @@ fn inline_shape(book: fonts::FontBook, node: document::Content, s: Style) -> Pag
     shape_baseline(book,node,s).0
 }
 
+fn shape_dimension(node:document::Content,key:string,em:f64,basis:f64,fallback:f64)->f64 {
+    stored_dimension(typed_property(node,key),em,basis,dimension(property(node,key,""),em,basis,fallback))
+}
+
 fn shape_baseline(book: fonts::FontBook, node: document::Content, s: Style) -> (Page,f64) {
     sized_shape_baseline(book, node, s, None)
 }
@@ -211,48 +215,16 @@ fn sized_shape_baseline(book: fonts::FontBook, node: document::Content, s: Style
         s.size,
     );
     let fill = paint(property(node, "fill", "none"), "none");
-    let ws = property(node, "width", "auto");
-    let hs = property(node, "height", "auto");
-    let forced = dimension(
-        property(
-            node,
-            if node.kind == "circle" {
-                "radius"
-            } else {
-                "size"
-            },
-            "",
-        ),
-        s.size,
-        s.available,
-        -1.0,
-    );
+    let forced = shape_dimension(node,if node.kind=="circle" {"radius"} else {"size"},s.size,s.available,-1.0);
     let side = if node.kind == "circle" {
         forced * 2.0
     } else {
         forced
     };
-    let mut w = dimension(
-        ws,
-        s.size,
-        s.available,
-        if square {
-            side
-        } else {
-            -1.0
-        },
-    );
-    if let Some(width) = resolved_width { w = width; }
-    let mut h = dimension(
-        hs,
-        s.size,
-        s.height,
-        if square {
-            side
-        } else {
-            -1.0
-        },
-    );
+    let fallback=if square {side} else {-1.0};
+    let mut w=shape_dimension(node,"width",s.size,s.available,fallback);
+    if let Some(width)=resolved_width {w=width;}
+    let mut h=shape_dimension(node,"height",s.size,s.height,fallback);
     let forced_width = w;
     let forced_height = h;
     let padding = side_lengths(node, "inset", if box { "0pt" } else { "5pt" });

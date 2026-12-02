@@ -119,6 +119,16 @@ fn grid_edge(index:isize,count:isize,after:bool,gutter:bool)->isize {
     2*index-(if after && index>0 && index<count {1} else {0})
 }
 
+fn cell_edge_pen(c:Cell,side:string,spec:string,size:f64)->GridPen {
+    let spec = attr(c.node, "stroke." + side, spec);
+    let side_value=match values::lookup(c.node.fields,"stroke") {
+        Some(Value::Dict(sides))=>values::lookup(sides,side).unwrap_or(Value::Auto),
+        Some(v)=>v,None=>Value::Auto,
+    };
+    let priority=if attr(c.node,"stroke-override."+side,"false")=="true" {1} else {0};
+    grid_pen(spec,side_value,size,priority)
+}
+
 fn cell_strokes(
     strokes: Vec[GridStroke],
     c: Cell,
@@ -132,6 +142,9 @@ fn cell_strokes(
     size: f64,
     rtl:bool,
     gutter:bool,
+    repeated:bool,
+    header_end:isize,
+    footer_start:isize,
 ) {
     for side in["top", "bottom", "left", "right"] {
         let horizontal = side == "top" || side == "bottom";
@@ -151,13 +164,10 @@ fn cell_strokes(
                     0
                 })
         };
-        let spec = attr(c.node, "stroke." + side, spec);
-        let side_value=match values::lookup(c.node.fields,"stroke") {
-            Some(Value::Dict(sides))=>values::lookup(sides,side).unwrap_or(Value::Auto),
-            Some(v)=>v,None=>Value::Auto,
-        };
-        let priority=if attr(c.node,"stroke-override."+side,"false")=="true" {1} else {0};
-        let pen=grid_pen(spec,side_value,size,priority);
+        let mut pen=cell_edge_pen(c,side,spec,size);
+        if repeated && ((c.footer && side=="top" && c.row==footer_start) || (c.header && side=="bottom" && c.row+c.rows==header_end)) {
+            pen=GridPen{fold_order:3,..pen};
+        }
         let boundary=grid_edge(edge,if horizontal {rows.len()} else {cols.len()},after,gutter);
         let rank=if gutter {1} else {0};
         if horizontal {
@@ -265,5 +275,34 @@ fn max_index(a: isize, b: isize) -> isize {
         a
     } else {
         b
+    }
+}
+
+// Every region uses the outer grid's border at its top and bottom. These
+// cell strokes take precedence over the local cells, and explicit rules at
+// the outer border take precedence over other explicit rules.
+fn grid_region_border(strokes:Vec[GridStroke], grid:document::Content, cells:Vec[Cell], lines:Vec[GridLine],
+    x:f64,y:f64,cols:Vec[f64],gx:Vec[f64],rows:isize,visible_edge:isize,bottom:bool,size:f64,rtl:bool,gutter:bool) {
+    let width=span_width(cols,0,cols.len(),gx);
+    let boundary=grid_edge(visible_edge,rows,bottom,gutter);
+    let side=if bottom {"bottom"} else {"top"};
+    let rank=if gutter {1} else {0};
+    let emit=|col:isize,count:isize,pen:GridPen|{
+        let offset=start_track(cols,col,gx);
+        let length=span_width(cols,col,count,gx);
+        grid_stroke(strokes,true,x+(if rtl {width-offset-length} else {offset}),y,length,pen,boundary,rank,-rank);
+    };
+    for c in cells {
+        let spec=property(c.node,"stroke",property(grid,"stroke",if grid.kind=="table" {"1pt"} else {"none"}));
+        let pen=cell_edge_pen(c,side,spec,size);
+        emit(c.col,c.cols,GridPen{fold_order:3,..pen});
+    }
+    let outer=if bottom {rows} else {0};
+    for line in lines {
+        if line.horizontal && line.boundary==outer {
+            let start=max_index(0,line.start);
+            let end=min_index(cols.len(),line.end);
+            if start<end {emit(start,end-start,GridPen{fold_order:5,..grid_pen(line.stroke,line.style,size,2)});}
+        }
     }
 }

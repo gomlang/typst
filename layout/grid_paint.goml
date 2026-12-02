@@ -11,6 +11,7 @@ struct GridPen {
     em: f64,
     key: string,
     priority: isize,
+    fold_order: isize,
 }
 
 struct GridStroke {
@@ -62,6 +63,7 @@ fn grid_pen(spec: string, value: values::Value, size: f64, priority: isize) -> G
         color,
         width,
         priority,
+        fold_order:2*priority,
         fields,
         em: size,
         key: grid_pen_options_key(fields),
@@ -69,6 +71,7 @@ fn grid_pen(spec: string, value: values::Value, size: f64, priority: isize) -> G
 }
 
 fn fold_grid_pen(top: GridPen, base: GridPen) -> GridPen {
+    let top=GridPen{priority:max_index(top.priority,base.priority),..top};
     if top.color == "none" || base.color == "none" {
         return top
     }
@@ -238,8 +241,8 @@ fn collapse_grid_strokes(strokes: Vec[GridStroke]) -> Vec[GridStroke] {
             let mut i = 0;
             while i < active.len() {
                 let a = active[i];
-                if strokes[a].pen.priority > strokes[e.index].pen.priority
-                    || (strokes[a].pen.priority == strokes[e.index].pen.priority && a > e.index) {
+                if strokes[a].pen.fold_order > strokes[e.index].pen.fold_order
+                    || (strokes[a].pen.fold_order == strokes[e.index].pen.fold_order && a > e.index) {
                     break
                 }
                 i += 1;

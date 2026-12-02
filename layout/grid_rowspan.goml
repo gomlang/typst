@@ -73,7 +73,7 @@ fn span_part(book: fonts::FontBook, entry: LaidCell, height: f64, par: Paragraph
         return (entry, empty)
     }
     let piece = RowPiece { cells: Vec::from_array([entry]), height: entry.natural };
-    if let Some((first, rest)) = split_row(book, piece, height, par, false) {
+    if let Some((first, rest)) = split_row(book, piece, height, par, false,height) {
         return (first.cells[0], rest.cells[0])
     }
     if !force {
@@ -96,6 +96,12 @@ fn span_part(book: fonts::FontBook, entry: LaidCell, height: f64, par: Paragraph
     (head.cells[0], rest)
 }
 
+struct VisibleGridCell {
+    entry: LaidCell,
+    height: f64,
+    end_row: isize,
+}
+
 struct SpanRegion {
     first: isize,
     last: isize,
@@ -115,7 +121,7 @@ fn paint_grid_rows(
     heights: Vec[f64],
     gutters: Vec[f64],
     continuing: isize,
-    paint: (LaidCell, f64, f64, bool) -> (),
+    paint: (LaidCell, f64, f64, bool, isize, isize) -> (),
 ) {
     let regions: HashMap[isize, SpanRegion] = HashMap::new();
     for n in 0..queue.len() {
@@ -132,21 +138,14 @@ fn paint_grid_rows(
     }
     for n in 0..queue.len() {
         let row = queue[n];
-        let additions: Vec[LaidCell] = Vec::new();
-        let sizes: Vec[f64] = Vec::new();
+        let additions: Vec[VisibleGridCell] = Vec::new();
         for entry in row.entries {
             let c = entry.prepared.cell;
             if spans.by_origin.get(c.row * spans.columns + c.col).is_some() {
                 continue
             }
-            additions.push(entry);
-            sizes.push(
-                if c.rows == 1 {
-                    row.height
-                } else {
-                    span_width(heights, c.row, c.rows, gutters)
-                },
-            );
+            let height=if c.rows==1 {row.height} else {span_width(heights,c.row,c.rows,gutters)};
+            additions.push(VisibleGridCell {entry,height,end_row:c.row+c.rows});
         }
         if !row.repeated {
             for i in spans.across[row.row] {
@@ -175,15 +174,14 @@ fn paint_grid_rows(
                     part
                 };
                 let mut pos = 0;
-                while pos < additions.len() && additions[pos].prepared.cell.col < cell.col {
+                while pos < additions.len() && additions[pos].entry.prepared.cell.col < cell.col {
                     pos += 1;
                 }
-                additions.insert(pos, head);
-                sizes.insert(pos, height);
+                additions.insert(pos, VisibleGridCell {entry:head,height,end_row:last+1});
             }
         }
-        for i in 0..additions.len() {
-            paint(additions[i], row.y, sizes[i], row.repeated);
+        for part in additions {
+            paint(part.entry,row.y,part.height,row.repeated,row.row,part.end_row);
         }
     }
 }
