@@ -39,6 +39,7 @@ fn query_projections(e: Element) -> (Element, Element) {
         indexed_kids.push(indexed);
     }
     for f in e.fields {
+        if f.key == "__document_body" { continue }
         if f.key=="__show" || f.key=="__show_style" || f.key=="__show_guard" || f.key=="__show_origin" || f.key=="__anchor_kind" || f.key.contains(".") || f.key == "reference-number" || f.key == "supplement-provided"
             || (f.key == "number" && e.name != "enum.item" && e.name != "item") {
             continue;
@@ -49,7 +50,9 @@ fn query_projections(e: Element) -> (Element, Element) {
                 continue;
             }
         }
-        if f.key == "body" && kids.len() > 0 {
+        if f.key == "body" && e.name == "document" {
+            fields.push(Entry { key: "body", value: values::lookup(e.fields, "__document_body").unwrap_or(f.value) });
+        } else if f.key == "body" && kids.len() > 0 {
             fields.push(Entry { key: "body", value: Value::Content(kids) });
         } else {
             fields.push(f);

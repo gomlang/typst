@@ -42,6 +42,7 @@ fn realize_member(vm:eval::Vm, n:Content, measure:Option[Measure], bundle:Docume
         values::insert_entry(fields,key,value);
         inherited.push(Entry{key,value});
     }
+    values::insert_entry(fields, "__document_body", Value::Content(body));
     let shell=Content{attrs:meta.attrs,fields,..n};
     let nested=contextual_member(vm.targeting(target).styled(inherited),from_elements(body,n.start,n.end),shell,target,if target=="paged"{measure}else{None}, Some(bundle))?;
     Ok(nested.body)

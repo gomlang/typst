@@ -56,7 +56,7 @@ fn breaks_adjacent_space(c: document::Content) -> bool {
 }
 
 fn convert_children(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
-    if c.kind == "html.elem" || c.kind == "block" {
+    if c.kind == "html.elem" || c.kind == "block" || c.kind == "table.cell" {
         for child in c.children {
             if child.kind != "html.elem"
                 && (document::block_node(child) || child.kind == "parbreak"
