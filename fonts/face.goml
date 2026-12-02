@@ -18,7 +18,20 @@ fn unsigned32(data: bytes::Bytes, pos: isize) -> isize {
     unsigned16(data, pos) * 65536 + unsigned16(data, pos + 2)
 }
 
+// Retain the source collection and selected instance alongside the stand-alone sfnt.
+pub struct FontSource {
+    pub data: bytes::Bytes,
+    pub index: isize,
+    pub axes: Vec[(string, f64)],
+    pub hash_key: Ref[Option[bytes::Bytes]],
+}
+
+fn font_source(data: bytes::Bytes, index: isize) -> FontSource {
+    FontSource { data, index, axes: Vec::new(), hash_key: Ref::new(None) }
+}
+
 pub struct Face {
+    pub source: FontSource,
     pub data: bytes::Bytes,
     pub units: isize,
     pub name: string,
@@ -111,7 +124,7 @@ impl Face {
         let units = unsigned16(data, head + 18);
         let metric_count = unsigned16(data, hhea + 34);
         if units == 0 || metric_count == 0 || (cmap4 == 0 && cmap12 == 0) { return None }
-        Some(Face { variation_metrics:None, cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12, cmap14,
+        Some(Face { source: font_source(data, 0), variation_metrics:None, cff, data, units, name: postscript_name(data, lookup(data, "name")), cmap4, cmap12, cmap14,
             metrics: hmtx, metric_count, count: unsigned16(data, maxp + 4), locations: loca,
             short_locations: unsigned16(data, head + 50) == 0, outlines: glyf })
     }
@@ -222,6 +235,6 @@ pub fn variation_selector(code: isize) -> bool {
 }
 
 fn empty_face() -> Face {
-    Face { variation_metrics:None, cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0, cmap14: 0,
+    Face { source: font_source(bytes::Bytes::new(), 0), variation_metrics:None, cff:None, data: bytes::Bytes::new(), units: 1000, name: "Serif", cmap4: 0, cmap12: 0, cmap14: 0,
         metrics: 0, metric_count: 0, count: 0, locations: 0, short_locations: true, outlines: 0 }
 }

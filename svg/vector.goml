@@ -88,6 +88,7 @@ impl VectorOutput {
         let mut image_index = 0;
         let mut shape_index = 0;
         let mut rule_index = 0;
+        let mut text_end = 0;
         for i in 0..page.runs.len() + 1 {
             emit_links(i, shape_index, group_index, image_index, rule_index);
             while shape_index < page.shapes.len() && page.shapes[shape_index].before <= i {
@@ -115,7 +116,18 @@ impl VectorOutput {
                 emit_links(i, shape_index, group_index, image_index, rule_index);
             }
             if i == page.runs.len() { break }
+            if i < text_end { continue }
             let run = page.runs[i];
+            if embedded && !page.paints.contains(run.fill) && !page.tiles.contains(run.fill) && !self.book.face_with(run.families, run.bold, run.italic, run.mono).data.is_empty() {
+                let mut limit = page.runs.len();
+                if shape_index < page.shapes.len() { limit = std::cmp::min(limit, page.shapes[shape_index].before); }
+                if group_index < page.groups.len() { limit = std::cmp::min(limit, page.groups[group_index].before); }
+                if image_index < page.images.len() { limit = std::cmp::min(limit, page.images[image_index].before); }
+                if rule_index < page.rules.len() { limit = std::cmp::min(limit, page.rules[rule_index].before); }
+                text_end = frame_text_end(page, i, limit);
+                self.frame_text(page, i, text_end);
+                continue
+            }
             if run.link != "" && run.link_position.is_none() { out.write_string("<a xlink:href=\"" + xml(run.link) + "\">"); }
             out.write_string("<g class=\"typst-text\" fill=\"" + xml(solid_key(page,run.fill)) + "\" aria-label=\"" + xml(run.text) + "\">");
             let ramp=selected_ramp(page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true);
@@ -149,7 +161,7 @@ impl VectorOutput {
 }
 
 fn frame_translation(x: f64, y: f64) -> string {
-    if x == 0.0 && y == 0.0 { "" } else { f" transform=\"translate({x} {y})\"" }
+    if x == 0.0 && y == 0.0 { "" } else { f" transform=\"translate({svg_number(x)} {svg_number(y)})\"" }
 }
 
 fn frame_rect(s: layout::Shape) -> string {
@@ -205,12 +217,14 @@ pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: stri
     let id_attr = if id == "" { "" } else { " id=\"" + xml(id) + "\"" };
     let w = if page.width <= 0.0 {1.0} else {page.width};
     let h = if page.height <= 0.0 {1.0} else {page.height};
+    let w = svg_number(w);
+    let h = svg_number(h);
     let root = f"<svg{id_attr} style=\"{xml(css)}\" viewBox=\"0 0 {w} {h}\" width=\"{w}pt\" height=\"{h}pt\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:h5=\"http://www.w3.org/1999/xhtml\"";
     let defs = output.defs.finish();
     let mut body = output.body.finish();
     if !page.anchors.is_empty() {
         let annotated = text::StringBuilder::new();
-        if body != "" { annotated.write_string("<g>" + body + "</g>"); }
+        if body != "" { annotated.write_string(if page.runs.is_empty() { "<g>" + body + "</g>" } else { body }); }
         let emitted: HashMap[string, bool] = HashMap::new();
         for anchor in page.anchors {
             if emitted.contains(anchor.label) { continue }

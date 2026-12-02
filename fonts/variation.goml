@@ -1,6 +1,7 @@
 package fonts;
 
 use std::bytes;
+use std::collections;
 use std::math;
 use std::num::{ToFloat, TryToInt};
 
@@ -230,7 +231,21 @@ impl Face {
         for value in coords {
             name += f"-{math::round(value*16384.0).try_to_isize().unwrap_or(0)}";
         }
+        let tags = Vec::new();
+        for (tag, _) in settings.entries() { tags.push(tag); }
+        collections::sort(tags);
+        let axes = axes_at(self.data, 0);
+        let selected = Vec::new();
+        for tag in tags {
+            for axis in axes {
+                if axis.tag == tag {
+                    let n = settings[tag].unwrap_or(axis.default);
+                    selected.push((tag, if n < axis.min { axis.min } else if n > axis.max { axis.max } else { n }));
+                }
+            }
+        }
         Face {
+            source: FontSource { axes: selected, hash_key: Ref::new(None), ..self.source },
             name,
             variation_metrics: metrics,
             cff: Some(Cff { weights: region_factors(self.data, cff.store, coords), ..cff }),

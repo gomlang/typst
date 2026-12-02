@@ -239,3 +239,40 @@ impl Face {
         curves
     }
 }
+
+// Preserve native contour boundaries and Bézier segments for vector output.
+impl Face {
+    pub fn glyph_contours(self: Face, glyph: isize) -> Vec[Vec[GlyphCurve]] {
+        let contours: Vec[Vec[GlyphCurve]] = Vec::new();
+        if let Some(cff) = self.cff {
+            let curves = Vec::new();
+            if let Some(outline) = cff_outline(self.data, cff, glyph, Some(curves)) {
+                let mut first = 0;
+                for last in outline.ends {
+                    let contour = Vec::new();
+                    // The final segment closes this contour implicitly.
+                    for i in first..last { contour.push(curves[i]); }
+                    contours.push(contour);
+                    first = last + 1;
+                }
+            }
+        } else {
+            let mut contour: Vec[GlyphCurve] = Vec::new();
+            let mut last = Point { x: 0.0, y: 0.0, on_curve: true };
+            let mut first = last;
+            for segment in self.outline(glyph).segments() {
+                match segment {
+                    Move(p) => { first = p; last = p; },
+                    Line(p) => { contour.push(GlyphCurve::Straight(last, p)); last = p; },
+                    Quad(c, p) => { contour.push(GlyphCurve::Quadratic(last, c, p)); last = p; },
+                    Close => {
+                        if last.x != first.x || last.y != first.y { contour.push(GlyphCurve::Straight(last, first)); }
+                        contours.push(contour);
+                        contour = Vec::new();
+                    },
+                }
+            }
+        }
+        contours
+    }
+}

@@ -31,7 +31,7 @@ fn blank_page(g: Geometry) -> Page {
 }
 
 #[derive(PartialEq)]
-enum GapKind { Paragraph, Block, Explicit }
+enum GapKind { Paragraph, Block, Explicit, LeadingSpace }
 
 struct Flow {
     vertical_alignments: Vec[VSpace],
@@ -740,7 +740,7 @@ fn paragraph(
             0.0
         } else if i > 0 {
             p.leading
-        } else if node.kind == "heading" {
+        } else if node.kind == "heading" && flow.gap_kind.get() != GapKind::LeadingSpace {
             above
         } else if flow.gap_kind.get() != GapKind::Paragraph {
             flow.gap.get()
@@ -992,8 +992,9 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     );
                     flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
                 }
+                let leading = !flow.used.get() || flow.gap_kind.get() == GapKind::LeadingSpace;
                 flow.used.set(true);
-                flow.gap_kind.set(GapKind::Block);
+                flow.gap_kind.set(if leading { GapKind::LeadingSpace } else { GapKind::Block });
             }
         },
         "title" => {

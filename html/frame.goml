@@ -30,6 +30,7 @@ fn frame_content(c: document::Content, context: Option[Context]) -> document::Co
 
 fn frame_document(c: document::Content, context: Option[Context]) -> document::Document {
     let root = frame_content(c, context);
+    if let Some(ctx) = context { root.attrs.set("text.size", property(root, "text.size", ctx.text_size)); }
     root.attrs.set("page.width", "auto");
     root.attrs.set("page.height", "auto");
     root.attrs.set("page.margin", "0pt");

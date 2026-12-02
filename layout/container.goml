@@ -335,7 +335,7 @@ fn frame_gap(flow: Flow, above: f64) -> f64 {
     if !flow.used.get() { return 0.0; }
     match flow.gap_kind.get() {
         GapKind::Paragraph => above,
-        GapKind::Block => max_length(flow.gap.get(), above),
+        GapKind::Block | GapKind::LeadingSpace => max_length(flow.gap.get(), above),
         GapKind::Explicit => flow.gap.get(),
     }
 }

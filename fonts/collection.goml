@@ -37,6 +37,7 @@ impl Face {
         if head == 0 {return None}
         for i in 0..header/4 {table_sum=(table_sum+unsigned32(out,i*4)) & 0xffffffff;}
         write_word(out,head+8,(0xb1b0afba-table_sum) & 0xffffffff);
-        Face::from_bytes(out)
+        let face = Face::from_bytes(out)?;
+        Some(Face { source: font_source(data, index), ..face })
     }
 }

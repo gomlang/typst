@@ -1,0 +1,111 @@
+package svg;
+
+use module::fonts;
+use module::layout;
+use std::math;
+use std::num::{ToFloat};
+use std::text;
+
+fn svg_number(n: f64) -> string {
+    let rounded = math::round(n * 1e9) / 1e9;
+    if rounded == 0.0 { "0" } else { rounded.to_string() }
+}
+
+fn relative_point(p: fonts::Point, origin: fonts::Point, scale: f64) -> string {
+    svg_number((p.x-origin.x)*scale) + " " + svg_number((p.y-origin.y)*scale)
+}
+
+fn glyph_path(contours: Vec[Vec[fonts::GlyphCurve]], scale: f64) -> string {
+    let path = text::StringBuilder::new();
+    path.write_string("M 0 0");
+    let mut previous = fonts::Point { x: 0.0, y: 0.0, on_curve: true };
+    for contour in contours {
+        if contour.is_empty() { continue }
+        let start = match contour[0] {
+            Straight(p, _) | Quadratic(p, _, _) | Cubic(p, _, _, _) => p,
+        };
+        if start.x != previous.x || start.y != previous.y {
+            path.write_string("m " + relative_point(start, previous, scale));
+        }
+        for segment in contour {
+            match segment {
+                Straight(a, b) => {
+                    if a.x != b.x && a.y != b.y { path.write_string("l " + relative_point(b, a, scale)); }
+                    else if a.x != b.x { path.write_string("h " + svg_number((b.x-a.x)*scale)); }
+                    else if a.y != b.y { path.write_string("v " + svg_number((b.y-a.y)*scale)); }
+                },
+                Quadratic(a, b, c) => path.write_string("q " + relative_point(b,a,scale) + " " + relative_point(c,a,scale)),
+                Cubic(a, b, c, d) => path.write_string("c " + relative_point(b,a,scale) + " " + relative_point(c,a,scale) + " " + relative_point(d,a,scale)),
+            }
+        }
+        path.write_string("Z ");
+        previous = start;
+    }
+    path.finish()
+}
+
+impl VectorOutput {
+    fn frame_glyph(self: VectorOutput, face: fonts::Face, glyph: isize, size: f64) -> string {
+        let scale = size / face.units.to_f64();
+        let id = glyph_id(font_hash_key(face), glyph, scale);
+        if let Some(cached) = self.glyphs.get(id) { return cached }
+        let contours = face.glyph_contours(glyph);
+        if contours.is_empty() { self.glyphs.set(id, ""); return "" }
+        self.glyphs.set(id, id);
+        self.defs.write_string(f"<symbol id=\"{id}\" overflow=\"visible\"><path d=\"{glyph_path(contours, scale)}\"/></symbol>");
+        id
+    }
+
+    fn frame_text(self: VectorOutput, page: layout::Page, first: isize, end: isize) -> () {
+        let origin = page.runs[first];
+        let out = self.body;
+        let mut parent_y = 0.0;
+        let mut heading = false;
+        for block in page.blocks {
+            if block.role == "H" && block.start == first {
+                let face = self.book.face_with(origin.families, origin.bold, origin.italic, origin.mono);
+                parent_y = origin.y - origin.size * face.cap_height();
+                heading = true;
+                out.write_string("<g" + frame_translation(0.0, parent_y) + ">");
+                break
+            }
+        }
+        out.write_string(f"<g transform=\"matrix(1 0 0 -1 {svg_number(origin.x)} {svg_number(origin.y-parent_y)})\">");
+        for i in first..end {
+            let run = page.runs[i];
+            let mut x = run.x - origin.x;
+            for shaped in run.shape(self.book) {
+                let id = self.frame_glyph(shaped.face, shaped.glyph, run.size);
+                if id != "" {
+                    let fill = xml(solid_key(page, run.fill));
+                    out.write_string(f"<use xlink:href=\"#{id}\" x=\"{svg_number(x+shaped.x_offset)}\" y=\"{svg_number(shaped.y_offset)}\" fill=\"{fill}\" fill-rule=\"nonzero\"/>");
+                }
+                x += shaped.advance;
+            }
+        }
+        out.write_string("</g>");
+        if heading { out.write_string("</g>"); }
+        if origin.link != "" && origin.link_position.is_none() {
+            let last = page.runs[end - 1];
+            let width = last.x + last.width - origin.x;
+            let dest = xml(origin.link);
+            let transform = frame_translation(origin.x, origin.y-origin.link_above);
+            out.write_string(f"<a{transform} href=\"{dest}\" xlink:href=\"{dest}\"><rect width=\"{svg_number(width)}\" height=\"{svg_number(origin.link_above+origin.link_below)}\" fill=\"transparent\" stroke=\"none\"/></a>");
+        }
+    }
+}
+
+fn frame_text_end(page: layout::Page, first: isize, limit: isize) -> isize {
+    let origin = page.runs[first];
+    let mut end = first+1;
+    while end < limit {
+        let run = page.runs[end];
+        let previous = page.runs[end-1];
+        let gap = run.x-previous.x-previous.width;
+        if run.y != origin.y || gap > 1e-8 || gap < -1e-8 ||
+            run.size != origin.size || run.bold != origin.bold || run.italic != origin.italic ||
+            run.link != origin.link || run.fill != origin.fill || run.link_position.is_some() { break }
+        end += 1;
+    }
+    end
+}
