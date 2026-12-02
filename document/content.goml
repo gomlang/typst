@@ -147,6 +147,13 @@ fn collect_list(items: Vec[Content], index: Ref[isize], kind: string) -> Content
         index.set(next);
     }
     let list = wrapped(kind, children);
+    let prefix = kind + ".";
+    for field in children[0].fields {
+        if field.key.starts_with(prefix) { list.fields.push(field); }
+    }
+    for (key, value) in children[0].attrs.entries() {
+        if key.starts_with(prefix) { list.attrs.set(key, value); }
+    }
     list.attrs.set("tight", tight.to_string());
     list
 }
@@ -173,12 +180,18 @@ pub fn paragraphs(items: Vec[Content]) -> Vec[Content] {
         let node = items[index.get()];
         let list = list_of(node.kind);
         if list != "" || block_node(node) || node.kind == "parbreak" {
+            let attachable = list != "" || node.kind == "list" || node.kind == "enum" || node.kind == "terms";
+            let previous = result.len();
             flush_paragraph(inline,result);
             inline = Vec::new();
+            let attached = attachable && result.len() > previous && result[result.len()-1].kind == "par";
             if list != "" {
-                result.push(collect_list(items, index, list));
+                let grouped = collect_list(items, index, list);
+                if attached { grouped.attrs.set("layout.attached", "true"); }
+                result.push(grouped);
                 continue;
             }
+            if attached { node.attrs.set("layout.attached", "true"); }
             if node.kind != "parbreak" {
                 result.push(node);
             }

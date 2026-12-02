@@ -597,6 +597,7 @@ fn paragraph(
     } else {
         collect_inline(flow.book, node, style, items);
     }
+    if items.is_empty() && marker != "" { items.push(measured(flow.book, "", style)); }
     let (before, after) = split_empty_links(items, node.kind == "par" || node.kind == "link");
     record_block_links(flow.page.get(), before);
     let mut anchors_only = true;
