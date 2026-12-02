@@ -142,6 +142,7 @@ fn fence_edge(src:string,n:parser::Node,first:bool)->string {
     let name=lexeme(src,n.children[0]);
     match name {
         "mat" | "vec" | "abs" | "norm" | "floor" | "ceil" | "round" | "binom" => if first {"o"} else {"c"},
+        "lr" => left_right_edge(src, n.children[1], first),
         "cases" => if first {"o"} else {"n"},
         _ => "",
     }
