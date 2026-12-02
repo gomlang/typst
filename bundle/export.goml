@@ -55,6 +55,7 @@ pub fn reject_nested(node: document::Content) -> Result[(), string] {
 
 fn export_member(
     node: document::Content,
+    html_realizer: Option[document::HtmlRealizer],
     name: string,
     pretty: Option[bool],
     tagged: bool,
@@ -75,7 +76,7 @@ fn export_member(
     if format == "auto" {
         format = text::to_ascii_lowercase(path::extension(name).unwrap_or(""));
     }
-    let doc = document::unformatted(node);
+    let doc = document::Document { html_realizer, ..document::unformatted(node) };
     let pretty = pretty.unwrap_or(node.attrs.get(format + ".pretty").unwrap_or("false") == "true");
     if format == "html" {
         if !library::has_feature("html") {
@@ -170,7 +171,7 @@ pub fn export(
                 || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
         let hints = Vec::new();
         let site = Ref::new((node.start, node.end));
-        match export_member(node, name, pretty, tagged, ppi, snapshot, hints, site) {
+        match export_member(node, doc.member_realizers.get(name), name, pretty, tagged, ppi, snapshot, hints, site) {
             Ok(data) => result.push(File { name, html: html_file, data }),
             Err(message) => {
                 let (start, end) = site.get();

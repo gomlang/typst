@@ -213,7 +213,8 @@ fn apply_generated(vm:eval::Vm,r:Recipe,nodes:Vec[Content],selector_name:string,
                 apply_generated(vm,r,next,selector_name,guard,serial,depth+1,inherited)?
             };
             for result in results {out.push(result);}
-        } else if n.kind=="footnote" && selector_name=="footnote.entry" && vm.target_name()=="html"
+        } else if (n.kind=="link" || n.kind=="ref") && targets_html_elements(r.selector)
+            || n.kind=="footnote" && selector_name=="footnote.entry" && vm.target_name()=="html"
             || (n.kind=="outline" && (selector_name=="heading" || selector_name=="outline.entry")) || n.kind=="equation" || n.kind=="context" || n.kind=="layout" || n.kind=="counter.display" || n.kind=="show.transform" {
             out.push(defer_recipe(item,r));
         } else {

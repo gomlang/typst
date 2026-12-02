@@ -14,7 +14,7 @@ fn detached_member(n:Content)->Content {
     Content {fields,children:Vec::new(),..n}
 }
 
-fn realize_member(vm:eval::Vm, n:Content, measure:Option[Measure], bundle:Document)->Result[Content,eval::Error] {
+fn realize_member(vm:eval::Vm, n:Content, measure:Option[Measure], bundle:Document,realizers:HashMap[string,HtmlRealizer])->Result[Content,eval::Error] {
     let Some(Value::Content(body))=values::lookup(n.fields,"__bundle_body") else {return Ok(n)};
     let meta=Styles::new();
     for f in n.fields {
@@ -45,22 +45,24 @@ fn realize_member(vm:eval::Vm, n:Content, measure:Option[Measure], bundle:Docume
     values::insert_entry(fields, "__document_body", Value::Content(body));
     let shell=Content{attrs:meta.attrs,fields,..n};
     let nested=contextual_member(vm.targeting(target).styled(inherited),from_elements(body,n.start,n.end),shell,target,if target=="paged"{measure}else{None}, Some(bundle))?;
+    if let Some(realize) = nested.html_realizer { realizers.set(name, realize); }
     Ok(nested.body)
 }
 
-fn realize_members(vm:eval::Vm,n:Content,measure:Option[Measure],errors:Vec[eval::Error],bundle:Document)->Content {
+fn realize_members(vm:eval::Vm,n:Content,measure:Option[Measure],errors:Vec[eval::Error],bundle:Document,realizers:HashMap[string,HtmlRealizer])->Content {
     if n.kind=="document" && values::lookup(n.fields,"__bundle_body").is_some() {
-        return match realize_member(vm,n,measure,bundle){Ok(result)=>result,Err(e)=>{errors.push(e);n}}
+        return match realize_member(vm,n,measure,bundle,realizers){Ok(result)=>result,Err(e)=>{errors.push(e);n}}
     }
     let children=Vec::new();
-    for c in n.children {children.push(realize_members(vm,c,measure,errors,bundle));}
+    for c in n.children {children.push(realize_members(vm,c,measure,errors,bundle,realizers));}
     Content{children,..n}
 }
 
 fn realized_bundle(vm:eval::Vm,doc:Document,measure:Option[Measure],bundle:Document,errors:Vec[eval::Error])->Document {
-    let body=realize_members(vm,doc.body,measure,errors,bundle);
+    let member_realizers = HashMap::new();
+    let body=realize_members(vm,doc.body,measure,errors,bundle,member_realizers);
     resolve_bundle_links(body, errors);
-    unformatted(body)
+    Document { member_realizers, ..unformatted(body) }
 }
 
 fn combined_errors(errors:Vec[eval::Error])->eval::Error {

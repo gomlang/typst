@@ -17,13 +17,14 @@ pub type LineFormatter = (string, isize, isize, Content) -> Vec[Content];
 pub type HtmlRealizer = (Content, Vec[Content]) -> Result[Vec[Content], string];
 
 pub struct Document {
+    pub member_realizers: HashMap[string, HtmlRealizer],
     pub html_realizer: Option[HtmlRealizer],
     pub line_formatter: Option[LineFormatter],
     pub body: Content,
 }
 
 pub fn unformatted(body: Content) -> Document {
-    Document { body, line_formatter: None, html_realizer: None }
+    Document { body, line_formatter: None, html_realizer: None, member_realizers: HashMap::new() }
 }
 
 pub fn content(kind: string, text: string, children: Vec[Content], start: isize, end: isize) -> Content {

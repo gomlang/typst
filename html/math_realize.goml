@@ -9,6 +9,10 @@ fn mathml_content(node: Node, source: document::Content) -> document::Content {
     if node.tag == "" { return document::content("text", node.value, Vec::new(), source.start, source.end) }
     let children = Vec::new();
     for child in node.children { children.push(mathml_content(child, source)); }
+    generated_html_element(node, children, source)
+}
+
+fn generated_html_element(node: Node, children: Vec[document::Content], source: document::Content) -> document::Content {
     let elem = document::content("html.elem", "", children, source.start, source.end);
     elem.attrs.set("tag", node.tag);
     elem.fields.push(Entry { key: "tag", value: Value::Str(node.tag) });
@@ -33,7 +37,7 @@ fn mathml_content(node: Node, source: document::Content) -> document::Content {
 
 fn append_equation(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), string] {
     let block = property(c, "block", "false") == "true";
-    let has_rules = ctx.realize_math.is_some() && document::has_mathml_rules(c);
+    let has_rules = ctx.realize_math.is_some() && document::has_html_rules(c);
     let fragments = Vec::new();
     let mut source = c.text;
     if let Some(body) = values::lookup(c.fields, "body") {
