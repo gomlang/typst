@@ -85,6 +85,14 @@ fn equation_node(vm: eval::Vm, source: string, n: Node) -> Result[Content, eval:
     }
     let equation = content("equation", body.source, Vec::new(), n.start, n.end);
     equation.fields.push(Entry { key: "body", value: body.value });
+    if let Value::Content(items) = body.value {
+        for item in items {
+            if item.name == "linebreak" {
+                equation.fields.push(Entry { key: "__site.math.cell", value: vm.source_span(n).value });
+                break
+            }
+        }
+    }
     equation.attrs.set(
         "block",
         if block {
@@ -184,7 +192,9 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
                                 "math.alignpoint"
                             },
                             text: "",
-                            fields: Vec::new(),
+                            fields: if n.kind == "Linebreak" {
+                                Vec::from_array([Entry { key: "__site.math.cell", value: vm.source_span(n).value }])
+                            } else { Vec::new() },
                             children: Vec::new(),
                         },
                     ],

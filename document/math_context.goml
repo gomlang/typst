@@ -81,8 +81,8 @@ impl MathContext {
     fn table_cell(self: MathContext, value: Value, children: string, fallback: Option[Value]) {
         let Value::Content(items) = value else { return };
         for item in items {
-            if item.name == "linebreak" {
-                let span = values::lookup(item.fields, "__site.math.cell");
+            let span = values::lookup(item.fields, "__site.math.cell");
+            if item.name == "linebreak" || item.name == "equation" && span.is_some() {
                 let (vm, node) = self.site(if span.is_some() { span } else { fallback });
                 vm.warn(node, "linebreaks are ignored in " + children,
                         Vec::from_array(["use commas instead to separate each line"]));

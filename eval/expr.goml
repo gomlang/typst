@@ -20,7 +20,22 @@ impl Vm {
             "Ident" => self.lookup(node, text),
             "Parenthesized" => self.expr(source, significant(node)[0]),
             "CodeBlock" => self.local(false).expr(source, significant(node)[0]),
-            "ContentBlock" => self.local(false).expr(source, significant(node)[0]),
+            "ContentBlock" => {
+                let value = self.local(false).expr(source, significant(node)[0])?;
+                if let Value::Content(items) = value {
+                    let copy = items.copy();
+                    for i in 0..copy.len() {
+                        let item = copy[i];
+                        if item.name == "linebreak" {
+                            let fields = item.fields.copy();
+                            values::insert_entry(fields, "__site.math.cell", self.source_span(node).value);
+                            copy[i] = Element { fields, ..item };
+                        }
+                    }
+                    return Ok(Value::Content(copy))
+                }
+                Ok(value)
+            },
             "Markup" | "Raw" | "Equation" | "Math" => match self.markup {
                 Some(handler) => handler(self.sequence_vm(), source, node),
                 None => Result::Err(error(node, "markup evaluation requires a document context")),
