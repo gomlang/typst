@@ -68,9 +68,15 @@ pub fn jump_from_click(root: html::Node, src: source::Source, point: Position) -
         }
         node = child;
     }
-    let start = node.source_start;
-    let end = node.source_end;
-    if start < 0 || end < start || end > src.text().byte_len() {
+    let start = node.source.start;
+    let end = node.source.end;
+    if start < 0 || end < start {
+        return None;
+    }
+    if node.source.file != "" && node.source.file != src.id {
+        return Some((node.source.file, start));
+    }
+    if end > src.text().byte_len() {
         return None;
     }
     let mut add = 0;
@@ -84,7 +90,7 @@ pub fn jump_from_click(root: html::Node, src: source::Source, point: Position) -
     Some((src.id, start + add))
 }
 
-fn find(root: html::Node, path: Vec[isize], start: isize, end: isize, out: Vec[Position]) -> () {
+fn find(root: html::Node, path: Vec[isize], file: string, start: isize, end: isize, out: Vec[Position]) -> () {
     let mut dom = -1;
     let mut after_text = false;
     for n in root.children {
@@ -94,7 +100,7 @@ fn find(root: html::Node, path: Vec[isize], start: isize, end: isize, out: Vec[P
         }
         after_text = text;
         if text {
-            if n.source_start < end && start < n.source_end {
+            if (n.source.file == "" || n.source.file == file) && n.source.start < end && start < n.source.end {
                 out.push(Position { path, character: None });
                 return;
             }
@@ -104,7 +110,7 @@ fn find(root: html::Node, path: Vec[isize], start: isize, end: isize, out: Vec[P
                 next.push(index);
             }
             next.push(dom);
-            find(n, next, start, end, out);
+            find(n, next, file, start, end, out);
         }
     }
 }
@@ -112,7 +118,7 @@ fn find(root: html::Node, path: Vec[isize], start: isize, end: isize, out: Vec[P
 pub fn jump_from_cursor(root: html::Node, src: source::Source, cursor: isize) -> Vec[Position] {
     let positions: Vec[Position] = Vec::new();
     if let Some((start, end)) = src.text_leaf_at(cursor) {
-        find(root, Vec::new(), start, end, positions);
+        find(root, Vec::new(), src.id, start, end, positions);
     }
     positions
 }
