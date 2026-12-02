@@ -82,10 +82,39 @@ fn range_style(style: Style, length: isize, first: isize, end: isize) -> Style {
     style
 }
 
+fn in_script(c: char, script: string) -> bool {
+    if let Some(table) = unicode::script(script) { return table.contains(c); }
+    false
+}
+
+fn cj_letter(c: char) -> bool {
+    c >= '⺀' && (c == 'ー' || in_script(c, "Han") || in_script(c, "Hiragana") || in_script(c, "Katakana"))
+}
+
+fn western_letter_or_number(c: char) -> bool {
+    if c < '\u0080' {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '#' || c == '$' || c == '%' || c == '&';
+    }
+    in_script(c, "Latin") || in_script(c, "Greek") || in_script(c, "Cyrillic")
+}
+
+// Keep unlike scripts in separate shaping runs. Their quarter-em gap belongs
+// to the line and disappears when the breaker separates the two characters.
+fn cj_boundary(a: char, b: char) -> bool {
+    (cj_letter(a) && western_letter_or_number(b)) || (cj_letter(b) && western_letter_or_number(a))
+}
+
 fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline], preserve: bool) {
     let length = value.byte_len();
     let mut start = 0;
+    let mut previous = ' ';
     for (offset,c) in value.char_indices() {
+        if style.cjk_latin_spacing && offset > start && cj_boundary(previous, c) {
+            output.push(measured(book, value.byte_slice(start, offset), range_style(style, length, start, offset)));
+            start = offset;
+        }
+        previous = c;
         if !(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029') { continue; }
         if offset > start {
             output.push(measured(book,value.byte_slice(start,offset),range_style(style,length,start,offset)));
@@ -404,11 +433,30 @@ fn quote_kerning(book: fonts::FontBook, left: Inline, right: Inline) -> f64 {
 
 // Word splitting introduces run boundaries that were absent during shaping.
 // Recover their spacing only while both clusters occupy the same line.
+fn cj_edge_gap(a: Inline, b: Inline) -> f64 {
+    if !a.style.cjk_latin_spacing || !b.style.cjk_latin_spacing || a.style.shift != b.style.shift { return 0.0; }
+    let InlineKind::Text(left) = a.kind else { return 0.0 };
+    let InlineKind::Text(right) = b.kind else { return 0.0 };
+    if left == "" || right == "" { return 0.0; }
+    let mut pos = left.byte_len() - 1;
+    if left.byte_get(pos) < 128 && right.byte_get(0) < 128 { return 0.0; }
+    while pos > 0 && (left.byte_get(pos) & 0xc0) == 0x80 { pos -= 1; }
+    let Some((last, _)) = left.decode_at(pos) else { return 0.0 };
+    let Some((first, _)) = right.decode_at(0) else { return 0.0 };
+    if !cj_boundary(last, first) { return 0.0; }
+    0.25 * (if cj_letter(last) { a.style.size } else { b.style.size })
+}
+
 fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
     let gaps: Vec[f64] = Vec::new();
     let mut adjust = false;
     for item in items {
         if item.style.tracking_rule != "" || typographic_quote(item) { adjust = true; break; }
+        if let InlineKind::Text(s) = item.kind {
+            if item.style.cjk_latin_spacing && s != "" && (s.byte_get(0) >= 128 || s.byte_get(s.byte_len()-1) >= 128) {
+                adjust = true; break;
+            }
+        }
     }
     if !adjust { return gaps }
     let mut previous = -1;
@@ -434,6 +482,7 @@ fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
                 } else { 0.0 };
                 gaps[previous] = glyph_tracking(a) + kern;
             }
+            gaps[previous] += cj_edge_gap(items[previous], item);
         }
         previous = i;
     }
