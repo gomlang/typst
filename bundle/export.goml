@@ -74,7 +74,7 @@ fn export_member(
     ppi: Option[f64],
     snapshot: clock::Clock,
     hints: Vec[string],
-    site: Ref[(isize, isize)],
+    site: Ref[document::SourceSite],
     report_pdf: (document::Content) -> (),
 ) -> Result[bytes::Bytes, string] {
     if node.kind == "asset" {
@@ -105,7 +105,11 @@ fn export_member(
     if format == "pdf" {
         report_pdf(node);
         pdf::creation_time_at(doc.body.attrs, snapshot)?;
-        return pdf::export_document_spanned(pages, doc, tagged, site).map_err(|message| {
+        let member = site.get();
+        let range = Ref::new((member.start, member.end));
+        return pdf::export_document_spanned(pages, doc, tagged, range).map_err(|message| {
+            let (start, end) = range.get();
+            site.set(document::SourceSite { file: "", start, end });
             hints.extend(pdf::validation_hints(message, doc.body.attrs));
             message
         })
@@ -141,6 +145,18 @@ pub fn export_reporting(
     ppi: Option[f64],
     snapshot: clock::Clock,
     report_pdf: (document::Content) -> (),
+) -> Result[Vec[File], eval::Error] {
+    export_with_sources(doc, pretty, tagged, ppi, snapshot, report_pdf, |_| None)
+}
+
+pub fn export_with_sources(
+    doc: document::Document,
+    pretty: Option[bool],
+    tagged: bool,
+    ppi: Option[f64],
+    snapshot: clock::Clock,
+    report_pdf: (document::Content) -> (),
+    source: (string) -> Option[string],
 ) -> Result[Vec[File], eval::Error] {
     let nodes = Vec::new();
     let errors = Vec::new();
@@ -199,16 +215,14 @@ pub fn export_reporting(
             && (format == "html"
                 || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
         let hints = Vec::new();
-        let site = Ref::new((node.start, node.end));
+        let site = Ref::new(document::source_site(node));
         match export_member(node, doc.member_realizers.get(name), name, pretty, tagged, ppi, snapshot, hints, site, report_pdf) {
             Ok(data) => result.push(File { name, html: html_file, data }),
             Err(message) => {
-                let (start, end) = site.get();
-                let failure = eval::diagnostic(start, end, message);
+                let span = site.get();
+                let failure = span.diagnostic(message, source);
                 for hint in hints {
-                    failure.hints.push(
-                        eval::Diagnostic { start, end, message: hint },
-                    );
+                    let _ = failure.with_hint(hint);
                 }
                 errors.push(failure);
             },

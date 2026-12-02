@@ -124,6 +124,10 @@ impl World {
         false
     }
 
+    pub fn cached_source(self: World, name: string) -> Option[string] {
+        self.sources.get(name)
+    }
+
     pub fn main_source(self: World) -> string {
         self.sources.get(self.main).unwrap_or("")
     }

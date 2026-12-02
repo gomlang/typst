@@ -16,8 +16,7 @@ struct Context {
 }
 
 fn located(n: Node, c: document::Content) -> Node {
-    let (source_start, source_end) = document::source_range(c);
-    Node { source_start, source_end, ..n }
+    Node { source: document::source_site(c), ..n }
 }
 
 fn property(c: document::Content, key: string, fallback: string) -> string {
@@ -269,10 +268,10 @@ fn meta(name: string, value: string) -> Node {
 }
 
 pub fn document_tree(doc: document::Document) -> Result[Node, string] {
-    document_tree_spanned(doc, Ref::new((-1, -1)), Vec::new())
+    document_tree_spanned(doc, Ref::new(document::source_site(doc.body)), Vec::new())
 }
 
-fn document_tree_spanned(doc: document::Document, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[Node, string] {
+fn document_tree_spanned(doc: document::Document, site: Ref[document::SourceSite], hints: Vec[string]) -> Result[Node, string] {
     let locations = document_locations(doc.body);
     let ctx = Context {
         locations,
@@ -292,7 +291,11 @@ fn document_tree_spanned(doc: document::Document, site: Ref[(isize, isize)], hin
                     || !doc.body.attrs.contains("__prior-link." + key.byte_slice(6, key.len()))) {
                 if let Some(start) = doc.body.attrs.get("__anchor-error-start") {
                     let end = property(doc.body, "__anchor-error-end", start);
-                    site.set((num::parse_int_structured(start).unwrap_or(-1), num::parse_int_structured(end).unwrap_or(-1)));
+                    site.set(document::SourceSite {
+                        file: property(doc.body, "__anchor-error-file", ""),
+                        start: num::parse_int_structured(start).unwrap_or(-1),
+                        end: num::parse_int_structured(end).unwrap_or(-1),
+                    });
                 }
                 return Err("failed to determine link anchor")
             }
@@ -303,14 +306,14 @@ fn document_tree_spanned(doc: document::Document, site: Ref[(isize, isize)], hin
     for child in body.children {
         if child.tag == "html" || child.tag == "body" {
             if ctx.notes.entries.len() > 0 {
-                site.set(document::source_range(ctx.notes.entries[0].body));
+                site.set(document::source_site(ctx.notes.entries[0].body));
                 hints.push("you can still use footnotes with a custom footnote show rule");
                 return Err(
                     "footnotes are not currently supported in combination with a custom `<html>` or `<body>` element",
                 )
             }
             if body.children.len() != 1 {
-                site.set((child.source_start, child.source_end));
+                site.set(child.source);
                 return Err("`<" + child.tag + ">` element must be the only element in the document")
             }
             if child.tag == "html" {
@@ -381,6 +384,6 @@ pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
 }
 
 
-pub fn export_spanned(doc: document::Document, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[string, string] {
+pub fn export_spanned(doc: document::Document, pretty: bool, site: Ref[document::SourceSite], hints: Vec[string]) -> Result[string, string] {
     encode_spanned(document_tree_spanned(doc, site, hints)?, pretty, site, hints)
 }

@@ -328,9 +328,10 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                 shell.attrs.set("__unstable","true");
                 prior_link_requests(before.body,shell.attrs);
                 if !anchor_reads.is_empty() {
-                    let (start, end) = source_range(anchor_reads[0].link);
-                    shell.attrs.set("__anchor-error-start", start.to_string());
-                    shell.attrs.set("__anchor-error-end", end.to_string());
+                    let span = source_site(anchor_reads[0].link);
+                    shell.attrs.set("__anchor-error-file", span.file);
+                    shell.attrs.set("__anchor-error-start", span.start.to_string());
+                    shell.attrs.set("__anchor-error-end", span.end.to_string());
                 }
             }
             if target=="bundle"{return Ok(doc);}
@@ -369,17 +370,42 @@ fn prior_link_requests(node:Content,attrs:HashMap[string,string]) {
     for child in node.children {prior_link_requests(child,attrs);}
 }
 
-pub fn source_range(n: Content) -> (isize, isize) {
+pub struct SourceSite {
+    pub file: string,
+    pub start: isize,
+    pub end: isize,
+}
+
+impl SourceSite {
+    pub fn diagnostic(self: SourceSite, message: string, source: (string) -> Option[string]) -> eval::Error {
+        let error = eval::diagnostic(self.start, self.end, message);
+        if let Some(text) = source(self.file) {
+            return error.located(self.file, text)
+        }
+        error
+    }
+}
+
+pub fn source_site(n: Content) -> SourceSite {
     if let Some(values::Value::Array(parts))=values::lookup(n.fields,"__source") {
         if parts.len()>=3 {
             if let values::Value::Int(start)=parts[1] {
                 if let values::Value::Int(end)=parts[2] {
-                    return (start.to_isize(), end.to_isize());
+                    let file = match parts[0] {
+                        values::Value::Str(name) => name,
+                        _ => "",
+                    };
+                    return SourceSite { file, start: start.to_isize(), end: end.to_isize() };
                 }
             }
         }
     }
-    return (n.start, n.end)
+    SourceSite { file: "", start: n.start, end: n.end }
+}
+
+pub fn source_range(n: Content) -> (isize, isize) {
+    let span = source_site(n);
+    (span.start, span.end)
 }
 
 fn context_site(n: Content) -> parser::Node {

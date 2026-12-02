@@ -1,6 +1,7 @@
 package html;
 
 use std::text;
+use module::document;
 
 pub struct Node {
     frame: Option[string],
@@ -15,8 +16,7 @@ pub struct Node {
     source_space: bool,
     generated_anchor: bool,
     weak_width: Option[f64],
-    pub source_start: isize,
-    pub source_end: isize,
+    pub source: document::SourceSite,
     pub tag: string,
     pub value: string,
     pub attrs: Vec[(string, string)],
@@ -36,8 +36,7 @@ pub fn element(tag: string) -> Node {
         generated_anchor: false,
         weak_width: None,
         display: "",
-        source_start: -1,
-        source_end: -1,
+        source: document::SourceSite { file: "", start: -1, end: -1 },
         frame: None,
         tag,
         value: "",
@@ -59,8 +58,7 @@ pub fn characters(value: string) -> Node {
         generated_anchor: false,
         weak_width: None,
         display: "",
-        source_start: -1,
-        source_end: -1,
+        source: document::SourceSite { file: "", start: -1, end: -1 },
         frame: None,
         tag: "",
         value,
@@ -190,16 +188,16 @@ fn forbidden_closer(value: string, tag: string) -> Option[string] {
     None
 }
 
-fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[(), string] {
+fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[document::SourceSite], hints: Vec[string]) -> Result[(), string] {
     let buf = text::StringBuilder::new();
     for child in node.children {
         if child.tag != "" {
-            if child.source_start >= 0 { site.set((child.source_start, child.source_end)); }
+            if child.source.start >= 0 { site.set(child.source); }
             return Err("HTML raw text element cannot have non-text children")
         }
         for c in child.value.chars() {
             if !valid_char(c) {
-                if child.source_start >= 0 { site.set((child.source_start, child.source_end)); }
+                if child.source.start >= 0 { site.set(child.source); }
                 return Err(unencodable(c))
             }
         }
@@ -231,11 +229,11 @@ fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool, s
     Ok(())
 }
 
-fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[
+fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[document::SourceSite], hints: Vec[string]) -> Result[
     (),
     string,
 ] {
-    if node.source_start >= 0 { site.set((node.source_start, node.source_end)); }
+    if node.source.start >= 0 { site.set(node.source); }
     if let Some(svg) = node.frame {
         if pretty {
             let lines = svg.replace("><", ">\n<").split("\n");
@@ -323,10 +321,10 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool, 
 }
 
 pub fn encode(root: Node, pretty: bool) -> Result[string, string] {
-    encode_spanned(root, pretty, Ref::new((-1, -1)), Vec::new())
+    encode_spanned(root, pretty, Ref::new(root.source), Vec::new())
 }
 
-fn encode_spanned(root: Node, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[string, string] {
+fn encode_spanned(root: Node, pretty: bool, site: Ref[document::SourceSite], hints: Vec[string]) -> Result[string, string] {
     let out = text::StringBuilder::new();
     out.write_string("<!DOCTYPE html>");
     if pretty {

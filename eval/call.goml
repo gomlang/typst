@@ -350,6 +350,15 @@ impl Vm {
                 }
             }
         }
+        if name == "text" && !pos.is_empty() {
+            if let Value::Str(_) = pos[pos.len() - 1] {
+                if let Value::Content(elements) = value {
+                    for elem in elements {
+                        for child in elem.children { child.fields.push(self.source_span(node)); }
+                    }
+                }
+            }
+        }
         if name == "cite" {
             if let Value::Content(elements) = value {
                 for elem in elements {

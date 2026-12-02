@@ -90,9 +90,9 @@ fn html_normalized_source_ranges() {
     let body = document::content("document", "", Vec::from_array([par]), 0, 11);
     let root = testing::expect_ok(document_tree(document::unformatted(body)), "DOM");
     let node = root.children[1].children[0];
-    testing::assert_eq(node.source_start, 4);
-    testing::assert_eq(node.children[0].source_end, 7);
-    testing::assert_eq(node.children[2].source_start, 8);
+    testing::assert_eq(node.source.start, 4);
+    testing::assert_eq(node.children[0].source.end, 7);
+    testing::assert_eq(node.children[2].source.start, 8);
 }
 
 #[test]

@@ -63,6 +63,24 @@ def check(binary, root):
         else:
             assert re.search(r"  while calling `fail` at .*trace\.typ:2:1\n    fail\(…\)", result.stderr), result.stderr
 
+    (root / "bad.typ").write_text('\n\n#let broken = html.script("</script>")\n')
+    for fmt, body in (("html", "#broken"), ("bundle", '#document("index.html")[#broken]')):
+        (root / "import.typ").write_text('#import "bad.typ": broken\n' + body)
+        result = subprocess.run(
+            [binary, "compile", "--diagnostic-format", "short", "-f", fmt, "import.typ", "out." + fmt],
+            cwd=root, env=env, text=True, capture_output=True,
+        )
+        assert result.returncode != 0, result
+        assert "bad.typ:3:14: error: HTML raw text element cannot contain its own closing tag" in result.stderr, result.stderr
+
+    (root / "bad.typ").write_text('\n\n#let broken = text("a\\u{3}b")\n')
+    (root / "import.typ").write_text('#import "bad.typ": broken\nabc#broken')
+    result = subprocess.run(
+        [binary, "compile", "--diagnostic-format", "short", "import.typ", "out.html"],
+        cwd=root, env=env, text=True, capture_output=True,
+    )
+    assert result.returncode != 0 and "bad.typ:3:14: error:" in result.stderr, result.stderr
+
     (root / "formats.typ").write_text("#set page(width: 72pt, height: 72pt, margin: 0pt)\n"
                                       "#set format.png(ppi: 36)\n#set format.svg(pretty: true)\n"
                                       "#set html(pretty: true)\nHi")

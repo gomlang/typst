@@ -1,6 +1,7 @@
 package html;
 
 use module::syntax;
+use module::document;
 
 // Empty realization output can follow markup spaces at the end of a custom
 // HTML element. Literal whitespace in strings retains its original meaning.
@@ -65,7 +66,7 @@ struct SpaceState {
 }
 
 fn protected_space(child: Node) -> Node {
-    Node { source_start: child.source_start, source_end: child.source_end, ..pre_wrap(" ") }
+    Node { source: child.source, ..pre_wrap(" ") }
 }
 
 fn protect_pending(state: SpaceState) {
@@ -106,6 +107,14 @@ fn normalize_text(nodes:Vec[Node],value:string) {
     if i>start {nodes.push(characters(value.byte_slice(start,i)));}
 }
 
+fn slice_site(node: Node, lo: isize, hi: isize) -> document::SourceSite {
+    let span = node.source;
+    if span.end - span.start == node.value.len() {
+        return document::SourceSite { start: span.start + lo, end: span.start + hi, ..span }
+    }
+    span
+}
+
 fn normalize_run(out: Vec[Node], run: Vec[Node]) {
     if run.len() == 0 {
         return
@@ -138,22 +147,28 @@ fn normalize_run(out: Vec[Node], run: Vec[Node]) {
             index += 1;
         }
         let first = run[index];
-        let start = if first.source_end - first.source_start == first.value.len() {
-            first.source_start + offset - begin
-        } else {
-            first.source_start
-        };
+        let source = slice_site(first, offset - begin, first.value.len());
+        let mut pos = offset;
+        let plain = n.tag == "" && n.value != " ";
         while index + 1 < run.len() && begin + run[index].value.len() < finish {
-            begin += run[index].value.len();
+            let child = run[index];
+            let next = begin + child.value.len();
+            if plain && next > pos {
+                let part = child.value.byte_slice(pos - begin, child.value.len());
+                out.push(Node { source: slice_site(child, pos - begin, child.value.len()), ..characters(part) });
+            }
+            pos = next;
+            begin = next;
             index += 1;
         }
         let last = run[index];
-        let end = if last.source_end - last.source_start == last.value.len() {
-            last.source_start + finish - begin
+        let tail = slice_site(last, pos - begin, finish - begin);
+        if plain {
+            out.push(Node { source: tail, ..characters(last.value.byte_slice(pos - begin, finish - begin)) });
         } else {
-            last.source_end
-        };
-        out.push(Node { source_start: start, source_end: end, ..n });
+            let end = if source.file == tail.file { tail.end } else { source.end };
+            out.push(Node { source: document::SourceSite { end, ..source }, ..n });
+        }
         offset = finish;
     }
     run.clear();
