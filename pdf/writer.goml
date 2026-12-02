@@ -6,8 +6,10 @@ use std::bytes;
 use std::num;
 use std::crypto::hash;
 use std::text;
+use module::values;
 
 struct Writer {
+    fallbacks: HashMap[string, values::Color],
     site: Ref[(isize, isize)],
     image_text: bool,
     objects: Vec[bytes::Bytes],
@@ -24,6 +26,7 @@ fn ascii(data: bytes::Bytes, value: string) -> () {
 impl Writer {
     fn new() -> Writer {
         Writer {
+            fallbacks: HashMap::new(),
             site: Ref::new((0, 0)), image_text: false,
             objects: Vec::new(),
             pretty: false,

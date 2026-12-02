@@ -4,7 +4,9 @@ use module::pdfformat;
 
 pub fn validation_hints(message: string, attrs: HashMap[string, string]) -> Vec[string] {
     let hints: Vec[string] = Vec::new();
-    if message.contains("could not be displayed with") {
+    if message.ends_with("appeared with multiple distinct fallback colors") {
+        hints.push("define a particular spot colorant once and store it in a variable to reuse it later");
+    } else if message.contains("could not be displayed with") {
         hints.push("try using a different font");
     } else if message.contains("PDF artifacts may not contain links") {
         hints.push("references, citations, and footnotes are also considered links in PDF");

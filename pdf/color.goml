@@ -20,10 +20,26 @@ fn process_color(writer: Writer, c: values::Color, stroke: bool) -> string {
     f"{real(rgb.0)} {real(rgb.1)} {real(rgb.2)} {op}"
 }
 
+fn check_colorant(writer: Writer, resources: Resources, color: values::Color) {
+    if writer.archival == "" || writer.archival.starts_with("a-1") { return }
+    let Some(ink) = color.colorant else { return };
+    let definition = ink.get();
+    let name = match definition.name { Some(n) => values::repr(values::Value::Str(n)), None => "none" };
+    if let Some(prior) = writer.fallbacks.get(name) {
+        if !values::equal(values::Value::Color(prior), values::Value::Color(definition.fallback)) {
+            resources.failure.set(Some("spot colorant `" + name + "` appeared with multiple distinct fallback colors"));
+            writer.site.set((-1, -1));
+        }
+    } else {
+        writer.fallbacks.set(name, definition.fallback);
+    }
+}
+
 fn separation(writer: Writer, resources: Resources, c: values::Color, stroke: bool) -> string {
     let Some(ref_) = c.colorant else {
         return process_color(writer, c, stroke)
     };
+    check_colorant(writer, resources, c);
     let colorant = ref_.get();
     let name = colorant.name.unwrap_or("None");
     let key = values::repr(values::Value::Spot(ref_));

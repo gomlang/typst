@@ -171,6 +171,7 @@ fn painted(
     let Some(g) = page.paints.get(key) else {
         return color_operator(paint(key), stroke)
     };
+    for stop in g.stops { check_colorant(writer, resources, stop.color); }
     let parent = g.relative == "parent" || (on_text && g.relative != "self");
     let region = if parent {
         Area { x: 0.0, y: 0.0, width: page.width, height: page.height }

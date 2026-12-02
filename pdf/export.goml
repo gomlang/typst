@@ -319,6 +319,7 @@ fn export_with_settings(
         if attrs.get("document.title").unwrap_or("") == "" {return Err("PDF/UA-1 error: missing document title")}
     }
     let writer = Writer {
+        fallbacks: HashMap::new(),
         site, image_text: false,
         objects: Vec::new(),
         archival: profile.archival,
