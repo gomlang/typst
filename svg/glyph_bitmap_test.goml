@@ -36,7 +36,7 @@ fn bold_stem_keeps_subpixel_coverage_across_scanlines() {
     let page = layout::Page { width:24.0, height:24.0, rules:Vec::new(), ..test_page() };
     let canvas = testing::expect_ok(render_surface(page, 1.0, HashMap::new(), HashMap::new(), book), "glyph surface");
     let face = book.face(true, false, false);
-    let black = Brush { solid:paint("black"), ramp:None, tile:None, scale:1.0 };
+    let black = Brush { precise:None, solid:paint("black"), ramp:None, tile:None, scale:1.0 };
     canvas.paint_glyph(face, face.glyph_id(0x48), 10.0, 10.0, 16.45, black);
     let reference: [u8; 4] = [1,2,2,2];
     for i in 0..4 {
