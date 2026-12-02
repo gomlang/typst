@@ -105,7 +105,7 @@ fn measurement_nodes(
                         args: Vec::new(),
                         named: Vec::new(),
                         path: here,
-                        actual,
+                        actual:Ok(actual),
                     },
                 );
                 match actual {

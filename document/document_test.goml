@@ -478,3 +478,32 @@ fn a_later_set_rule_does_not_restyle_earlier_content_in_a_show_rule_tail() {
     }
     testing::assert_eq(directions.join(","), ",rtl");
 }
+
+#[test]
+fn provisional_locate_records_placements_and_stable_errors() {
+    let passes = Ref::new(0);
+    let measure: Measure = |doc| {
+        passes.set(passes.get() + 1);
+        let locations = HashMap::new();
+        mock_positions(doc.body, locations);
+        Placements { regions: HashMap::new(), locations, pages: 3 }
+    };
+    let vm = document_vm(Vec::new());
+    let doc = testing::expect_ok(
+        compile_measured("#context locate(heading).page()\n= Later", vm, "paged", Some(measure)),
+        "forward page read",
+    );
+    testing::assert_eq(flat(doc.body), "3Later");
+    testing::assert_eq(passes.get(), 2);
+
+    let warnings = Vec::new();
+    let observed = vm.reporting(|_, _, diagnostics| {
+        for d in diagnostics { if !d.is_error { warnings.push(d.message); } }
+    });
+    let failure = testing::expect_err(
+        compile_measured("#context locate(heading).page()", observed, "paged", Some(measure)),
+        "missing heading",
+    );
+    testing::assert_eq(failure.message, "selector does not match any element");
+    testing::assert(warnings.is_empty());
+}

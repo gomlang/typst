@@ -40,15 +40,15 @@ fn expand(
                     if method == "measure" {
                         return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named).map_err(|s| at(n,s));
                     }
-                    let actual = introspect(timeline, path, method, receiver, args, named)?;
+                    let actual = introspect(timeline, path, method, receiver, args, named);
                     readings.push(Reading { site:site.get(),method, receiver, args, named, path, actual });
-                    Ok(actual)
+                    actual
                 },
             ).with_inspection_site(|caller,at| site.set(Some((caller,at))));
             let span = span_for(n);
             let v = if n.kind == "layout" {
                 let size = region_size(timeline,path);
-                readings.push(Reading {site:None,method:"region-size",receiver:values::Value::None,args:Vec::new(),named:Vec::new(),path,actual:size});
+                readings.push(Reading {site:None,method:"region-size",receiver:values::Value::None,args:Vec::new(),named:Vec::new(),path,actual:Ok(size)});
                 let func = values::lookup(n.fields,"func").ok_or(at(n,"missing layout function"))?;
                 if timeline.places.regions.contains(path) {
                     ctx.invoke(span,func,Vec::from_array([size]),Vec::new())
@@ -76,7 +76,7 @@ fn expand(
                 introspect(timeline, path, "display", key, args, named).map(
                     |actual| {
                         readings.push(
-                            Reading { site:Some((vm,span)),method: "display", receiver: key, args, named, path, actual },
+                            Reading { site:Some((vm,span)),method: "display", receiver: key, args, named, path, actual:Ok(actual) },
                         );
                         actual
                     },
@@ -141,9 +141,9 @@ fn expand(
                     if method=="measure" {
                         return measure_at(vm,n,path,fields,depth,timeline,readings,errors,args,named).map_err(|s| at(n,s))
                     }
-                    let actual=introspect(timeline,path,method,receiver,args,named)?;
+                    let actual=introspect(timeline,path,method,receiver,args,named);
                     readings.push(Reading{site:None,method,receiver,args,named,path,actual});
-                    Ok(actual)
+                    actual
                 });
                 match resolve_grid_settings(ctx,prop) {
                     Ok(resolved)=>{prepared=resolved;},
@@ -252,7 +252,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                     reading.args,
                     reading.named,
                 );
-                if !value.is_ok() || !values::equal(value.unwrap_or(values::Value::None), reading.actual) {
+                if !same_reading(value, reading.actual) {
                     stable = false;
                     break;
                 }

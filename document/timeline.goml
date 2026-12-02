@@ -29,7 +29,15 @@ struct Reading {
     args: Vec[Value],
     named: Vec[Entry],
     path: string,
-    actual: Value,
+    actual: Result[Value, eval::Error],
+}
+
+fn same_reading(a: Result[Value, eval::Error], b: Result[Value, eval::Error]) -> bool {
+    match (a, b) {
+        (Ok(left), Ok(right)) => values::equal(left, right),
+        (Err(left), Err(right)) => left.message == right.message,
+        _ => false,
+    }
 }
 
 fn child_path(parent: string, index: isize) -> string {
@@ -78,6 +86,9 @@ fn page_counter(key: Value) -> bool {
 }
 
 fn physical_read(r: Reading) -> bool {
+    // A failed locate stops evaluation before a following page or position read.
+    // Record placements now so that the next pass can observe its first match.
+    if r.method == "locate" && !r.actual.is_ok() { return true; }
     if r.method == "region-size" { return true; }
     match r.receiver {
         Value::Location(_) => r.method == "page" || r.method == "position"

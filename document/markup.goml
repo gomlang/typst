@@ -268,7 +268,7 @@ fn evaluate_node(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) 
         "Hash" | "Semicolon" | "LineComment" | "BlockComment" => return Ok(Vec::new()),
         _ => return Ok(displayed(vm.eval(source, n)?, n.start, n.end)),
     };
-    if node.kind == "text" || node.kind == "symbol" {
+    if node.kind == "text" || node.kind == "symbol" || node.kind == "heading" {
         node.fields.push(vm.source_span(n));
     }
     Ok(Vec::from_array([node]))

@@ -46,7 +46,7 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
             continue
         }
         if r.method == "locate" && !r.args.is_empty() {
-            if array_count(query(doc, r.args[0]).unwrap_or(Value::None)) != 1 {
+            if !same_reading(replay_read(timeline, r), r.actual) {
                 let key = values::repr(caller.source_span(site).value) + values::repr(r.args[0]) + "locate";
                 if !seen.contains(key) { to_report.push(r); seen.set(key, true); }
             }
@@ -54,7 +54,7 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
         }
         match r.receiver {Value::State(_,_) | Value::Counter(_) => (),_=>continue,}
         let current=replay_read(timeline,r);
-        if current.is_ok() && values::equal(current.unwrap_or(Value::None),r.actual){continue;}
+        if same_reading(current,r.actual){continue;}
         let key=values::repr(caller.source_span(site).value)+values::repr(r.receiver);
         if !seen.contains(key){to_report.push(r);seen.set(key,true);}
     }
