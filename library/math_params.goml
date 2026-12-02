@@ -38,7 +38,36 @@ fn check_delimiter(value: Value) -> Result[(), string] {
     Ok(())
 }
 
+fn matrix_augment(value: Value) -> Result[(), string] {
+    let entries = match value {
+        Value::None | Value::Int(_) => return Ok(()),
+        Value::Dict(entries) => entries,
+        _ => return Err(expected("integer, dictionary, or none", value)),
+    };
+    for key in ["hline", "vline"] {
+        if let Some(offsets) = values::lookup(entries, key) {
+            match offsets {
+                Value::Int(_) => (),
+                Value::Array(items) => for item in items {
+                    if let Value::Int(_) = item {} else { return Err(expected("integer", item)) }
+                },
+                _ => return Err(expected("integer or array", offsets)),
+            }
+        }
+    }
+    if let Some(stroke) = values::lookup(entries, "stroke") {
+        match stroke {
+            Value::Length(_, _) | Value::Color(_) | Value::Gradient(_) | Value::Tiling(_) | Value::Dict(_) | Value::Stroke(_) => {
+                let _ = values::make_stroke(Vec::from_array([stroke]), Vec::new())?;
+            },
+            _ => return Err(expected("length, color, gradient, tiling, dictionary, or stroke", stroke)),
+        }
+    }
+    Ok(())
+}
+
 pub fn check_math_setting(target: string, key: string, value: Value) -> Result[(), string] {
+    if target == "math.mat" && key == "augment" { return matrix_augment(value) }
     if has("math.vec math.mat math.cases", target) && key == "delim" {
         if let Value::Array(pair) = value {
             if pair.len() != 2 {

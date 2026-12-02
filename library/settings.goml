@@ -319,6 +319,7 @@ fn text_setting(k: string, v: Value) -> Result[(), string] {
 }
 
 pub fn validate_setting(target: string, key: string, value: Value) -> Result[(), string] {
+    if target.starts_with("math.") { return check_math_setting(target, key, value) }
     if has("html svg png bundle", target) {
         if (target=="html" || target=="svg") && key=="pretty" {
             if let Value::Bool(_)=value {return Ok(())}
