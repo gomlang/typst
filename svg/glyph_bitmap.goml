@@ -165,7 +165,7 @@ impl Canvas {
         // A malformed outline can span millions of pixels at a small point size.
         // Fall back to the page-clipped path scanner when its bitmap is too big.
         if width > cmp::max(1048576, self.width*self.height)/height {
-            self.paint(glyph_edges(face.outline(id),s.to_f64(),x,y),fill);
+            self.paint(glyph_edges(curves,s.to_f64(),x,y),fill);
             return
         }
         let deltas: Vec[f32] = Vec::with_capacity(width*height+4);

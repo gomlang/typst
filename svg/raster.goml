@@ -34,24 +34,14 @@ fn flatten(edges: Vec[Edge], a: Vertex, control: Vertex, b: Vertex, depth: isize
     flatten(edges, center, right, b, depth + 1);
 }
 
-fn glyph_edges(outline: fonts::Outline, scale: f64, x: f64, y: f64) -> Vec[Edge] {
+fn glyph_edges(curves: Vec[fonts::GlyphCurve], scale: f64, x: f64, y: f64) -> Vec[Edge] {
     let edges: Vec[Edge] = Vec::new();
-    let mut origin = Vertex { x, y };
-    let mut current = origin;
-    for segment in outline.segments() {
+    let at = |p: fonts::Point| device(p, scale, x, y);
+    for segment in curves {
         match segment {
-            Move(p) => { origin = device(p, scale, x, y); current = origin; },
-            Line(p) => {
-                let next = device(p, scale, x, y);
-                edges.push(Edge { a: current, b: next });
-                current = next;
-            },
-            Quad(c, p) => {
-                let next = device(p, scale, x, y);
-                flatten(edges, current, device(c, scale, x, y), next, 0);
-                current = next;
-            },
-            Close => { edges.push(Edge { a: current, b: origin }); current = origin; },
+            Straight(a, b) => edges.push(Edge { a: at(a), b: at(b) }),
+            Quadratic(a, b, c) => flatten(edges, at(a), at(b), at(c), 0),
+            Cubic(a, b, c, d) => curve_edges(edges, at(a), at(b), at(c), at(d), 256.0),
         }
     }
     edges
@@ -268,6 +258,8 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
         let fill=brush(canvas,page,run.fill,area(run.x,run.y-run.size,run.width,run.size),true,pixels_per_pt)?;
         let mut x = run.x * pixels_per_pt;
         let shaped_run = run.shape(book);
+        // usvg turns the outlines of a text span into a single filled path.
+        let svg_text_edges: Vec[Edge] = Vec::new();
         for shaped in shaped_run {
             let face = shaped.face;
             if face.data.is_empty() { return Err("no TrueType font available for raster export") }
@@ -277,10 +269,16 @@ fn paint_page(canvas:Canvas,page:layout::Page,pixels_per_pt:f64,book:fonts::Font
             if !canvas.vector_image && run.size * pixels_per_pt <= 100.0 {
                 canvas.paint_glyph(face,shaped.glyph,run.size.to_f32()*pixels_per_pt.to_f32(),px,py,fill);
             } else {
-                canvas.paint(glyph_edges(face.outline(shaped.glyph), scale, px, py), fill);
+                let edges = glyph_edges(face.glyph_curves(shaped.glyph), scale, px, py);
+                if canvas.vector_image {
+                    svg_text_edges.extend(edges);
+                } else {
+                    canvas.paint(edges, fill);
+                }
             }
             x += shaped.advance * pixels_per_pt;
         }
+        if !svg_text_edges.is_empty() { canvas.paint(svg_text_edges, fill); }
     }
     Ok(())
 }
