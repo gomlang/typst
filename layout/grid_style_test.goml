@@ -64,3 +64,13 @@ fn cell_body_replacement_keeps_fill_and_uses_the_replacement_padding() {
     testing::assert_eq(result.shapes[0].width, expected.shapes[0].width);
     testing::assert_eq(result.shapes[0].height, expected.shapes[0].height);
 }
+
+#[test]
+fn grid_aligns_lines_within_tracks_on_an_auto_width_page() {
+    let auto = "#set page(width:auto,margin:0pt)\n#grid(columns:80pt,align:center,[A])";
+    let fixed = "#set page(width:80pt,margin:0pt)\n#grid(columns:80pt,align:center,[A])";
+    let a = paginate(testing::expect_ok(document::compile(auto),"auto-width page"))[0];
+    let b = paginate(testing::expect_ok(document::compile(fixed),"fixed-width page"))[0];
+    testing::assert_eq(a.runs[0].x,b.runs[0].x);
+    testing::assert(a.runs[0].x>30.0);
+}

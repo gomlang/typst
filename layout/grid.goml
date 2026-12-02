@@ -462,6 +462,11 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         let page = flow.page.get();
         let first = page.runs.len();
         let empty_links: Vec[isize] = Vec::new();
+        // Column tracks give the cell a definite width, even on an auto-width
+        // page. Text justification and alignment use that resolved region.
+        let cell_flow = Flow { geometry: Geometry {
+            fit_width:false, left:flow.left(), columns:1, ..flow.geometry
+        }, column:Ref::new(0), shrink_width:false, ..flow };
         let paragraphs: Vec[(isize, isize)] = Vec::new();
         for i in 0..entry.lines.len() {
             let line = entry.lines[i];
@@ -473,7 +478,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 }
             }
             if i>0 {flow.cursor.set(flow.cursor.get()+p.leading);}
-            for index in flow.render(entry.lines[i],x+padding.left,w-padding.left-padding.right,align,p.justify) { empty_links.push(index); }
+            for index in cell_flow.render(entry.lines[i],x+padding.left,w-padding.left-padding.right,align,p.justify) { empty_links.push(index); }
         }
         if repeated {
             for i in first..page.runs.len() {page.runs[i]=TextRun{artifact:if c.footer {"footer"} else {"header"},..page.runs[i]};}
