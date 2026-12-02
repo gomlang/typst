@@ -321,6 +321,9 @@ fn sequence(
             if tail.len() > 0 && spaces(tail[0].kind) {
                 let _ = tail.remove(0);
             }
+            // Transformations inherit styles active at the show rule. Later
+            // set rules in its tail apply only to the subsequent content.
+            let outer = styles.copy();
             let tail_styles=if let values::Value::None=recipe.selector {Styles::new()}else{styles};
             let body = sequence(vm, source, parser::Node { children: tail, ..n }, tail_styles, initial)?;
             let transformed = if let values::Value::None = recipe.selector {
@@ -329,7 +332,7 @@ fn sequence(
                 apply_to_nodes(vm, recipe, body)?
             };
             for item in transformed {
-                add(result, item, styles);
+                add(result, item, outer);
             }
             break;
         } else {

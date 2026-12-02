@@ -467,3 +467,14 @@ fn set_fields_are_visible_to_show_rules_and_queries() {
     let show = "#set rect(width: 20pt)\n#show rect: it => if it.has(\"width\") { [present] } else { [missing] }\n#box(rect())";
     testing::assert_eq(flat(testing::expect_ok(compile(show), "nested show").body), "present");
 }
+
+#[test]
+fn a_later_set_rule_does_not_restyle_earlier_content_in_a_show_rule_tail() {
+    let source = "#show math.equation: set align(center)\n$ a $\n#set text(dir:rtl)\n$ b $";
+    let root = testing::expect_ok(compile(source), "direction in show rule tail").body;
+    let directions: Vec[string] = Vec::new();
+    for child in root.children {
+        if child.kind == "equation" { directions.push(attribute(child, "text.dir", "")); }
+    }
+    testing::assert_eq(directions.join(","), ",rtl");
+}
