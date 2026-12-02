@@ -14,6 +14,16 @@ fn math_fragment(name: string, source: string, fields: Vec[Entry]) -> Value {
     Value::Content(Vec::from_array([Element { name, text: source, fields, children: Vec::new() }]))
 }
 
+// These layout and drawing elements have no HTML realization inside MathML.
+pub fn ignored_mathml_external(name: string) -> bool {
+    match name {
+        "align" | "circle" | "colbreak" | "columns" | "curve" | "ellipse" | "grid"
+        | "hide" | "layout" | "line" | "move" | "pad" | "pagebreak" | "parbreak" | "place"
+        | "polygon" | "rect" | "repeat" | "rotate" | "scale" | "square" | "stack" | "v" => true,
+        _ => false,
+    }
+}
+
 pub fn math_element_name(name: string) -> bool {
     name.starts_with("math.")
         || has(

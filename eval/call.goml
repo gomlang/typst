@@ -228,7 +228,7 @@ impl Vm {
             },
             "raw" => at(node,library::call(name,pos,self.prepare_raw(node,named)?)),
             "datetime.today" => at(node, values::today(self.clock, pos, named)),
-            "layout" => layout_callback(node, pos, named),
+            "layout" => layout_callback(self, node, pos, named),
             "tiling" => self.tile(pos, named).map_err(|msg| {
                 let err = error(node, msg);
                 if msg == "tile size must be non-zero" { return err.with_hint("try setting the size manually") }
@@ -359,7 +359,9 @@ impl Vm {
                 }
             }
         }
-        if name == "pdf.header-cell" || name == "math.mat" || name == "math.vec" || name == "math.cases"
+        if name == "math.cancel" || name == "math.overline" || name == "math.underline"
+            || name == "math.frac" || library::ignored_mathml_external(name) || name == "pdf.header-cell"
+            || name == "math.mat" || name == "math.vec" || name == "math.cases"
             || name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
             || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
             if let Value::Content(elements) = value {

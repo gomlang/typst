@@ -133,7 +133,7 @@ impl MathContext {
                 if element.name == "mat" || element.name == "vec" || element.name == "cases" {
                     self.table(element)?;
                 }
-                if element.name=="context" || element.name=="layout" || element.name=="show.transform" || element.name=="counter.display" {
+                if element.name=="context" || element.name=="layout" && self.vm.target_name()!="html" || element.name=="show.transform" || element.name=="counter.display" {
                     let nodes=from_elements(Vec::from_array([element]),self.origin.start,self.origin.end);
                     let built=expand(self.vm,nodes,self.context_styles(),self.depth+1,p,self.timeline,self.reads,self.errors)?;
                     self.output(built, copy);
@@ -187,6 +187,7 @@ fn expand_equation(ctx:MathContext,path:string)->Result[Content,eval::Error] {
     let n=ctx.origin;
     let Some(v)=values::lookup(n.fields,"body") else {return Ok(n)};
     let (body,changed)=ctx.value(v,path+"/body")?;
+    if ctx.vm.target_name() == "html" { ctx.warn_mathml(body); }
     if !changed{return Ok(n);}
     let fields=n.fields.copy();
     values::insert_entry(fields,"body",body);

@@ -54,7 +54,7 @@ impl Vm {
     }
 }
 
-fn layout_callback(node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
+fn layout_callback(vm: Vm, node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Value, Error] {
     if args.is_empty() {
         return Err(error(node, "missing argument: func"));
     }
@@ -73,7 +73,7 @@ fn layout_callback(node: Node, args: Vec[Value], named: Vec[Entry]) -> Result[Va
                         name: "layout",
                         text: "",
                         children: Vec::new(),
-                        fields: Vec::from_array([Entry { key: "func", value: args[0] }]),
+                        fields: Vec::from_array([Entry { key: "func", value: args[0] }, vm.source_span(node)]),
                     },
                 ],
             ),

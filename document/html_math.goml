@@ -1,8 +1,43 @@
 package document;
 
 use module::eval;
+use module::library;
 use module::values;
 use module::values::{Value};
+
+impl MathContext {
+    fn warn_mathml(self: MathContext, value: Value) {
+        if let Value::Array(items) = value {
+            for item in items { self.warn_mathml(item); }
+        }
+        let Value::Content(items) = value else { return };
+        for item in items {
+            let mode = values::lookup(item.fields, "style").unwrap_or(
+                values::lookup(self.styles, "math.frac.style").unwrap_or(Value::None));
+            let skewed = item.name == "frac" && values::equal(mode, Value::Str("skewed"));
+            let message = match item.name {
+                "math.cancel" | "math.overline" | "math.underline" =>
+                    item.name.byte_slice(5, item.name.byte_len()) + " was ignored during MathML export",
+                "frac" if skewed => "skewed fraction was ignored during MathML export",
+                name if library::ignored_mathml_external(name) => name + " was ignored during HTML export",
+                _ => "",
+            };
+            if message != "" {
+                let (vm, node) = self.site(values::lookup(item.fields, "__source"));
+                vm.warn(node, message, Vec::new());
+            }
+            if skewed {
+                self.warn_mathml(values::lookup(item.fields, "num").unwrap_or(Value::None));
+            } else if library::math_element_name(item.name) || item.name == "equation" {
+                for field in item.fields {
+                    if !field.key.starts_with("__") { self.warn_mathml(field.value); }
+                }
+            } else if message == "" && !item.children.is_empty() {
+                self.warn_mathml(Value::Content(item.children));
+            }
+        }
+    }
+}
 
 fn element_selector(selector: Value) -> string {
     match selector {

@@ -296,7 +296,10 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
     }
     let cooked = parts.join("");
     match n.kind {
-        "MathFrac" => Ok(math_element(cooked, "frac", fields)),
+        "MathFrac" => {
+            fields.push(vm.source_span(n));
+            Ok(math_element(cooked, "frac", fields))
+        },
         "MathAttach" => Ok(math_element(cooked, "attach", fields)),
         "MathRoot" => Ok(math_element(cooked, "root", fields)),
         "MathDelimited" => Ok(
