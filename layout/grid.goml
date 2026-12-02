@@ -232,6 +232,11 @@ fn cell_stream(book:fonts::FontBook,c:Cell,s:Style)->Vec[Inline] {
     if let Some(item)=nested_grid_inline(book,c,s) {return Vec::from_array([item])}
     let items=Vec::new();
     collect_inline(book,c.node,s,items);
+    // Spaces after the last hard break don't form another paragraph line.
+    while !items.is_empty() {
+        if let InlineKind::Space = items[items.len()-1].kind {let _=items.pop();}
+        else {break;}
+    }
     let mut paragraphs = 0;
     for item in items {
         if let InlineKind::Break(_) = item.kind {
@@ -306,6 +311,9 @@ fn layout_grid_cell(book:fonts::FontBook,entry:PreparedCell,width:f64,height:f64
 }
 
 fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
+    let above = if flow.gap_kind.get()==GapKind::Paragraph {
+        max_length(flow.gap.get(),p.spacing)
+    } else {flow.gap.get()};
     let basis = flow.span()-indent;
     let tracks = track_list(property(node,"columns","1"));
     let row_tracks = track_list(property(node,"rows","auto"));
@@ -375,7 +383,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             if extra>0.0 {heights[r]+=extra;}
         }
     }
-    let gap=if flow.used.get() {max_length(flow.gap.get(),p.spacing)} else {0.0};
+    let gap=if flow.used.get() {above} else {0.0};
     fill_fractional_rows(heights,row_tracks,gy,row_gutters,flow.room()-gap,flow.region_height);
     // Content with relative heights needs the final fractional row size.
     for i in 0..laid.len() {
@@ -417,7 +425,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let spans=grid_spans(laid,row_tracks,rows,tracks.len());
     let queue:Vec[GridDrawRow]=Vec::new();
     let bands=grid_bands(cells);
-    let footer=footer_band(bands,rows);
+    let footer=footer_band(bands,cells,rows);
     let footer_start=match footer {Some(f)=>f.start,None=>rows};
     let header_end=Ref::new(0);
     let region_row=Ref::new(-1);
@@ -551,7 +559,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let mut group_until=0;
     let mut drawn=false;
     for r in 0..rows {
-        let mut gap=if r==0 {max_length(flow.gap.get(),p.spacing)} else {gap_before(gy,r)};
+        let mut gap=if r==0 {above} else {gap_before(gy,r)};
         if r>=group_until {
             group_until=r+1;
             let mut keep_body=false;

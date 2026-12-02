@@ -38,7 +38,16 @@ fn grid_bands(cells: Vec[Cell]) -> Vec[GridBand] {
     result
 }
 
-fn footer_band(bands: Vec[GridBand], rows: isize) -> Option[GridBand] {
+fn footer_band(bands: Vec[GridBand], cells: Vec[Cell], rows: isize) -> Option[GridBand] {
+    // A grid containing only headers and a footer lays its footer out once.
+    let mut has_body = false;
+    for cell in cells {
+        if cell.group == 0 && attr(cell.node,"grid-implicit-cell","")!="true" {
+            has_body = true;
+            break;
+        }
+    }
+    if !has_body { return None }
     for b in bands {
         if !b.header && b.repeat && b.end == rows {
             return Some(b);

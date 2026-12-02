@@ -297,3 +297,15 @@ fn grid_gutters_and_box_heights_keep_physical_unit_precision() {
     }
     testing::assert(red);
 }
+
+#[test]
+fn footer_after_only_headers_is_laid_out_once() {
+    let source = "#set page(width:100pt,height:50pt,margin:10pt)\n#table(rows:20pt,table.header[A],table.header(level:2)[B],table.footer[F])";
+    let doc = testing::expect_ok(document::compile(source),"headers directly followed by a footer");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(),3);
+    for i in 0..pages.len() {
+        testing::assert_eq(pages[i].runs.len(),1);
+        testing::assert_eq(pages[i].runs[0].text,["A","B","F"][i]);
+    }
+}

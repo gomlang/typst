@@ -324,6 +324,7 @@ fn place_grid_cells(node: Content, complete: bool) -> Result[Vec[GridCell], stri
                     continue
                 }
                 let empty = content(node.kind + ".cell", "", Vec::new(), node.start, node.end);
+                empty.attrs.set("grid-implicit-cell", "true");
                 empty.attrs.set("x", col.to_string());
                 empty.attrs.set("y", row.to_string());
                 groups[group].push(empty);
