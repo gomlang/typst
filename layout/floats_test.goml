@@ -27,4 +27,3 @@ fn parent_float_redistributes_the_current_column_before_paragraph_breaks() {
     testing::assert_eq(runs[1].y, runs[3].y);
     testing::assert_eq(runs[2].x > runs[0].x, true);
 }
-
