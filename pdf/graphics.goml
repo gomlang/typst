@@ -181,6 +181,7 @@ struct VectorFigure {
 }
 
 struct Graphic {
+    link: isize,
     figure: Option[VectorFigure],
     group: Option[layout::Group],
     commands: string,
@@ -193,8 +194,9 @@ fn add_graphic(
     commands: string,
     image: Option[layout::Image],
     figure: Option[VectorFigure],
+    link: isize,
 ) {
-    if commands == "" && figure.is_none() {
+    if commands == "" && figure.is_none() && link < 0 {
         return
     }
     let group = match batches.get(index) {
@@ -205,7 +207,7 @@ fn add_graphic(
             list
         },
     };
-    group.push(Graphic { group: None, commands, image, figure });
+    group.push(Graphic { link, group: None, commands, image, figure });
 }
 
 fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
@@ -213,8 +215,19 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
     string,
 ] {
     let batches = HashMap::new();
+    let links: HashMap[(string, isize), isize] = HashMap::new();
+    for i in 0..page.link_regions.len() {
+        let region = page.link_regions[i];
+        if region.start.runs != region.end.runs { continue }
+        for j in region.start.shapes..region.end.shapes { links.set(("shape", j), i); }
+        for j in region.start.images..region.end.images { links.set(("image", j), i); }
+        for j in region.start.rules..region.end.rules { links.set(("rule", j), i); }
+        for j in region.start.groups..region.end.groups { links.set(("group", j), i); }
+    }
     let mut current: Option[VectorFigure] = None;
-    for shape in page.shapes {
+    for i in 0..page.shapes.len() {
+        let shape = page.shapes[i];
+        let link = links.get(("shape", i)).unwrap_or(-1);
         let command = text::StringBuilder::new();
         draw(writer, page, resources, command, shape, page.height);
         let painted = command.finish();
@@ -225,7 +238,7 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
                 None => {
                     let value = VectorFigure { alt: mark.alt, points: Vec::new(), commands: Vec::new() };
                     current = Some(value);
-                    add_graphic(batches, shape.before, "", None, Some(value));
+                    add_graphic(batches, shape.before, "", None, Some(value), link);
                     value
                 },
             };
@@ -247,25 +260,36 @@ fn graphics(writer: Writer, resources: Resources, page: layout::Page) -> Result[
             figure.points.push((right, bottom));
         } else {
             current = None;
-            add_graphic(batches, shape.before, painted, None, None);
+            add_graphic(batches, shape.before, painted, None, None, link);
         }
     }
-    for image in page.images {
+    for i in 0..page.images.len() {
+        let image = page.images[i];
+        let link = links.get(("image", i)).unwrap_or(-1);
         let command = text::StringBuilder::new();
         resources.images.place(writer, resources, image, page.height, command)?;
-        add_graphic(batches, image.before, command.finish(), Some(image), None);
+        add_graphic(batches, image.before, command.finish(), Some(image), None, link);
     }
-    for rule in page.rules {
+    for i in 0..page.rules.len() {
+        let rule = page.rules[i];
+        let link = links.get(("rule", i)).unwrap_or(-1);
         let command = f"{real(rule.x)} {real(page.height-rule.y-rule.height)} {real(rule.width)} {real(rule.height)} re f\n";
-        add_graphic(batches, rule.before, command, None, None);
+        add_graphic(batches, rule.before, command, None, None, link);
     }
-    for group in page.groups {
-        let entry = Graphic { figure: None, group: Some(group), commands: "", image: None };
+    for i in 0..page.groups.len() {
+        let group = page.groups[i];
+        let link = links.get(("group", i)).unwrap_or(-1);
+        let entry = Graphic { link, figure: None, group: Some(group), commands: "", image: None };
         if let Some(batch) = batches.get(group.before) {
             batch.push(entry);
         } else {
             batches.set(group.before, Vec::from_array([entry]));
         }
+    }
+    // A sized transparent box also supplies an actionable area.
+    for i in 0..page.link_regions.len() {
+        let r = page.link_regions[i];
+        if r.start.runs == r.end.runs { add_graphic(batches, r.start.runs, "", None, None, i); }
     }
     Ok(batches)
 }

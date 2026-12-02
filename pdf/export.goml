@@ -334,6 +334,9 @@ fn export_with_settings(
                     )
                 }
             }
+            if !page.link_regions.is_empty() {
+                return Err("PDF/UA-1 error: links and other annotations cannot be navigated accessibly in PDF 1.4 files")
+            }
             for run in page.runs {
                 if run.link != "" {
                     return Err(

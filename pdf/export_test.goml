@@ -596,3 +596,25 @@ fn position_links_resolve_selected_physical_pages_after_layout() {
     let missing = testing::expect_ok(export(Vec::from_array([pages[0]])), "omitted target").as_slice();
     testing::assert(!bytes::contains(missing, b"/Subtype /Link".as_slice()));
 }
+
+#[test]
+fn transparent_frame_links_preserve_rectangles_and_tagged_annotation_parents() {
+    let page = empty_page();
+    let cursor = layout::FrameCursor { runs: 0, shapes: 0, images: 0, rules: 0, groups: 0 };
+    let link = layout::LinkRegion {
+        dest: "https://example.org", alt: "First region", position: None,
+        x: 2.0, y: 3.0, width: 14.0, height: 9.0,
+        source_start: 0, source_end: 1, start: cursor, end: cursor,
+    };
+    page.link_regions.push(link);
+    page.link_regions.push(layout::LinkRegion { x: 30.0, alt: "Second region", ..link });
+    for tagged in [true, false] {
+        let data = testing::expect_ok(export_configured(Vec::from_array([page]), HashMap::new(), tagged), "linked frames").as_slice();
+        testing::assert(bytes::count(data, b"/Subtype /Link".as_slice()).unwrap_or(0) == 2);
+        testing::assert(bytes::contains(data, b"/Rect [2 88 16 97]".as_slice()));
+        testing::assert(bytes::contains(data, b"/Rect [30 88 44 97]".as_slice()));
+        let references = if tagged { 2 } else { 0 };
+        testing::assert(bytes::count(data, b"/Type /OBJR".as_slice()).unwrap_or(0) == references);
+        testing::assert(bytes::count(data, b"/StructParent ".as_slice()).unwrap_or(0) == references);
+    }
+}

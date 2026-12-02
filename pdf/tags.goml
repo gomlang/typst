@@ -1,6 +1,7 @@
 package pdf;
 
 use module::layout;
+use module::values;
 use std::text;
 use std::collections;
 
@@ -227,11 +228,54 @@ impl PageContent {
         f"<< /Type /MCR /Pg {self.id} 0 R /Stm {self.stream} 0 R /MCID {mcid} >>"
     }
 
+    fn destination(self: PageContent, dest: string, position: Option[values::PagedPosition]) -> Option[string] {
+        match position {
+            Some(p) => self.target_pages.get(p.page).map(|page| {
+                let y = if p.y > 10.0 { p.y - 10.0 } else { 0.0 };
+                f"[{page.0} 0 R /XYZ {real(p.x)} {real(page.1 - y)} null]"
+            }),
+            None => self.targets.get(dest),
+        }
+    }
+
+    fn graphic_link(self: PageContent, region: layout::LinkRegion, parent: isize, kids: text::StringBuilder) -> (isize, text::StringBuilder) {
+        let destination = self.destination(region.dest, region.position);
+        if self.id == 0 || (destination.is_none() && (region.dest.starts_with("#") || region.position.is_some())) {
+            return (parent, kids)
+        }
+        let tagged = self.tags.enabled && parent != 0;
+        let link = if tagged { self.writer.reserve() } else { 0 };
+        let key = if tagged { self.tags.parent_key(f"{link} 0 R") } else { -1 };
+        let area = LinkArea { left: region.x, top: region.y, right: region.x + region.width, bottom: region.y + region.height };
+        let description = if region.alt != "" { region.alt } else { self.tags.descriptions.get(region.dest).unwrap_or("") };
+        let annot = annotation(self.writer, region.dest, description, Vec::from_array([area]), self.coordinates, self.id, key, destination);
+        self.annotations.write_string(f" {annot} 0 R");
+        if !tagged { return (parent, kids) }
+        kids.write_string(f" {link} 0 R");
+        let children = text::StringBuilder::new();
+        children.write_string(f" << /Type /OBJR /Pg {self.id} 0 R /Obj {annot} 0 R >>");
+        return (link, children)
+    }
+
     fn draw_before(self: PageContent, index: isize, parent: isize, kids: text::StringBuilder) {
         if let Some(batch) = self.graphics.get(index) {
+            let links: HashMap[isize, (isize, text::StringBuilder)] = HashMap::new();
             for graphic in batch {
+                let owner = if graphic.link < 0 { (parent, kids) } else {
+                    match links.get(graphic.link) {
+                        Some(value) => value,
+                        None => {
+                            let value = self.graphic_link(self.page.link_regions[graphic.link], parent, kids);
+                            links.set(graphic.link, value);
+                            value
+                        },
+                    }
+                };
+                let parent = owner.0;
+                let kids = owner.1;
+                let content = if graphic.link < 0 { self } else { PageContent { block_owner: None, ..self } };
                 if let Some(figure) = graphic.figure {
-                    let owner = self.block_owner.unwrap_or((parent, kids));
+                    let owner = content.block_owner.unwrap_or((parent, kids));
                     self.vector_figure(figure, if parent == 0 { 0 } else { owner.0 }, owner.1);
                     continue
                 }
@@ -241,6 +285,7 @@ impl PageContent {
                     }
                     continue
                 }
+                if graphic.commands == "" { continue }
                 if self.tags.enabled {
                     let mut marked = false;
                     if let Some(im) = graphic.image {
@@ -274,7 +319,7 @@ impl PageContent {
                             };
                             let (figure_parent, figure_kids) = match im.caption_group {
                                 Some(key) => {
-                                    let owner = self.block_owner.unwrap_or((parent, kids));
+                                    let owner = content.block_owner.unwrap_or((parent, kids));
                                     let group = self.captioned_image(key, owner.0, owner.1);
                                     (group.id, group.body)
                                 },
@@ -299,6 +344,13 @@ impl PageContent {
                 self.commands.write_string(graphic.commands);
                 if self.tags.enabled {
                     self.commands.write_line("EMC");
+                }
+            }
+            for (_, owner) in links.entries() {
+                if owner.0 != parent {
+                    let id = owner.0;
+                    let children = owner.1.finish();
+                    self.writer.define(id, f"<< /Type /StructElem /S /Link /P {parent} 0 R /Pg {self.id} 0 R /K [{children}] >>");
                 }
             }
         }
@@ -347,13 +399,7 @@ impl PageContent {
                 } {
                 j += 1;
             }
-            let destination = match first.link_position {
-                Some(p) => self.target_pages.get(p.page).map(|page| {
-                    let y = if p.y > 10.0 { p.y - 10.0 } else { 0.0 };
-                    f"[{page.0} 0 R /XYZ {real(p.x)} {real(page.1 - y)} null]"
-                }),
-                None => self.targets.get(dest),
-            };
+            let destination = self.destination(dest, first.link_position);
             let linked = self.id != 0 && dest != ""
                 && (destination.is_some() || (!dest.starts_with("#") && first.link_position.is_none()));
             let artifact = self.tags.enabled && first.artifact != "";
@@ -862,7 +908,7 @@ fn text_properties(attrs: Option[layout::TextAttributes]) -> string {
 
 fn semantic_graphics(batch: Vec[Graphic]) -> bool {
     for graphic in batch {
-        if graphic.group.is_some() || graphic.image.is_some() || graphic.figure.is_some() { return true }
+        if graphic.link >= 0 || graphic.group.is_some() || graphic.image.is_some() || graphic.figure.is_some() { return true }
     }
     false
 }
