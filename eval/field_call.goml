@@ -24,6 +24,7 @@ fn field_callee(vm: Vm, source:string, access: Node, field: Node, target: Value,
     Option[Value],
     Error,
 ] {
+    let target = if name == "with" || name == "where" { target } else { vm.scope_owner(target) };
     let feature = disabled_member(target,name);
     if feature != "" { return Err(gated_error(field.start,field.end,"access field",name,feature)) }
     if let Some(member) = builtin_field(target, name) {
@@ -88,10 +89,25 @@ fn field_callee(vm: Vm, source:string, access: Node, field: Node, target: Value,
 }
 
 impl Vm {
+    fn scope_owner(self: Vm, value: Value) -> Value {
+        let mut current = value;
+        while let Value::Func(f) = current {
+            if f.id >= 0 { return value }
+            let index = -1 - f.id;
+            if index >= self.partials.len() { return value }
+            current = self.partials[index].func;
+        }
+        match current {
+            Value::Builtin(_) | Value::Type(_) => current,
+            _ => value,
+        }
+    }
+
     fn field_value(self: Vm, receiver: Value, key: string, start: isize, end: isize) -> Result[
         Value,
         Error,
     ] {
+        let receiver = self.scope_owner(receiver);
         let message = member_deprecation(receiver, key);
         if message != "" { self.warn_at(start, end, message, Vec::new()); }
         let feature = disabled_member(receiver,key);

@@ -59,7 +59,7 @@ impl Vm {
         let parts = significant(node);
         let expression = parts[1];
         let original = self.expr(source, expression)?;
-        let module = match original {
+        let module = match self.scope_owner(original) {
             Value::Str(_) | Value::Path(_, _) => {
                 let (from, path_name) = match original {
                     Value::Path(root, absolute) => (root, absolute),
@@ -134,7 +134,7 @@ impl Vm {
                     self.define(name, module);
                 },
                 "Star" => {
-                    let fields = match module {
+                    let fields = match self.scope_owner(module) {
                         Value::Module(m) => m.get().fields,
                         Value::Type(name) => {
                             let out = library::scope_of(name);
@@ -195,6 +195,7 @@ fn import_item(vm: Vm, source: string, module: Value, item: Node) -> Result[Entr
             continue
         }
         bound = spelling(source, component);
+        binding = vm.scope_owner(binding);
         let feature = disabled_member(binding,bound);
         if feature != "" { return Err(gated_error(component.start,component.end,"import",bound,feature)) }
         let message = member_deprecation(binding, bound);

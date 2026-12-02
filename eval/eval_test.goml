@@ -128,6 +128,8 @@ fn stable_sort_keeps_the_original_order_of_equal_keys() {
 
 #[test]
 fn import_paths_and_mutable_slots_report_the_failed_access() {
+    expect("let f = assert.with(true).with(); import f: *; eq(3, 3); ne(3, 4)", "none");
+    expect("let f = assert.with(true); import f as g; g(); g.eq(1, 1); g.eq == assert.eq", "true");
     let missing = testing::expect_err(
         eval_code("import calc: missing, also-missing"),
         "unresolved imports",
