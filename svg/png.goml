@@ -1,7 +1,7 @@
 package svg;
 
 use std::bytes;
-use std::num::{ToFloat};
+use std::num::{ToFloat, TryToInt};
 use ecosystem::compress;
 use ecosystem::compress::zlib;
 use std::hash::crc32;
@@ -21,37 +21,107 @@ fn chunk(out: bytes::Bytes, kind: string, data: bytes::Bytes, table: crc32::Tabl
     be32(out, crc32::checksum(out.as_slice().sub(start, out.len()), table));
 }
 
-fn encode_png(width: isize, height: isize, pixels: bytes::Bytes,alpha:bytes::Bytes) -> Result[bytes::Bytes, string] {
-    let channels=if alpha.is_empty() {3} else {4};
-    let rows = bytes::Bytes::with_capacity((1+width*channels)*height);
+fn png_distance(value: isize) -> isize { if value < 0 { -value } else { value } }
+
+fn png_paeth(left: isize, above: isize, upper_left: isize) -> isize {
+    let a = png_distance(above - upper_left);
+    let b = png_distance(left - upper_left);
+    let c = png_distance(left + above - 2 * upper_left);
+    if a <= b && a <= c { left } else if b <= c { above } else { upper_left }
+}
+
+fn residual_cost(value: isize) -> isize {
+    let residual = value & 255;
+    if residual < 128 { residual } else { 256 - residual }
+}
+
+fn png_filter_row(row: bytes::Bytes, previous: bytes::Bytes, output: bytes::Bytes) {
+    let mut up = 0;
+    let mut sub = 0;
+    let mut average = 0;
+    let mut paeth = 0;
+    for i in 0..row.len() {
+        let value = row.get(i).to_isize();
+        let above = previous.get(i).to_isize();
+        let left = if i < 4 { 0 } else { row.get(i - 4).to_isize() };
+        let upper_left = if i < 4 { 0 } else { previous.get(i - 4).to_isize() };
+        up += residual_cost(value - above);
+        sub += residual_cost(value - left);
+        average += residual_cost(value - (above + left) / 2);
+        paeth += residual_cost(value - png_paeth(left, above, upper_left));
+    }
+    // png 0.18 keeps the last equal score, except that the first zero wins.
+    let mut filter = 2;
+    let mut best = up;
+    for (candidate, cost) in [(1, sub), (3, average), (4, paeth)] {
+        if best == 0 { break }
+        if cost <= best { best = cost; filter = candidate; }
+    }
+    output.push(filter.to_u8());
+    for i in 0..row.len() {
+        let above = previous.get(i).to_isize();
+        let left = if i < 4 { 0 } else { row.get(i - 4).to_isize() };
+        let predictor = match filter {
+            1 => left,
+            2 => above,
+            3 => (above + left) / 2,
+            _ => png_paeth(left, above, if i < 4 { 0 } else { previous.get(i - 4).to_isize() }),
+        };
+        output.push(((row.get(i).to_isize() - predictor) & 255).to_u8());
+    }
+}
+
+fn encode_png(width: isize, height: isize, pixels: bytes::Bytes, alpha: bytes::Bytes) -> Result[bytes::Bytes, string] {
+    let stride = width * 4;
+    let rows = bytes::Bytes::with_capacity((stride + 1) * height);
+    let zero = bytes::Bytes::with_capacity(stride);
+    for _ in 0..stride { zero.push(0); }
+    let mut previous = zero;
+    let mut row = bytes::Bytes::with_capacity(stride);
+    let opaque = alpha.is_empty();
     for y in 0..height {
-        rows.push(0);
-        if alpha.is_empty() {
-            rows.extend_from_slice(pixels.slice(y*width*3,(y+1)*width*3));
-        } else {
-            for i in y*width..(y+1)*width {
-                let a=alpha.get(i).to_isize();
-                for channel in 0..3 {
-                    let premul=pixels.get(i*3+channel).to_isize();
-                    let value=if a==0 {0} else {(premul*255+a/2)/a};
-                    rows.push((if value>255 {255} else {value}).to_u8());
-                }
-                rows.push(a.to_u8());
-            }
+        let first = y * width;
+        let end = first + width;
+        // Repeated raster lines have a perfect Up prediction regardless of their contents.
+        if y > 0 && pixels.slice(3 * first, 3 * end) == pixels.slice(3 * (first - width), 3 * first)
+            && (opaque || alpha.slice(first, end) == alpha.slice(first - width, first)) {
+            rows.push(2);
+            rows.extend_from_slice(zero.as_slice());
+            continue
         }
+        row.clear();
+        for i in first..end {
+            let a = if opaque { 255 } else { alpha.get(i).to_isize() };
+            if a == 255 {
+                for channel in 0..3 { row.push(pixels.get(3 * i + channel)); }
+            } else if a == 0 {
+                row.push(0); row.push(0); row.push(0);
+            } else {
+                let coverage = a.to_f64() / 255.0;
+                for channel in 0..3 {
+                    let straight = pixels.get(3 * i + channel).to_isize().to_f64() / coverage + 0.5;
+                    row.push((if straight > 255.0 { 255 } else { straight.try_to_isize().unwrap_or(0) }).to_u8());
+                }
+            }
+            row.push(a.to_u8());
+        }
+        png_filter_row(row, previous, rows);
+        let old = previous;
+        previous = row;
+        row = if y == 0 { bytes::Bytes::with_capacity(stride) } else { old };
     }
     let out = bytes::Bytes::from_vec(Vec::from_array([137, 80, 78, 71, 13, 10, 26, 10]));
     let header = bytes::Bytes::new();
     be32(header, width.to_u32());
     be32(header, height.to_u32());
-    header.extend_from_slice(bytes::Bytes::from_vec(Vec::from_array([8, if alpha.is_empty() {2} else {6}, 0, 0, 0])).as_slice());
+    header.extend_from_slice(bytes::Bytes::from_vec(Vec::from_array([8, 6, 0, 0, 0])).as_slice());
     let table = crc32::Table::new(crc32::IEEE);
     chunk(out, "IHDR", header, table);
     let limits = compress::Limits {
         max_input_bytes: rows.len(), max_output_bytes: rows.len() * 2 + 1024,
         max_blocks: 9223372036854775807, max_work: 9223372036854775807,
     };
-    let compressed = zlib::encode(rows, limits, 1).map_err(|error| error.to_string())?;
+    let compressed = zlib::encode(rows, limits, 6).map_err(|error| error.to_string())?;
     chunk(out, "IDAT", compressed, table);
     chunk(out, "IEND", bytes::Bytes::new(), table);
     Ok(out)

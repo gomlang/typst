@@ -1,9 +1,7 @@
 package svg;
 
 use std::testing;
-use std::bytes;
-use ecosystem::compress;
-use ecosystem::compress::zlib;
+use ecosystem::image::png;
 use std::text;
 use module::layout;
 use module::values;
@@ -21,15 +19,18 @@ fn merged_viewport_includes_gap() -> () {
 }
 
 #[test]
-fn png_rectangular_rule_matches_reference_stream() -> () {
+fn png_rectangular_rule_matches_reference_pixels() -> () {
     let encoded = testing::expect_ok(render_png(test_page(), 1.0), "PNG");
-    let len = encoded.get(36).to_isize();
-    let limits = compress::Limits { max_input_bytes: len, max_output_bytes: 26, max_work: 100000, max_blocks: 1000 };
-    let rows = testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(encoded.slice(41, 41 + len)), limits), "inflate IDAT");
-    testing::assert_eq(rows.len(), 26);
-    for i in 0..26 {
-        let black = i < 7 || i == 13;
-        testing::assert_eq(rows.get(i), if black { 0 } else { 255 });
+    let image = testing::expect_ok(png::decode_straight(encoded, png::Limits::standard()), "decode PNG");
+    testing::assert_eq(image.bounds.width(), 4);
+    testing::assert_eq(image.bounds.height(), 2);
+    for i in 0..8 {
+        let expected = if i < 2 { 0 } else { 255 };
+        let color = image.pixels[i];
+        testing::assert_eq(color.red(), expected);
+        testing::assert_eq(color.green(), expected);
+        testing::assert_eq(color.blue(), expected);
+        testing::assert_eq(color.alpha(), 255);
     }
     testing::assert_err(render_png(test_page(), 0.0));
 }
@@ -40,12 +41,10 @@ fn colored_shapes_and_alpha_are_ordered() -> () {
     let overlay = layout::Shape { x: 2.0, width: 2.0, fill: "#0000ff80", ..base };
     let page = layout::Page { shapes: Vec::from_array([base, overlay]), rules: Vec::new(), ..test_page() };
     let encoded = testing::expect_ok(render_png(page, 1.0), "color PNG");
-    let len = encoded.get(36).to_isize();
-    let limits = compress::Limits { max_input_bytes: len, max_output_bytes: 26, max_work: 100000, max_blocks: 1000 };
-    let rows = testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(encoded.slice(41, 41 + len)), limits), "IDAT");
-    testing::assert_eq(rows.get(1), 255);
-    testing::assert_eq(rows.get(7), 127);
-    testing::assert_eq(rows.get(9), 128);
+    let image = testing::expect_ok(png::decode_straight(encoded, png::Limits::standard()), "decode PNG");
+    testing::assert_eq(image.pixels[0].red(), 255);
+    testing::assert_eq(image.pixels[2].red(), 127);
+    testing::assert_eq(image.pixels[2].blue(), 128);
 }
 
 #[test]
@@ -63,15 +62,14 @@ fn svg_gradient_definition_and_png_texel_samples_match_upstream() -> () {
     testing::assert(vector.contains("<linearGradient"));
     testing::assert(vector.contains("fill=\"url(#p0)\""));
     let png=testing::expect_ok(render_png(page,1.0),"gradient png");
-    let len=png.get(36).to_isize();
-    let limits=compress::Limits{max_input_bytes:len,max_output_bytes:26,max_work:100000,max_blocks:1000};
-    let rows=testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(png.slice(41,41+len)),limits),"IDAT");
+    let image = testing::expect_ok(png::decode_straight(png, png::Limits::standard()), "decode PNG");
     // Typst's native-resolution texture samples x / width at integer texels.
     for y in 0..2 {
         for (x,value) in [(0,0),(1,64),(2,128),(3,191)] {
-            for channel in 0..3 {
-                testing::assert_eq(rows.get(y*13+1+3*x+channel),value.to_u8());
-            }
+            let color = image.pixels[y * 4 + x];
+            testing::assert_eq(color.red(), value.to_u8());
+            testing::assert_eq(color.green(), value.to_u8());
+            testing::assert_eq(color.blue(), value.to_u8());
         }
     }
     page.paints[base.fill]=values::Gradient{kind:"radial",..gradient};
@@ -88,12 +86,10 @@ fn transparent_page_retains_straight_alpha_png_channels() -> () {
     let png=testing::expect_ok(render_png(page,1.0),"transparent PNG");
     testing::assert_eq(png.get(25),6);
     testing::assert(!render(page).contains("fill=\"white\""));
-    let len=png.get(36).to_isize();
-    let limits=compress::Limits{max_input_bytes:len,max_output_bytes:34,max_work:100000,max_blocks:1000};
-    let rows=testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(png.slice(41,41+len)),limits),"IDAT");
-    testing::assert_eq(rows.get(1),255);
-    testing::assert_eq(rows.get(4),128);
-    testing::assert_eq(rows.get(8),0);
+    let image = testing::expect_ok(png::decode_straight(png, png::Limits::standard()), "decode PNG");
+    testing::assert_eq(image.pixels[0].red(),255);
+    testing::assert_eq(image.pixels[0].alpha(),128);
+    testing::assert_eq(image.pixels[1].alpha(),0);
 }
 
 #[test]
@@ -111,11 +107,9 @@ fn affine_group_clips_and_repeats_a_transparent_tile() -> () {
     let vector=render(page);
     testing::assert(vector.contains("<clipPath") && vector.contains("<pattern"));
     let png=testing::expect_ok(render_png(page,1.0),"group PNG");
-    let len=png.get(36).to_isize();
-    let limits=compress::Limits{max_input_bytes:len,max_output_bytes:26,max_work:100000,max_blocks:1000};
-    let rows=testing::expect_ok(zlib::decode(bytes::Bytes::from_slice_copy(png.slice(41,41+len)),limits),"IDAT");
+    let image = testing::expect_ok(png::decode_straight(png, png::Limits::standard()), "decode PNG");
     for y in 0..2 {for x in 0..4 {
         let is_red=y==0 && (x==1 || x==3);
-        testing::assert_eq(rows.get(y*13+1+x*3+1),if is_red {0} else {255});
+        testing::assert_eq(image.pixels[y*4+x].green(),if is_red {0} else {255});
     }}
 }
