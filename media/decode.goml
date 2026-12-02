@@ -10,25 +10,32 @@ use std::process;
 use std::num::{TryToInt};
 use std::math;
 
-pub fn raw_image(data: bytes::Bytes, width: isize, height: isize, encoding: string) -> Result[Image,string] {
+fn raw_pixels(data: bytes::Bytes, width: isize, height: isize, encoding: string) -> Result[png::StraightPixels,string] {
     let channels = match encoding { "rgb8" => 3, "rgba8" => 4, "luma8" => 1, "lumaa8" => 2, _ => return Err("expected \"rgb8\", \"rgba8\", \"luma8\", or \"lumaa8\"") };
     let bounds = Rect::new(0,0,width,height).map_err(|e|e.to_string())?;
     if width <= 0 || height <= 0 { return Err("zero-sized images are not allowed") }
     if data.len() != width * height * channels { return Err("pixel dimensions and pixel data do not match") }
-    let pixels: Vec[Rgba8] = Vec::with_capacity(width * height);
+    let pixels: Vec[Nrgba8] = Vec::with_capacity(width * height);
     for i in 0..width * height {
         let p = channels * i;
         let r = data.get(p);
         let g = if channels >= 3 {data.get(p+1)} else {r};
         let b = if channels >= 3 {data.get(p+2)} else {r};
         let a = if channels == 2 || channels == 4 {data.get(p+channels-1)} else {255};
-        pixels.push(Nrgba8::new(r,g,b,a).to_rgba8());
+        pixels.push(Nrgba8::new(r,g,b,a));
     }
-    Image::from_pixels(bounds, pixels).map_err(|e|e.to_string())
+    Ok(png::StraightPixels{bounds,pixels})
+}
+
+pub fn raw_image(data: bytes::Bytes, width: isize, height: isize, encoding: string) -> Result[Image,string] {
+    let raw=raw_pixels(data,width,height,encoding)?;
+    let pixels:Vec[Rgba8]=Vec::with_capacity(raw.pixels.len());
+    for c in raw.pixels {pixels.push(c.to_rgba8());}
+    Image::from_pixels(raw.bounds,pixels).map_err(|e|e.to_string())
 }
 
 pub fn raw_png(data: bytes::Bytes, width:isize,height:isize,encoding:string) -> Result[bytes::Bytes,string] {
-    let image = raw_image(data, width, height, encoding)?;
+    let image = raw_pixels(data, width, height, encoding)?;
     let color = match encoding {
         "rgb8" => png::Encoding::Rgb8,
         "luma8" => png::Encoding::Grayscale8,
@@ -43,7 +50,7 @@ pub fn raw_png(data: bytes::Bytes, width:isize,height:isize,encoding:string) -> 
         filter: if tiny { png::Filter::None } else { png::Filter::Adaptive },
         level: if tiny { 0 } else { 1 },
     };
-    png::encode_with_options(image, png::Limits::standard(), options).map_err(|e| e.to_string())
+    png::encode_straight(image, png::Limits::standard(), options).map_err(|e| e.to_string())
 }
 
 pub fn decode(data: bytes::Bytes, mime: string) -> Result[Image,string] {

@@ -3,6 +3,7 @@ package svg;
 use module::layout;
 use module::media;
 use ecosystem::image::{Image,Rect};
+use ecosystem::image::png;
 use ecosystem::color::{Rgba8};
 use module::svgscene;
 use module::fonts;
@@ -58,6 +59,11 @@ impl Canvas {
             let info=media::identify(data)?;
             let (width,height)=texture_size(info.width/info.height,item.width,item.height,scale)?;
             match raster_svg_with(data,width,height,item.families) {Ok(img)=>img,Err(_)=>media::render_svg(data,width,height)?}
+        } else if mime=="image/png" {
+            let raw=png::decode_straight(data,png::Limits::standard()).map_err(|e|e.to_string())?;
+            let aspect=raw.bounds.width().to_f64()/raw.bounds.height().to_f64();
+            let (width,height)=texture_size(aspect,item.width,item.height,scale)?;
+            resize_straight(raw,width,height,item.scaling=="pixelated")?
         } else {
             let raw=media::decode(data,mime)?;
             let aspect=raw.bounds().width().to_f64()/raw.bounds().height().to_f64();
