@@ -8,7 +8,7 @@ fn fixed_glyph(s: Style, value: string, id: isize, size: f64) -> Formula {
     let (advance,a,d) = s.font.dimensions(id);
     let offset = if s.font.extended(id) {0.0} else {s.font.italics(id)};
     let width = (advance+offset)*size;
-    let item = Item {glyph:id,kind:"text",text:value,x:0.0,y:0.0,width,height:(a+d)*size,size};
+    let item = Item {raw:None,glyph:id,kind:"text",text:value,x:0.0,y:0.0,width,height:(a+d)*size,size};
     Formula {base:None,width,ascent:a*size,descent:d*size,items:Vec::from_array([item])}
 }
 

@@ -100,7 +100,7 @@ fn numeric_text(value:string)->bool {
 fn node_class(src: string,n: parser::Node,f: Formula) -> string {
     let name=lexeme(src,n);
     if n.kind=="MathFrac" || n.kind=="MathRoot" {return "n"}
-    if n.kind=="MathNumber" {return "n"}
+    if n.kind=="MathNumber" || n.kind=="FuncCall" && n.children.len()==2 && lexeme(src,n.children[0])=="raw" {return "n"}
     if n.kind == "Str" {
         let lines = text_lines(parser::unquote(name));
         return if lines.len() == 1 && !numeric_text(lines[0]) { "a" } else { "n" }
@@ -238,7 +238,7 @@ fn collect_rows(src: string, nodes: Vec[parser::Node], s: Style, strip_breaks: b
             pending = Some(maximum(pending.unwrap_or(thin), thin));
         }
         if let Some(w) = pending { gap = w; pending = None; }
-        let text=n.kind=="Str" && c=="a";
+        let text=n.kind=="Str" && c=="a" || n.kind=="FuncCall" && n.children.len()==2 && lexeme(src,n.children[0])=="raw";
         if previous!="" && had_space && gap==0.0 && (previous=="f" || c=="f" || previous_text || text) {
             let id=s.font.face.glyph_id(32);
             let (w,a,d)=s.font.dimensions(id);

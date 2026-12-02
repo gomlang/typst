@@ -208,6 +208,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     for x in vertical {
         out.items.push(
             Item {
+                raw: None,
                 kind: "augmentation-line",
                 glyph: 0,
                 text: color,
@@ -222,6 +223,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     for y in horizontal {
         out.items.push(
             Item {
+                raw: None,
                 kind: "augmentation-line",
                 glyph: 0,
                 text: color,

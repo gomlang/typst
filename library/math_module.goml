@@ -32,13 +32,21 @@ pub fn math_element_name(name: string) -> bool {
         )
 }
 
-fn math_content_value(v: Value) -> Value {
+pub fn math_content_value(v: Value) -> Value {
+    if let Some(text) = values::display_text(v) {
+        return Value::Content(Vec::from_array([values::text_element(text)]))
+    }
     match v {
         Value::Content(_) => v,
         Value::Symbol(sym) => Value::Content(Vec::from_array([values::symbol_element(sym.text)])),
         Value::None => Value::Content(Vec::new()),
-        Value::Str(text) => Value::Content(Vec::from_array([values::text_element(text)])),
-        _ => Value::Content(Vec::from_array([values::text_element(values::repr(v))])),
+        Value::Module(module) => Value::Content(module.get().body),
+        _ => {
+            let source = values::repr(v);
+            let fields = Vec::from_array([Entry { key: "text", value: Value::Str(source) },
+                Entry { key: "lang", value: Value::Str("typc") }, Entry { key: "block", value: Value::Bool(false) }]);
+            Value::Content(Vec::from_array([Element { name: "raw", text: source, fields, children: Vec::new() }]))
+        },
     }
 }
 
@@ -168,6 +176,10 @@ pub fn math_source(v: Value) -> string {
                     parts.push("&");
                 } else if item.name == "equation" || math_element_name(item.name) {
                     parts.push(item.text);
+                } else if item.name == "raw" {
+                    let lang = values::lookup(item.fields, "lang").unwrap_or(Value::None);
+                    parts.push("#raw(" + values::repr(Value::Str(item.text))
+                        + (if let Value::Str(_) = lang { ", lang: " + values::repr(lang) } else { "" }) + ")");
                 } else if item.name == "h" {
                     parts.push(spacing_source(item));
                 } else if item.name == "symbol" {
@@ -195,7 +207,7 @@ pub fn math_source(v: Value) -> string {
                 parts.join("")
             }
         },
-        _ => values::repr(Value::Str(values::repr(v))),
+        _ => math_source(math_content_value(v)),
     }
 }
 
@@ -248,7 +260,8 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
             if name == "mat" {
                 let cells = Vec::new();
                 for cell in row {
-                    cells.push(math_source(cell));
+                    let source = math_source(cell);
+                    cells.push(if source == "" { "\"\"" } else { source });
                 }
                 rows.push(cells.join(", "));
                 continue;
@@ -257,7 +270,8 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
         parts.push(math_source(arg));
     }
     if rows.len() > 0 {
-        parts.push(rows.join("; "));
+        // A semicolon adjacent to embedded code terminates the code expression.
+        parts.push(rows.join(" ; "));
     }
     let source = name + "(" + parts.join(", ") + ")";
     let arg_content = |i: isize| math_content_value(args[i]);

@@ -1,8 +1,10 @@
 package math;
 use std::num::{ToFloat};
 use module::fonts;
+use module::rawcode;
 
 pub struct Item {
+    pub raw: Option[rawcode::Run],
     pub glyph: isize,
     pub kind: string,
     pub text: string,
@@ -40,8 +42,7 @@ fn maximum(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 fn place(target: Formula, child: Formula, x: f64, y: f64) -> Formula {
     let base=if target.items.is_empty() && x==0.0 && y==0.0 {child.base} else {None};
     for item in child.items {
-        target.items.push(Item {glyph:item.glyph,kind:item.kind, text:item.text, x:x+item.x, y:y+item.y,
-            width:item.width, height:item.height, size:item.size});
+        target.items.push(Item { x: x + item.x, y: y + item.y, ..item });
     }
     Formula {
         base,
@@ -57,7 +58,7 @@ fn with_width(frame: Formula, width: f64) -> Formula {
 }
 
 fn rule(width: f64, thickness: f64) -> Formula {
-    let item = Item {glyph:0,kind:"rule", text:"", x:0.0, y:0.0, width, height:thickness, size:0.0};
+    let item = Item {raw:None,glyph:0,kind:"rule", text:"", x:0.0, y:0.0, width, height:thickness, size:0.0};
     Formula {base:None,width, ascent:0.0, descent:thickness, items:Vec::from_array([item])}
 }
 
@@ -106,6 +107,22 @@ fn word(s: Style, value: string, size: f64) -> Formula {
         x += glyph.advance;
     }
     text_frame(with_width(out,x))
+}
+
+fn raw_frame(s: Style, value: string, lang: string) -> Formula {
+    let size = 0.8 * points(s);
+    let face = s.book.face(false, false, true);
+    let mut frame = Formula { ascent: face.cap_height() * size, ..empty() };
+    for run in rawcode::pieces(value, lang, Vec::new(), "", true, 2) {
+        let mut width = 0.0;
+        for glyph in s.book.shape_with(Vec::new(), run.text, size, run.bold, run.italic, true, false) {
+            width += glyph.advance;
+        }
+        frame.items.push(Item { kind: "raw", raw: Some(run), text: run.text, glyph: 0,
+            x: frame.width, y: 0.0, width, height: frame.ascent, size });
+        frame = with_width(frame, frame.width + width);
+    }
+    frame
 }
 
 fn fraction(num: Formula, den: Formula, s: Style, bar: bool) -> Formula {

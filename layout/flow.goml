@@ -365,6 +365,12 @@ impl Flow {
                                 },
                             );
                         } else {
+                            let raw = glyph.raw;
+                            let (bold, italic, fill) = match raw {
+                                Some(run) => (item.style.bold || run.bold, item.style.italic || run.italic,
+                                    if run.fill == "" { item.style.fill } else { run.fill }),
+                                None => (item.style.bold, item.style.italic, item.style.fill),
+                            };
                             page.runs.push(
                                 TextRun {
                                     attrs: item.style.attrs,
@@ -374,7 +380,7 @@ impl Flow {
                                     semantic: item.style.semantic,
                                     language_tag: language_tag(item.style),
                                     artifact: item.style.artifact,
-                                    families: item.style.families,
+                                    families: if raw.is_some() { Vec::new() } else { item.style.families },
                                     source_start: item.style.source_start,
                                     source_end: item.style.source_end,
                                     text: glyph.text,
@@ -382,10 +388,10 @@ impl Flow {
                                     y: baseline + glyph.y,
                                     width: glyph.width,
                                     size: glyph.size,
-                                    bold: item.style.bold,
-                                    italic: item.style.italic,
-                                    mono: false,
-                                    math: true,
+                                    bold,
+                                    italic,
+                                    mono: raw.is_some(),
+                                    math: raw.is_none(),
                                     math_glyph: glyph.glyph,
                                     rtl: false,
                                     link: item.style.link,
@@ -393,7 +399,7 @@ impl Flow {
                                     location_link: item.style.location_link,
                                     link_position: item.style.link_position,
                                     link_alt: item.style.link_alt,
-                                    fill: item.style.fill,
+                                    fill,
                                 },
                             );
                         }

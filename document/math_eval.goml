@@ -105,25 +105,7 @@ fn equation_node(vm: eval::Vm, source: string, n: Node) -> Result[Content, eval:
 }
 
 fn math_elements(v: Value) -> Vec[Element] {
-    if let Some(text) = values::display_text(v) { return Vec::from_array([values::text_element(text)]) }
-    match v {
-        Value::Module(m) => m.get().body,
-        Value::Content(items) => items,
-        Value::Symbol(sym) => Vec::from_array([values::symbol_element(sym.text)]),
-        Value::None => Vec::new(),
-        _ => Vec::from_array(
-            [
-                Element {
-                    name: "raw",
-                    text: values::repr(v),
-                    fields: Vec::from_array(
-                        [Entry { key: "text", value: Value::Str(values::repr(v)) }],
-                    ),
-                    children: Vec::new(),
-                },
-            ],
-        ),
-    }
+    match library::math_content_value(v) { Value::Content(items) => items, _ => Vec::new() }
 }
 
 fn math_punctuation(k: string) -> bool {

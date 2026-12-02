@@ -211,6 +211,13 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
             n.children[1],
             s,
         ),
+        "FuncCall" if n.children.len() == 2 && lexeme(src, n.children[0]) == "raw" => {
+            let group = n.children[1];
+            for arg in group.children {
+                if arg.kind == "Str" { return raw_frame(s, parser::unquote(lexeme(src, arg)), named_text(src, group, "lang", "")) }
+            }
+            empty()
+        },
         "FuncCall" if n.children.len() == 2 && lexeme(src, n.children[0]) == "h" => {
             let group = n.children[1];
             for arg in group.children {

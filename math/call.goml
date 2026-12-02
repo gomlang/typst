@@ -456,6 +456,7 @@ fn cancelled(body: Formula, src: string, group: parser::Node, s: Style) -> Formu
         };
         items.push(
             Item {
+                raw: None,
                 kind: "line",
                 glyph: 0,
                 text: paint,
