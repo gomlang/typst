@@ -147,17 +147,18 @@ fn decorate_page(
         } else {
             page.width
         };
-        let child = flow_in(canvas(width, 1e100), book);
+        let child = flow_in(canvas(width, if marginal {1e100} else {page.height}), book);
         let pos = if auto_number != "" && attr(node, "page." + field, "auto") == "auto" {
             align
         } else if marginal {
             "start"
         } else {
-            "center"
+            "center + horizon"
         };
         for b in document::paragraphs(nodes) {
             block(child, resolve_paints(b, paints), s, Paragraph { align: pos, ..p }, 0.0);
         }
+        if !marginal { finish_vspace(child); }
         let h = child.extent_y.get();
         let x = if marginal {
             g.left + offset
@@ -175,7 +176,7 @@ fn decorate_page(
                     g.bottom,
                     0.3 * g.bottom,
                 ),
-            _ => (page.height - h) * 0.5,
+            _ => 0.0,
         };
         if marginal {
             if let Some(formats) = placements {
