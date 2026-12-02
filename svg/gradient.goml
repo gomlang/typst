@@ -23,8 +23,9 @@ fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text
 struct RasterGradient { gradient:values::Gradient,ramp:paintgradient::Ramp,x:f64,y:f64,on_text:bool }
 
 fn gradient_extent(length:f64,scale:f64)->f64 {
-    let size=math::ceil(length.to_f32().to_f64()*scale);
-    if size<1.0 {1.0} else {size}
+    let size=math::ceil((length.to_f32()*scale.to_f32()).to_f64());
+    let minimum=math::ceil(scale);
+    if size<minimum {minimum} else {size}
 }
 
 fn texel(center:f64,origin:f64,size:f64)->f64 {
@@ -38,7 +39,7 @@ fn raster_gradient(page:layout::Page,key:string,bounds:paintgradient::Area,on_te
     let x=box.x*scale;
     let y=box.y*scale;
     let target=if on_text {box} else {area(0.0,0.0,gradient_extent(box.width,scale),gradient_extent(box.height,scale))};
-    Some(RasterGradient{gradient,ramp:paintgradient::Ramp::new(gradient,target),x,y,on_text})
+    Some(RasterGradient{gradient,ramp:paintgradient::Ramp::geometry(gradient,target),x,y,on_text})
 }
 
 struct Brush { tile:Option[TileInk],solid:Paint, ramp:Option[RasterGradient], scale:f64 }
@@ -62,7 +63,8 @@ impl Brush {
         let (x,y)=if r.on_text {((px-0.5)/self.scale,(py-0.5)/self.scale)} else {
             (texel(px,r.x,ramp.area.width),texel(py,r.y,ramp.area.height))
         };
-        let (a,b,c,d)=ramp.sample(ramp.position(x,y));
+        let Ok(color)=values::gradient_sample(r.gradient,ramp.position(x,y)) else {return self.solid};
+        let Ok((a,b,c,d))=values::color_to_srgb_floats(color) else {return self.solid};
         let channel=|v:f64|clamp_coordinate(v*255.0+0.5,255).to_u8();
         Paint{red:channel(a),green:channel(b),blue:channel(c),alpha:channel(d)}
     }

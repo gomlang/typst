@@ -29,12 +29,16 @@ fn stop(t:f64,c:values::Color)->Stop {
 }
 
 impl Ramp {
-    pub fn new(g:values::Gradient,area:Area)->Ramp {
+    pub fn geometry(g:values::Gradient,area:Area)->Ramp {
         let w=if area.width==0.0 {1.0} else {area.width};
         let h=if area.height==0.0 {1.0} else {area.height};
         let dx=math::cos(g.angle);
         let dy=math::sin(g.angle)*h/w;
         let length=math::sqrt(dx*dx+dy*dy);
+        Ramp{gradient:g,area:Area{width:w,height:h,..area},cos:dx/length,sin:dy/length,stops:Vec::new()}
+    }
+
+    pub fn new(g:values::Gradient,area:Area)->Ramp {
         let stops=Vec::new();
         for i in 0..g.stops.len() {
             let b=g.stops[i];
@@ -51,7 +55,7 @@ impl Ramp {
             }
             stops.push(stop(b.offset,b.color));
         }
-        Ramp{gradient:g,area:Area{width:w,height:h,..area},cos:dx/length,sin:dy/length,stops}
+        Ramp{stops,..Ramp::geometry(g,area)}
     }
 
     pub fn direction(self:Ramp)->(f64,f64,f64,f64) {
