@@ -197,16 +197,17 @@ fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool, s
             if child.source_start >= 0 { site.set((child.source_start, child.source_end)); }
             return Err("HTML raw text element cannot have non-text children")
         }
+        for c in child.value.chars() {
+            if !valid_char(c) {
+                if child.source_start >= 0 { site.set((child.source_start, child.source_end)); }
+                return Err(unencodable(c))
+            }
+        }
         buf.write_string(child.value);
     }
     let value = buf.finish();
     if node.tag == "textarea" || node.tag == "title" {
         return write_text(out, value, false)
-    }
-    for c in value.chars() {
-        if !valid_char(c) {
-            return Err(unencodable(c))
-        }
     }
     if let Some(closer) = forbidden_closer(value, node.tag) {
         hints.push("the sequence `" + closer + "` appears in the raw text");

@@ -362,7 +362,17 @@ impl Vm {
         if name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
             || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
             if let Value::Content(elements) = value {
-                for elem in elements { elem.fields.push(self.source_span(node)); }
+                for elem in elements {
+                    elem.fields.push(self.source_span(node));
+                    if elem.name == "html.elem" {
+                        let body = if name == "html.elem" { 1 } else { 0 };
+                        if pos.len() > body {
+                            if let Value::Str(_) = pos[body] {
+                                for child in elem.children { child.fields.push(self.source_span(positional_site(node, body))); }
+                            }
+                        }
+                    }
+                }
             }
         }
         Ok(value)
