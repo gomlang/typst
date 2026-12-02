@@ -1,6 +1,7 @@
 package svg;
 
 use std::testing;
+use std::bytes;
 use ecosystem::image::png;
 use std::text;
 use module::layout;
@@ -112,4 +113,39 @@ fn affine_group_clips_and_repeats_a_transparent_tile() -> () {
         let is_red=y==0 && (x==1 || x==3);
         testing::assert_eq(image.pixels[y*4+x].green(),if is_red {0} else {255});
     }}
+}
+
+#[test]
+fn png_adaptive_filters_match_native_scanline_choices() {
+    let previous = bytes::Bytes::new();
+    let current = bytes::Bytes::new();
+    let zero = bytes::Bytes::new();
+    let mut left = 0;
+    for x in 0..16 {
+        let above = (x * 123 + 77) & 255;
+        let value = (left + above) / 2;
+        for _ in 0..3 {
+            previous.push(above.to_u8());
+            current.push(value.to_u8());
+            zero.push(0);
+        }
+        previous.push(255);
+        current.push(255);
+        zero.push(0);
+        left = value;
+    }
+    let encoded = bytes::Bytes::new();
+    png_filter_row(previous, zero, encoded);
+    png_filter_row(current, previous, encoded);
+    png_filter_row(current, current, encoded);
+    // The Rust PNG encoder selects Up, Average, Up on these three scanlines.
+    let expected = bytes::Bytes::new();
+    expected.push(2);
+    expected.extend_from_slice(previous.as_slice());
+    expected.push(3);
+    expected.extend_from_slice(zero.as_slice());
+    expected.set(65 + 4, 128);
+    expected.push(2);
+    expected.extend_from_slice(zero.as_slice());
+    testing::assert(encoded.as_slice() == expected.as_slice());
 }
