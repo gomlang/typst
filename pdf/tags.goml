@@ -35,8 +35,8 @@ struct Tags {
     ids: HashMap[string, isize],
     lists: HashMap[string, ListTree],
     list_order: Vec[string],
-    tables: HashMap[string, TableTree],
-    table_order: Vec[string],
+    tables: HashMap[Ref[bool], TableTree],
+    table_order: Vec[Ref[bool]],
 }
 
 impl Tags {

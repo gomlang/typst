@@ -27,12 +27,12 @@ struct GridPart {
 impl PageContent {
     fn grid_cell(self: PageContent, tag: layout::CellTag, content: layout::GridContent,
         span: layout::BlockSpan, parent: isize, siblings: text::StringBuilder) {
-        let grid = match self.tags.grids.get(content.group) {
+        let grid = match self.tags.grids.get(tag.table) {
             Some(grid) => grid,
             None => {
                 let tree = GridTree { id: self.writer.reserve(), parent, columns: tag.columns,
                     rows: tag.table_rows, cells: HashMap::new() };
-                self.tags.grids.set(content.group, tree);
+                self.tags.grids.set(tag.table, tree);
                 siblings.write_string(f" {tree.id} 0 R");
                 tree
             },

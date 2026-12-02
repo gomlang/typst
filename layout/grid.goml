@@ -415,8 +415,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let full = span_width(widths,0,widths.len(),gx);
     let offset = if !flow.geometry.fit_width && s.horizontal_align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (s.horizontal_align.contains("right") || (s.rtl && s.horizontal_align.contains("start")) || (!s.rtl && s.horizontal_align.contains("end"))) { basis-full } else { 0.0 };
     let start_x = indent+offset;
-    let grid_group = Ref::new(false);
-    let table_id=f"{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}/{flow.cursor.get()}";
+    let table_id = Ref::new(false);
     let merged=merged_slots(cells,widths.len());
     let explicit:Vec[GridLine]=Vec::new();
     collect_grid_lines(node,cells,Ref::new(0),Ref::new((0,0)),explicit,rows,widths.len());
@@ -492,7 +491,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 let attrs: Option[TextAttributes] = if decorated && first < page.runs.len() {
                     page.runs[first].attrs
                 } else { None };
-                Some(GridContent { group: grid_group, role, attrs, paragraphs })
+                Some(GridContent { role, attrs, paragraphs })
             };
             let cell=CellTag{grid,multiline,frame,table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
                 columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",c.level)};

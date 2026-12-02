@@ -286,13 +286,24 @@ fn empty_page() -> layout::Page {
 }
 
 #[test]
+fn repeated_table_figures_at_one_source_keep_distinct_structure() {
+    let doc = testing::expect_ok(document::compile(
+        "#let t = figure(table([x]), caption: [Caption])\n#for i in range(2) { t; pagebreak(weak: true) }",
+    ), "repeated table figure");
+    let pdf = testing::expect_ok(export(layout::paginate(doc)), "export repeated tables").as_slice();
+    for marker in ["/S /Table /P", "/S /Caption /P", "/S /TR /P"] {
+        testing::assert_eq(bytes::count(pdf, marker.to_bytes().as_slice()).unwrap_or(0), 2);
+    }
+}
+
+#[test]
 fn table_spans_include_empty_cells_and_header_associations() {
     let page = empty_page();
     let tag = layout::CellTag {
         grid: None,
         multiline: false,
         frame: None,
-        table: "one",
+        table: Ref::new(false),
         summary: "Measurements",
         row: 0,
         col: 0,
