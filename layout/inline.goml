@@ -48,6 +48,7 @@ fn glyph_tracking(style: Style) -> f64 {
 
 fn measured(book: fonts::FontBook, value: string, style: Style) -> Inline {
     let glyphs=book.shape_with(style.families,value,style.size,style.bold,style.italic,style.mono,style.level%2==1);
+    let glyphs = apply_script(glyphs, style.attrs, style.size);
     let glyphs = fonts::track_glyphs(glyphs, value, style.level % 2 == 1, glyph_tracking(style));
     let mut width=0.0;
     let mut ascent=0.0;
@@ -207,7 +208,14 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             let shift = dimension(property(node, "baseline", ""), style.size, style.size, offset * style.size);
             let size = dimension(property(node, "size", ""), style.size, style.size, scale * style.size);
             let attrs = TextAttributes { paragraph_language: node.attrs.contains("layout.paragraph-language"), script: Some((-shift, size)), ..style.attrs.unwrap_or(empty_text_attrs()) };
-            style = Style { attrs: Some(attrs), size, shift: style.shift + shift, ..style };
+            let feature = if node.kind == "super" { "sups" } else { "subs" };
+            let text = accessible_text(node);
+            let glyphs = book.shape_with(style.families, text, style.size, style.bold, style.italic, style.mono, style.rtl);
+            style = if property(node, "typographic", "true") != "false" && fonts::typographic_script(glyphs, feature, style.size).is_some() {
+                Style { attrs: Some(TextAttributes { script_feature: feature, ..attrs }), ..style }
+            } else {
+                Style { attrs: Some(TextAttributes { script_feature: "", ..attrs }), size, shift: style.shift + shift, ..style }
+            };
         },
         "strong" => { style = Style {bold:true,semantic:style.semantic + "/Strong",..style}; },
         "term" => { style = Style {bold:true,semantic:if style.list_tag.is_some() {"/Lbl/Strong"} else {style.semantic + "/Strong"},..style}; },

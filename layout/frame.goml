@@ -12,11 +12,12 @@ pub struct TextAttributes {
     pub color: string,
     pub thickness: Option[f64],
     pub background: string,
+    pub script_feature: string,
     pub script: Option[(f64, f64)],
 }
 
 fn empty_text_attrs() -> TextAttributes {
-    TextAttributes { paragraph_language: false, decoration: "", color: "", thickness: None, background: "", script: None }
+    TextAttributes { paragraph_language: false, decoration: "", color: "", thickness: None, background: "", script_feature: "", script: None }
 }
 
 pub struct TextRun {
@@ -52,8 +53,18 @@ impl TextRun {
     pub fn shape(self: TextRun, book: fonts::FontBook) -> Vec[fonts::ShapedGlyph] {
         if self.math { return book.shape_math_with(self.families, self.text, self.size, self.math_glyph) }
         let glyphs = book.shape_with(self.families, self.text, self.size, self.bold, self.italic, self.mono, self.rtl);
+        let glyphs = apply_script(glyphs, self.attrs, self.size);
         fonts::track_glyphs(glyphs, self.text, self.rtl, self.tracking)
     }
+}
+
+fn apply_script(glyphs: Vec[fonts::ShapedGlyph], attrs: Option[TextAttributes], size: f64) -> Vec[fonts::ShapedGlyph] {
+    if let Some(a) = attrs {
+        if a.script_feature != "" {
+            return fonts::typographic_script(glyphs, a.script_feature, size).unwrap_or(glyphs);
+        }
+    }
+    glyphs
 }
 
 pub struct Rule {

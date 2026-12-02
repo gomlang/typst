@@ -217,6 +217,7 @@ fn geometry(node: document::Content) -> Geometry {
 }
 
 struct Style {
+    footnote_base: Option[f64],
     horizontal_align: string,
     attrs: Option[TextAttributes],
     line_numbers: LineNumberStyle,
@@ -269,6 +270,7 @@ struct Style {
 
 fn regular() -> Style {
     Style {
+        footnote_base: None,
         horizontal_align: "start",
         line_numbers: LineNumberStyle { clearance_length: None, function: "", pattern: "none", margin: "start", align: "auto", clearance: "auto", scope: "document" },
         block_above: "auto",

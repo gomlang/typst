@@ -61,15 +61,25 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
     let definition = attr(n, "body", "") == "";
     let target = "footnote/" + id;
     let backlink = "footnote-marker/" + id;
+    // The weak zero-width space before a marker absorbs adjacent whitespace.
+    let mut i = items.len();
+    while i > 0 {
+        i -= 1;
+        match items[i].kind {
+            InlineKind::Space => { let _ = items.remove(i); },
+            InlineKind::Anchor(_) | InlineKind::Note(_) | InlineKind::EmptyLink(_) => {},
+            _ => break,
+        }
+    }
     if definition {
         items.push(control(InlineKind::Anchor(backlink), s, 0.0));
     }
-    let sup = Style { size: 0.6 * s.size, shift: s.shift - 0.4 * s.size, link: "#" + target, link_position: None, ..s };
-    words(book, number, sup, items, false);
-    if !definition {
-        return;
-    }
-    let small = Style { size: 0.85 * s.size, ..s };
+    let label = document::content("text", number, Vec::new(), n.start, n.start);
+    let sup = document::content("super", "", Vec::from_array([label]), n.start, n.start);
+    collect_inline(book, sup, Style { link: "#" + target, link_position: None, ..s }, items);
+    if !definition { return; }
+    let base = s.footnote_base.unwrap_or(s.size);
+    let small = Style { size: 0.85 * base, footnote_base: Some(base), leading_rule: "0.5em", ..s };
     let inset = dimension(
         attr(n, "footnote.entry.indent", "1em"),
         small.size,
@@ -77,13 +87,13 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
         small.size,
     );
     let frame = flow_in(canvas(s.available, 1e100), book);
-    let label = document::content("text", number, Vec::new(), n.start, n.start);
     let back = document::content("link", "", Vec::from_array([label]), n.start, n.start);
     back.attrs.set("dest", "#" + backlink);
     let marker = document::content("super", "", Vec::from_array([back]), n.start, n.start);
     let contents = n.children.copy();
-    contents.insert(0, document::content("space", " ", Vec::new(), n.start, n.start));
+    contents.insert(0, document::content("h", "0.05em", Vec::new(), n.start, n.start));
     contents.insert(0, marker);
+    contents.insert(0, document::content("h", inset.to_string() + "pt", Vec::new(), n.start, n.start));
     let p = Paragraph {
         leading: small.size * 0.5,
         spacing: small.size,
@@ -92,30 +102,33 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
         justify: false,
     };
     for b in document::paragraphs(contents) {
-        block(frame, b, small, p, inset);
+        block(frame, b, small, p, 0.0);
     }
     let result = Page { height: frame.extent_y.get(), ..frame.page.get() };
     result.anchors.push(Anchor { label: target, x: inset, y: 0.0 });
     let note = Note {
         page: result,
-        clearance: dimension(attr(n, "footnote.entry.clearance", "1em"), s.size, s.height, s.size),
-        gap: dimension(attr(n, "footnote.entry.gap", "0.5em"), s.size, s.height, 0.5 * s.size),
+        clearance: dimension(attr(n, "footnote.entry.clearance", "1em"), base, s.height, base),
+        gap: dimension(attr(n, "footnote.entry.gap", "0.5em"), base, s.height, 0.5 * base),
         line: s.available * 0.3,
         thickness: if attr(n, "footnote.entry.separator", "auto") == "none" {
             0.0
         } else {
-            0.05 * s.size
+            0.05 * base
         },
     };
     items.push(
         Inline { kind: InlineKind::Note(note), width: 0.0, ascent: 0.0, descent: 0.0, style: s },
     );
+    for child in frame.notes {
+        items.push(control(InlineKind::Note(child), s, 0.0));
+    }
 }
 
 fn note_space(note: Note, first: bool) -> f64 {
     note.page.height + note.gap
         + (if first {
-            note.clearance + note.thickness
+            note.clearance
         } else {
             0.0
         })
@@ -157,13 +170,12 @@ fn finish_notes(flow: Flow) {
                     Rule {
                         before: page.runs.len(),
                         x: flow.left(),
-                        y,
+                        y: y - 0.5 * n.thickness,
                         width: min_length(n.line, flow.span()),
                         height: n.thickness,
                     },
                 );
             }
-            y += n.thickness;
         }
         y += n.gap;
         let start = page.runs.len();

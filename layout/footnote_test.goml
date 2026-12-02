@@ -1,0 +1,17 @@
+package layout;
+
+use module::document;
+use std::testing;
+
+#[test]
+fn nested_footnote_entries_keep_the_document_size_and_listing_order() {
+    let source = "#set page(width:120pt,height:auto,margin:10pt)\n#set text(size:10pt)\nA #footnote[B #footnote[C]]";
+    let page = paginate(testing::expect_ok(document::compile(source), "nested footnotes"))[0];
+    let bodies: Vec[TextRun] = Vec::new();
+    for run in page.runs { if run.text == "B" || run.text == "C" { bodies.push(run); } }
+    testing::assert_eq(bodies.len(), 2);
+    testing::assert_eq(bodies[0].size, 8.5);
+    testing::assert_eq(bodies[1].size, 8.5);
+    testing::assert_eq(bodies[1].y > bodies[0].y, true);
+    testing::assert_eq(page.rules.len(), 1);
+}

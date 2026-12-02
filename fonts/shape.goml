@@ -23,6 +23,23 @@ impl ShapedGlyph {
     }
 }
 
+// Typographic scripts keep the run's normal size and baseline. Only use a
+// script feature when the selected font can substitute every glyph in the run.
+pub fn typographic_script(glyphs: Vec[ShapedGlyph], feature: string, size: f64) -> Option[Vec[ShapedGlyph]] {
+    let out: Vec[ShapedGlyph] = Vec::new();
+    for item in glyphs {
+        let face = item.face;
+        let script = if let Some((c, _)) = item.text.decode_at(0) { script_for(c.to_u32().to_isize(), "latn") } else { "latn" };
+        let mut glyph = item.glyph;
+        for lookup in feature_lookups(face, "GSUB", script, feature) {
+            glyph = single_substitution(face.data, lookup, glyph);
+        }
+        if glyph == item.glyph { return None; }
+        out.push(ShapedGlyph { glyph, advance: size * face.advance(glyph).to_f64() / face.units.to_f64(), ..item });
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
 fn apply_selector(face: Face, clusters: Vec[Cluster], code: isize, c: char) -> bool {
     if !variation_selector(code) { return false }
     if !clusters.is_empty() {
