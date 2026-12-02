@@ -1460,7 +1460,7 @@ fn paginate_with_floats(
     }
     let line_counter = Ref::new(0);
     for i in 0..flow.pages.len() {
-        flow.pages[i] = finish_floats(flow.pages[i], plan, i, geometry(settings[i]));
+        flow.pages[i] = finish_floats(flow.pages[i], plan, i, geometry(settings[i]), true);
         number_page_lines(doc, i + 1, flow.pages[i], settings[i], book, styled(settings[i], s), p, line_counter);
         flow.pages[i] = decorate_page(
             doc,

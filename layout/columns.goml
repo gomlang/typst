@@ -91,14 +91,24 @@ fn layout_columns(
         fit_height: h >= 1e99,
         ..canvas(w, h),
     };
-    let flow = Flow { balance_target, ..flow_in(g, book) };
-    flow.separator.set(separator);
-    for b in blocks {
-        block(flow, b, s, p, 0.0);
+    let entries: Vec[FloatEntry] = Vec::new();
+    while true {
+        let plan = FloatPlan { entries, seen: Ref::new(0), changed: Ref::new(false) };
+        let flow = Flow { balance_target, floats: Some(plan), ..flow_in(g, book) };
+        flow.reset_region();
+        flow.separator.set(separator);
+        for b in blocks {
+            block(flow, b, s, p, 0.0);
+            if plan.changed.get() { break; }
+        }
+        if !plan.changed.get() {
+            flush_floats(flow);
+            finish_notes(flow);
+            finish_column(flow);
+            return flow;
+        }
     }
-    finish_notes(flow);
-    finish_column(flow);
-    flow
+    flow_in(g, book)
 }
 
 fn column_balance_target(book: fonts::FontBook, blocks: Vec[document::Content], s: Style, p: Paragraph, w: f64, h: f64, count: isize, gutter: f64) -> Option[f64] {
@@ -131,13 +141,18 @@ fn column_frames(book: fonts::FontBook, n: document::Content, s: Style, p: Parag
     f.pages.push(
         Page {
             width: if w >= 1e99 {
-                f.extent_x.get()
+                max_length(f.extent_x.get(), float_width(f))
             } else {
                 w
             },
-            height: f.extent_y.get(),
+            height: max_length(f.extent_y.get(), float_height(f, true)) + float_height(f, false),
             ..f.page.get(),
         },
     );
+    if let Some(plan) = f.floats {
+        for i in 0..f.pages.len() {
+            f.pages[i] = finish_floats(f.pages[i], plan, i, f.geometry, false);
+        }
+    }
     f.pages
 }

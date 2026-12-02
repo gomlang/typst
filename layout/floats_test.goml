@@ -27,3 +27,14 @@ fn parent_float_redistributes_the_current_column_before_paragraph_breaks() {
     testing::assert_eq(runs[1].y, runs[3].y);
     testing::assert_eq(runs[2].x > runs[0].x, true);
 }
+
+#[test]
+fn page_wide_float_in_explicit_columns_reserves_space_in_both_columns() {
+    let source = "#set page(width:120pt,height:120pt,margin:10pt)\n#set text(size:10pt)\n#columns(2,gutter:4pt)[#place(top,scope:\"parent\",float:true,clearance:8pt,rect(width:100%,height:12pt))\nA\n#colbreak()\nB]\nC";
+    let doc = testing::expect_ok(document::compile(source), "compile floats in columns");
+    let page = paginate(doc)[0];
+    testing::assert_eq(page.shapes[0].width, 100.0);
+    testing::assert_eq(page.runs[0].y, page.runs[1].y);
+    testing::assert_eq(page.runs[1].x, 62.0);
+    testing::assert_eq(page.runs[2].y > page.runs[1].y, true);
+}

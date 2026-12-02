@@ -139,7 +139,7 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
     }
 }
 
-fn finish_floats(page: Page, plan: FloatPlan, index: isize, g: Geometry) -> Page {
+fn finish_floats(page: Page, plan: FloatPlan, index: isize, g: Geometry, root_columns: bool) -> Page {
     if plan.entries.is_empty() { return page; }
     let w = page.width - g.left - g.right;
     let h = page.height - g.top - g.bottom;
@@ -173,8 +173,10 @@ fn finish_floats(page: Page, plan: FloatPlan, index: isize, g: Geometry) -> Page
                 let markers = page.line_markers.len();
                 insert_frame(page,e.frame,x,y);
                 for b in e.frame.blocks { page.blocks.push(offset_block(b,x,y,before)); }
-                for i in markers..page.line_markers.len() {
-                    page.line_markers[i] = LineMarker { column: col, ..page.line_markers[i] };
+                if root_columns {
+                    for i in markers..page.line_markers.len() {
+                        page.line_markers[i] = LineMarker { column: col, ..page.line_markers[i] };
+                    }
                 }
                 if e.label != "" { page.anchors.push(Anchor { label:e.label, x, y }); }
                 if e.top { top += e.frame.height + e.clearance; } else { bottom += e.frame.height + e.clearance; }
