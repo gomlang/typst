@@ -35,7 +35,13 @@ impl Canvas {
             let span=right-left;
             for (q,alpha) in [(row-1,255-lower),(row,lower)] {
                 let mask=(alpha*span)>>6;
-                if h {self.hair_pixel(p,q,mask,w,brush);} else {self.hair_pixel(q,p,mask,w,brush);}
+                if h {
+                    self.hair_pixel(p,q,mask,w,brush);
+                } else {
+                    // tiny-skia's vertical span blitter clamps its left tap at x=0.
+                    let x=if ax==bx && q<0 && row==0 {0} else {q};
+                    self.hair_pixel(x,p,mask,w,brush);
+                }
             }
         }
     }
