@@ -360,7 +360,7 @@ impl Vm {
             }
         }
         if name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
-            || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
+            || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
             if let Value::Content(elements) = value {
                 for elem in elements { elem.fields.push(self.source_span(node)); }
             }

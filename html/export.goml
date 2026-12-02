@@ -156,7 +156,25 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
         "list" => element("ul"),
         "enum" => element("ol"),
         "terms" => element("dl"),
-        "link" | "ref" => element("a"),
+        "link" | "ref" => {
+            let anchor = element("a");
+            anchor.attrs.push(("href", href(c, ctx)));
+            if let Some(realize) = ctx.realize_math {
+                if document::has_html_rules(c) {
+                    if ctx.math_depth >= 64 { return Err("maximum show rule depth exceeded") }
+                    let children = c.children.copy();
+                    if children.is_empty() && c.text != "" {
+                        children.push(document::content("text", c.text, Vec::new(), c.start, c.end));
+                    }
+                    let generated = generated_html_element(anchor, children, c);
+                    let shown = realize(c, Vec::from_array([generated]))?;
+                    let nested = Context { math_depth: ctx.math_depth + 1, ..ctx };
+                    for item in shown { append(item, out, nested)?; }
+                    return Ok(())
+                }
+            }
+            anchor
+        },
         "cite" => return cite_nodes(c, out, ctx),
         "bibliography" => bibliography_node(c, ctx)?,
         "outline" => outline_node(c, ctx)?,
@@ -217,7 +235,6 @@ fn append_inner(c: document::Content, out: Vec[Node], ctx: Context) -> Result[()
                         i += 1;
                     }
                 },
-                "link" | "ref" => n.attrs.push(("href", href(c, ctx))),
                 "underline" | "overline" => n.attrs.push(("style", "text-decoration: " + c.kind)),
                 "smallcaps" => n.attrs.push(
                     (
@@ -252,6 +269,10 @@ fn meta(name: string, value: string) -> Node {
 }
 
 pub fn document_tree(doc: document::Document) -> Result[Node, string] {
+    document_tree_spanned(doc, Ref::new((-1, -1)), Vec::new())
+}
+
+fn document_tree_spanned(doc: document::Document, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[Node, string] {
     let locations = document_locations(doc.body);
     let ctx = Context {
         locations,
@@ -278,11 +299,14 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
     for child in body.children {
         if child.tag == "html" || child.tag == "body" {
             if ctx.notes.entries.len() > 0 {
+                site.set(document::source_range(ctx.notes.entries[0].body));
+                hints.push("you can still use footnotes with a custom footnote show rule");
                 return Err(
                     "footnotes are not currently supported in combination with a custom `<html>` or `<body>` element",
                 )
             }
             if body.children.len() != 1 {
+                site.set((child.source_start, child.source_end));
                 return Err("`<" + child.tag + ">` element must be the only element in the document")
             }
             if child.tag == "html" {
@@ -354,5 +378,5 @@ pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
 
 
 pub fn export_spanned(doc: document::Document, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[string, string] {
-    encode_spanned(document_tree(doc)?, pretty, site, hints)
+    encode_spanned(document_tree_spanned(doc, site, hints)?, pretty, site, hints)
 }

@@ -100,7 +100,13 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
         if !opts.ranges.is_empty() {doc.body.attrs.set("pdf.pages","selected");}
         pdf::creation_time_at(doc.body.attrs,snapshot)?;
         outputs.push(opts.output);
-        return write_output(opts.output,pdf::export_document(selected,doc,opts.tagged)?)
+        let site = Ref::new((-1, -1));
+        let data = pdf::export_document_spanned(selected, doc, opts.tagged, site).map_err(|message| {
+            let (start, end) = site.get();
+            if start < 0 { return message }
+            diagnostic(project.main, project.main_source(), eval::diagnostic(start, end, message))
+        })?;
+        return write_output(opts.output, data)
     }
     if selected.len()>1 && !cli::indexable(opts.output) {return Err("cannot export multiple images without a page number template in the output path")}
     for i in 0..selected.len() {
