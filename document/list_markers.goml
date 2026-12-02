@@ -1,0 +1,59 @@
+package document;
+
+use module::eval;
+use module::values;
+use module::values::{Value};
+use std::num;
+
+pub fn enum_numbers(node: Content) -> Vec[isize] {
+    let reverse = node_property(node, "reversed", "false") == "true";
+    let fallback = if reverse { node.children.len() } else { 1 };
+    let mut next = num::parse_int_structured(node_property(node, "start", "")).unwrap_or(fallback);
+    let numbers: Vec[isize] = Vec::new();
+    for child in node.children {
+        let n = num::parse_int_structured(attribute(child, "number", "")).unwrap_or(next);
+        numbers.push(n);
+        next = if reverse { if n > 0 { n - 1 } else { 0 } } else { num::checked_add_int64(n.to_i64(), 1).unwrap_or(n.to_i64()).to_isize() };
+    }
+    numbers
+}
+
+fn prepare_list_markers(vm: eval::Vm, nodes: Vec[Content], depth: isize, parents: Vec[isize],
+                        timeline: Timeline, readings: Vec[Reading], errors: Vec[eval::Error]) -> Result[(), eval::Error] {
+    for node in nodes {
+        let enumeration = node.kind == "enum";
+        if node.kind != "list" && !enumeration {
+            prepare_list_markers(vm, node.children, depth, parents, timeline, readings, errors)?;
+            continue;
+        }
+        let key = if enumeration { "numbering" } else { "marker" };
+        let spec = values::lookup(node.fields, key).unwrap_or(values::lookup(node.fields, node.kind+"."+key).unwrap_or(Value::None));
+        let numbers = if enumeration { enum_numbers(node) } else { Vec::new() };
+        for i in 0..node.children.len() {
+            let item = node.children[i];
+            let path = parents.copy();
+            if enumeration { path.push(numbers[i]); }
+            let argument = if enumeration { numbers[i] } else { depth };
+            let args: Vec[Value] = Vec::new();
+            if enumeration && node_property(node, "full", "false") == "true" {
+                for n in path { args.push(Value::Int(n.to_i64())); }
+            } else { args.push(Value::Int(argument.to_i64())); }
+            let content: Option[Vec[Content]] = match spec {
+                Value::Func(_) | Value::Builtin(_) | Value::Type(_) => {
+                    let value = vm.contextual().styled(node.fields).invoke(span_for(node), spec, args, Vec::new())?;
+                    Some(displayed(value, item.start, item.end))
+                },
+                Value::Array(markers) if !enumeration && !markers.is_empty() => Some(displayed(markers[depth % markers.len()], item.start, item.end)),
+                Value::Content(items) if !enumeration => Some(from_elements(items, item.start, item.end)),
+                _ => None,
+            };
+            if let Some(parts) = content {
+                let location = match values::lookup(item.fields, "__location") { Some(Value::Location(p)) => p, _ => "" };
+                let parts = expand(vm, parts, node.fields, 0, location + "/marker", timeline, readings, errors)?;
+                values::insert_entry(item.fields, "layout.marker-content", Value::Content(to_elements(parts)));
+            }
+            prepare_list_markers(vm, item.children, depth + (if enumeration { 0 } else { 1 }), path, timeline, readings, errors)?;
+        }
+    }
+    Ok(())
+}

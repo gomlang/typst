@@ -114,6 +114,16 @@ fn item_contents(children: Vec[Content]) -> Vec[Content] {
     children
 }
 
+fn matches_list_settings(node: Content, other: Content, prefix: string) -> bool {
+    for (key, value) in node.attrs.entries() {
+        if key.starts_with(prefix) {
+            let Some(found) = other.attrs.get(key) else { return false };
+            if value != found { return false; }
+        }
+    }
+    true
+}
+
 fn collect_list(items: Vec[Content], index: Ref[isize], kind: string) -> Content {
     let children: Vec[Content] = Vec::new();
     let mut tight = true;
@@ -138,9 +148,9 @@ fn collect_list(items: Vec[Content], index: Ref[isize], kind: string) -> Content
             }
             next += 1;
         }
-        if next >= items.len() || list_of(items[next].kind) != kind {
-            break;
-        }
+        if next >= items.len() || list_of(items[next].kind) != kind { break; }
+        let prefix = kind + ".";
+        if !matches_list_settings(entry, items[next], prefix) || !matches_list_settings(items[next], entry, prefix) { break; }
         if loose {
             tight = false;
         }

@@ -3,7 +3,12 @@ package layout;
 use module::document;
 use module::numbering;
 use module::values;
-use std::num;
+struct ListMarkerFrame {
+    frame: Page,
+    baseline: Option[f64],
+    align: string,
+}
+
 
 fn list_item_parts(node: document::Content, item: document::Content) -> Vec[document::Content] {
     let children: Vec[document::Content] = Vec::new();
@@ -34,63 +39,59 @@ fn list_item_parts(node: document::Content, item: document::Content) -> Vec[docu
 
 fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f64) {
     let tight = property(node, "tight", "true") == "true";
-    let reversed = property(node, "reversed", "false") == "true";
-    let mut n = num::parse_int_structured(property(node, "start", "")).unwrap_or(
-        if reversed {
-            node.children.len()
-        } else {
-            1
-        },
-    );
     let pattern = property(node, "numbering", "1.");
     let full = property(node, "full", "false") == "true";
     let single = numbering::pattern_at_depth(pattern, style.enum_parents.len())
         .map(|parts| parts.0 + parts.1.to_string() + parts.2).unwrap_or(pattern);
-    let numbers: Vec[isize] = Vec::new();
+    let numbers = if node.kind == "enum" { document::enum_numbers(node) } else { Vec::new() };
+    let rich: Vec[Option[ListMarkerFrame]] = Vec::new();
+    let align = if node.kind == "enum" { property(node, "number-align", "end") } else { property(node, "marker-align", "end") };
     let markers: Vec[string] = Vec::new();
     let mut width = 0.0;
     let default_marker = ["•", "‣", "–"][style.list_depth % 3];
-    for item in node.children {
-        n = num::parse_int_structured(attr(item, "number", "")).unwrap_or(n);
-        numbers.push(n);
-        let mark = match node.kind {
-            "enum" => {
-                let path = if full { style.enum_parents.copy() } else { Vec::new() };
-                path.push(n);
-                numbering::format(if full { pattern } else { single }, path, false).unwrap_or(f"{n}.")
-            },
-            "list" => match typed_property(node, "marker") {
-                Some(values::Value::Array(markers)) if !markers.is_empty() => {
-                    match markers[style.list_depth % markers.len()] {
-                        values::Value::Content(items) => {
-                            let mut mark = "";
-                            for child in document::from_elements(items, 0, 0) { mark += accessible_text(child); }
-                            mark
-                        },
-                        values::Value::Str(text) => text,
-                        _ => default_marker,
-                    }
-                },
-                _ => property(node, "marker", default_marker),
-            },
-            _ => "",
-        };
-        markers.push(mark);
-        width = max_length(width, measured(flow.book, mark, style).width);
-        if reversed {
-            if n > 0 {
-                n -= 1;
-            }
-        } else {
-            n += 1;
-        }
-    }
     let indent = dimension(property(node, "indent", "0pt"), style.size, flow.span(), 0.0);
     let marker_gap = if node.kind == "terms" {
         0.0
     } else {
         dimension(property(node, "body-indent", "0.5em"), style.size, flow.span(), style.size * 0.5)
     };
+    let available = max_length(0.0, flow.span() - base - indent - marker_gap);
+    let vertical = align.contains("top") || align.contains("horizon") || align.contains("bottom");
+    for i in 0..node.children.len() {
+        let item = node.children[i];
+        let mark = match node.kind {
+            "enum" => {
+                let path = if full { style.enum_parents.copy() } else { Vec::new() };
+                path.push(numbers[i]);
+                numbering::format(if full { pattern } else { single }, path, false).unwrap_or(f"{numbers[i]}.")
+            },
+            "list" => property(node, "marker", default_marker),
+            _ => "",
+        };
+        let parts: Option[Vec[document::Content]] = match values::lookup(item.fields, "layout.marker-content") {
+            Some(values::Value::Content(elements)) => Some(document::from_elements(elements, item.start, item.end)),
+            _ if vertical && mark != "" => Some(Vec::from_array([document::content("text", mark, Vec::new(), item.start, item.end)])),
+            _ => None,
+        };
+        if let Some(parts) = parts {
+            let measure_style = Style { available, height: 1e100, semantic: "/Lbl", rich_marker: None,
+                                        overhang: false, ..style };
+            let local = callback_flow(flow.book, document::paragraphs(parts), measure_style,
+                Paragraph { align: "start", ..p }, 1e100, true);
+            let frame = Page { width: local.extent_x.get(), height: local.extent_y.get(), ..local.page.get() };
+            frame.blocks.clear();
+            width = max_length(width, frame.width);
+            let baseline: Option[f64] = if parts.is_empty() || document::block_node(parts[0]) && parts[0].kind != "par" {
+                None
+            } else { local.first_baseline.get() };
+            rich.push(Some(ListMarkerFrame { frame, baseline, align }));
+            markers.push("");
+            continue;
+        }
+        markers.push(mark);
+        rich.push(None);
+        width = max_length(width, measured(flow.book, mark, style).width);
+    }
     let hanging = if node.kind == "terms" {
         dimension(property(node, "hanging-indent", "2em"), style.size, flow.span(), 2.0 * style.size)
     } else { 0.0 };
@@ -134,12 +135,15 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
         let tag = ListTag {bibliography:false,group,parent,numbering,item:i,paragraphs:!tight || parts.len()>1};
         let parents = style.enum_parents.copy();
         if node.kind == "enum" { parents.push(numbers[i]); }
-        let align = if node.kind == "enum" { property(node, "number-align", "end") }
-            else { property(node, "marker-align", "start") };
-        let spare = width - measured(flow.book, markers[i], style).width;
-        let before = if align.contains("center") { spare * 0.5 }
-            else if align.contains("start") || align.contains("left") { spare } else { 0.0 };
-        let inner = Style {list_tag:Some(tag),enum_parents:parents,marker_gap:marker_gap + before,..base_style};
+        let label_width = rich[i].map(|m| m.frame.width).unwrap_or(measured(flow.book, markers[i], style).width);
+        let spare = width - label_width;
+        let horizontal = if align.contains("center") || align.contains("start") || align.contains("end")
+            || align.contains("left") || align.contains("right") { align } else { style.horizontal_align };
+        let before = if horizontal.contains("center") { spare * 0.5 }
+            else if horizontal.contains("start") || (!style.rtl && horizontal.contains("left")) || (style.rtl && horizontal.contains("right")) { spare }
+            else { 0.0 };
+        let inner = Style { list_tag:Some(tag), enum_parents:parents,
+                            marker_gap:marker_gap + before, rich_marker:rich[i], ..base_style };
         for j in 0..parts.len() {
             let part = parts[j];
             if part.kind == "par" {

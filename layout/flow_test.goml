@@ -576,3 +576,16 @@ fn text_baseline_moves_a_boxed_shape_once() {
     let raised = paginate(shifted)[0].shapes[0];
     testing::assert_eq(raised.y, plain.y + 2.0);
 }
+
+#[test]
+fn custom_list_markers_keep_numbering_and_text_styles() {
+    let source = "#set page(width: 150pt, height: auto, margin: 3pt)\n"
+        + "#set enum(numbering: n => text(red, str(n)), reversed: true)\n+ A\n+ B";
+    let doc = testing::expect_ok(document::compile(source), "enumeration markers");
+    let runs = paginate(doc)[0].runs;
+    testing::assert_eq(runs.len(), 4);
+    testing::assert_eq(runs[0].text, "2");
+    testing::assert_eq(runs[0].fill, "#ff4136");
+    testing::assert_eq(runs[2].text, "1");
+    testing::assert_eq(runs[2].y, runs[3].y);
+}

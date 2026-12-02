@@ -599,7 +599,8 @@ fn paragraph(
     } else {
         collect_inline(flow.book, node, style, items);
     }
-    if items.is_empty() && marker != "" { items.push(measured(flow.book, "", style)); }
+    let rich = if list_marker.is_some() { style.rich_marker } else { None };
+    if items.is_empty() && (marker != "" || rich.is_some()) { items.push(measured(flow.book, "", style)); }
     let (before, after) = split_empty_links(items, node.kind == "par" || node.kind == "link");
     record_block_links(flow.page.get(), before);
     let mut anchors_only = true;
@@ -723,6 +724,21 @@ fn paragraph(
             if flow.pages.len() != old_count { paragraph.set(true); new_span = true; }
         }
         let original = lines[i];
+        let mut marker_y = 0.0;
+        let marker_frame = if i == 0 { rich } else { None };
+        let original = if let Some(label) = marker_frame {
+            let vertical = label.align.contains("top") || label.align.contains("horizon") || label.align.contains("bottom");
+            let baseline: Option[f64] = if vertical { None } else { label.baseline };
+            let dy = baseline.map(|b| max_length(0.0, b - original.ascent)).unwrap_or(0.0);
+            let mut body_height = 0.0;
+            for l in lines { body_height += l.ascent + l.descent; }
+            body_height += (lines.len()-1).to_f64() * p.leading;
+            let extra = max_length(0.0, label.frame.height - body_height - dy);
+            marker_y = if let Some(b) = baseline { max_length(0.0, original.ascent - b) }
+                else if label.align.contains("horizon") { max_length(0.0, body_height - label.frame.height) * 0.5 }
+                else if label.align.contains("bottom") { max_length(0.0, body_height - label.frame.height) } else { 0.0 };
+            Line { ascent: original.ascent + dy, descent: original.descent + extra, ..original }
+        } else { original };
         let number_align = attr(node, "number-align", attr(node, "math.equation.number-align", "end"));
         let number_left = number_align.contains("left") || number_align.contains("start") && !style.rtl
             || !number_align.contains("left") && !number_align.contains("right")
@@ -808,10 +824,16 @@ fn paragraph(
         } else {
             marker
         };
-        if (i == 0 || !equation_regions.is_empty()) && annotation != "" {
+        if let Some(label) = marker_frame {
+            let x = if style.rtl { flow.left() + flow.span() - indent + style.marker_gap }
+                else { flow.left() + indent - style.marker_gap - label.frame.width };
+            insert_frame(page, label.frame, x, flow.cursor.get() + marker_y);
+            flow.extent_x.set(max_length(flow.extent_x.get(), x - flow.geometry.left + label.frame.width));
+        } else if (i == 0 || !equation_regions.is_empty()) && annotation != "" {
             let w = if number != "" { number_width } else { measured(flow.book, annotation, style).width };
             let x = if number == "" {
-                flow.left() + indent - style.marker_gap - w
+                if style.rtl && style.list_tag.is_some() { flow.left() + flow.span() - indent + style.marker_gap }
+                else { flow.left() + indent - style.marker_gap - w }
             } else if number_left {
                 flow.left() + indent
             } else if flow.geometry.fit_width {
@@ -871,7 +893,7 @@ fn paragraph(
         };
         let links = flow.render(
             line,
-            indent + equation_shift
+            (if style.rtl && style.list_tag.is_some() { 0.0 } else { indent }) + equation_shift
                 + (if style.rtl {
                     0.0
                 } else {

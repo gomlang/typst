@@ -181,6 +181,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         let points = Vec::new();
         let configured=collect_configuration(expanded,shell,target,false,Ref::new(false))?;
         let blocks = paragraphs(configured);
+        if target == "paged" { prepare_list_markers(contextual, blocks, 0, Vec::new(), timeline, readings, errors)?; }
         prepare_citations(blocks)?;
 
         let index = RefIndex {
