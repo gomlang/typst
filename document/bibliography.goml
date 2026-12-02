@@ -259,6 +259,8 @@ fn record_cites(node: Content, w: Works, cursor: Ref[isize]) -> Result[(), eval:
 }
 
 fn cite_content(node: Content, key: string, w: Works, i: isize) -> Content {
+    let (start, end) = source_range(node);
+    let node = Content { start, end, ..node };
     let work = values::lookup(w.dictionaries[i], key).unwrap_or(Value::None);
     let override_index = num::parse_int_bits(attribute(node, "citation-style", ""), 10, 64).unwrap_or(
         -1,
