@@ -353,15 +353,20 @@ fn prior_link_requests(node:Content,attrs:HashMap[string,string]) {
     for child in node.children {prior_link_requests(child,attrs);}
 }
 
-fn context_site(n:Content)->parser::Node {
+pub fn source_range(n: Content) -> (isize, isize) {
     if let Some(values::Value::Array(parts))=values::lookup(n.fields,"__source") {
         if parts.len()>=3 {
             if let values::Value::Int(start)=parts[1] {
                 if let values::Value::Int(end)=parts[2] {
-                    return parser::Node{start:start.to_isize(),end:end.to_isize(),..span_for(n)};
+                    return (start.to_isize(), end.to_isize());
                 }
             }
         }
     }
-    span_for(n)
+    (n.start, n.end)
+}
+
+fn context_site(n: Content) -> parser::Node {
+    let (start, end) = source_range(n);
+    parser::Node { start, end, ..span_for(n) }
 }

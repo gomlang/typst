@@ -171,7 +171,7 @@ fn indent(out: text::StringBuilder, level: isize) -> () {
     }
 }
 
-fn forbidden_closer(value: string, tag: string) -> bool {
+fn forbidden_closer(value: string, tag: string) -> Option[string] {
     let lower = value.to_ascii_lowercase();
     let end = value.byte_len() - tag.byte_len();
     for i in 2..end {
@@ -184,16 +184,17 @@ fn forbidden_closer(value: string, tag: string) -> bool {
         }
         let b = value.byte_get(next);
         if b == 9 || b == 10 || b == 12 || b == 13 || b == 32 || b == b'>' || b == b'/' {
-            return true
+            return Some(value.byte_slice(i - 2, next))
         }
     }
-    false
+    None
 }
 
-fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -> Result[(), string] {
+fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[(), string] {
     let buf = text::StringBuilder::new();
     for child in node.children {
         if child.tag != "" {
+            if child.source_start >= 0 { site.set((child.source_start, child.source_end)); }
             return Err("HTML raw text element cannot have non-text children")
         }
         buf.write_string(child.value);
@@ -207,7 +208,8 @@ fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -
             return Err(unencodable(c))
         }
     }
-    if forbidden_closer(value, node.tag) {
+    if let Some(closer) = forbidden_closer(value, node.tag) {
+        hints.push("the sequence `" + closer + "` appears in the raw text");
         return Err("HTML raw text element cannot contain its own closing tag")
     }
     let mime = attr(node, "type");
@@ -228,10 +230,11 @@ fn write_raw(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -
     Ok(())
 }
 
-fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) -> Result[
+fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[
     (),
     string,
 ] {
+    if node.source_start >= 0 { site.set((node.source_start, node.source_end)); }
     if let Some(svg) = node.frame {
         if pretty {
             let lines = svg.replace("><", ">\n<").split("\n");
@@ -288,7 +291,7 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
         return Ok(())
     }
     if node.tag == "script" || node.tag == "style" || node.tag == "textarea" || node.tag == "title" {
-        write_raw(out, node, level, pretty)?;
+        write_raw(out, node, level, pretty, site, hints)?;
     } else {
         let mut nested = false;
         if pretty && pretty_inside(node.tag) {
@@ -305,7 +308,9 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
             if after_block || around {
                 indent(out, level + 1);
             }
-            write_node(out, child, level + 1, nested)?;
+            let parent = site.get();
+            write_node(out, child, level + 1, nested, site, hints)?;
+            site.set(parent);
             after_block = around;
         }
         if nested {
@@ -317,12 +322,16 @@ fn write_node(out: text::StringBuilder, node: Node, level: isize, pretty: bool) 
 }
 
 pub fn encode(root: Node, pretty: bool) -> Result[string, string] {
+    encode_spanned(root, pretty, Ref::new((-1, -1)), Vec::new())
+}
+
+fn encode_spanned(root: Node, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[string, string] {
     let out = text::StringBuilder::new();
     out.write_string("<!DOCTYPE html>");
     if pretty {
         indent(out, 0);
     }
-    write_node(out, root, 0, pretty)?;
+    write_node(out, root, 0, pretty, site, hints)?;
     if pretty {
         out.write_string("\n");
     }

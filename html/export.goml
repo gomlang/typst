@@ -16,7 +16,8 @@ struct Context {
 }
 
 fn located(n: Node, c: document::Content) -> Node {
-    Node { source_start: c.start, source_end: c.end, ..n }
+    let (source_start, source_end) = document::source_range(c);
+    Node { source_start, source_end, ..n }
 }
 
 fn property(c: document::Content, key: string, fallback: string) -> string {
@@ -349,4 +350,9 @@ pub fn document_tree(doc: document::Document) -> Result[Node, string] {
 
 pub fn export(doc: document::Document, pretty: bool) -> Result[string, string] {
     encode(document_tree(doc)?, pretty)
+}
+
+
+pub fn export_spanned(doc: document::Document, pretty: bool, site: Ref[(isize, isize)], hints: Vec[string]) -> Result[string, string] {
+    encode_spanned(document_tree(doc)?, pretty, site, hints)
 }

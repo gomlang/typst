@@ -71,7 +71,16 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     bundle::reject_nested(doc.body)?;
     if opts.format=="html" {
         outputs.push(opts.output);
-        let data=bytes::Bytes::from_string(html::export(doc,pretty)?);
+        let site = Ref::new((-1, -1));
+        let hints = Vec::new();
+        let output = html::export_spanned(doc, pretty, site, hints).map_err(|message| {
+            let (start, end) = site.get();
+            if start < 0 { return message }
+            let failure = eval::diagnostic(start, end, message);
+            for hint in hints { let _ = failure.with_hint(hint); }
+            diagnostic(project.main, project.main_source(), failure)
+        })?;
+        let data = bytes::Bytes::from_string(output);
         write_output(opts.output,data)?;
         if let Some(s)=server {s.publish(Vec::from_array([preview::File{route:"/",data:data,html:true}]));}
         return Ok(())
