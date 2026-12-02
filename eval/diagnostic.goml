@@ -46,6 +46,10 @@ impl Error {
 }
 
 impl Vm {
+    pub fn source_error(self: Vm, node: Node, message: string) -> Error {
+        diagnostic(node.start, node.end, message).located(self.origin, self.sources.get(self.origin).unwrap_or(""))
+    }
+
     pub fn at_origin(self: Vm, name: string) -> Vm {
         Vm { origin: name, ..self }
     }

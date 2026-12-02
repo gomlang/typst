@@ -277,7 +277,11 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
             pending = "";
         }
         for elem in math_elements(value.value) {
-            elems.push(elem);
+            if elem.name == "linebreak" && n.kind == "Math" {
+                let fields = elem.fields.copy();
+                values::insert_entry(fields, "__site.math.cell", vm.source_span(n).value);
+                elems.push(Element { fields, ..elem });
+            } else { elems.push(elem); }
         }
     }
     let cooked = parts.join("");

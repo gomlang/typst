@@ -359,7 +359,8 @@ impl Vm {
                 }
             }
         }
-        if name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
+        if name == "pdf.header-cell" || name == "math.mat" || name == "math.vec" || name == "math.cases"
+            || name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
             || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
             if let Value::Content(elements) = value {
                 for elem in elements {

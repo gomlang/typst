@@ -3,6 +3,7 @@ package document;
 use module::eval;
 use module::fonts;
 use module::library;
+use module::parser::{Node};
 use module::values;
 use module::values::{Value,Entry,Element};
 
@@ -65,6 +66,55 @@ impl MathContext {
         } else { copy.extend(elements); }
     }
 
+    fn site(self: MathContext, span: Option[Value]) -> (eval::Vm, Node) {
+        let fallback = span_for(self.origin);
+        if let Some(Value::Array(parts)) = span {
+            if parts.len() >= 3 {
+                if let (Value::Str(file), Value::Int(start), Value::Int(end)) = (parts[0], parts[1], parts[2]) {
+                    return (self.vm.at_origin(file), Node { start: start.to_isize(), end: end.to_isize(), ..fallback })
+                }
+            }
+        }
+        return (self.vm, fallback)
+    }
+
+    fn table_cell(self: MathContext, value: Value, children: string, fallback: Option[Value]) {
+        let Value::Content(items) = value else { return };
+        for item in items {
+            if item.name == "linebreak" {
+                let span = values::lookup(item.fields, "__site.math.cell");
+                let (vm, node) = self.site(if span.is_some() { span } else { fallback });
+                vm.warn(node, "linebreaks are ignored in " + children,
+                        Vec::from_array(["use commas instead to separate each line"]));
+                return
+            }
+        }
+    }
+
+    fn table(self: MathContext, element: Element) -> Result[(), eval::Error] {
+        let span = values::lookup(element.fields, "__source");
+        if element.name == "mat" {
+            let rows = values::lookup(element.fields, "rows").unwrap_or(Value::None);
+            let augment = values::lookup(element.fields, "augment").unwrap_or(
+                values::lookup(self.styles, "math.mat.augment").unwrap_or(Value::None));
+            if let Err(message) = library::check_matrix_offsets(rows, augment) {
+                let (vm, node) = self.site(span);
+                return Err(vm.source_error(node, message))
+            }
+            if let Value::Array(matrix) = rows {
+                for row in matrix {
+                    if let Value::Array(cells) = row {
+                        for cell in cells { self.table_cell(cell, "cells", span); }
+                    }
+                }
+            }
+        } else if let Some(Value::Array(cells)) = values::lookup(element.fields, "children") {
+            let kind = if element.name == "vec" { "elements" } else { "branches" };
+            for cell in cells { self.table_cell(cell, kind, span); }
+        }
+        Ok(())
+    }
+
     fn value(self:MathContext,v:Value,path:string)->Result[(Value,bool),eval::Error] {
         let mut changed=false;
         if let Value::Array(items)=v {
@@ -80,10 +130,8 @@ impl MathContext {
             for i in 0..items.len(){
                 let element=items[i];
                 let p=child_path(path,i);
-                if element.name=="mat" {
-                    let rows=values::lookup(element.fields,"rows").unwrap_or(Value::None);
-                    let augment=values::lookup(element.fields,"augment").unwrap_or(values::lookup(self.styles,"math.mat.augment").unwrap_or(Value::None));
-                    library::check_matrix_offsets(rows,augment).map_err(|s| at(self.origin,s))?;
+                if element.name == "mat" || element.name == "vec" || element.name == "cases" {
+                    self.table(element)?;
                 }
                 if element.name=="context" || element.name=="layout" || element.name=="show.transform" || element.name=="counter.display" {
                     let nodes=from_elements(Vec::from_array([element]),self.origin.start,self.origin.end);
