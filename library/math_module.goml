@@ -46,13 +46,14 @@ fn symbol_module(namespace: string) -> Value {
         };
         fields.push(Entry { key, value });
     }
-    let module = values::builtin_module(if namespace == "" { "sym" } else { namespace }, fields);
-    if namespace == "" {
-        if let Value::Module(m) = module {
-            m.get().deprecations.set("spacebar", "`spacebar` is deprecated, use `keyboard.space` instead");
-        }
-    }
-    module
+    values::builtin_module(
+        if namespace == "" {
+            "sym"
+        } else {
+            namespace
+        },
+        fields,
+    )
 }
 
 pub fn math_binding(name: string) -> Option[Value] {
@@ -86,16 +87,30 @@ fn math_module() -> Value {
     for entry in sym.get().fields {
         fields.push(entry);
     }
-    let module = values::builtin_module("math", fields);
-    if let Value::Module(m) = module {
-        for (key, message) in sym.get().deprecations.entries() { m.get().deprecations.set(key, message); }
+    values::builtin_module("math", fields)
+}
+
+// Math arguments are reparsed before layout. Retain every significant digit
+// until the target format rounds the resolved size.
+fn math_length(ratio: f64, pt: f64, em: f64) -> string {
+    let parts = Vec::new();
+    for (v, unit) in [(ratio * 100.0, "%"), (pt, "pt"), (em, "em")] {
+        if v == 0.0 { continue }
+        let magnitude = if v < 0.0 { -v } else { v };
+        let digits = std::num::format_float64_shortest(magnitude, std::num::FloatNotation::Fixed, 1024).unwrap_or(magnitude.to_string());
+        let sign = if parts.is_empty() { if v < 0.0 { "-" } else { "" } }
+            else if v < 0.0 { " - " } else { " + " };
+        parts.push(sign + digits + unit);
     }
-    module
+    if parts.is_empty() { "0pt" } else if parts.len() == 1 { parts[0] }
+    else { "(" + parts.join("") + ")" }
 }
 
 pub fn math_argument_source(value: Value) -> string {
     match value {
         Value::Symbol(sym) => values::repr(Value::Str(sym.text)),
+        Value::Length(pt, em) => math_length(0.0, pt, em),
+        Value::Relative(ratio, pt, em) => math_length(ratio, pt, em),
         Value::Stroke(_) => {
             let source = values::repr(value);
             if source.contains(" + ") { "(" + source + ")" } else { source }
@@ -116,16 +131,7 @@ pub fn math_argument_source(value: Value) -> string {
 // math source. Display representations of lengths are rounded.
 fn spacing_source(elem: Element) -> string {
     let value = values::lookup(elem.fields, "amount").unwrap_or(Value::None);
-    let amount = match value {
-        Value::Length(pt, em) => {
-            let coeff = |n: f64| std::num::format_float64_shortest(n, std::num::FloatNotation::Fixed, 1024).unwrap_or(n.to_string());
-            if em == 0.0 { coeff(pt) + "pt" }
-            else if pt == 0.0 { coeff(em) + "em" }
-            else if em < 0.0 { coeff(pt) + "pt - " + coeff(-em) + "em" }
-            else { coeff(pt) + "pt + " + coeff(em) + "em" }
-        },
-        _ => values::repr(value),
-    };
+    let amount = math_argument_source(value);
     let weak = match values::lookup(elem.fields, "weak") {
         Some(Value::Bool(v)) => ", weak: " + v.to_string(),
         _ => "",
@@ -152,7 +158,12 @@ pub fn math_source(v: Value) -> string {
                 } else if item.name == "h" {
                     parts.push(spacing_source(item));
                 } else if item.name == "symbol" {
-                    parts.push(item.text);
+                    let glyph = item.text;
+                    // These characters form syntax or shorthands when reparsed.
+                    if glyph.char_count() == 1 && "()[]{},;#^_/$*".contains(glyph) {
+                        let code = glyph.get(0).to_u32().to_i64();
+                        parts.push("\\u{" + std::num::format_int(code, 16).unwrap_or("") + "}");
+                    } else { parts.push(glyph); }
                 } else if item.name == "space" {
                     parts.push(" ");
                 } else if item.name == "linebreak" {
@@ -214,7 +225,9 @@ fn math_builtin(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Val
     arity(args, min, max)?;
     let parts = Vec::new();
     for entry in named {
-        parts.push(entry.key + ": #" + math_argument_source(entry.value));
+        let source = if let Value::Content(_) = entry.value { math_source(entry.value) }
+            else { "#" + math_argument_source(entry.value) };
+        parts.push(entry.key + ": " + source);
     }
     let rows = Vec::new();
     for arg in args {

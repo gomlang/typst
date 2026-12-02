@@ -25,6 +25,9 @@ pub fn math_body_text(value:Value)->string {
 pub fn math_rebuilt_source(old:Element,updated:Element)->string {
     let mut name=updated.name;
     if name.starts_with("math.") {name=name.byte_slice(5,name.byte_len());}
+    if name == "context-result" {
+        return "lr(/*context*/" + math_body_text(values::lookup(updated.fields, "body").unwrap_or(Value::None)) + ")"
+    }
     if name=="equation" {
         return math_body_text(values::lookup(updated.fields,"body").unwrap_or(Value::Content(updated.children)))
     }

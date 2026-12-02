@@ -106,7 +106,7 @@ fn fence(left: string, inner: Vec[Node], right: string) -> Node {
         }
         row.children.push(end);
     }
-    row
+    if left != "" || right != "" { Node { operator_kind: "f", ..row } } else { row }
 }
 
 fn primes(count: isize) -> Node {
@@ -443,7 +443,8 @@ fn math_call(style: MathStyle, src: string, node: parser::Node) -> Node {
                 _ => "",
             };
             let core = args[1];
-            if core.tag == "mi" || core.tag == "mo" {
+            if core.tag == "mi" || core.tag == "mo"
+                || core.tag == "mtext" && core.children.len() == 1 && core.children[0].value.char_count() == 1 {
                 let tag = if kind == "a" || kind == "n" {
                     "mi"
                 } else {
@@ -608,7 +609,7 @@ fn math_component_inner(style: MathStyle, src: string, n: parser::Node) -> Node 
                 math_fragment_node(style, src, n.children[1]),
         "FuncCall" if src.byte_slice(n.children[0].start, n.children[0].end) == "h" => horizontal_space(style, src, n.children[1]),
         "Str" => math_text(style, raw),
-        "Escape" => symbol_node(style, math_escape(raw)),
+        "Escape" => symbol_node(style, raw),
         _ => match raw {
             "dif" => token("mo", "d"),
             "Dif" => token("mo", "D"),

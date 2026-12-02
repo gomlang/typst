@@ -4,6 +4,7 @@ use module::eval;
 use module::library;
 use module::parser::{Node};
 use module::symbols;
+use module::syntax;
 use module::values;
 use module::values::{Value, Element, Entry};
 
@@ -140,7 +141,13 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
         let first = text.split(".")[0];
         return Ok(
             if eval::local_binding(vm, first).is_some() {
-                math_value(v)
+                let resolved = math_value(v);
+                if let Value::Content(items) = v {
+                    if items.len() == 1 && items[0].name == "equation" {
+                        return Ok(MathValue { source: "lr(/*sequence*/" + resolved.source + ")", ..resolved })
+                    }
+                }
+                resolved
             } else {
                 MathValue { source: text, value: v }
             },
@@ -223,6 +230,14 @@ fn eval_math_node(vm: eval::Vm, src: string, n: Node) -> Result[MathValue, eval:
             math_expr(vm, src, c)?
         };
         parts.push(value.source);
+        if eat_semicolon {
+            let next = syntax::next_token(src, c.end, "math").kind;
+            if next == "LeftParen" || next == "MathOpening" {
+                // Embedded code cannot form an implicit call with the delimiter.
+                // Preserve that boundary when reparsing its evaluated spelling.
+                parts.push("/**/");
+            }
+        }
         if c.kind == "MathPrimes" && n.kind == "MathAttach" {
             fields.push(Entry { key: "tr", value: value.value });
             continue;

@@ -24,7 +24,8 @@ fn expand(
         if vm.target_name()=="bundle" && n.kind=="document" {result.push(detached_member(n));continue;}
         let fields=contextual_fields(n,inherited);
         if n.kind=="equation" {
-            let ctx=MathContext{vm,styles:fields,origin:n,depth,timeline,reads:readings,errors};
+            let level = if attribute(n, "block", "false") == "true" { 0 } else { 1 };
+            let ctx=MathContext{level,vm,styles:fields,origin:n,depth,timeline,reads:readings,errors};
             result.push(expand_equation(ctx,path)?);
             continue;
         }

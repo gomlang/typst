@@ -18,6 +18,16 @@ pub fn attachments_of(src: string, node: parser::Node) -> Option[Attachments] {
     let layers = Vec::new();
     let mut base = node;
     loop {
+        // Reconstructed equation variables are grouped as one math operand.
+        // A single item in that group keeps its attachment slots available.
+        if base.kind == "MathCall" && base.children.len() == 2
+            && lexeme(src, base.children[0]) == "lr" && lexeme(src, base.children[1]).starts_with("(/*sequence*/") {
+            let children = Vec::new();
+            for child in base.children[1].children {
+                if !ignored(child.kind) { children.push(child); }
+            }
+            if children.len() == 1 { base = children[0]; continue }
+        }
         let fields = HashMap::new();
         if base.kind == "MathAttach" && !base.children.is_empty() {
             let mut side = "tr";

@@ -65,7 +65,12 @@ fn measure_at(
             failures,
         ).map_err(|e| e.message)?;
         let next = HashMap::new();
-        let frame = vm.measured_frame(to_elements(realized), styles, width, height, next)?;
+        let measured = styles.copy();
+        if let Some(Value::Float(scale)) = values::lookup(styles, "__math_measure_scale") {
+            let size = values::lookup(styles, "text.size").unwrap_or(Value::Length(11.0, 0.0));
+            if let Value::Length(pt, em) = size { values::insert_entry(measured, "text.size", Value::Length(pt * scale, em * scale)); }
+        }
+        let frame = vm.measured_frame(to_elements(realized), measured, width, height, next)?;
         let mut stable = true;
         for r in observations {
             if r.method == "region-size" && next.get(r.path) != regions.get(r.path) {

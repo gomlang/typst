@@ -1,6 +1,7 @@
 package document;
 
 use module::eval;
+use module::fonts;
 use module::library;
 use module::values;
 use module::values::{Value,Entry,Element};
@@ -8,6 +9,7 @@ use module::values::{Value,Entry,Element};
 // Math arguments such as attachment slots and matrix cells live in typed
 // fields. They share the same contextual scope as ordinary element children.
 struct MathContext {
+    level: isize,
     vm:eval::Vm,
     styles:Vec[Entry],
     origin:Content,
@@ -18,6 +20,51 @@ struct MathContext {
 }
 
 impl MathContext {
+    fn operand(self: MathContext, name: string, key: string) -> MathContext {
+        let part = if name.starts_with("math.") { name.byte_slice(5, name.len()) } else { name };
+        let level = match part {
+            "attach" if key != "base" && " t b tr br tl bl ".contains(" " + key + " ") => if self.level < 2 { 2 } else { 3 },
+            "frac" | "binom" if key == "num" || key == "denom" || key == "upper" || key == "lower" => if self.level < 3 { self.level + 1 } else { 3 },
+            "root" if key == "index" => 3,
+            "display" => 0, "inline" => 1, "script" => 2, "sscript" => 3,
+            _ => self.level,
+        };
+        MathContext { level, ..self }
+    }
+
+    fn context_styles(self: MathContext) -> Vec[Entry] {
+        let fields = self.styles.copy();
+        let families = Vec::new();
+        if attribute(self.origin, "equation.font-override", "false") != "true" {
+            values::insert_entry(fields, "text.font", Value::Str("new computer modern math"));
+        } else { match values::lookup(fields, "text.font") {
+            Some(Value::Str(name)) => families.push(name),
+            Some(Value::Array(items)) => { for item in items { if let Value::Str(name) = item { families.push(name); } } },
+            _ => {},
+        } }
+        if self.level >= 2 {
+            let font = fonts::FontBook::system().math_face_with(families).math();
+            let scale = if self.level == 2 { font.factor(0, 0.7) } else { font.factor(1, 0.5) };
+            values::insert_entry(fields, "__math_measure_scale", Value::Float(scale));
+        }
+        fields
+    }
+
+    fn output(self: MathContext, built: Vec[Content], copy: Vec[Element]) {
+        let elements = Vec::new();
+        let mut anchor = false;
+        for node in built {
+            if node.kind == "context.anchor" { anchor = true; }
+            else { elements.extend(to_elements(Vec::from_array([node]))); }
+        }
+        if anchor && self.vm.target_name() == "html" && !elements.is_empty() {
+            let body = Value::Content(elements);
+            let fields = Vec::from_array([Entry { key: "body", value: body }]);
+            copy.push(Element { name: "math.context-result", text: "lr(/*context*/" + library::math_body_text(body) + ")",
+                fields, children: Vec::new() });
+        } else { copy.extend(elements); }
+    }
+
     fn value(self:MathContext,v:Value,path:string)->Result[(Value,bool),eval::Error] {
         let mut changed=false;
         if let Value::Array(items)=v {
@@ -40,12 +87,8 @@ impl MathContext {
                 }
                 if element.name=="context" || element.name=="layout" || element.name=="show.transform" || element.name=="counter.display" {
                     let nodes=from_elements(Vec::from_array([element]),self.origin.start,self.origin.end);
-                    let built=expand(self.vm,nodes,self.styles,self.depth+1,p,self.timeline,self.reads,self.errors)?;
-                    for out in built {
-                        if out.kind!="context.anchor" {
-                            for item in to_elements(Vec::from_array([out])) {copy.push(item);}
-                        }
-                    }
+                    let built=expand(self.vm,nodes,self.context_styles(),self.depth+1,p,self.timeline,self.reads,self.errors)?;
+                    self.output(built, copy);
                     changed=true;
                     continue;
                 }
@@ -56,12 +99,8 @@ impl MathContext {
                     let replacement=Value::Content(to_elements(shown));
                     if !values::equal(original,replacement) {
                         if self.depth>=64 {return Err(show_recursion(self.origin));}
-                        let built=expand(self.vm,shown,self.styles,self.depth+1,p,self.timeline,self.reads,self.errors)?;
-                        for item in built {
-                            if item.kind!="context.anchor" {
-                                for elem in to_elements(Vec::from_array([item])){copy.push(elem);}
-                            }
-                        }
+                        let built=expand(self.vm,shown,self.context_styles(),self.depth+1,p,self.timeline,self.reads,self.errors)?;
+                        self.output(built, copy);
                         changed=true;
                         continue;
                     }
@@ -69,7 +108,7 @@ impl MathContext {
                 let fields=Vec::new();
                 let mut modified=false;
                 for f in element.fields {
-                    let (value,did)=self.value(f.value,p+"/"+f.key)?;
+                    let (value,did)=self.operand(element.name, f.key).value(f.value,p+"/"+f.key)?;
                     fields.push(Entry{value,..f});
                     modified=modified || did;
                 }

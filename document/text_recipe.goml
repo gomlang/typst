@@ -111,13 +111,13 @@ fn text_recipe(vm: eval::Vm, r: Recipe, run: Vec[Content], out: Vec[Content]) ->
         } else {
             let body = values::lookup(fields, "text").unwrap_or(values::Value::None);
             let text = scalar(body);
-            let item = content(
+            let item = if matched.len() == 1 && matched[0].kind == "symbol" { matched[0] } else { content(
                 "text",
                 text,
                 Vec::new(),
                 matched[0].start,
                 matched[matched.len() - 1].end,
-            );
+            ) };
             for n in transformed(vm, r, Vec::from_array([item]))? {
                 out.push(n);
             }
