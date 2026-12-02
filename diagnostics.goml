@@ -61,6 +61,10 @@ fn message_at(
     start: isize,
     end: isize,
 ) -> string {
+    if start < 0 {
+        if severity == "hint" && !short_diagnostics() { return "  = hint: " + message }
+        return severity + ": " + message
+    }
     let name = display_path(name);
     let (line, col) = lines.byte_to_line_column(start).unwrap_or((0, 0));
     if short_diagnostics() {
@@ -101,7 +105,7 @@ fn diagnostic(name: string, source: string, error: eval::Error) -> string {
     for item in error.secondary {
         parts.push(message_at(name, source, lines, "error", item.message, item.start, item.end));
     }
-    if !error.hints.is_empty() && !short_diagnostics() {
+    if error.start >= 0 && !error.hints.is_empty() && !short_diagnostics() {
         let (line, _) = lines.byte_to_line_column(error.start).unwrap_or((0, 0));
         parts.push(text::repeat(" ", (line + 1).to_string().len()) + " │");
     }
@@ -124,6 +128,20 @@ fn diagnostic(name: string, source: string, error: eval::Error) -> string {
     if !error.trace.is_empty() && !short_diagnostics() { parts.push(""); }
     for related in error.related {parts.push(diagnostic(name,source,related));}
     parts.join("\n")
+}
+
+fn report_pdf_options(project: world::World, node: document::Content) {
+    if document::attribute(node, "pdf.pages", "none") == "none" || document::attribute(node, "pdf.tagged", "auto") != "auto" { return }
+    let start = std::num::parse_int_structured(document::attribute(node, "pdf.source.tagged.start", "")).unwrap_or(-1);
+    let end = std::num::parse_int_structured(document::attribute(node, "pdf.source.tagged.end", "")).unwrap_or(-1);
+    let source = project.main_source();
+    let lines = syntax::Lines::new(source);
+    io::eprintln(message_at(project.main, source, lines, "warning", "exporting a page range disables PDF tagging", start, end));
+    if !short_diagnostics() || diagnostic_ranges() {
+        for hint in ["the resulting PDF will be inaccessible", "set `pdf(tagged: false)` to silence this warning"] {
+            io::eprintln(message_at(project.main, source, lines, "hint", hint, start, end));
+        }
+    }
 }
 
 fn print_error(message: string) {

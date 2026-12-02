@@ -55,7 +55,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     if opts.format=="bundle" {
         if opts.output=="-" {return Err("cannot write bundle to standard output")}
         bundle::configure_pdf(doc,opts);
-        let files=bundle::export(doc,if opts.pretty_explicit {Some(opts.pretty)} else {None},opts.tagged,if opts.ppi_explicit {Some(opts.ppi)} else {None},snapshot).map_err(|e| diagnostic(project.main,project.main_source(),e))?;
+        let files=bundle::export_reporting(doc,if opts.pretty_explicit {Some(opts.pretty)} else {None},opts.tagged,if opts.ppi_explicit {Some(opts.ppi)} else {None},snapshot,|node| report_pdf_options(project, node)).map_err(|e| diagnostic(project.main,project.main_source(),e))?;
         fs::create_dir_all(opts.output).map_err(|e|e.to_string())?;
         let root=fs::canonicalize(opts.output).map_err(|e|e.to_string())?;
         let served=Vec::new();
@@ -98,6 +98,7 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
     }
     if opts.format=="pdf" {
         if !opts.ranges.is_empty() {doc.body.attrs.set("pdf.pages","selected");}
+        report_pdf_options(project, doc.body);
         pdf::creation_time_at(doc.body.attrs,snapshot)?;
         outputs.push(opts.output);
         let site = Ref::new((-1, -1));

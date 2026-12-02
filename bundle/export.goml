@@ -63,6 +63,7 @@ fn export_member(
     snapshot: clock::Clock,
     hints: Vec[string],
     site: Ref[(isize, isize)],
+    report_pdf: (document::Content) -> (),
 ) -> Result[bytes::Bytes, string] {
     if node.kind == "asset" {
         return match values::lookup(node.fields, "data") {
@@ -89,6 +90,7 @@ fn export_member(
     }
     let pages = layout::paginate_checked(doc)?;
     if format == "pdf" {
+        report_pdf(node);
         pdf::creation_time_at(doc.body.attrs, snapshot)?;
         return pdf::export_document_spanned(pages, doc, tagged, site)
     }
@@ -112,6 +114,17 @@ pub fn export(
     tagged: bool,
     ppi: Option[f64],
     snapshot: clock::Clock,
+) -> Result[Vec[File], eval::Error] {
+    export_reporting(doc, pretty, tagged, ppi, snapshot, |_| ())
+}
+
+pub fn export_reporting(
+    doc: document::Document,
+    pretty: Option[bool],
+    tagged: bool,
+    ppi: Option[f64],
+    snapshot: clock::Clock,
+    report_pdf: (document::Content) -> (),
 ) -> Result[Vec[File], eval::Error] {
     let nodes = Vec::new();
     let errors = Vec::new();
@@ -171,7 +184,7 @@ pub fn export(
                 || (format == "auto" && path::extension(name).unwrap_or("") == "html"));
         let hints = Vec::new();
         let site = Ref::new((node.start, node.end));
-        match export_member(node, doc.member_realizers.get(name), name, pretty, tagged, ppi, snapshot, hints, site) {
+        match export_member(node, doc.member_realizers.get(name), name, pretty, tagged, ppi, snapshot, hints, site, report_pdf) {
             Ok(data) => result.push(File { name, html: html_file, data }),
             Err(message) => {
                 let (start, end) = site.get();
