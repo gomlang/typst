@@ -20,7 +20,7 @@ fn statement(k: string) -> bool {
     }
 }
 
-fn add(nodes: Vec[Content], item: Content, styles: Styles) {
+fn add(vm: eval::Vm, nodes: Vec[Content], item: Content, styles: Styles) {
     if item.kind == "label" {
         let mut i = nodes.len();
         while i > 0 {
@@ -28,11 +28,25 @@ fn add(nodes: Vec[Content], item: Content, styles: Styles) {
             match nodes[i].kind {
                 "space" | "parbreak" | "linebreak" | "configuration" => (),
                 _ => {
-                    nodes[i].attrs.set("label", item.text);
-                    break;
+                    let target = nodes[i];
+                    if target.attrs.contains("label") {
+                        let origin = match values::lookup(target.fields, "__source") {
+                            Some(values::Value::Array(parts)) if !parts.is_empty() => match parts[0] {
+                                values::Value::Str(file) => vm.at_origin(file),
+                                _ => vm,
+                            },
+                            _ => vm,
+                        };
+                        origin.warn(context_site(target), "content labelled multiple times",
+                            Vec::from_array(["only the last label is used, the rest are ignored"]));
+                    }
+                    target.attrs.set("label", item.text);
+                    values::insert_entry(target.fields, "label", values::Value::Label(item.text));
+                    return;
                 },
             }
         }
+        vm.warn(span_for(item), "label `<" + item.text + ">` is not attached to anything", Vec::new());
     } else {
         for (k, v) in styles.typed.entries() {
             if values::lookup(item.fields, k).is_none() {
@@ -340,18 +354,18 @@ fn sequence(
                 apply_to_nodes(vm, recipe, body)?
             };
             for item in transformed {
-                add(result, item, outer);
+                add(vm, result, item, outer);
             }
             break;
         } else {
             let items = evaluate_node(vm, source, c, styles)?;
             let mut next = i + 1;
             while next < n.children.len() && (spaces(n.children[next].kind) || n.children[next].kind == "BlockComment") {next += 1;}
-            let group = items.len() > 1 || c.kind == "ContentBlock" && (items.is_empty() || items[0].attrs.contains("label"));
+            let group = items.len() > 1 || c.kind == "ContentBlock" && items.is_empty();
             if group && next < n.children.len() && n.children[next].kind == "Label" {
-                add(result,content("sequence","",items,c.start,c.end),styles);
+                add(vm, result,content("sequence","",items,c.start,c.end),styles);
             } else {
-                for item in items {add(result, item, styles);}
+                for item in items {add(vm, result, item, styles);}
             }
         }
     }
