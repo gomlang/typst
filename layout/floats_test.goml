@@ -14,3 +14,17 @@ fn flush_advances_to_queued_float_before_following_paragraph() {
     testing::assert_eq(pages[0].shapes[0].y, 10.0);
     testing::assert_eq(pages[1].shapes[0].y, 60.0);
 }
+
+#[test]
+fn parent_float_redistributes_the_current_column_before_paragraph_breaks() {
+    let source = "#set page(width:120pt,height:100pt,margin:10pt,columns:2)\n#set text(size:10pt)\n#set place(float:true,clearance:10pt)\n#place(top,scope:\"parent\",rect(width:70pt,height:16pt))\nA \\ B \\ C \\ D\n#place(bottom,scope:\"parent\",rect(width:70pt,height:16pt))";
+    let doc = testing::expect_ok(document::compile(source), "compile page-wide floats");
+    let pages = paginate(doc);
+    testing::assert_eq(pages.len(), 1);
+    let runs = pages[0].runs;
+    testing::assert_eq(runs.len(), 4);
+    testing::assert_eq(runs[0].y, runs[2].y);
+    testing::assert_eq(runs[1].y, runs[3].y);
+    testing::assert_eq(runs[2].x > runs[0].x, true);
+}
+

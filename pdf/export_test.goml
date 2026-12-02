@@ -184,6 +184,7 @@ fn repeated_images_share_program_but_keep_separate_tags() {
     };
     let page = layout::Page {
         line_markers: Vec::new(),
+        link_regions: Vec::new(),
         number: None,
         transparent: false,
         groups: Vec::new(),
