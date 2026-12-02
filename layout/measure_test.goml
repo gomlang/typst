@@ -146,3 +146,15 @@ fn auto_layouter_only_expands_into_a_finite_page_when_alone() {
     testing::assert_eq(separated.len(), 2);
     testing::assert_eq(separated[1].shapes[0].height, 44.0);
 }
+
+#[test]
+fn tags_outside_explicit_pages_follow_the_outer_page_frames() {
+    let source = "#set page(width:120pt,height:40pt,margin:10pt)\n#metadata(none)<a>\n#page[A]\n#metadata(none)<b>\n#page[B]\n#metadata(none)<c>\n#context { assert.eq(locate(<a>).position(), (page:1, x:0pt, y:0pt)); assert.eq(locate(<b>).position(), (page:2, x:0pt, y:0pt)); assert.eq(locate(<c>).position(), (page:2, x:0pt, y:40pt)) }";
+    let _ = testing::expect_ok(compile_geometry(source), "tags before, between and after explicit pages");
+}
+
+#[test]
+fn leading_metadata_in_an_explicit_paragraph_shares_the_text_baseline() {
+    let source = "#par[#metadata(none)<a>A#metadata(none)<b>B]\n#context assert.eq(locate(<a>).position().y, locate(<b>).position().y)";
+    let _ = testing::expect_ok(compile_geometry(source), "explicit paragraph tag baseline");
+}

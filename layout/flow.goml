@@ -66,6 +66,7 @@ struct Flow {
     flexes: Vec[VSpace],
     measure_note: bool,
     breakable_origin: bool,
+    block_anchors: Vec[(string, f64)],
     queued_notes: Vec[Note],
     notes: Vec[Note],
     note_height: Ref[f64],
@@ -570,6 +571,22 @@ fn record_block_links(page: Page, count: isize) {
         caption_group: None, paragraph: None, heading_title: None, cell: None, list: None });
 }
 
+// A transparent block acquires its position when its first child is actually
+// placed. A child can move to a new column or page before producing any frame.
+fn place_block_anchors(flow: Flow, y: f64) {
+    for (label, indent) in flow.block_anchors {
+        flow.page.get().anchors.push(Anchor { label, x: flow.left() + indent, y });
+    }
+    flow.block_anchors.clear();
+}
+
+fn flow_tag(node: document::Content) -> bool {
+    match node.kind {
+        "context.anchor" | "metadata" | "pdf.attach" | "state.update" | "counter.update" | "counter.step" => true,
+        _ => false,
+    }
+}
+
 fn paragraph(
     flow: Flow,
     node: document::Content,
@@ -586,7 +603,17 @@ fn paragraph(
     let equation_regions: Vec[(bool, f64)] = Vec::new();
     let numbered_heading = node.kind == "heading" && node.attrs.contains("number");
     if node.kind == "par" || node.kind == "heading" || node.kind == "item" {
+        let mut leading = node.kind == "par" && attr(node, "__implicit-par", "") == "true";
         for i in 0..node.children.len() {
+            let child = node.children[i];
+            if leading && flow_tag(child) && child.kind != "context.anchor" {
+                let label = attr(child, "label", "");
+                if label != "" {
+                    flow.page.get().anchors.push(Anchor { label, x: flow.left() + indent, y: flow.cursor.get() });
+                }
+                continue;
+            }
+            if !flow_tag(child) { leading = false; }
             let child_style = if numbered_heading && i < 2 {
                 Style { semantic: style.semantic + "/Lbl", ..style }
             } else {
@@ -822,6 +849,7 @@ fn paragraph(
         if flow.used.get() {
             flow.cursor.set(flow.cursor.get() + gap);
         }
+        if i == 0 { place_block_anchors(flow, flow.cursor.get()); }
         if i == 0 && attr(node, "label", attr(node, "outline-id", "")) != "" {
             page.anchors.push(
                 Anchor {
@@ -1008,6 +1036,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             place_frame(flow,line,style,p,indent,inline_line(line,style));
         },
         "v" => {
+            place_block_anchors(flow, flow.cursor.get());
             let spec = property(node, "amount", node.text);
             let amount = stored_dimension(values::lookup(node.fields, "amount"), style.size,
                 flow.region_height, dimension(spec, style.size, flow.region_height, 0.0));
@@ -1283,8 +1312,13 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             let children = document::paragraphs(node.children);
             let region = Flow { breakable_origin: flow.breakable_origin || node.kind == "block",
                 expand_y: flow.expand_y && children.len() == 1 && node.kind != "block", ..flow };
+            let label = if node.kind == "block" { attr(node, "label", "") } else { "" };
+            if label != "" { flow.block_anchors.push((label, indent)); }
             for child in children {
                 block(region, child, style, p, indent);
+            }
+            if label != "" && !flow.block_anchors.is_empty() {
+                place_block_anchors(flow, flow.cursor.get());
             }
         },
         "par" => {
@@ -1341,6 +1375,7 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         flexes: Vec::new(),
         measure_note: false,
         breakable_origin: false,
+        block_anchors: Vec::new(),
         queued_notes: Vec::new(),
         notes: Vec::new(),
         note_height: Ref::new(0.0),
@@ -1416,6 +1451,36 @@ fn page_balance_target(root: document::Content, start: isize, source: document::
     column_balance_target(book, blocks, s, p, g.width - g.left - g.right, limit, g.columns, g.gutter)
 }
 
+// A run consisting solely of tags between pagebreaks does not produce a
+// page. Its tags belong to the outer page frame, outside the margins.
+fn detached_page_tags(nodes: Vec[document::Content]) -> HashMap[isize, bool] {
+    let indices = HashMap::new();
+    let mut staged = true;
+    let mut i = 0;
+    while i < nodes.len() {
+        if nodes[i].kind == "page" {
+            staged = false;
+            i += 1;
+            continue;
+        }
+        if nodes[i].kind == "pagebreak" {
+            staged = staged || attr(nodes[i], "weak", "false") != "true";
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut tags = true;
+        while i < nodes.len() && nodes[i].kind != "pagebreak" && nodes[i].kind != "page" {
+            if !flow_tag(nodes[i]) { tags = false; }
+            i += 1;
+        }
+        if tags && !(staged && i == nodes.len()) {
+            for j in start..i { indices.set(j, true); }
+        } else { staged = false; }
+    }
+    return indices
+}
+
 fn paginate_document(
     doc: document::Document,
     placements: Option[HashMap[string, string]],
@@ -1475,8 +1540,18 @@ fn paginate_with_floats(
     let settings: Vec[document::Content] = Vec::new();
     let mut explicit = false;
     let mut trailing_weak = false;
+    let detached = detached_page_tags(doc.body.children);
+    let page_anchors: Vec[(isize, string)] = Vec::new();
     for child_index in 0..doc.body.children.len() {
         let child = doc.body.children[child_index];
+        if detached.contains(child_index) {
+            let label = attr(child, "label", "");
+            if label != "" {
+                let next = flow.pages.len() + (if explicit { 1 } else { 0 });
+                page_anchors.push((next, label));
+            }
+            continue;
+        }
         let source = page_configuration(doc.body, child);
         let closed = explicit;
         if closed {
@@ -1559,6 +1634,14 @@ fn paginate_with_floats(
             placements,
             paints,
         );
+    }
+    for (index, label) in page_anchors {
+        if index < flow.pages.len() {
+            flow.pages[index].anchors.push(Anchor { label, x: 0.0, y: 0.0 });
+        } else {
+            let last = flow.pages[flow.pages.len() - 1];
+            last.anchors.push(Anchor { label, x: 0.0, y: last.height });
+        }
     }
     tile_frames(paints, book, s, p);
     for i in 0..flow.pages.len() {

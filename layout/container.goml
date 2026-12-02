@@ -544,6 +544,7 @@ fn place_frame(
         && (align.contains("bottom") || align.contains("horizon"));
     let start = vertical_cut(page, 0.0);
     let left = flow.left() + indent + x + dx;
+    place_block_anchors(flow, y);
     let label = attr(node, "label", attr(node, "outline-id", ""));
     if label != "" {
         page.anchors.push(Anchor { label, x: left, y: y + dy });

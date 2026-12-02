@@ -42,6 +42,7 @@ fn wrapped(kind: string, children: Vec[Content]) -> Content {
     let start = children[0].start;
     let end = children[children.len() - 1].end;
     let node = content(kind, "", children, start, end);
+    if kind == "par" { node.attrs.set("__implicit-par", "true"); }
     if let Some(values::Value::Location(path))=values::lookup(children[0].fields,"__location") {
         node.fields.push(values::Entry{key:"__location",value:values::Value::Location(path+"!"+kind)});
     }
