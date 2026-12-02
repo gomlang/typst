@@ -65,22 +65,53 @@ fn assembled(s: Style, value: string, size: f64, target: f64, vertical: bool, c:
 }
 
 fn stretch_glyph(s: Style, value: string, size: f64, target: f64, shortfall: f64, vertical: bool) -> Formula {
-    let base = glyphs(s,value,size);
-    if value=="" || size<=0.0 { return base }
-    let id = if base.items.len()>0 {base.items[0].glyph} else {s.font.face.glyph_id(value.get(0).to_u32().to_isize())};
-    let required = target-shortfall;
-    let natural = if vertical {base.ascent+base.descent} else {base.width};
-    if required<=natural { return base }
-    let Some(c) = s.font.construction(id,vertical) else { return base };
-    let mut best = id;
-    let mut advance = natural;
-    for (glyph,extent) in c.sizes {
-        best = glyph;
-        advance = extent*size;
-        if required<=advance { break; }
+    stretch_mark(s, value, size, target, shortfall, vertical, false)
+}
+
+fn stretch_mark(s: Style, value: string, size: f64, target: f64, shortfall: f64,
+                vertical: bool, center: bool) -> Formula {
+    let base = glyphs(s, value, size);
+    if base.items.is_empty() || size <= 0.0 { return base }
+    let initial = base.items[0].glyph;
+    let required = target - shortfall;
+    let root = if s.flat || s.level >= 2 {
+        glyphs(Style { flat: false, level: 0, ..s }, value, size).items[0].glyph
+    } else { initial };
+    let seen = Vec::new();
+    for (flat, level) in [(s.flat, s.level), (true, 3), (true, 2), (true, 0), (false, 3), (false, 2), (false, 0)] {
+        if flat && !s.flat || level > s.level { continue; }
+        let id = if seen.is_empty() { initial } else { s.font.styled_glyph(root, level, false, flat) };
+        if seen.contains(id) { continue; }
+        seen.push(id);
+        let frame = if id == initial { base } else { fixed_glyph(s, value, id, size) };
+        let natural = if vertical { frame.ascent + frame.descent } else { s.font.dimensions(id).0 * size };
+        let Some(c) = s.font.construction(id, vertical) else {
+            if natural >= required { return frame }
+            if !vertical && (s.flat || s.level >= 2) {
+                let mut left = 1.0e100;
+                let mut right = -1.0e100;
+                for p in s.font.face.outline(id).points {
+                    if p.x < left { left = p.x; }
+                    if p.x > right { right = p.x; }
+                }
+                if (right - left) * size >= required * s.font.face.units.to_f64() { return frame }
+            }
+            continue
+        };
+        let mark = if required <= natural { frame } else {
+            let mut best = id;
+            let mut advance = natural;
+            for (glyph, extent) in c.sizes {
+                best = glyph;
+                advance = extent * size;
+                if required <= advance { break; }
+            }
+            if required <= advance || c.parts.is_empty() { fixed_glyph(s, value, best, size) }
+            else { assembled(s, value, size, target, vertical, c) }
+        };
+        return if center { center_axis(mark, s) } else { mark }
     }
-    if required<=advance || c.parts.is_empty() { fixed_glyph(s,value,best,size) }
-    else { assembled(s,value,size,target,vertical,c) }
+    base
 }
 
 fn explicit_stretch(src:string,body:parser::Node,requested:string,lr:bool,s:Style)->Option[Formula] {
@@ -110,8 +141,11 @@ fn stretch_with_class(src: string, body: parser::Node, sizes: Vec[(string, bool)
     let size=points(s);
     let base=glyphs(s,value,size);
     let id=base.items[0].glyph;
-    let horizontal=s.font.construction(id,false).is_some();
-    if !horizontal && s.font.construction(id,true).is_none() {return Some(raw)}
+    let root = if s.flat || s.level >= 2 {
+        glyphs(Style { level: 0, flat: false, ..s }, value, size).items[0].glyph
+    } else { id };
+    let horizontal = s.font.construction(id, false).is_some() || s.font.construction(root, false).is_some();
+    if !horizontal && s.font.construction(id,true).is_none() && s.font.construction(root,true).is_none() {return Some(raw)}
     let mut target=if horizontal {base.width}
         else if large.unwrap_or(node_class(src, node, raw) == "l") && s.level==0 {s.font.factor(3,1.3)*size}
         else {base.ascent+base.descent};
@@ -133,6 +167,5 @@ fn stretch_with_class(src: string, body: parser::Node, sizes: Vec[(string, bool)
         active=true;
     }
     if !active {return Some(raw)}
-    let mark=stretch_glyph(s,value,size,target,shortfall,!horizontal);
-    Some(if horizontal {mark} else {center_axis(mark,s)})
+    Some(stretch_mark(s, value, size, target, shortfall, !horizontal, !horizontal))
 }

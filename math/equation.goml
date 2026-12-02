@@ -102,19 +102,18 @@ fn fence(body: Formula, left: string, right: string, s: Style) -> Formula {
 fn sized_fence(body: Formula, left: string, right: string, height: f64, s: Style) -> Formula {
     if left == "" && right == "" { return body }
     let size = points(s);
-    let axis = s.font.factor(5, 0.25) * size;
     let mut out = empty();
     let mut text_like = body.items.is_empty() || script_base(body, s).text_like;
     if left != "" {
-        let mark = stretch_glyph(s, left, size, height, 0.1 * size, true);
+        let mark = stretch_mark(s, left, size, height, 0.1 * size, true, true);
         text_like = text_like && script_base(mark, s).text_like;
-        out = place(out, mark, 0.0, (mark.ascent - mark.descent) / 2.0 - axis);
+        out = place(out, mark, 0.0, 0.0);
     }
     out = place(out, body, out.width, 0.0);
     if right != "" {
-        let mark = stretch_glyph(s, right, size, height, 0.1 * size, true);
+        let mark = stretch_mark(s, right, size, height, 0.1 * size, true, true);
         text_like = text_like && script_base(mark, s).text_like;
-        out = place(out, mark, out.width, (mark.ascent - mark.descent) / 2.0 - axis);
+        out = place(out, mark, out.width, 0.0);
     }
     if text_like && out.items.len() > 1 { text_frame(out) } else { out }
 }
