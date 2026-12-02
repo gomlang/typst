@@ -363,7 +363,7 @@ impl Vm {
             || name == "math.frac" || library::ignored_mathml_external(name) || name == "pdf.header-cell"
             || name == "math.mat" || name == "math.vec" || name == "math.cases"
             || name == "ref" || name == "cite" || name == "asset" || name == "document" || name == "link"
-            || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
+            || name == "block" || name == "footnote" || name == "underline" || name == "overline" || name == "strike" || name.starts_with("html.") {
             if let Value::Content(elements) = value {
                 for elem in elements {
                     elem.fields.push(self.source_span(node));
