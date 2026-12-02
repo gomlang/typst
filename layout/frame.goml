@@ -65,9 +65,14 @@ pub struct Rule {
 }
 
 // A block's half-open run range on this page. A split block has one span per page.
+pub struct CellBorder {
+    pub color: string, pub width: f64, pub style: string, pub priority: isize,
+}
+
 pub struct CellFrame {
+    pub borders: Vec[CellBorder], pub background: string,
     pub x: f64, pub y: f64, pub width: f64, pub height: f64,
-    pub border_color: string, pub border_width: f64, pub section: string,
+    pub section: string,
 }
 pub struct CellTag {
     pub frame: Option[CellFrame],

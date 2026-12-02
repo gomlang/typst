@@ -59,7 +59,8 @@ impl PageContent {
             table.multipage.set(true);
         }
         if let Some(f) = tag.frame {
-            let half = f.border_width * 0.5;
+            let mut half = 0.0;
+            for side in f.borders { if side.width * 0.5 > half { half = side.width * 0.5; } }
             let left = f.x - half;
             let right = f.x + f.width + half;
             let top = f.y - half;
@@ -190,8 +191,10 @@ impl TableTree {
         let mut has_groups = false;
         let mut mixed = false;
         let mut row_sections: Vec[string] = Vec::new();
+        let stroke_counts: HashMap[(string, string, string), isize] = HashMap::new();
+        let mut common_count = 0;
         let mut common_color = "";
-        let mut common_width: f64 = -1.0;
+        let mut common_width = "";
         for row in 0..tag.table_rows {
             let mut section = "";
             for col in 0..tag.columns {
@@ -212,15 +215,15 @@ impl TableTree {
                         mixed = true;
                     }
                     if let Some(f) = cell.tag.frame {
-                        if common_color == "" {
-                            common_color = f.border_color;
-                        } else if common_color != f.border_color {
-                            common_color = "mixed";
-                        }
-                        if common_width == -1.0 {
-                            common_width = f.border_width;
-                        } else if common_width != f.border_width {
-                            common_width = -2.0;
+                        for side in f.borders {
+                            let key = (side.color, real(side.width), side.style);
+                            let count = stroke_counts.get(key).unwrap_or(0) + 1;
+                            stroke_counts.set(key, count);
+                            if count > common_count {
+                                common_count = count;
+                                common_color = side.color;
+                                common_width = key.1;
+                            }
                         }
                     }
                 }
@@ -229,6 +232,7 @@ impl TableTree {
             has_body = has_body || section == "TBody";
             has_groups = has_groups || section == "THead" || section == "TFoot";
         }
+        if stroke_counts.len() != 1 || common_color == "none" { common_width = ""; }
         let grouped = has_groups && has_body && !mixed;
         let mut band = 0;
         let mut band_role = "";
@@ -298,23 +302,21 @@ impl TableTree {
                     };
                     let layout = match c.frame {
                         Some(f) => {
-                            let style = if f.border_color == "none" {
-                                "/None"
-                            } else {
-                                "/Solid"
-                            };
-                            let color = if f.border_color != common_color
-                                && f.border_color != "none" {
-                                border_rgb(f.border_color)
-                            } else {
-                                ""
-                            };
-                            let thickness = if f.border_width != common_width {
-                                f"/BorderThickness {real(f.border_width)}"
-                            } else {
-                                ""
-                            };
-                            f"<< /O /Layout /BorderStyle {style} {color} {thickness} >>"
+                            let colors = Vec::new();
+                            let widths = Vec::new();
+                            let styles = Vec::new();
+                            for side in f.borders {
+                                let painted = side.color != "none";
+                                colors.push(if painted && side.color.starts_with("#") { border_rgb(side.color) } else { "" });
+                                widths.push(if painted { real(side.width) } else { "" });
+                                styles.push(if painted { side.style } else { "" });
+                            }
+                            let inherited_color = if common_color.starts_with("#") { border_rgb(common_color) } else { "" };
+                            let style = side_attribute("BorderStyle", styles, "", "/None");
+                            let color = side_attribute("BorderColor", colors, inherited_color, "");
+                            let width = side_attribute("BorderThickness", widths, common_width, "0");
+                            let fill = if f.background.starts_with("#") { "/BackgroundColor " + border_rgb(f.background) } else { "" };
+                            f"<< /O /Layout {style} {color} {width} {fill} >>"
                         },
                         None => "",
                     };
@@ -357,13 +359,13 @@ impl TableTree {
         } else {
             ""
         };
-        let color = if common_color != "" && common_color != "mixed" && common_color != "none" {
-            border_rgb(common_color)
+        let color = if common_color.starts_with("#") {
+            "/BorderColor " + border_rgb(common_color)
         } else {
             ""
         };
-        let thick = if common_width > 0.0 {
-            f"/BorderThickness {real(common_width)}"
+        let thick = if common_width != "" {
+            f"/BorderThickness {common_width}"
         } else {
             ""
         };
@@ -376,5 +378,25 @@ impl TableTree {
 
 fn border_rgb(hex: string) -> string {
     let c = paint(hex);
-    f"/BorderColor [{component(c.red)} {component(c.green)} {component(c.blue)}]"
+    f"[{component(c.red)} {component(c.green)} {component(c.blue)}]"
+}
+
+
+fn side_attribute(name: string, sides: Vec[string], parent: string, fallback: string) -> string {
+    let mut replacement = fallback;
+    let mut different = false;
+    for value in sides {
+        if value != "" {
+            if replacement == "" { replacement = value; }
+            if value != parent { different = true; }
+        }
+    }
+    if !different { return "" }
+    let mut uniform = true;
+    for i in 0..sides.len() {
+        if sides[i] == "" { sides[i] = replacement; }
+        if sides[i] != sides[0] { uniform = false; }
+    }
+    if uniform { return f"/{name} {sides[0]}" }
+    return f"/{name} [{sides.join(" ")}]"
 }

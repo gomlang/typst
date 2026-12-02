@@ -1,0 +1,61 @@
+package layout;
+
+use module::values;
+use module::document;
+
+fn tagged_border(pen: GridPen) -> CellBorder {
+    let dashed = match values::lookup(pen.fields, "dash") {
+        Some(values::Value::None) | None => false,
+        _ => true,
+    };
+    let style = if pen.color == "none" { "/None" } else if dashed { "/Dashed" } else { "/Solid" };
+    CellBorder { color: pen.color, width: pen.width, style, priority: pen.priority }
+}
+
+fn reconcile_borders(a: Vec[CellBorder], i: isize, b: Vec[CellBorder], j: isize) {
+    if a[i].priority <= b[j].priority { a[i] = b[j]; } else { b[j] = a[i]; }
+}
+
+// PDF represents a shared edge in the attributes of both adjacent cells.
+fn table_borders(node: document::Content, cells: Vec[Cell], lines: Vec[GridLine], rows: isize, cols: isize, size: f64) -> HashMap[isize, Vec[CellBorder]] {
+    let borders: HashMap[isize, Vec[CellBorder]] = HashMap::new();
+    if node.kind != "table" { return borders }
+    for cell in cells {
+        let sides = Vec::new();
+        let spec = attr(cell.node, "stroke", property(node, "stroke", "1pt"));
+        for side in ["top", "bottom", "left", "right"] {
+            sides.push(tagged_border(cell_edge_pen(cell, side, spec, size)));
+        }
+        borders.set(cell.row * cols + cell.col, sides);
+    }
+    for line in lines {
+        let n = if line.horizontal { rows } else { cols };
+        let limit = if line.horizontal { cols } else { rows };
+        let axis = line.boundary;
+        if axis < 0 || axis > n { continue }
+        let border = tagged_border(grid_pen(line.stroke, line.style, size, 2));
+        for i in line.start..min_index(line.end, limit) {
+            let key = if line.horizontal { axis * cols + i } else { i * cols + axis };
+            let step = if line.horizontal { cols } else { 1 };
+            let side = if line.horizontal { 0 } else { 2 };
+            if axis > 0 {
+                if let Some(a) = borders.get(key - step) { a[side + 1] = border; }
+            }
+            if axis < n {
+                if let Some(b) = borders.get(key) { b[side] = border; }
+            }
+        }
+    }
+    for cell in cells {
+        let key = cell.row * cols + cell.col;
+        if let Some(a) = borders.get(key) {
+            if cell.col + cell.cols < cols {
+                if let Some(b) = borders.get(key + cell.cols) { reconcile_borders(a, 3, b, 2); }
+            }
+            if cell.row + cell.rows < rows {
+                if let Some(b) = borders.get(key + cell.rows * cols) { reconcile_borders(a, 1, b, 0); }
+            }
+        }
+    }
+    borders
+}
