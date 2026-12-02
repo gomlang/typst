@@ -274,11 +274,10 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
             }
         }
         let anchor_reads: Vec[AnchorRead] = Vec::new();
-        if target == "html" && anchors.is_some() {
+        if let Some(resolve) = anchors && target == "html" {
             let links: Vec[Content] = Vec::new();
             location_links(doc.body, links);
             if !links.is_empty() {
-                let resolve = anchors.unwrap();
                 let prior = resolve(before.body);
                 let current_ids = resolve(doc.body);
                 for link in links {
