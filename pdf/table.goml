@@ -11,6 +11,7 @@ struct TaggedCell {
 }
 
 struct TableTree {
+    caption: Ref[Option[(isize, text::StringBuilder)]],
     id: isize,
     serial: isize,
     parent: isize,
@@ -40,6 +41,7 @@ impl PageContent {
                 let id = self.writer.reserve();
                 let table = TableTree {
                     id,
+                    caption: Ref::new(None),
                     parent,
                     serial: self.tags.table_order.len() + 1,
                     first_page: self.id,
@@ -55,6 +57,22 @@ impl PageContent {
                 table
             },
         };
+        if span.role == "Caption" {
+            let (caption, parts) = match table.caption.get() {
+                Some(value) => value,
+                None => {
+                    let value = (self.writer.reserve(), text::StringBuilder::new());
+                    table.caption.set(Some(value));
+                    value
+                },
+            };
+            let id = self.writer.reserve();
+            let children = self.runs(span.start, span.end, id, "Span", self.tags.language);
+            self.writer.define(id,
+                f"<< /Type /StructElem /S /Span /P {caption} 0 R /Pg {self.id} 0 R /A [<< /O /Layout /Placement /Block >>] /K [{children}] >>");
+            parts.write_string(f" {id} 0 R");
+            return
+        }
         if self.id != table.first_page {
             table.multipage.set(true);
         }
@@ -185,6 +203,10 @@ impl TableTree {
     fn emit(self: TableTree, writer: Writer, tags: Tags) {
         let tag = self.tag;
         let kids = text::StringBuilder::new();
+        if let Some((caption, parts)) = self.caption.get() {
+            writer.define(caption, f"<< /Type /StructElem /S /Caption /P {self.id} 0 R /K [{parts.finish()}] >>");
+            kids.write_string(f" {caption} 0 R");
+        }
         let covered: HashMap[isize, bool] = HashMap::new();
         self.fill_missing(writer);
         let mut has_body = false;
@@ -354,7 +376,7 @@ impl TableTree {
         } else {
             f"<< /O /Table /Summary {pdf_text(tag.summary)} >>"
         };
-        let bbox = if !self.multipage.get() && !self.points.is_empty() {
+        let bbox = if writer.accessible && !self.multipage.get() && !self.points.is_empty() {
             f"/BBox [{bounds(self.points)}]"
         } else {
             ""

@@ -80,6 +80,22 @@ fn figure_alt(node: document::Content) -> Option[string] {
     }
 }
 
+// A figure with one semantic table child adopts that table as its structure
+// element. An explicit alternative description requires a Figure instead.
+fn figure_table(node: document::Content, frame: Page) -> Option[CellTag] {
+    if figure_alt(node).is_some() { return None }
+    let parts = document::paragraphs(node.children);
+    if substantive_count(parts) != 1 { return None }
+    for part in parts {
+        if part.kind == "table" {
+            for block in frame.blocks {
+                if block.cell.is_some() { return block.cell }
+            }
+        }
+    }
+    None
+}
+
 fn figure_parts(node: document::Content, s: Style) -> (Vec[document::Content], Option[isize]) {
     let Some(values::Value::Content(elems)) = values::lookup(node.fields, "caption") else {
         return (node.children, None);
@@ -224,6 +240,17 @@ fn sized_container_frame(book: fonts::FontBook, node: document::Content, s: Styl
                 child.blocks[i] = BlockSpan { caption_group: key, ..span };
                 child.images[0] = Image { caption_group: key, ..child.images[0] };
                 break
+            }
+        }
+    }
+    if figure && caption_start >= 0 && caption_end > caption_start {
+        if let Some(cell) = figure_table(node, child) {
+            for i in 0..child.blocks.len() {
+                let span = child.blocks[i];
+                if span.start == caption_start && span.end == caption_end && span.cell.is_none() {
+                    child.blocks[i] = BlockSpan { role: "Caption", cell: Some(cell), ..span };
+                    break
+                }
             }
         }
     }
