@@ -313,7 +313,9 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
             }
             return
         },
-        "linebreak" | "parbreak" => { output.push(Inline {kind:InlineKind::Break(property(node,"justify","false")=="true"),..measured(book,"",style)}); return },
+        "linebreak" | "parbreak" => {
+            if node.kind == "parbreak" { style = Style { cell_paragraph: Some(0), ..style }; }
+            output.push(Inline {kind:InlineKind::Break(property(node,"justify","false")=="true"),..measured(book,"",style)}); return },
         "space" => { words(book," ",style,output,false); return },
         "cite" => {
             let anchor=attr(node,"citation-anchor","");

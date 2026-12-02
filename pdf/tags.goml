@@ -22,6 +22,7 @@ struct CaptionedImage {
 
 struct Tags {
     captioned_images: HashMap[(Ref[bool], isize, isize, isize), CaptionedImage],
+    grids: HashMap[Ref[bool], GridTree],
     paragraphs: HashMap[(Ref[bool], isize), SplitParagraph],
     descriptions: HashMap[string, string],
     language: string,
@@ -52,6 +53,7 @@ impl Tags {
         };
         Tags {
             captioned_images: HashMap::new(),
+            grids: HashMap::new(),
             paragraphs: HashMap::new(),
             namespace: if enabled && writer.version == "2.0" {
                 writer.object("<< /Type /Namespace /NS (http://iso.org/pdf2/ssn) >>")
@@ -108,6 +110,7 @@ impl Tags {
                 list.emit(writer);
             }
         }
+        for (_, grid) in self.grids.entries() { grid.emit(writer, self.namespace); }
         for key in self.table_order {
             if let Some(t) = self.tables.get(key) {
                 t.emit(writer, self);
@@ -376,6 +379,14 @@ impl PageContent {
         role: string,
         block_lang: string,
     ) -> string {
+        self.styled_runs(start, end, parent, role, block_lang, "", None)
+    }
+
+    fn styled_runs(
+        self: PageContent, start: isize, end: isize, parent: isize,
+        role: string, block_lang: string, outer_role: string,
+        outer_attrs: Option[layout::TextAttributes],
+    ) -> string {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
@@ -411,7 +422,11 @@ impl PageContent {
             let mut wrappers: Vec[isize] = Vec::new();
             let mut roles: Vec[string] = Vec::new();
             if tagged && first.semantic != "" {
-                for style in text::split(first.semantic, "/") {
+                let prefix = "/" + outer_role;
+                let semantic = if outer_role != "" && (first.semantic == prefix || first.semantic.starts_with(prefix + "/")) {
+                    first.semantic.byte_slice(prefix.byte_len(), first.semantic.byte_len())
+                } else { first.semantic };
+                for style in text::split(semantic, "/") {
                     if style != "" && style != "Lbl" {
                         wrappers.push(self.writer.reserve());
                         roles.push(style);
@@ -421,7 +436,7 @@ impl PageContent {
                     container = wrappers[wrappers.len() - 1];
                 }
             }
-            let properties = if tagged { text_properties(first.attrs) } else { "" };
+            let properties = if tagged && first.attrs != outer_attrs { text_properties(first.attrs, "") } else { "" };
             if properties != "" {
                 container = self.writer.reserve();
                 wrappers.push(container);
@@ -783,7 +798,11 @@ impl PageContent {
                     continue
                 }
                 if let Some(cell) = span.cell {
-                    content.table_cell(cell, span, parent, siblings);
+                    if let Some(grid) = cell.grid {
+                        content.grid_cell(cell, grid, span, parent, siblings);
+                    } else {
+                        content.table_cell(cell, span, parent, siblings);
+                    }
                     cursor = span.end;
                     continue
                 }
@@ -890,9 +909,13 @@ fn rgb_attr(key: string, color: string) -> string {
     f"/{key} [{component(c.red)} {component(c.green)} {component(c.blue)}]"
 }
 
-fn text_properties(attrs: Option[layout::TextAttributes]) -> string {
-    let Some(attrs) = attrs else { return "" };
+fn text_properties(attrs: Option[layout::TextAttributes], placement: string) -> string {
+    let Some(attrs) = attrs else {
+        if placement == "" { return "" }
+        return f"/A [<< /O /Layout /Placement /{placement} >>]"
+    };
     let props = Vec::new();
+    if placement != "" { props.push("/Placement /" + placement); }
     if attrs.decoration != "" {
         props.push("/TextDecorationType /" + attrs.decoration);
         props.push(rgb_attr("TextDecorationColor", attrs.color));

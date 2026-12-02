@@ -1,0 +1,103 @@
+package pdf;
+
+use module::layout;
+use std::text;
+
+struct GridTree {
+    id: isize,
+    parent: isize,
+    columns: isize,
+    rows: isize,
+    cells: HashMap[isize, GridCell],
+}
+
+struct GridCell {
+    id: isize,
+    parts: Vec[GridPart],
+}
+
+struct GridPart {
+    index: isize,
+    body: isize,
+    page: isize,
+    children: text::StringBuilder,
+    content: layout::GridContent,
+}
+
+impl PageContent {
+    fn grid_cell(self: PageContent, tag: layout::CellTag, content: layout::GridContent,
+        span: layout::BlockSpan, parent: isize, siblings: text::StringBuilder) {
+        let grid = match self.tags.grids.get(content.group) {
+            Some(grid) => grid,
+            None => {
+                let tree = GridTree { id: self.writer.reserve(), parent, columns: tag.columns,
+                    rows: tag.table_rows, cells: HashMap::new() };
+                self.tags.grids.set(content.group, tree);
+                siblings.write_string(f" {tree.id} 0 R");
+                tree
+            },
+        };
+        let pos = tag.row * grid.columns + tag.col;
+        let cell = match grid.cells.get(pos) {
+            Some(cell) => cell,
+            None => {
+                let cell = GridCell { id: self.writer.reserve(), parts: Vec::new() };
+                grid.cells.set(pos, cell);
+                cell
+            },
+        };
+        let paragraphs = content.paragraphs;
+        if paragraphs.is_empty() {
+            cell.fragment(self, tag, content, span.start, span.end, -1);
+        } else {
+            for i in 0..paragraphs.len() {
+                let (offset, index) = paragraphs[i];
+                let stop = if i+1 == paragraphs.len() { span.end } else { span.start + paragraphs[i+1].0 };
+                cell.fragment(self, tag, content, span.start+offset, stop, index);
+            }
+        }
+    }
+}
+
+impl GridCell {
+    fn fragment(self: GridCell, page: PageContent, tag: layout::CellTag, content: layout::GridContent,
+        start: isize, end: isize, index: isize) {
+        if start == end && !page.empty_links.contains(start) { return }
+        let part = if !self.parts.is_empty() && self.parts[self.parts.len()-1].index == index {
+            self.parts[self.parts.len()-1]
+        } else {
+            let part = GridPart { index, body: page.writer.reserve(), page: page.id,
+                children: text::StringBuilder::new(), content };
+            self.parts.push(part);
+            part
+        };
+        let lang = if index < 0 && (tag.multiline || content.attrs.is_some() ||
+            content.role == "Strong" || content.role == "Em") { "" } else { page.tags.language };
+        part.children.write_string(page.styled_runs(start, end, part.body,
+            "Span", lang, content.role, content.attrs));
+    }
+}
+
+impl GridTree {
+    fn emit(self: GridTree, writer: Writer, namespace: isize) {
+        let cells = text::StringBuilder::new();
+        for pos in 0..self.rows*self.columns {
+            let Some(cell) = self.cells.get(pos) else { continue };
+            let kids = text::StringBuilder::new();
+            for part in cell.parts {
+                let content = part.content;
+                let role = if part.index >= 0 { "P" } else { content.role };
+                let ns = if namespace != 0 && (role == "Strong" || role == "Em") {
+                    f"/NS {namespace} 0 R"
+                } else { "" };
+                let attrs = if part.index >= 0 { "" } else { text_properties(content.attrs, "Block") };
+                writer.define(part.body,
+                    f"<< /Type /StructElem /S /{role} {ns} /P {cell.id} 0 R /Pg {part.page} 0 R {attrs} /K [{part.children.finish()}] >>");
+                kids.write_string(f" {part.body} 0 R");
+            }
+            writer.define(cell.id, f"<< /Type /StructElem /S /Div /P {self.id} 0 R /K [{kids.finish()}] >>");
+            cells.write_string(f" {cell.id} 0 R");
+        }
+        writer.define(self.id, f"<< /Type /StructElem /S /Div /P {self.parent} 0 R /K [{cells.finish()}] >>");
+    }
+}

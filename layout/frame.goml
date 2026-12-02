@@ -90,7 +90,16 @@ pub struct CellFrame {
     pub x: f64, pub y: f64, pub width: f64, pub height: f64,
     pub section: string,
 }
+pub struct GridContent {
+    // (run offset within this fragment, logical paragraph index)
+    pub paragraphs: Vec[(isize, isize)],
+    pub group: Ref[bool],
+    pub role: string,
+    pub attrs: Option[TextAttributes],
+}
+
 pub struct CellTag {
+    pub grid: Option[GridContent],
     pub multiline: bool,
     pub frame: Option[CellFrame],
     pub table:string,

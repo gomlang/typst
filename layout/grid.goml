@@ -232,6 +232,22 @@ fn cell_stream(book:fonts::FontBook,c:Cell,s:Style)->Vec[Inline] {
     if let Some(item)=nested_grid_inline(book,c,s) {return Vec::from_array([item])}
     let items=Vec::new();
     collect_inline(book,c.node,s,items);
+    let mut paragraphs = 0;
+    for item in items {
+        if let InlineKind::Break(_) = item.kind {
+            if item.style.cell_paragraph.is_some() { paragraphs += 1; }
+        }
+    }
+    if paragraphs > 0 {
+        let mut index = 0;
+        for i in 0..items.len() {
+            let item = items[i];
+            if let InlineKind::Break(_) = item.kind {
+                if item.style.cell_paragraph.is_some() { index += 1; }
+            }
+            items[i] = Inline { style: Style { cell_paragraph: Some(index), ..item.style }, ..item };
+        }
+    }
     opportunities(book,items,s.rtl)
 }
 
@@ -391,6 +407,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
     let full = span_width(widths,0,widths.len(),gx);
     let offset = if !flow.geometry.fit_width && s.horizontal_align.contains("center") { (basis-full)*0.5 } else if !flow.geometry.fit_width && (s.horizontal_align.contains("right") || (s.rtl && s.horizontal_align.contains("start")) || (!s.rtl && s.horizontal_align.contains("end"))) { basis-full } else { 0.0 };
     let start_x = indent+offset;
+    let grid_group = Ref::new(false);
     let table_id=f"{node.start}/{node.end}/{flow.pages.len()}/{flow.page.get().blocks.len()}/{flow.cursor.get()}";
     let merged=merged_slots(cells,widths.len());
     let explicit:Vec[GridLine]=Vec::new();
@@ -438,23 +455,40 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         let page = flow.page.get();
         let first = page.runs.len();
         let empty_links: Vec[isize] = Vec::new();
+        let paragraphs: Vec[(isize, isize)] = Vec::new();
         for i in 0..entry.lines.len() {
+            let line = entry.lines[i];
+            if !line.items.is_empty() {
+                if let Some(index) = line.items[0].style.cell_paragraph {
+                    if paragraphs.is_empty() || paragraphs[paragraphs.len()-1].1 != index {
+                        paragraphs.push((page.runs.len()-first, index));
+                    }
+                }
+            }
             if i>0 {flow.cursor.set(flow.cursor.get()+p.leading);}
             for index in flow.render(entry.lines[i],x+padding.left,w-padding.left-padding.right,align,p.justify) { empty_links.push(index); }
         }
         if repeated {
             for i in first..page.runs.len() {page.runs[i]=TextRun{artifact:if c.footer {"footer"} else {"header"},..page.runs[i]};}
-        } else if node.kind=="table" {
+        } else {
+            let table = node.kind == "table";
             let kind=attr(c.node,"pdf-kind","");
-            let header=kind=="header" || (c.header && kind!="data");
+            let header=table && (kind=="header" || (c.header && kind!="data"));
             let section=if c.header {"THead"} else if c.footer {"TFoot"} else {"TBody"};
-            let frame=CellFrame{source:document::source_range(c.node),x:flow.left()+x,y,width:w,height:h,section,background:fill,borders:borders.get(c.row*widths.len()+c.col).unwrap_or(Vec::new())};
+            let frame: Option[CellFrame] = if table { Some(CellFrame{source:document::source_range(c.node),x:flow.left()+x,y,width:w,height:h,section,background:fill,borders:borders.get(c.row*widths.len()+c.col).unwrap_or(Vec::new())}) } else { None };
             let multiline = origins.get(c.row * tracks.len() + c.col).unwrap_or(entry).lines.len() > 1;
-            let cell=CellTag{multiline,frame:Some(frame),table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
+            let grid: Option[GridContent] = if table { None } else {
+                let role = match body.kind { "raw" => "Code", "strong" => "Strong", "emph" => "Em", _ => "Span" };
+                let decorated = body.kind == "underline" || body.kind == "overline"
+                    || body.kind == "strike" || body.kind == "highlight";
+                let attrs: Option[TextAttributes] = if decorated && first < page.runs.len() {
+                    page.runs[first].attrs
+                } else { None };
+                Some(GridContent { group: grid_group, role, attrs, paragraphs })
+            };
+            let cell=CellTag{grid,multiline,frame,table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
                 columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",c.level)};
-            page.blocks.push(BlockSpan{ empty_links, caption_group: None,paragraph: None, heading_title: None, list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});
-        } else if page.runs.len()>first || !empty_links.is_empty() {
-            page.blocks.push(BlockSpan { empty_links, caption_group: None,paragraph: None, heading_title: None, list: None, cell:None,start:first,end:page.runs.len(),role:"P",title:"",level:0});
+            page.blocks.push(BlockSpan{ empty_links, caption_group: None,paragraph: None, heading_title: None, list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if !table {"Div"} else if header {"TH"} else {"TD"},title:"",level:0});
         }
     };
     let flush=|continuing:isize|{
