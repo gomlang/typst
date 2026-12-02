@@ -344,6 +344,9 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
                 return
             }
             let (frame,baseline) = shape_baseline(book,node,style);
+            // A box is an inline object. Shapes are block-level frames that can
+            // also be measured here inside a box.
+            let style = if node.kind == "box" { style } else { Style { shift: 0.0, ..style } };
             output.push(Inline {kind:InlineKind::Frame(frame),style,width:frame.width,ascent:baseline,descent:frame.height-baseline});
             return
         },

@@ -122,7 +122,7 @@ pub fn from_elements(elements: Vec[values::Element], start: isize, end: isize) -
                 values::Value::Content(_) => (),
                 _ => {
                     node.attrs.set(field.key, scalar(field.value));
-                    if elem.name == "text" && field.key != "text" {
+                    if elem.name == "text" && field.key != "text" && field.key != "size" {
                         node.attrs.set("text." + field.key, scalar(field.value));
                     }
                 },

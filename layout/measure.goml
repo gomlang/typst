@@ -194,6 +194,7 @@ fn shape_block_body(book: fonts::FontBook, node: document::Content, s: Style, ex
         width: frame.width,
         ascent: baseline,
         descent: frame.height - baseline,
-        style: s,
+        // The enclosing box applies its baseline shift at placement.
+        style: Style { shift: 0.0, ..s },
     }
 }

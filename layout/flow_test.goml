@@ -535,6 +535,19 @@ fn tracking_does_not_expand_space_justification_limits() {
 }
 
 #[test]
+fn inline_relative_sizes_apply_once_per_text_wrapper() {
+    let doc = testing::expect_ok(document::compile("#set text(10pt)\nBase #text(1.5em)[outer #text(1.5em)[inner]]"), "relative sizes");
+    let runs = paginate(doc)[0].runs;
+    let sizes: Vec[f64] = Vec::new();
+    for run in runs {
+        if run.text == "outer" || run.text == "inner" { sizes.push(run.size); }
+    }
+    testing::assert_eq(sizes.len(), 2);
+    testing::assert_eq(sizes[0], 15.0);
+    testing::assert_eq(sizes[1], 22.5);
+}
+
+#[test]
 fn cj_western_spacing_ends_at_line_boundaries() {
     let book = fonts::FontBook::system();
     let style = Style { size: 12.0, ..regular() };
@@ -553,4 +566,13 @@ fn cj_western_spacing_ends_at_line_boundaries() {
     let plain = Vec::new();
     words(book, "甲A乙", Style { cjk_latin_spacing: false, ..style }, plain, false);
     testing::assert_eq(plain.len(), 1);
+}
+
+#[test]
+fn text_baseline_moves_a_boxed_shape_once() {
+    let normal = testing::expect_ok(document::compile("#box(circle(radius: 2pt))"), "boxed shape");
+    let shifted = testing::expect_ok(document::compile("#text(baseline: 2pt)[#box(circle(radius: 2pt))]"), "shifted shape");
+    let plain = paginate(normal)[0].shapes[0];
+    let raised = paginate(shifted)[0].shapes[0];
+    testing::assert_eq(raised.y, plain.y + 2.0);
 }
