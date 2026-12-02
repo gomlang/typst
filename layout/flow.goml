@@ -30,6 +30,9 @@ fn blank_page(g: Geometry) -> Page {
     }
 }
 
+#[derive(PartialEq)]
+enum GapKind { Paragraph, Block, Explicit }
+
 struct Flow {
     vertical_alignments: Vec[VSpace],
     float_origin: Ref[Option[VSpace]],
@@ -57,7 +60,7 @@ struct Flow {
     used: Ref[bool],
     placed: Ref[bool],
     gap: Ref[f64],
-    block_gap: Ref[bool],
+    gap_kind: Ref[GapKind],
     consecutive: Ref[bool],
     flexes: Vec[VSpace],
     notes: Vec[Note],
@@ -125,7 +128,7 @@ impl Flow {
         self.used.set(false);
         self.placed.set(false);
         self.gap.set(0.0);
-        self.block_gap.set(false);
+        self.gap_kind.set(GapKind::Paragraph);
     }
 
     fn next_region(self: Flow) {
@@ -581,7 +584,7 @@ fn paragraph(
         }
     } else if node.kind == "equation" && attr(node, "block", "false") == "true" {
         let breakable = attr(node, "block.breakable", "false") == "true" && !flow.geometry.fit_height;
-        let gap = if !flow.used.get() { 0.0 } else if flow.block_gap.get() { flow.gap.get() }
+        let gap = if !flow.used.get() { 0.0 } else if flow.gap_kind.get() != GapKind::Paragraph { flow.gap.get() }
                   else { max_length(above, flow.gap.get()) };
         collect_display_regions(flow.book, node, style,
             if breakable { flow.room() - gap } else { 1.0e100 },
@@ -727,7 +730,7 @@ fn paragraph(
             p.leading
         } else if node.kind == "heading" {
             above
-        } else if flow.block_gap.get() {
+        } else if flow.gap_kind.get() != GapKind::Paragraph {
             flow.gap.get()
         } else {
             max_length(above, flow.gap.get())
@@ -881,7 +884,7 @@ fn paragraph(
     if lines.len() > 0 {
         flow.consecutive.set(node.kind == "par");
         flow.gap.set(below);
-        flow.block_gap.set(node.kind == "heading");
+        flow.gap_kind.set(if node.kind == "heading" { GapKind::Block } else { GapKind::Paragraph });
     }
 }
 
@@ -957,7 +960,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             if attr(node, "weak", "false") == "true" {
                 if flow.used.get() {
                     flow.gap.set(amount);
-                    flow.block_gap.set(true);
+                    flow.gap_kind.set(GapKind::Explicit);
                 }
             } else {
                 if spec.ends_with("fr") {
@@ -978,7 +981,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
                 }
                 flow.used.set(true);
-                flow.block_gap.set(true);
+                flow.gap_kind.set(GapKind::Block);
             }
         },
         "title" => {
@@ -1271,7 +1274,7 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         used: Ref::new(false),
         placed: Ref::new(false),
         gap: Ref::new(0.0),
-        block_gap: Ref::new(false),
+        gap_kind: Ref::new(GapKind::Paragraph),
         consecutive: Ref::new(false),
         flexes: Vec::new(),
         notes: Vec::new(),

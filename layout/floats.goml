@@ -82,7 +82,7 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
     let horizontal = if node.kind == "figure" || align == "auto" || align.contains("center") { "center" }
         else if align.contains("end") { "end" } else if align.contains("right") { "right" }
         else if align.contains("left") { "left" } else { "start" };
-    let body = Style { available: width, height: base, horizontal_align: horizontal, ..s };
+    let body = Style { available: width, height: base, region_height: base, horizontal_align: horizontal, ..s };
     let mut frame = container_frame(flow.book, node, body, p);
     if node.kind == "figure" && width < 1e90 { frame = Page { width, ..frame }; }
     let mut page = flow.pages.len();

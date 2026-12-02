@@ -333,7 +333,11 @@ fn frame_spacing(flow: Flow, node: document::Content, s: Style, p: Paragraph) ->
 
 fn frame_gap(flow: Flow, above: f64) -> f64 {
     if !flow.used.get() { return 0.0; }
-    if flow.block_gap.get() { max_length(flow.gap.get(), above) } else { above }
+    match flow.gap_kind.get() {
+        GapKind::Paragraph => above,
+        GapKind::Block => max_length(flow.gap.get(), above),
+        GapKind::Explicit => flow.gap.get(),
+    }
 }
 
 fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragraph, indent: f64) {
@@ -529,7 +533,7 @@ fn place_frame(
         flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
         flow.extent_x.set(max_length(flow.extent_x.get(), left - flow.geometry.left + frame.width));
         flow.gap.set(below);
-        flow.block_gap.set(true);
+        flow.gap_kind.set(GapKind::Block);
         flow.used.set(true);
     } else {
         flow.placed.set(true);
