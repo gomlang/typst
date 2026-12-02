@@ -76,10 +76,9 @@ impl VectorOutput {
                 let link = page.link_regions[next_link.get()];
                 let end = link.end;
                 if end.runs > runs || end.shapes > shapes || end.groups > groups || end.images > images || end.rules > rules { break }
-                if link.dest != "" && link.position.is_none() {
-                    let dest = xml(link.dest);
-                    let transform = frame_translation(link.x, link.y);
-                    out.write_string(f"<a{transform} href=\"{dest}\" xlink:href=\"{dest}\"><rect width=\"{link.width}\" height=\"{link.height}\" fill=\"transparent\" stroke=\"none\"/></a>");
+                if link.dest != "" || link.position.is_some() {
+                    let uri = if link.position.is_some() { "" } else { link.dest };
+                    out.write_string(link_rect(uri, link.x, link.y, link.width, link.height));
                 }
                 next_link.set(next_link.get() + 1);
             }
@@ -95,7 +94,7 @@ impl VectorOutput {
                 let shape=page.shapes[shape_index];
                 let bounds=area(shape.x,shape.y,shape.width,shape.height);
                 let shape = layout::Shape{fill:self.shape_paint(page,shape.fill,bounds)?,stroke:self.shape_paint(page,shape.stroke,bounds)?,..shape};
-                out.write_string(if embedded && shape.kind=="rect" {frame_rect(shape)} else {shape_element(shape)});
+                out.write_string(if embedded {vector_shape(shape)} else {shape_element(shape)});
                 shape_index += 1;
                 emit_links(i, shape_index, group_index, image_index, rule_index);
             }
@@ -164,14 +163,22 @@ fn frame_translation(x: f64, y: f64) -> string {
     if x == 0.0 && y == 0.0 { "" } else { f" transform=\"translate({svg_number(x)} {svg_number(y)})\"" }
 }
 
-fn frame_rect(s: layout::Shape) -> string {
-    let fill = if s.fill=="none" {" fill=\"none\""} else {f" fill=\"{xml(s.fill)}\" fill-rule=\"nonzero\""};
+fn link_rect(uri: string, x: f64, y: f64, width: f64, height: f64) -> string {
+    let transform = frame_translation(x, y);
+    let dest = xml(uri);
+    let href = if uri == "" { "" } else { f" href=\"{dest}\" xlink:href=\"{dest}\"" };
+    f"<a{transform}{href}><rect width=\"{svg_number(width)}\" height=\"{svg_number(height)}\" fill=\"transparent\" stroke=\"none\"/></a>"
+}
+
+fn vector_shape(s: layout::Shape) -> string {
+    let rule = if s.even_odd { "evenodd" } else { "nonzero" };
+    let fill = if s.fill=="none" {" fill=\"none\""} else {f" fill=\"{xml(s.fill)}\" fill-rule=\"{rule}\""};
     let stroke = if s.stroke=="none" {""} else {
         let pen = match s.pen {Some(p)=>pen_attrs(p),None=>" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\""};
-        f" stroke=\"{xml(s.stroke)}\" stroke-width=\"{s.thickness}\"" + pen
+        f" stroke=\"{xml(s.stroke)}\" stroke-width=\"{svg_number(s.thickness)}\"" + pen
     };
     let transform = frame_translation(s.x, s.y);
-    f"<path{fill}{stroke}{transform} d=\"M 0 0v {s.height}h {s.width}v {-s.height}Z \"/>"
+    f"<path{fill}{stroke}{transform} d=\"{geometry_path(s)}\"/>"
 }
 
 fn svg_error(error:string)->string {
@@ -183,31 +190,60 @@ pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
 }
 
 pub fn render_merged_checked(pages: Vec[layout::Page], gap: f64) -> Result[string,string] {
-    let output = VectorOutput { tile_frames:HashMap::new(),pending_tiles:HashMap::new(),next_paint: Ref::new(0), body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
-        glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace: "" };
+    let output = vector_output("");
     let mut width = 0.0;
     let mut height = 0.0;
     for i in 0..pages.len() {
         if i > 0 { height += gap; }
         let page = pages[i];
         if page.width > width { width = page.width; }
-        let current=VectorOutput{tile_frames:HashMap::new(),..output};
-        current.page(page,height,true)?;
+        if height != 0.0 { output.body.write_string("<g" + frame_translation(0.0, height) + ">"); }
+        let current = VectorOutput { tile_frames: HashMap::new(), ..output };
+        current.document_page(page)?;
+        if height != 0.0 { output.body.write_string("</g>"); }
         height += page.height;
     }
-    Ok(f"<svg class=\"typst-doc\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\"><defs>" +
-        output.defs.finish() + "</defs>" + output.body.finish() + "</svg>")
+    Ok(output.document_svg(width, height))
 }
 
-pub fn render(page: layout::Page) -> string { render_merged(Vec::from_array([page]), 0.0) }
+fn vector_output(namespace: string) -> VectorOutput {
+    VectorOutput { tile_frames: HashMap::new(), pending_tiles: HashMap::new(), next_paint: Ref::new(0),
+        body: text::StringBuilder::new(), defs: text::StringBuilder::new(), glyphs: HashMap::new(),
+        book: fonts::FontBook::system(), namespace }
+}
 
+fn svg_header(width: f64, height: f64, attrs: string) -> string {
+    let w = svg_number(if width < 1.0 { 1.0 } else { width });
+    let h = svg_number(if height < 1.0 { 1.0 } else { height });
+    f"<svg{attrs} viewBox=\"0 0 {w} {h}\" width=\"{w}pt\" height=\"{h}pt\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:h5=\"http://www.w3.org/1999/xhtml\""
+}
+
+impl VectorOutput {
+    fn document_page(self: VectorOutput, page: layout::Page) -> Result[(), string] {
+        if !page.transparent {
+            self.body.write_string(f"<path fill=\"#ffffff\" fill-rule=\"nonzero\" d=\"{rect_geometry(page.width, page.height)}\"/>");
+        }
+        self.page_items(page, false, true)
+    }
+
+    fn document_svg(self: VectorOutput, width: f64, height: f64) -> string {
+        let root = svg_header(width, height, "");
+        let body = self.body.finish();
+        let defs = self.defs.finish();
+        if body == "" && defs == "" { return root + "/>" }
+        root + ">" + body + (if defs == "" { "" } else { "<defs>" + defs + "</defs>" }) + "</svg>"
+    }
+}
+
+pub fn render(page: layout::Page) -> string {
+    match render_checked(page) { Ok(svg) => svg, Err(message) => svg_error(message) }
+}
 
 pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> string {
     match render_frame_checked(page,em,id,style,namespace) {Ok(s)=>s,Err(message)=>svg_error(message)}
 }
 pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> Result[string,string] {
-    let output = VectorOutput { tile_frames:HashMap::new(),pending_tiles:HashMap::new(),next_paint: Ref::new(0), body: text::StringBuilder::new(), defs: text::StringBuilder::new(),
-        glyphs: HashMap::new(), book: fonts::FontBook::system(), namespace };
+    let output = vector_output(namespace);
     output.page_items(page, false, true)?;
     let unit = if em > 0.0 { em } else { 1.0 };
     let width = std::math::round(page.width / unit * 1e9) / 1e9;
@@ -215,11 +251,7 @@ pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: stri
     let size = f"overflow: visible; width: {width}em; height: {height}em";
     let css = if style=="" {size} else {size+"; "+text::trim_chars(style,"; ")};
     let id_attr = if id == "" { "" } else { " id=\"" + xml(id) + "\"" };
-    let w = if page.width <= 0.0 {1.0} else {page.width};
-    let h = if page.height <= 0.0 {1.0} else {page.height};
-    let w = svg_number(w);
-    let h = svg_number(h);
-    let root = f"<svg{id_attr} style=\"{xml(css)}\" viewBox=\"0 0 {w} {h}\" width=\"{w}pt\" height=\"{h}pt\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:h5=\"http://www.w3.org/1999/xhtml\"";
+    let root = svg_header(page.width, page.height, id_attr + " style=\"" + xml(css) + "\"");
     let defs = output.defs.finish();
     let mut body = output.body.finish();
     if !page.anchors.is_empty() {
@@ -241,4 +273,18 @@ pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: stri
     Ok(root + ">" + body + (if defs=="" {""} else {"<defs>"+defs+"</defs>"}) + "</svg>")
 }
 
-pub fn render_checked(page:layout::Page)->Result[string,string] {render_merged_checked(Vec::from_array([page]),0.0)}
+pub fn render_checked(page: layout::Page) -> Result[string,string] {
+    standalone_svg(page, false)
+}
+
+fn standalone_svg(page: layout::Page, bundle: bool) -> Result[string,string] {
+    let output = vector_output("");
+    output.document_page(page)?;
+    if bundle {
+        for anchor in page.anchors {
+            let transform = frame_translation(anchor.x, anchor.y);
+            output.body.write_string(f"<g id=\"{xml(anchor.label)}\"{transform}/>");
+        }
+    }
+    Ok(output.document_svg(page.width, page.height))
+}

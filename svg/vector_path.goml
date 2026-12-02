@@ -1,0 +1,45 @@
+package svg;
+
+use module::layout;
+use std::text;
+
+fn pair(x: f64, y: f64) -> string {
+    svg_number(x) + " " + svg_number(y)
+}
+
+fn line_command(dx: f64, dy: f64) -> string {
+    if dx != 0.0 && dy != 0.0 { return "l " + pair(dx, dy) }
+    if dx != 0.0 { return "h " + svg_number(dx) }
+    if dy != 0.0 { return "v " + svg_number(dy) }
+    ""
+}
+
+fn rect_geometry(width: f64, height: f64) -> string {
+    "M 0 0" + line_command(0.0, height) + line_command(width, 0.0) + line_command(0.0, -height) + "Z "
+}
+
+fn geometry_path(shape: layout::Shape) -> string {
+    if shape.kind == "rect" { return rect_geometry(shape.width, shape.height) }
+    if shape.kind == "line" { return "M 0 0" + line_command(shape.width, shape.height) }
+    let segments = if shape.kind == "ellipse" { primitive_path(shape).path } else { shape.path };
+    let out = text::StringBuilder::new();
+    out.write_string("M 0 0");
+    let mut current = vertex(0.0, 0.0);
+    let mut start = current;
+    for part in segments {
+        match part {
+            Move(x, y) => {
+                if x != current.x || y != current.y { out.write_string("m " + pair(x-current.x, y-current.y)); }
+                start = vertex(x, y);
+                current = start;
+            },
+            Line(x, y) => { out.write_string(line_command(x-current.x,y-current.y)); current = vertex(x, y); },
+            Cubic(a, b, c, d, x, y) => {
+                out.write_string("c " + pair(a-current.x,b-current.y) + " " + pair(c-current.x,d-current.y) + " " + pair(x-current.x,y-current.y));
+                current = vertex(x, y);
+            },
+            Close => { out.write_string("Z "); current = start; },
+        }
+    }
+    out.finish()
+}

@@ -12,7 +12,7 @@ fn svg_number(n: f64) -> string {
 }
 
 fn relative_point(p: fonts::Point, origin: fonts::Point, scale: f64) -> string {
-    svg_number((p.x-origin.x)*scale) + " " + svg_number((p.y-origin.y)*scale)
+    pair((p.x-origin.x)*scale, (p.y-origin.y)*scale)
 }
 
 fn glyph_path(contours: Vec[Vec[fonts::GlyphCurve]], scale: f64) -> string {
@@ -30,9 +30,7 @@ fn glyph_path(contours: Vec[Vec[fonts::GlyphCurve]], scale: f64) -> string {
         for segment in contour {
             match segment {
                 Straight(a, b) => {
-                    if a.x != b.x && a.y != b.y { path.write_string("l " + relative_point(b, a, scale)); }
-                    else if a.x != b.x { path.write_string("h " + svg_number((b.x-a.x)*scale)); }
-                    else if a.y != b.y { path.write_string("v " + svg_number((b.y-a.y)*scale)); }
+                    path.write_string(line_command((b.x-a.x)*scale, (b.y-a.y)*scale));
                 },
                 Quadratic(a, b, c) => path.write_string("q " + relative_point(b,a,scale) + " " + relative_point(c,a,scale)),
                 Cubic(a, b, c, d) => path.write_string("c " + relative_point(b,a,scale) + " " + relative_point(c,a,scale) + " " + relative_point(d,a,scale)),
@@ -59,18 +57,20 @@ impl VectorOutput {
     fn frame_text(self: VectorOutput, page: layout::Page, first: isize, end: isize) -> () {
         let origin = page.runs[first];
         let out = self.body;
+        let mut parent_x = 0.0;
         let mut parent_y = 0.0;
         let mut heading = false;
         for block in page.blocks {
             if block.role == "H" && block.start == first {
                 let face = self.book.face_with(origin.families, origin.bold, origin.italic, origin.mono);
+                parent_x = origin.x;
                 parent_y = origin.y - origin.size * face.cap_height();
                 heading = true;
-                out.write_string("<g" + frame_translation(0.0, parent_y) + ">");
+                out.write_string("<g" + frame_translation(parent_x, parent_y) + ">");
                 break
             }
         }
-        out.write_string(f"<g transform=\"matrix(1 0 0 -1 {svg_number(origin.x)} {svg_number(origin.y-parent_y)})\">");
+        out.write_string(f"<g transform=\"matrix(1 0 0 -1 {svg_number(origin.x-parent_x)} {svg_number(origin.y-parent_y)})\">");
         for i in first..end {
             let run = page.runs[i];
             let mut x = run.x - origin.x;
@@ -85,12 +85,11 @@ impl VectorOutput {
         }
         out.write_string("</g>");
         if heading { out.write_string("</g>"); }
-        if origin.link != "" && origin.link_position.is_none() {
+        if origin.link != "" || origin.link_position.is_some() {
             let last = page.runs[end - 1];
             let width = last.x + last.width - origin.x;
-            let dest = xml(origin.link);
-            let transform = frame_translation(origin.x, origin.y-origin.link_above);
-            out.write_string(f"<a{transform} href=\"{dest}\" xlink:href=\"{dest}\"><rect width=\"{svg_number(width)}\" height=\"{svg_number(origin.link_above+origin.link_below)}\" fill=\"transparent\" stroke=\"none\"/></a>");
+            let uri = if origin.link_position.is_some() { "" } else { origin.link };
+            out.write_string(link_rect(uri, origin.x, origin.y-origin.link_above, width, origin.link_above+origin.link_below));
         }
     }
 }

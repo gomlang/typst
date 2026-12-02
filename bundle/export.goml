@@ -53,6 +53,18 @@ pub fn reject_nested(node: document::Content) -> Result[(), string] {
     Ok(())
 }
 
+// A bundle SVG exposes destinations requested by links in any member.
+fn svg_anchors(node: document::Content) -> document::Content {
+    let attrs: HashMap[string, string] = HashMap::new();
+    for (key, value) in node.attrs.entries() {
+        if key != "label" && key != "outline-id" { attrs.set(key, value); }
+    }
+    if let Some(id) = node.attrs.get("__bundle_anchor") { attrs.set("label", id); }
+    let children = Vec::new();
+    for child in node.children { children.push(svg_anchors(child)); }
+    document::Content { children, attrs, ..node }
+}
+
 fn export_member(
     node: document::Content,
     html_realizer: Option[document::HtmlRealizer],
@@ -88,6 +100,7 @@ fn export_member(
     if format != "pdf" && format != "png" && format != "svg" {
         return Err("unknown document format")
     }
+    let doc = if format == "svg" { document::Document { body: svg_anchors(node), ..doc } } else { doc };
     let pages = layout::paginate_checked(doc)?;
     if format == "pdf" {
         report_pdf(node);
@@ -108,7 +121,7 @@ fn export_member(
         );
         return svg::render_png(pages[0], resolution / 72.0)
     }
-    Ok(bytes::Bytes::from_string(svg::render_formatted(pages[0], pretty)?))
+    Ok(bytes::Bytes::from_string(svg::render_bundle(pages[0], pretty)?))
 }
 
 pub fn export(

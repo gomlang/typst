@@ -4,7 +4,15 @@ use module::layout;
 use std::text;
 
 pub fn render_formatted(page: layout::Page, pretty: bool) -> Result[string, string] {
-    let source = render_checked(page)?;
+    formatted_svg(page, pretty, false)
+}
+
+pub fn render_bundle(page: layout::Page, pretty: bool) -> Result[string, string] {
+    formatted_svg(page, pretty, true)
+}
+
+fn formatted_svg(page: layout::Page, pretty: bool, bundle: bool) -> Result[string, string] {
+    let source = standalone_svg(page, bundle)?;
     if !pretty {
         return Ok(source)
     }
@@ -55,5 +63,6 @@ pub fn render_formatted(page: layout::Page, pretty: bool) -> Result[string, stri
             depth += 1;
         }
     }
+    out.write_string("\n");
     Ok(out.finish())
 }

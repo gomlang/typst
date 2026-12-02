@@ -16,7 +16,7 @@ fn test_page() -> layout::Page {
 fn merged_viewport_includes_gap() -> () {
     let merged = render_merged(Vec::from_array([test_page(), test_page()]), 3.0);
     testing::assert(text::find(merged, "viewBox=\"0 0 4 7\"").is_some());
-    testing::assert(text::find(merged, "<svg x=\"0\" y=\"5\"").is_some());
+    testing::assert(text::find(merged, "<g transform=\"translate(0 5)\"").is_some());
 }
 
 #[test]

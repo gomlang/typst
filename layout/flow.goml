@@ -924,6 +924,12 @@ fn paragraph(
     }
 }
 
+fn heading_gap(node: document::Content, applied: Vec[values::Entry], side: string, size: f64, height: f64, fallback: f64) -> f64 {
+    let key = if values::lookup(applied, side).is_some() { side } else { "block.spacing" };
+    if values::lookup(applied, key).is_none() { return fallback }
+    stored_dimension(values::lookup(node.fields, key), size, height, fallback)
+}
+
 fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph, indent: f64) {
     let style = Style {
         available: flow.span() - indent,
@@ -1168,8 +1174,8 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                 Style { size, bold, ..style },
                 Paragraph { leading, ..p },
                 indent,
-                above * size / scale,
-                size * 0.75 / scale,
+                heading_gap(node, applied, "block.above", size, flow.region_height, above * size / scale),
+                heading_gap(node, applied, "block.below", size, flow.region_height, size * 0.75 / scale),
                 true,
                 None,
             );

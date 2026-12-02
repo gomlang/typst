@@ -173,9 +173,9 @@ fn svg_path(shape:layout::Shape)->string {
     out.finish()
 }
 fn pen_attrs(p:layout::PathStroke)->string {
-    let d=Vec::new();for v in p.dash {d.push(v.to_string());}
-    let dash=if d.is_empty() {""} else {f" stroke-dasharray=\"{d.join(" ")}\" stroke-dashoffset=\"{p.phase}\""};
-    f" stroke-linecap=\"{xml(p.cap)}\" stroke-linejoin=\"{xml(p.join)}\" stroke-miterlimit=\"{p.miter}\""+dash
+    let d=Vec::new();for v in p.dash {d.push(svg_number(v));}
+    let dash=if d.is_empty() {""} else {f" stroke-dashoffset=\"{svg_number(p.phase)}\" stroke-dasharray=\"{d.join(" ")}\""};
+    f" stroke-linecap=\"{xml(p.cap)}\" stroke-linejoin=\"{xml(p.join)}\" stroke-miterlimit=\"{svg_number(p.miter)}\""+dash
 }
 
 fn primitive_path(s:layout::Shape)->layout::Shape {
