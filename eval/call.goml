@@ -350,11 +350,15 @@ impl Vm {
                 }
             }
         }
-        if name == "text" && !pos.is_empty() {
-            if let Value::Str(_) = pos[pos.len() - 1] {
-                if let Value::Content(elements) = value {
-                    for elem in elements {
-                        for child in elem.children { child.fields.push(self.source_span(node)); }
+        if name == "text" {
+            // A successful call can have just one string positional argument, its body.
+            for arg in pos {
+                if let Value::Str(_) = arg {
+                    if let Value::Content(elements) = value {
+                        for elem in elements {
+                            if elem.children.is_empty() { elem.fields.push(self.source_span(node)); }
+                            for child in elem.children { child.fields.push(self.source_span(node)); }
+                        }
                     }
                 }
             }

@@ -507,3 +507,10 @@ fn provisional_locate_records_placements_and_stable_errors() {
     testing::assert_eq(failure.message, "selector does not match any element");
     testing::assert(warnings.is_empty());
 }
+
+#[test]
+fn text_body_and_styles_can_be_interleaved() {
+    let source = "#show text.where(text: \" \"): [B]\nA#text(\" \", red)C/A#text([ ], blue)C/A#text(11pt, \" \", teal)C";
+    let doc = testing::expect_ok(compile(source), "text constructor arguments");
+    testing::assert_eq(flat(doc.body), "ABC/A C/ABC");
+}

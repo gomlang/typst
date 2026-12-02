@@ -81,6 +81,22 @@ impl Vm {
                 }
             }
         }
+        if name == "text" {
+            let parameters = library::text_parameters(args.pos, args.named);
+            for i in 0..parameters.len() {
+                let key = parameters[i];
+                let site = positional_site(node, i);
+                if key == "body" && msg.starts_with("expected content,") || key == "" && msg == "unexpected argument" {
+                    return error(site, msg)
+                }
+                if key == "size" || key == "fill" {
+                    let field = Entry { key, value: args.pos[i] };
+                    if let Err(reason) = library::validate_setting(name, key, field.value) {
+                        if reason == msg { return setting_error(site, name, field, msg) }
+                    }
+                }
+            }
+        }
         if msg.starts_with("cannot place a ") || msg.starts_with("cannot use `") {
             for i in 0..args.pos.len() {
                 if let Value::Content(children) = args.pos[i] {

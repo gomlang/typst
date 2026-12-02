@@ -14,6 +14,52 @@ fn children_of(value: Value) -> Result[Vec[Element], string] {
     }
 }
 
+// Size and fill are found by type before the constructor takes its body.
+pub fn text_parameters(args: Vec[Value], named: Vec[Entry]) -> Vec[string] {
+    let parameters = Vec::new();
+    let mut size = values::lookup(named, "size").is_some();
+    let mut fill = values::lookup(named, "fill").is_some();
+    let mut body = false;
+    for value in args {
+        let key = match value {
+            Value::Length(_, _) if !size => { size = true; "size" },
+            Value::Color(_) | Value::Gradient(_) | Value::Tiling(_) if !fill => { fill = true; "fill" },
+            _ if !body => { body = true; "body" },
+            _ => "",
+        };
+        parameters.push(key);
+    }
+    parameters
+}
+
+fn construct_text(args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
+    let fields = named.copy();
+    let parameters = text_parameters(args, named);
+    let mut body: Option[Vec[Element]] = None;
+    for i in 0..args.len() {
+        let key = parameters[i];
+        if key == "size" || key == "fill" {
+            validate_setting("text", key, args[i])?;
+            values::insert_entry(fields, key, args[i]);
+        }
+    }
+    for i in 0..args.len() {
+        if parameters[i] == "body" {
+            body = Some(children_of(args[i]).map_err(|_| expected("content", args[i]))?);
+        } else if parameters[i] == "" {
+            return Err("unexpected argument")
+        }
+    }
+    let Some(children) = body else {
+        if values::lookup(named, "body").is_some() { return Err("the argument `body` is positional") }
+        return Err("missing argument: body")
+    };
+    if values::lookup(named, "body").is_some() { return Err("unexpected argument: body") }
+    if fields.is_empty() { return Ok(Value::Content(children)) }
+    values::insert_entry(fields, "body", Value::Content(children));
+    Ok(Value::Content(Vec::from_array([Element { name: "text", text: "", fields, children }])))
+}
+
 fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, string] {
     if name == "divider" || name == "place.flush" {
         arity(args, 0, 0)?;
@@ -23,6 +69,7 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         for field in named {if field.key=="width" || field.key=="height" {return Err("unexpected argument: "+field.key)}}
     }
     for field in named {validate_setting(name,field.key,field.value)?;}
+    if name == "text" { return construct_text(args, named) }
     if name == "link" && !args.is_empty() {
         match args[0] {
             Value::Dict(fields) => { let _ = values::paged_position(fields)?; },
@@ -158,16 +205,13 @@ fn element(name: string, args: Vec[Value], named: Vec[Entry]) -> Result[Value, s
         }
         start=1;
     }
-    if has("text align pad place", name) && args.len() > 1 {
+    if has("align pad place", name) && args.len() > 1 {
         for i in 0..args.len() - 1 {
             let v = args[i];
             let key = match (name, v) {
-                ("text", Value::Length(_, _)) => "size",
-                ("text", _) => "fill",
                 ("pad", _) => "rest",
                 _ => "alignment",
             };
-            if name=="text" {validate_setting(name,key,v)?;}
             values::insert_entry(fields, key, v);
         }
         start = args.len() - 1;
