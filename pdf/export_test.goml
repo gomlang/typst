@@ -66,7 +66,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
     let run = layout::TextRun {
         attrs: None,
         tracking: 0.0,
-        link_position: None,
+        tag_scope: "", location_link: false, link_position: None,
         link_alt: "",
         link_above: 8.0,
         link_below: 2.2,
@@ -404,7 +404,7 @@ fn transformed_links_target_outer_page_and_keep_form_structure() {
         layout::TextRun {
             attrs: None,
             tracking: 0.0,
-            link_position: None,
+            tag_scope: "", location_link: false, link_position: None,
             link_alt: "",
             link_above: 8.0,
             link_below: 2.2,
@@ -603,7 +603,7 @@ fn transparent_frame_links_preserve_rectangles_and_tagged_annotation_parents() {
     let page = empty_page();
     let cursor = layout::FrameCursor { runs: 0, shapes: 0, images: 0, rules: 0, groups: 0 };
     let link = layout::LinkRegion {
-        dest: "https://example.org", alt: "First region", position: None,
+        location_link: false, dest: "https://example.org", alt: "First region", position: None,
         x: 2.0, y: 3.0, width: 14.0, height: 9.0,
         source_start: 0, source_end: 1, start: cursor, end: cursor,
     };

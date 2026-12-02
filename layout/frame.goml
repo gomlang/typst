@@ -21,8 +21,12 @@ fn empty_text_attrs() -> TextAttributes {
 }
 
 pub struct TextRun {
+    // Label boundaries split text items even when the surrounding styles match.
+    pub tag_scope: string,
     pub attrs: Option[TextAttributes],
     pub tracking: f64,
+    // A location and an explicit URL can share the same fragment spelling.
+    pub location_link: bool,
     pub link_position: Option[values::PagedPosition],
     pub link_alt: string,
     pub link_above: f64,
@@ -248,6 +252,7 @@ fn offset_cursor(cursor: FrameCursor, base: FrameCursor) -> FrameCursor {
 }
 
 pub struct LinkRegion {
+    pub location_link: bool,
     pub dest: string, pub position: Option[values::PagedPosition], pub alt: string,
     pub x: f64, pub y: f64, pub width: f64, pub height: f64,
     pub source_start: isize, pub source_end: isize,

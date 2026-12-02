@@ -19,6 +19,7 @@ fn xml(value: string) -> string {
 }
 
 struct VectorOutput {
+    resolve_locations: bool,
     tile_frames:HashMap[string,string],
     pending_tiles:HashMap[string,bool],
     next_paint: Ref[isize],
@@ -77,7 +78,7 @@ impl VectorOutput {
                 let end = link.end;
                 if end.runs > runs || end.shapes > shapes || end.groups > groups || end.images > images || end.rules > rules { break }
                 if link.dest != "" || link.position.is_some() {
-                    let uri = if link.position.is_some() { "" } else { link.dest };
+                    let uri = if link.position.is_some() || link.location_link && !self.resolve_locations { "" } else { link.dest };
                     out.write_string(link_rect(uri, link.x, link.y, link.width, link.height));
                 }
                 next_link.set(next_link.get() + 1);
@@ -190,7 +191,7 @@ pub fn render_merged(pages: Vec[layout::Page], gap: f64) -> string {
 }
 
 pub fn render_merged_checked(pages: Vec[layout::Page], gap: f64) -> Result[string,string] {
-    let output = vector_output("");
+    let output = vector_output("", false);
     let mut width = 0.0;
     let mut height = 0.0;
     for i in 0..pages.len() {
@@ -206,8 +207,8 @@ pub fn render_merged_checked(pages: Vec[layout::Page], gap: f64) -> Result[strin
     Ok(output.document_svg(width, height))
 }
 
-fn vector_output(namespace: string) -> VectorOutput {
-    VectorOutput { tile_frames: HashMap::new(), pending_tiles: HashMap::new(), next_paint: Ref::new(0),
+fn vector_output(namespace: string, resolve_locations: bool) -> VectorOutput {
+    VectorOutput { resolve_locations, tile_frames: HashMap::new(), pending_tiles: HashMap::new(), next_paint: Ref::new(0),
         body: text::StringBuilder::new(), defs: text::StringBuilder::new(), glyphs: HashMap::new(),
         book: fonts::FontBook::system(), namespace }
 }
@@ -243,7 +244,7 @@ pub fn render_frame(page: layout::Page, em: f64, id: string, style: string, name
     match render_frame_checked(page,em,id,style,namespace) {Ok(s)=>s,Err(message)=>svg_error(message)}
 }
 pub fn render_frame_checked(page: layout::Page, em: f64, id: string, style: string, namespace: string) -> Result[string,string] {
-    let output = vector_output(namespace);
+    let output = vector_output(namespace, true);
     output.page_items(page, false, true)?;
     let unit = if em > 0.0 { em } else { 1.0 };
     let width = std::math::round(page.width / unit * 1e9) / 1e9;
@@ -278,7 +279,7 @@ pub fn render_checked(page: layout::Page) -> Result[string,string] {
 }
 
 fn standalone_svg(page: layout::Page, bundle: bool) -> Result[string,string] {
-    let output = vector_output("");
+    let output = vector_output("", bundle);
     output.document_page(page)?;
     if bundle {
         for anchor in page.anchors {

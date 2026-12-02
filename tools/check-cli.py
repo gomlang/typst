@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 
 
 def check(binary, root):
@@ -35,6 +36,14 @@ def check(binary, root):
     assert (root / "result.pdf").read_bytes().startswith(b"%PDF-")
     assert "<svg" in (root / "result.svg").read_text()
     assert (root / "result.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    (root / "svg-links.typ").write_text(
+        'Jump <point> #link(<point>)[Local] #link("#point")[URL] '
+        '#link((page: 1, x: 0pt, y: 0pt))[Position]'
+    )
+    run("compile", "svg-links.typ", "links.svg")
+    links = ET.parse(root / "links.svg").findall(".//{http://www.w3.org/2000/svg}a")
+    assert [link.get("href") for link in links] == [None, "#point", None]
+    assert all(link.find("{http://www.w3.org/2000/svg}rect") is not None for link in links)
     assert evaluate('query(heading).len()', "--in", "main.typ") == 1
     assert evaluate('toml(bytes("a = -9223372036854775808")).a') == -(2**63)
     assert evaluate('yaml(bytes("1: hi"))') == {"1": "hi"}

@@ -326,7 +326,7 @@ impl Flow {
                     insert_frame(page, frame, x, top);
                     if (item.style.link != "" || item.style.link_position.is_some()) && frame.width > 0.0 && frame.height > 0.0 {
                         page.link_regions.push(LinkRegion { start, end: frame_cursor(page), x, y: top,
-                            width: frame.width, height: frame.height, dest: item.style.link,
+                            width: frame.width, height: frame.height, dest: item.style.link, location_link: item.style.location_link,
                             position: item.style.link_position, alt: item.style.link_alt,
                             source_start: item.style.source_start, source_end: item.style.source_end });
                     }
@@ -389,6 +389,8 @@ impl Flow {
                                     math_glyph: glyph.glyph,
                                     rtl: false,
                                     link: item.style.link,
+                                    tag_scope: item.style.tag_scope,
+                                    location_link: item.style.location_link,
                                     link_position: item.style.link_position,
                                     link_alt: item.style.link_alt,
                                     fill: item.style.fill,
@@ -423,8 +425,10 @@ impl Flow {
                                 math_glyph: 0,
                                 rtl: item.style.level % 2 == 1,
                                 link: item.style.link,
-                                    link_position: item.style.link_position,
-                                    link_alt: item.style.link_alt,
+                                tag_scope: item.style.tag_scope,
+                                location_link: item.style.location_link,
+                                link_position: item.style.link_position,
+                                link_alt: item.style.link_alt,
                                 fill: item.style.fill,
                             },
                         );
@@ -456,8 +460,10 @@ impl Flow {
                             math_glyph: 0,
                             rtl: item.style.level % 2 == 1,
                             link: item.style.link,
-                                    link_position: item.style.link_position,
-                                    link_alt: item.style.link_alt,
+                            tag_scope: item.style.tag_scope,
+                            location_link: item.style.location_link,
+                            link_position: item.style.link_position,
+                            link_alt: item.style.link_alt,
                             fill: item.style.fill,
                         },
                     );
@@ -866,7 +872,7 @@ fn paragraph(
                     math_glyph: 0,
                     rtl: style.rtl,
                     link: if role=="LI" && attr(node,"citation-backlink","")!="" {"#"+attr(node,"citation-backlink","")} else {""},
-                    link_position: None,
+                    tag_scope: style.tag_scope, location_link: true, link_position: None,
                     link_alt: annotation,
                     fill: style.fill,
                 },
@@ -1115,7 +1121,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
                     flow,
                     document::Content { kind: "par", children, ..child },
                     Style {
-                        link_position: None,
+                        location_link: true, link_position: None,
                         link: if target == "" {
                             ""
                         } else {

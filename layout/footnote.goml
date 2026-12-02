@@ -84,7 +84,7 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
     }
     let label = document::content("text", number, Vec::new(), n.start, n.start);
     let sup = document::content("super", "", Vec::from_array([label]), n.start, n.start);
-    collect_inline(book, sup, Style { link: "#" + target, link_position: None, ..s }, items);
+    collect_inline(book, sup, Style { location_link: true, link: "#" + target, link_position: None, ..s }, items);
     if !definition { return; }
     let base = s.footnote_base.unwrap_or(s.size);
     let small = Style { size: 0.85 * base, footnote_base: Some(base), leading_rule: "0.5em", ..s };

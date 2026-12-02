@@ -70,7 +70,8 @@ impl VectorOutput {
                 break
             }
         }
-        out.write_string(f"<g transform=\"matrix(1 0 0 -1 {svg_number(origin.x-parent_x)} {svg_number(origin.y-parent_y)})\">");
+        let transform = f" transform=\"matrix(1 0 0 -1 {svg_number(origin.x-parent_x)} {svg_number(origin.y-parent_y)})\"";
+        let glyphs = text::StringBuilder::new();
         for i in first..end {
             let run = page.runs[i];
             let mut x = run.x - origin.x;
@@ -78,17 +79,18 @@ impl VectorOutput {
                 let id = self.frame_glyph(shaped.face, shaped.glyph, run.size);
                 if id != "" {
                     let fill = xml(solid_key(page, run.fill));
-                    out.write_string(f"<use xlink:href=\"#{id}\" x=\"{svg_number(x+shaped.x_offset)}\" y=\"{svg_number(shaped.y_offset)}\" fill=\"{fill}\" fill-rule=\"nonzero\"/>");
+                    glyphs.write_string(f"<use xlink:href=\"#{id}\" x=\"{svg_number(x+shaped.x_offset)}\" y=\"{svg_number(shaped.y_offset)}\" fill=\"{fill}\" fill-rule=\"nonzero\"/>");
                 }
                 x += shaped.advance;
             }
         }
-        out.write_string("</g>");
+        let body = glyphs.finish();
+        out.write_string(if body == "" { "<g" + transform + "/>" } else { "<g" + transform + ">" + body + "</g>" });
         if heading { out.write_string("</g>"); }
         if origin.link != "" || origin.link_position.is_some() {
             let last = page.runs[end - 1];
             let width = last.x + last.width - origin.x;
-            let uri = if origin.link_position.is_some() { "" } else { origin.link };
+            let uri = if origin.link_position.is_some() || origin.location_link && !self.resolve_locations { "" } else { origin.link };
             out.write_string(link_rect(uri, origin.x, origin.y-origin.link_above, width, origin.link_above+origin.link_below));
         }
     }
@@ -103,7 +105,7 @@ fn frame_text_end(page: layout::Page, first: isize, limit: isize) -> isize {
         let gap = run.x-previous.x-previous.width;
         if run.y != origin.y || gap > 1e-8 || gap < -1e-8 ||
             run.size != origin.size || run.bold != origin.bold || run.italic != origin.italic ||
-            run.link != origin.link || run.fill != origin.fill || run.link_position.is_some() { break }
+            run.tag_scope != origin.tag_scope || run.link != origin.link || run.fill != origin.fill || run.link_position != origin.link_position || run.location_link != origin.location_link { break }
         end += 1;
     }
     end

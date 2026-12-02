@@ -173,7 +173,10 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
     let mut style = styled(node,inherited);
     record_region(node,style);
     let label=attr(node,"label","");
-    if label!="" {output.push(control(InlineKind::Anchor(label),style,0.0));}
+    if label != "" {
+        style = Style { tag_scope: f"{node.start}/{label}", ..style };
+        output.push(control(InlineKind::Anchor(label), style, 0.0));
+    }
     match node.kind {
         "quote" => {
             let parts=quote_parts(node,false);
@@ -247,7 +250,11 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
                     alt = f"{page} {p.page}";
                 }
             }
-            style = Style { link: attr(node, "dest", node.text), link_position: position, link_alt: alt, ..style };
+            let location_link = match values::lookup(node.fields, "dest") {
+                Some(values::Value::Location(_)) | Some(values::Value::Label(_)) => true,
+                _ => false,
+            };
+            style = Style { location_link, link: attr(node, "dest", node.text), link_position: position, link_alt: alt, ..style };
             let first = output.len();
             if node.text != "" { words(book, node.text, style, output, false); }
             for child in node.children { collect_inline(book, child, style, output); }
@@ -311,7 +318,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         "cite" => {
             let anchor=attr(node,"citation-anchor","");
             if anchor!="" {output.push(control(InlineKind::Anchor(anchor),style,0.0));}
-            let linked=Style{link_position:None,link:"#bibliography/"+attr(node,"bibliography-link",attr(node,"key","")),link_alt:attr(node,"link-alt",""),..style};
+            let linked=Style{location_link:true,link_position:None,link:"#bibliography/"+attr(node,"bibliography-link",attr(node,"key","")),link_alt:attr(node,"link-alt",""),..style};
             words(book,attr(node,"link-prefix",""),linked,output,false);
             for child in node.children {collect_inline(book,child,linked,output);}
             words(book,attr(node,"link-suffix",""),linked,output,false);
@@ -319,7 +326,7 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
         },
         "ref" => {
             let target=attr(node,"target",node.text);
-            let linked=Style {link_position:None,link:"#"+target,..style};
+            let linked=Style {location_link:true,link_position:None,link:"#"+target,..style};
             if node.children.len()==0 {words(book,target,linked,output,false);}
             for child in node.children {collect_inline(book,child,linked,output);}
             return

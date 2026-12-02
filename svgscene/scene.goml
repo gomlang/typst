@@ -124,7 +124,7 @@ impl Scene {
                     layout::TextRun {
                         attrs: None,
                         tracking: 0.0,
-                        link_position: None,
+                        tag_scope: "", location_link: false, link_position: None,
                         link_alt: "",
                         semantic: "",
                         language_tag: "",
