@@ -6,6 +6,35 @@ use module::values;
 use module::values::{Entry, Value};
 
 impl Vm {
+    fn gradient_call(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
+        let site = Ref::new(-1);
+        let kind = name.byte_slice(9, name.byte_len());
+        values::construct_gradient_spanned(kind, args.pos, args.named, site).map_err(|msg| {
+            let index = site.get();
+            if index < 0 { return self.argument_error(node, name, args, msg) }
+            let err = error(positional_site(node, index), msg);
+            let stop = match args.pos[index] {
+                Value::Array(pair) => pair[0],
+                other => other,
+            };
+            if let Value::Color(color) = stop {
+                if let Some(found) = color.colorant {
+                    if let Some(Value::Spot(wanted)) = values::lookup(args.named, "space") {
+                        let actual = found.get().name.map(|n| values::repr(Value::Str(n))).unwrap_or("none");
+                        let expected = wanted.get().name.map(|n| values::repr(Value::Str(n))).unwrap_or("none");
+                        let _ = err.with_hint("colorant of the color is `" + actual + "`")
+                            .with_hint("colorant of the color space is `" + expected + "`");
+                    }
+                }
+            }
+            if values::lookup(args.named, "space").is_some() {
+                let space = self.named_site(node, "space");
+                err.hints.push(Diagnostic { start: space.start, end: space.end, message: "gradient color mixing space specified here" });
+            }
+            err
+        })
+    }
+
     fn calc_call(self: Vm, node: Node, key: string, args: Arguments) -> Result[Value, Error] {
         let site = Ref::new(node);
         library::calculate_spanned(

@@ -173,6 +173,9 @@ impl Vm {
     fn invoke_native(self: Vm, node: Node, name: string, args: Arguments) -> Result[Value, Error] {
         let pos = args.pos;
         let named = args.named;
+        if name == "gradient.linear" || name == "gradient.conic" || name == "gradient.radial" {
+            return self.gradient_call(node, name, args)
+        }
         if name.starts_with("calc.") {return self.calc_call(node,name.byte_slice(5,name.byte_len()),args)}
         if name == "outline" {
             if let Some(Value::Symbol(sym)) = values::lookup(named, "indent") {
