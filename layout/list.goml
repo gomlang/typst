@@ -129,7 +129,8 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
     }
     if !node.children.is_empty() {
         flow.consecutive.set(false);
-        flow.gap.set(if tight && style.list_tag.is_some() { p.leading } else { below_list });
-        flow.gap_kind.set(GapKind::Block);
+        let nested_tight = tight && style.list_tag.is_some();
+        flow.gap.set(if nested_tight { p.leading } else { below_list });
+        flow.gap_kind.set(if nested_tight { GapKind::Paragraph } else { GapKind::Block });
     }
 }
