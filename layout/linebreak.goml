@@ -131,7 +131,7 @@ fn estimate(book: fonts::FontBook, items: Vec[Inline]) -> Estimates {
         let gap: f64 = if gaps.is_empty() { 0.0 } else { gaps[i] };
         if !gaps.is_empty() {
             trailing_spacing.push(match item.kind {
-                InlineKind::EmptyLink | InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_spacing[i-1],
+                InlineKind::EmptyLink(_) | InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) if i > 0 => trailing_spacing[i-1],
                 _ => gap,
             });
         }
