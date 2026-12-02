@@ -445,7 +445,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
             let kind=attr(c.node,"pdf-kind","");
             let header=kind=="header" || (c.header && kind!="data");
             let section=if c.header {"THead"} else if c.footer {"TFoot"} else {"TBody"};
-            let frame=CellFrame{x:flow.left()+x,y,width:w,height:h,section,background:fill,borders:borders.get(c.row*widths.len()+c.col).unwrap_or(Vec::new())};
+            let frame=CellFrame{source:document::source_range(c.node),x:flow.left()+x,y,width:w,height:h,section,background:fill,borders:borders.get(c.row*widths.len()+c.col).unwrap_or(Vec::new())};
             let cell=CellTag{frame:Some(frame),table:table_id,summary:attr(node,"pdf-summary",""),row:c.row,col:c.col,rows:c.rows,cols:c.cols,
                 columns:widths.len(),table_rows:rows,header,scope:attr(c.node,"pdf-scope","column"),level:coordinate(c.node,"pdf-level",c.level)};
             page.blocks.push(BlockSpan{ empty_links, caption_group: None,paragraph: None, heading_title: None, list: None, cell:Some(cell),start:first,end:page.runs.len(),role:if header {"TH"} else {"TD"},title:"",level:0});

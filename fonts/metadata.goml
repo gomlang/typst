@@ -83,3 +83,12 @@ fn scan_font_file(file:string,data:bytes::Bytes,embedded:bool,out:Vec[Record])->
         out.push(corrected_record(ps,Record{axes:axes_at(data,directory),family,style,weight,stretch,file,index,embedded}));
     }
 }
+
+
+impl Face {
+    pub fn family_name(self: Face) -> string {
+        let names = self.table("name");
+        let family = font_name(self.data, names, 16).unwrap_or(font_name(self.data, names, 1).unwrap_or(self.name));
+        typographic_family(family)
+    }
+}

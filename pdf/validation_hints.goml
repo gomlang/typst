@@ -1,0 +1,37 @@
+package pdf;
+
+use module::pdfformat;
+
+pub fn validation_hints(message: string, attrs: HashMap[string, string]) -> Vec[string] {
+    let hints: Vec[string] = Vec::new();
+    if message.contains("could not be displayed with") {
+        hints.push("try using a different font");
+    } else if message.contains("PDF artifacts may not contain links") {
+        hints.push("references, citations, and footnotes are also considered links in PDF");
+    } else if message.contains("this element's PDF tag would be split up") {
+        hints.push("this is probably caused by paragraph grouping");
+        hints.push("maybe you've used a `parbreak`, `colbreak`, or `pagebreak`");
+    } else if message.contains("skipped from heading level") {
+        hints.push("heading levels must be consecutive");
+    } else if message.ends_with("missing alt text") {
+        hints.push("make sure your images and equations have alt text");
+    } else if message.starts_with("cannot set `pdf(tagged: false)`")
+        && attrs.get("pdf.tagged").unwrap_or("auto") != "false"
+        && attrs.get("pdf.pages").unwrap_or("none") != "none" {
+        hints.push("using `pdf(pages: ...)` implies `pdf(tagged: false)`");
+    } else if message.ends_with("in PDF 1.4 files") {
+        let min = if message.contains("headers and footers") { "1.7" } else { "1.5" };
+        let profile = pdfformat::standards(attrs.get("pdf.standard").unwrap_or("").split(","));
+        if let Ok(p) = profile {
+            if p.archival.starts_with("a-1") {
+                hints.push(f"PDF version must be at least PDF {min} to satisfy PDF/UA-1");
+                hints.push(f"remove or replace the {pdfformat::display(p.archival)} standard, as it prevents PDF versions beyond PDF 1.4");
+            } else if min == "1.7" {
+                hints.push("set the version to PDF 1.7");
+            } else {
+                hints.push("select a version between PDF 1.5 and PDF 1.7");
+            }
+        }
+    }
+    hints
+}

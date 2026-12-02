@@ -10,6 +10,7 @@ struct Character {
 }
 
 struct PdfFont {
+    missing_range: Ref[Option[(isize, isize)]],
     face: fonts::Face,
     name: string,
     characters: Vec[Character],
@@ -18,7 +19,7 @@ struct PdfFont {
 
 impl PdfFont {
     fn new(face: fonts::Face, name: string) -> PdfFont {
-        PdfFont { face, name, characters: Vec::new(), cids: HashMap::new() }
+        PdfFont { missing_range: Ref::new(None), face, name, characters: Vec::new(), cids: HashMap::new() }
     }
 
     fn encode(self: PdfFont, glyph: isize, cluster: string, key: string) -> string {

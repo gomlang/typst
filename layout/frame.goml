@@ -81,6 +81,7 @@ pub struct CellBorder {
 }
 
 pub struct CellFrame {
+    pub source: (isize, isize),
     pub borders: Vec[CellBorder], pub background: string,
     pub x: f64, pub y: f64, pub width: f64, pub height: f64,
     pub section: string,

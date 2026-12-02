@@ -106,6 +106,11 @@ fn set_rule(vm: eval::Vm, source: string, n: parser::Node, styles: Styles) -> Re
             else if pos.len()>0 { set_paper(styles,pos[0],args)?; }
         }
         for field in named {
+            if target == "pdf" && (field.key == "tagged" || field.key == "pages" || field.key == "standard") {
+                let prefix = "pdf.source." + field.key;
+                styles.attrs.set(prefix + ".start", n.start.to_string());
+                styles.attrs.set(prefix + ".end", n.end.to_string());
+            }
             let mut span = args;
             let mut field_site = args;
             for pair in args.children {

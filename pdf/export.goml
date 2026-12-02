@@ -8,6 +8,7 @@ use module::pdfformat;
 use module::cli;
 use std::bytes;
 use std::collections;
+use std::num;
 use std::encoding::hex;
 use std::text;
 
@@ -144,6 +145,18 @@ fn write_run(
             commands.write_line(f"/F{index} {size} Tf");
             last = index;
         }
+        if glyph.glyph == 0 && glyph.text != "" && !writer.image_text && (writer.accessible || writer.archival != "") {
+            let font = fonts_used.faces[index];
+            if font.missing_range.get().is_none() {
+                let mut range = (run.source_start, run.source_end);
+                if run.source_end - run.source_start == run.text.byte_len() {
+                    if let Some(offset) = text::find(run.text, glyph.text) {
+                        range = (run.source_start + offset, run.source_start + offset + glyph.text.byte_len());
+                    }
+                }
+                font.missing_range.set(Some(range));
+            }
+        }
         let code = fonts_used.faces[index].encode(glyph.glyph, glyph.text, key);
         commands.write_line(
             f"1 0 0 1 {real(x+glyph.x_offset)} {real(height-run.y+glyph.y_offset)} Tm <{code}> Tj",
@@ -232,6 +245,17 @@ pub fn export_with_options(
     export_with_settings(pages, book, attrs, true, HashMap::new(), HashMap::new(), None, Ref::new((0, 0)))
 }
 
+fn setting_source(attrs: HashMap[string, string], preferred: string, fallback: string) -> (isize, isize) {
+    for key in [preferred, fallback] {
+        let prefix = "pdf.source." + key;
+        if let Some(start) = attrs.get(prefix + ".start") {
+            let end = attrs.get(prefix + ".end").unwrap_or("");
+            return (num::parse_int_structured(start).unwrap_or(0), num::parse_int_structured(end).unwrap_or(0))
+        }
+    }
+    return (0, 0)
+}
+
 fn export_with_settings(
     pages: Vec[layout::Page],
     book: fonts::FontBook,
@@ -253,7 +277,7 @@ fn export_with_settings(
     let range = attrs.get("pdf.pages").unwrap_or("none");
     let tag_setting = attrs.get("pdf.tagged").unwrap_or("auto");
     if range != "none" && tag_setting == "true" {
-        return Err("cannot enable tagged PDF and export a page range")
+        return Err(report_at(site, setting_source(attrs, "tagged", "pages"), "cannot enable tagged PDF and export a page range"))
     }
     let tagged = match tag_setting {
         "true" => true,
@@ -269,9 +293,10 @@ fn export_with_settings(
             ""
         };
         if accessible != "" {
-            return Err(
+            let fallback = if tag_setting == "false" { "tagged" } else { "pages" };
+            return Err(report_at(site, setting_source(attrs, "standard", fallback),
                 f"cannot set `pdf(tagged: false)` when exporting a {pdfformat::display(accessible)} document",
-            )
+            ))
         }
     }
     check_files(files, attrs, profile, site)?;
@@ -294,6 +319,7 @@ fn export_with_settings(
         if attrs.get("document.title").unwrap_or("") == "" {return Err("PDF/UA-1 error: missing document title")}
     }
     let writer = Writer {
+        site, image_text: false,
         objects: Vec::new(),
         archival: profile.archival,
         accessible: profile.accessible,
@@ -324,7 +350,8 @@ fn export_with_settings(
             for block in page.blocks {
                 if let Some(cell) = block.cell {
                     if cell.header {
-                        return Err(report_at(site, block_source(page, block),
+                        let range = cell.frame.map(|frame| frame.source).unwrap_or(block_source(page, block));
+                        return Err(report_at(site, range,
                             "PDF/UA-1 error: table header cell cannot be accessibly tagged in PDF 1.4 files",
                         ))
                     }

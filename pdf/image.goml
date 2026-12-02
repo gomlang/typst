@@ -120,7 +120,7 @@ fn image_object(writer: Writer, resources: Resources, image: layout::Image) -> R
                 return Err("invalid SVG viewport")
             }
             let inner = Resources::new(resources.book, resources.depth + 1);
-            let (dict, data) = frame_stream(writer, inner, frame)?;
+            let (dict, data) = frame_stream(Writer { image_text: true, ..writer }, inner, frame)?;
             let scale = f"{real(1.0/frame.width)} 0 0 {real(1.0/frame.height)} 0 0";
             let fields = f"/Type /XObject /Subtype /Form /FormType 1 /Matrix [{scale}] /BBox [0 0 {real(frame.width)} {real(frame.height)}] /Resources {dict} 0 R";
             return Ok(writer.stream(fields, data))

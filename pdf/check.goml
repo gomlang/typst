@@ -143,7 +143,7 @@ fn check_headings(pages: Vec[layout::Page], root: Option[document::Content], sit
     Ok(())
 }
 
-fn check_fonts(resources: Resources, profile: pdfformat::Standards) -> Result[(), string] {
+fn check_fonts(writer: Writer, resources: Resources, profile: pdfformat::Standards) -> Result[(), string] {
     let label = if profile.accessible {
         "PDF/UA-1"
     } else {
@@ -156,9 +156,9 @@ fn check_fonts(resources: Resources, profile: pdfformat::Standards) -> Result[()
         if profile.accessible || profile.archival.ends_with("a") || profile.archival.ends_with("u") {
             for c in font.characters {
                 if c.glyph == 0 && c.text != "" {
-                    return Err(
-                        f"{label} error: the text `\"{c.text}\"` could not be displayed with font `\"{font.name}\"`",
-                    )
+                    let range = font.missing_range.get().unwrap_or((0, 0));
+                    let target = if writer.image_text { "a font" } else { f"font `\"{font.face.family_name()}\"`" };
+                    return Err(report_at(writer.site, range, f"{label} error: the text `\"{c.text}\"` could not be displayed with {target}"))
                 }
             }
         }
@@ -184,7 +184,7 @@ fn check_resources(writer: Writer, resources: Resources) -> Result[(), string] {
     }
     if writer.archival != "" || writer.accessible {
         check_fonts(
-            resources,
+            writer, resources,
             pdfformat::Standards {
                 version: writer.version,
                 archival: writer.archival,
