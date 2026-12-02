@@ -68,7 +68,11 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
     } else {
         dimension(property(node, "body-indent", "0.5em"), style.size, flow.span(), style.size * 0.5)
     };
-    let body_x = base + indent + width + marker_gap;
+    let hanging = if node.kind == "terms" {
+        dimension(property(node, "hanging-indent", "2em"), style.size, flow.span(), 2.0 * style.size)
+    } else { 0.0 };
+    let body_x = base + indent + width + marker_gap + hanging;
+    let (_, below_list) = frame_spacing(flow, node, style, p);
     let gap = dimension(
         property(node, "spacing", "auto"),
         style.size,
@@ -100,15 +104,32 @@ fn list(flow: Flow, node: document::Content, style: Style, p: Paragraph, base: f
         let parts = list_item_parts(node, item);
         let tag = ListTag {bibliography:false,group,parent,numbering,item:i,paragraphs:!tight || parts.len()>1};
         let inner = Style {list_tag:Some(tag),..base_style};
-        let mut mark = markers[i];
-        for part in parts {
+        for j in 0..parts.len() {
+            let part = parts[j];
             if part.kind == "par" {
-                let body = document::Content { children: part.children, ..item };
-                paragraph(flow, body, inner, p, body_x, gap, gap, false, Some(mark));
+                let children = if j == 0 && hanging != 0.0 {
+                    let values = part.children.copy();
+                    values.insert(0, document::content("h", (-hanging).to_string() + "pt", Vec::new(), item.start, item.start));
+                    values
+                } else { part.children };
+                let body = document::Content { children, ..item };
+                let above = if j == 0 { gap } else { p.spacing };
+                let attached_list = if j + 1 < parts.len() {
+                    let next = parts[j + 1];
+                    (next.kind == "list" || next.kind == "enum" || next.kind == "terms")
+                        && property(next, "tight", "true") == "true"
+                } else { false };
+                let below = if j + 1 == parts.len() || attached_list { gap } else { p.spacing };
+                let marker: Option[string] = if j == 0 { Some(markers[i]) } else { None };
+                paragraph(flow, body, inner, p, body_x, above, below, false, marker);
             } else {
                 block(flow, part, inner, p, body_x);
             }
-            mark = "";
         }
+    }
+    if !node.children.is_empty() {
+        flow.consecutive.set(false);
+        flow.gap.set(if tight && style.list_tag.is_some() { p.leading } else { below_list });
+        flow.gap_kind.set(GapKind::Block);
     }
 }

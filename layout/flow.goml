@@ -578,7 +578,11 @@ fn paragraph(
             } else {
                 style
             };
-            collect_inline(flow.book, node.children[i], child_style, items);
+            if numbered_heading && i == 1 {
+                items.push(control(InlineKind::Text(""), child_style, 0.3 * style.size));
+            } else {
+                collect_inline(flow.book, node.children[i], child_style, items);
+            }
         }
         if node.text != "" {
             words(flow.book, node.text, style, items, false);
@@ -613,7 +617,14 @@ fn paragraph(
         return
     }
     let stream = opportunities(flow.book, items, style.rtl);
-    let hang = if node.kind == "par" {
+    let start_align = p.align == "start" || (!style.rtl && p.align == "left")
+        || (style.rtl && p.align == "right");
+    let hang = if node.kind == "heading" {
+        let rule = property(node, "hanging-indent", "auto");
+        if rule == "auto" && numbered_heading && start_align {
+            measured(flow.book, attr(node,"number",""), style).width + 0.3 * style.size
+        } else { dimension(rule, style.size, flow.span(), 0.0) }
+    } else if node.kind == "par" {
         dimension(property(node, "hanging-indent", "0pt"), style.size, flow.span(), 0.0)
     } else {
         dimension(attr(node, "bibliography-indent", "0pt"), style.size, flow.span(), 0.0)
@@ -621,9 +632,8 @@ fn paragraph(
     let first_rule = property(node, "first-line-indent", "0pt");
     let first_size = attr(node, "par.first-line-indent.amount", first_rule);
     let all = attr(node, "par.first-line-indent.all", "false") == "true";
-    let start_align = p.align == "start" || (!style.rtl && p.align == "left")
-        || (style.rtl && p.align == "right");
-    let first = if node.kind == "par" && start_align && (all || flow.consecutive.get()) {
+    let indent_paragraph = node.kind == "par" || (node.kind == "item" && list_marker.is_none());
+    let first = if indent_paragraph && start_align && (all || flow.consecutive.get()) {
         dimension(first_size, style.size, flow.span(), 0.0)
     } else {
         0.0
@@ -883,7 +893,7 @@ fn paragraph(
     }
     record_block_links(flow.page.get(), after);
     if lines.len() > 0 {
-        flow.consecutive.set(node.kind == "par");
+        flow.consecutive.set(node.kind == "par" || node.kind == "item");
         flow.gap.set(below);
         flow.gap_kind.set(if node.kind == "heading" { GapKind::Block } else { GapKind::Paragraph });
     }
@@ -1119,14 +1129,21 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             } else {
                 1.44
             };
+            let applied = match values::lookup(node.fields, "__show_style") {
+                Some(values::Value::Dict(fields)) => fields,
+                _ => Vec::new(),
+            };
+            let size = if values::lookup(applied, "text.size").is_some() { style.size } else { style.size * scale };
+            let bold = if values::lookup(applied, "text.weight").is_some() { style.bold } else { true };
+            let leading = dimension(attr(node, "par.leading", "0.65em"), size, size, p.leading);
             paragraph(
                 flow,
                 node,
-                Style { size: style.size * scale, bold: true, ..style },
-                p,
+                Style { size, bold, ..style },
+                Paragraph { leading, ..p },
                 indent,
-                above * style.size,
-                style.size * 0.75,
+                above * size / scale,
+                size * 0.75 / scale,
                 true,
                 None,
             );
