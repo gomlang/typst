@@ -87,7 +87,7 @@ impl PageContent {
             },
         };
         cell.children.write_string(
-            self.runs(span.start, span.end, cell.id, "Span", self.tags.language),
+            self.runs(span.start, span.end, cell.id, "Span", if tag.rows > 1 && tag.multiline { "" } else { self.tags.language }),
         );
     }
 }

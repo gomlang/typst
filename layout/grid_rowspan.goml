@@ -74,7 +74,21 @@ fn span_part(book: fonts::FontBook, entry: LaidCell, height: f64, par: Paragraph
     }
     let piece = RowPiece { cells: Vec::from_array([entry]), height: entry.natural };
     if let Some((first, rest)) = split_row(book, piece, height, par, false,height) {
-        return (first.cells[0], rest.cells[0])
+        let head = first.cells[0];
+        let tail = rest.cells[0];
+        // Keep the final pair of text lines together when the next region can
+        // take them. The current region may legitimately contribute no lines.
+        if tail.lines.len() == 1 && head.lines.len() > 0 && !force
+            && attr(entry.prepared.cell.node, "text.costs.widow", "100%") != "0%" {
+            let prefix = Vec::new();
+            for i in 0..head.lines.len()-1 { prefix.push(head.lines[i]); }
+            let suffix = Vec::from_array([head.lines[head.lines.len()-1], tail.lines[0]]);
+            return (
+                row_piece(Vec::from_array([LaidCell { lines: prefix, ..head }]), par.leading).cells[0],
+                row_piece(Vec::from_array([LaidCell { lines: suffix, ..tail }]), par.leading).cells[0],
+            )
+        }
+        return (head, tail)
     }
     if !force {
         return (empty, entry)
@@ -100,6 +114,8 @@ struct VisibleGridCell {
     entry: LaidCell,
     height: f64,
     end_row: isize,
+    first_row: isize,
+    y: f64,
 }
 
 struct SpanRegion {
@@ -110,8 +126,8 @@ struct SpanRegion {
 }
 
 // The height of a spanning cell is known once the region ends. Paint one
-// fragment at its first covered row, retaining the remaining lines for the
-// next region. Keep the cell in column order with the other tagged cells.
+// fragment before its final row. In earlier regions the row frames have
+// already been emitted, so append the fragment after the rows it covers.
 
 fn paint_grid_rows(
     book: fonts::FontBook,
@@ -145,14 +161,15 @@ fn paint_grid_rows(
                 continue
             }
             let height=if c.rows==1 {row.height} else {span_width(heights,c.row,c.rows,gutters)};
-            additions.push(VisibleGridCell {entry,height,end_row:c.row+c.rows});
+            additions.push(VisibleGridCell {entry,height,end_row:c.row+c.rows,first_row:row.row,y:row.y});
         }
+        let mut resolved = 0;
         if !row.repeated {
             for i in spans.across[row.row] {
                 let Some(region) = regions.get(i) else {
                     continue
                 };
-                if region.first != n {
+                if region.last != n {
                     continue
                 }
                 let entry = spans.remaining[i];
@@ -173,15 +190,20 @@ fn paint_grid_rows(
                     spans.remaining[i] = rest;
                     part
                 };
-                let mut pos = 0;
-                while pos < additions.len() && additions[pos].entry.prepared.cell.col < cell.col {
-                    pos += 1;
+                let part = VisibleGridCell {
+                    entry: head, height, first_row: queue[region.first].row,
+                    end_row: last + 1, y: region.y,
+                };
+                if done {
+                    additions.insert(resolved, part);
+                    resolved += 1;
+                } else {
+                    additions.push(part);
                 }
-                additions.insert(pos, VisibleGridCell {entry:head,height,end_row:last+1});
             }
         }
         for part in additions {
-            paint(part.entry,row.y,part.height,row.repeated,row.row,part.end_row);
+            paint(part.entry,part.y,part.height,row.repeated,part.first_row,part.end_row);
         }
     }
 }

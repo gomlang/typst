@@ -91,6 +91,7 @@ pub struct CellFrame {
     pub section: string,
 }
 pub struct CellTag {
+    pub multiline: bool,
     pub frame: Option[CellFrame],
     pub table:string,
     pub summary:string,
