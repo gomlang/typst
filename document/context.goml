@@ -363,7 +363,7 @@ pub fn source_range(n: Content) -> (isize, isize) {
             }
         }
     }
-    (n.start, n.end)
+    return (n.start, n.end)
 }
 
 fn context_site(n: Content) -> parser::Node {
