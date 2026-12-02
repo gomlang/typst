@@ -10,14 +10,38 @@ fn area(x:f64,y:f64,w:f64,h:f64)->paintgradient::Area {
     paintgradient::Area{x,y,width:w,height:h}
 }
 
-fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool)->Option[paintgradient::Ramp] {
-    let g=page.paints[key]?;
+fn gradient_area(page:layout::Page,g:values::Gradient,bounds:paintgradient::Area,on_text:bool)->paintgradient::Area {
     let parent=g.relative=="parent" || (g.relative=="" && on_text);
-    let box=if parent {area(0.0,0.0,page.width,page.height)} else {bounds};
-    Some(paintgradient::Ramp::new(g,box))
+    if parent {area(0.0,0.0,page.width,page.height)} else {bounds}
 }
 
-struct Brush { tile:Option[TileInk],solid:Paint, ramp:Option[paintgradient::Ramp], scale:f64 }
+fn selected_ramp(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool)->Option[paintgradient::Ramp] {
+    let g=page.paints[key]?;
+    Some(paintgradient::Ramp::new(g,gradient_area(page,g,bounds,on_text)))
+}
+
+struct RasterGradient { gradient:values::Gradient,ramp:paintgradient::Ramp,x:f64,y:f64,on_text:bool }
+
+fn gradient_extent(length:f64,scale:f64)->f64 {
+    let size=math::ceil(length.to_f32().to_f64()*scale);
+    if size<1.0 {1.0} else {size}
+}
+
+fn texel(center:f64,origin:f64,size:f64)->f64 {
+    let i=math::floor(center-origin);
+    if i<0.0 {0.0} else if i>=size {size-1.0} else {i}
+}
+
+fn raster_gradient(page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Option[RasterGradient] {
+    let gradient=page.paints[key]?;
+    let box=gradient_area(page,gradient,bounds,on_text);
+    let x=box.x*scale;
+    let y=box.y*scale;
+    let target=if on_text {box} else {area(0.0,0.0,gradient_extent(box.width,scale),gradient_extent(box.height,scale))};
+    Some(RasterGradient{gradient,ramp:paintgradient::Ramp::new(gradient,target),x,y,on_text})
+}
+
+struct Brush { tile:Option[TileInk],solid:Paint, ramp:Option[RasterGradient], scale:f64 }
 
 fn solid_key(page:layout::Page,key:string)->string {
     if let Some(c)=page.colors[key] {return values::color_hex(values::Value::Color(c)).unwrap_or("#000000")}
@@ -26,7 +50,7 @@ fn solid_key(page:layout::Page,key:string)->string {
 
 fn brush(canvas:Canvas,page:layout::Page,key:string,bounds:paintgradient::Area,on_text:bool,scale:f64)->Result[Brush,string] {
     let tile=match page.tiles[key] {Some(t)=>canvas.tile_ink(key,t,bounds,on_text,scale)?,None=>None};
-    Ok(Brush{tile,solid:paint(solid_key(page,key)),ramp:selected_ramp(page,key,bounds,on_text),scale})
+    Ok(Brush{tile,solid:paint(solid_key(page,key)),ramp:raster_gradient(page,key,bounds,on_text,scale),scale})
 }
 
 impl Brush {
@@ -34,7 +58,11 @@ impl Brush {
     fn sample(self:Brush,px:f64,py:f64)->Paint {
         if let Some(tile)=self.tile {return tile.sample(px/self.scale,py/self.scale)}
         let Some(r)=self.ramp else {return self.solid};
-        let (a,b,c,d)=r.sample(r.position(px/self.scale,py/self.scale));
+        let ramp=r.ramp;
+        let (x,y)=if r.on_text {((px-0.5)/self.scale,(py-0.5)/self.scale)} else {
+            (texel(px,r.x,ramp.area.width),texel(py,r.y,ramp.area.height))
+        };
+        let (a,b,c,d)=ramp.sample(ramp.position(x,y));
         let channel=|v:f64|clamp_coordinate(v*255.0+0.5,255).to_u8();
         Paint{red:channel(a),green:channel(b),blue:channel(c),alpha:channel(d)}
     }
