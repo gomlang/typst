@@ -92,7 +92,10 @@ fn export_member(
     if format == "pdf" {
         report_pdf(node);
         pdf::creation_time_at(doc.body.attrs, snapshot)?;
-        return pdf::export_document_spanned(pages, doc, tagged, site)
+        return pdf::export_document_spanned(pages, doc, tagged, site).map_err(|message| {
+            hints.extend(pdf::validation_hints(message, doc.body.attrs));
+            message
+        })
     }
     if pages.len() != 1 {
         hints.push(f"the document resulted in {pages.len()} pages");

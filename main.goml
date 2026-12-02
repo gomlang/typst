@@ -104,8 +104,9 @@ fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string
         let site = Ref::new((-1, -1));
         let data = pdf::export_document_spanned(selected, doc, opts.tagged, site).map_err(|message| {
             let (start, end) = site.get();
-            if start < 0 { return message }
-            diagnostic(project.main, project.main_source(), eval::diagnostic(start, end, message))
+            let failure = eval::diagnostic(start, end, message);
+            for hint in pdf::validation_hints(message, doc.body.attrs) { let _ = failure.with_hint(hint); }
+            diagnostic(project.main, project.main_source(), failure)
         })?;
         return write_output(opts.output, data)
     }
