@@ -515,6 +515,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         if region_row.get()<0 && r>0 {
             grid_region_border(layers.get().strokes,node,top_cells,explicit,flow.left()+start_x,y,widths,gx,rows,r,false,s.size,s.rtl,has_gutter);
         }
+        let header = header_end.get();
+        let under_header = header>0 && region_row.get()+1==header && r>header
+            && (!has_gutter || gap_before(gy,header)==0.0);
         region_row.set(r);
         if !repeated && r==0 && attr(node,"label","")!="" {
             flow.page.get().anchors.push(Anchor {label:attr(node,"label",""),x:flow.left()+start_x,y});
@@ -525,7 +528,7 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
                 paint_cell(entry,y,span_width(sizes,c.row,c.rows,gy),repeated,c.row,c.row+c.rows);
             }
         } else {queue.push(GridDrawRow { row:r, y, height:sizes[r], repeated, entries });}
-        explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl,has_gutter);
+        explicit_strokes(layers.get().strokes,merged,flow.left()+start_x,y,r,widths,sizes,gx,gy,explicit,s.size,s.rtl,has_gutter,if under_header {header} else {0});
         flow.used.set(true);
         flow.cursor.set(y+sizes[r]);
         flow.extent_x.set(max_length(flow.extent_x.get(),full+start_x));

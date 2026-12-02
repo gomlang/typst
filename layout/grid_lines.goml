@@ -207,6 +207,7 @@ fn explicit_strokes(
     size: f64,
     rtl:bool,
     gutter:bool,
+    header_above:isize,
 ) {
     let rank=if gutter {1} else {0};
     let width=span_width(cols,0,cols.len(),gx);
@@ -214,13 +215,16 @@ fn explicit_strokes(
         let l = lines[i];
         let pen=grid_pen(l.stroke,l.style,size,2);
         if l.horizontal {
-            let bottom = l.after || l.boundary == rows.len();
+            // At the join below a repeated header, its original lower rule
+            // overrides rules attached to the body row now below it.
+            let carried = header_above>0 && l.boundary==header_above && (!gutter || !l.after);
+            let bottom = !carried && (l.after || l.boundary == rows.len());
             if (if bottom {
                 r + 1
             } else {
                 r
             })
-                != l.boundary {
+                != l.boundary && !carried {
                 continue;
             }
             let a = max_index(0, l.start);
@@ -241,7 +245,9 @@ fn explicit_strokes(
                 }
                 let offset=start_track(cols,start,gx);
                 let length=span_width(cols,start,k-start,gx);
-                let boundary=grid_edge(l.boundary,rows.len(),bottom,gutter);
+                let edge=if carried {r} else {l.boundary};
+                let boundary=grid_edge(edge,rows.len(),bottom,gutter);
+                let pen=if carried {GridPen{fold_order:6,..pen}} else {pen};
                 grid_stroke(strokes,true,x+(if rtl {width-offset-length} else {offset}),
                     y+(if bottom {rows[r]} else {0.0}),length,pen,boundary,rank,-rank);
             }
