@@ -185,6 +185,12 @@ fn set_field(styles: Styles, target: string, field: values::Entry, at: parser::N
             _ => scalar(field.value),
         },
     );
+    if key == "math.mat.augment" {
+        // Line positions belong to the innermost augmentation. Its stroke folds separately.
+        styles.attrs.remove(key + ".hline");
+        styles.attrs.remove(key + ".vline");
+        if let values::Value::None = field.value { styles.attrs.remove(key + ".stroke"); }
+    }
     if let values::Value::Dict(entries) = field.value {
         for entry in entries {
             styles.attrs.set(key + "." + entry.key, scalar(entry.value));

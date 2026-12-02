@@ -104,6 +104,9 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     }
     let augment = named_node(src, args, "augment");
     let settings = |key: string, fallback: string| {
+        let fallback = if key == "stroke" {
+            s.settings.get("math.mat.augment.stroke").unwrap_or(fallback)
+        } else { fallback };
         if let Some(n) = augment {
             if n.kind == "Dict" {
                 return named_text(src, n, key, fallback)
@@ -205,7 +208,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     for x in vertical {
         out.items.push(
             Item {
-                kind: "line",
+                kind: "augmentation-line",
                 glyph: 0,
                 text: color,
                 x,
@@ -219,7 +222,7 @@ fn matrix(src: string, name: string, args: parser::Node, s: Style) -> Formula {
     for y in horizontal {
         out.items.push(
             Item {
-                kind: "line",
+                kind: "augmentation-line",
                 glyph: 0,
                 text: color,
                 x: 0.0,

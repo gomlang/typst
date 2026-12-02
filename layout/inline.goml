@@ -132,12 +132,24 @@ fn words(book: fonts::FontBook, value: string, style: Style, output: Vec[Inline]
     }
 }
 
+fn display_equation_alignment(node: document::Content) -> string {
+    match values::lookup(node.fields, "__show_style") {
+        Some(values::Value::Dict(fields)) if values::lookup(fields, "align.alignment").is_some() =>
+            attr(node, "align.alignment", "center"),
+        _ => "center",
+    }
+}
+
 fn math_settings(node: document::Content, style: Style) -> HashMap[string, string] {
     let settings=HashMap::new();
     for (key,value) in node.attrs.entries() {settings.set(key,value);}
     settings.set("text.top-edge",style.top_edge);
     settings.set("text.bottom-edge",style.bottom_edge);
     settings.set("par.leading",style.leading_rule);
+    settings.set("align.alignment", if attr(node, "block", "false") == "true" {
+        display_equation_alignment(node)
+    } else { style.horizontal_align });
+    settings.set("text.dir", if style.rtl { "rtl" } else { "ltr" });
     settings
 }
 

@@ -43,7 +43,8 @@ fn aligned_lines(rows: Vec[Vec[Formula]], s: Style) -> Vec[Formula] {
         let mut first = true;
         for i in 0..cells.len() {
             let offset=if widths.len()==1 {
-                if s.level==0 {(widths[i]-cells[i].width)/2.0} else {0.0}
+                let slack = widths[i] - cells[i].width;
+                if s.row_align == "center" { slack / 2.0 } else if s.row_align == "right" { slack } else { 0.0 }
             } else if i%2==0 {widths[i]-cells[i].width} else {0.0};
             let cell = cells[i];
             if !cell.items.is_empty() || cell.width != 0.0 {

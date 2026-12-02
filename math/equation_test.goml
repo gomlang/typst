@@ -74,7 +74,7 @@ fn matrix_augmentation_uses_row_and_column_boundaries() {
     let mut horizontal = 0;
     let mut vertical = 0;
     for item in m.items {
-        if item.kind == "line" {
+        if item.kind == "augmentation-line" {
             if item.width == 0.0 && item.height > 0.0 {
                 vertical += 1;
             }

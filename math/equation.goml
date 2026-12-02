@@ -15,6 +15,7 @@ struct Style {
     font: fonts::MathFont,
     em: f64,
     level: isize,
+    row_align: string,
     variant: string,
     bold: bool,
     posture: string,
@@ -409,6 +410,9 @@ fn equation_style(book: fonts::FontBook, face: fonts::Face, size: f64,
             1
         },
     };
+    let align = settings.get("align.alignment").unwrap_or(if display { "center" } else { "start" });
+    let rtl = settings.get("text.dir").unwrap_or("") == "rtl";
+    let row_align = if align == "end" && !rtl || align == "start" && rtl { "right" } else { align };
     Style {
         book,
         relative_width: None,
@@ -419,6 +423,7 @@ fn equation_style(book: fonts::FontBook, face: fonts::Face, size: f64,
         font: face.math(),
         em: size,
         level,
+        row_align,
         cramped: settings.get("math.equation.cramped").unwrap_or("") == "true",
         variant: settings.get("math.equation.variant").unwrap_or("serif"),
         bold: settings.get("math.equation.bold").unwrap_or("") == "true",

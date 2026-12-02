@@ -343,13 +343,16 @@ impl Flow {
                                     height: glyph.height,
                                 },
                             );
-                        } else if glyph.kind == "line" {
+                        } else if glyph.kind == "line" || glyph.kind == "augmentation-line" {
+                            let pen: Option[PathStroke] = if glyph.kind == "augmentation-line" {
+                                Some(PathStroke { cap: "square", join: "miter", miter: 4.0, dash: Vec::new(), phase: 0.0 })
+                            } else { None };
                             page.shapes.push(
                                 Shape {
                                     figure: None,
                                     path: Vec::new(),
                                     even_odd: false,
-                                    pen: None,
+                                    pen,
                                     kind: "line",
                                     before: page.runs.len(),
                                     x: x + glyph.x,
@@ -1254,11 +1257,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "equation" => {
-            let align = match values::lookup(node.fields, "__show_style") {
-                Some(values::Value::Dict(fields)) if values::lookup(fields, "align.alignment").is_some() =>
-                    attr(node, "align.alignment", "center"),
-                _ => "center",
-            };
+            let align = display_equation_alignment(node);
             let equation_style = Paragraph { align, ..p };
             paragraph(Flow { mark_lines: false, ..flow }, node, style, equation_style, indent, p.spacing, p.spacing, false, None);
         },
