@@ -422,6 +422,9 @@ fn grid(flow:Flow,node:document::Content,s:Style,p:Paragraph,indent:f64) {
         align=grid_alignment(s.horizontal_align,align);
         let body=grid_cell_body(c);
         if body.kind=="align" {align=grid_alignment(align,property(body,"alignment","auto"));}
+        if body.kind == "equation" && attr(body, "block", "false") == "true" {
+            align = grid_alignment(align, display_equation_alignment(body));
+        }
         if align.contains("start") {align=align.replace("start",if s.rtl {"right"} else {"left"});}
         if align.contains("end") {align=align.replace("end",if s.rtl {"left"} else {"right"});}
         let stroke = attr(c.node,"stroke",property(node,"stroke",if node.kind=="table" {"1pt"} else {"none"}));
