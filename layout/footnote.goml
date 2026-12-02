@@ -47,7 +47,15 @@ fn assign_notes(n: document::Content, notes: Footnotes) {
     }
 }
 
+struct NoteBody {
+    blocks: Vec[document::Content],
+    style: Style,
+    paragraph: Paragraph,
+    anchor: Anchor,
+}
+
 struct Note {
+    body: Option[NoteBody],
     page: Page,
     clearance: f64,
     gap: f64,
@@ -91,6 +99,7 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
     back.attrs.set("dest", "#" + backlink);
     let marker = document::content("super", "", Vec::from_array([back]), n.start, n.start);
     let contents = n.children.copy();
+    while !contents.is_empty() && contents[0].kind == "space" { let _ = contents.remove(0); }
     contents.insert(0, document::content("h", "0.05em", Vec::new(), n.start, n.start));
     contents.insert(0, marker);
     contents.insert(0, document::content("h", inset.to_string() + "pt", Vec::new(), n.start, n.start));
@@ -101,12 +110,15 @@ fn collect_note(book: fonts::FontBook, n: document::Content, s: Style, items: Ve
         linebreaks: "auto",
         justify: false,
     };
-    for b in document::paragraphs(contents) {
+    let blocks = document::paragraphs(contents);
+    for b in blocks {
         block(frame, b, small, p, 0.0);
     }
     let result = Page { height: frame.extent_y.get(), ..frame.page.get() };
-    result.anchors.push(Anchor { label: target, x: inset, y: 0.0 });
+    let anchor = Anchor { label: target, x: inset, y: 0.0 };
+    result.anchors.push(anchor);
     let note = Note {
+        body: Some(NoteBody { blocks, style: small, paragraph: p, anchor }),
         page: result,
         clearance: dimension(attr(n, "footnote.entry.clearance", "1em"), base, s.height, base),
         gap: dimension(attr(n, "footnote.entry.gap", "0.5em"), base, s.height, 0.5 * base),
@@ -134,16 +146,91 @@ fn note_space(note: Note, first: bool) -> f64 {
         })
 }
 
-fn added_note_height(line: Line, empty: bool) -> f64 {
-    let mut first = empty;
-    let mut h = 0.0;
+// Give the first fragment the space beside its origin. Subsequent fragments
+// use complete regions. The inner flow applies normal paragraph break rules.
+fn note_fragments(flow: Flow, note: Note, available: f64) -> Vec[Page] {
+    let full = flow.region_height;
+    let Some(body) = note.body else { return Vec::from_array([note.page]) };
+    let local = Flow { measure_note: true, size_fragments: true, ..flow_in(canvas(flow.span(), full), flow.book) };
+    let skip = max_length(0.0, full - available);
+    local.cursor.set(skip);
+    local.extent_y.set(skip);
+    for b in body.blocks { block(local, b, body.style, body.paragraph, 0.0); }
+    local.add_page();
+    let first = local.pages[0];
+    local.pages[0] = offset_page(first, first.width, max_length(0.0, first.height - skip), 0.0, -skip);
+    for frame in local.pages {
+        if frame.height > 0.0 { frame.anchors.push(body.anchor); break; }
+    }
+    local.pages
+}
+
+fn added_note_height(flow: Flow, line: Line, empty: bool, line_need: f64) -> f64 {
+    if flow.measure_note || flow.breakable_origin { return 0.0; }
     for item in line.items {
-        if let InlineKind::Note(n) = item.kind {
-            h += note_space(n, first);
-            first = false;
+        if let InlineKind::Note(note) = item.kind {
+            let need = note_space(note, empty);
+            if !flow.root_columns { return 0.0; }
+            if flow.room() >= line_need + need { return need; }
+            let overhead = need - note.page.height;
+            let first = note_fragments(flow, note, flow.room() - line_need - overhead)[0];
+            // Only the first entry can move the line containing its marker.
+            if first.height > 0.0 { return overhead + first.height; }
+            return need;
         }
     }
-    h
+    0.0
+}
+
+fn reserve_note(flow: Flow, note: Note) {
+    flow.note_height.set(flow.note_height.get() + note_space(note, flow.notes.is_empty()));
+    flow.notes.push(note);
+}
+
+// Entries and fragments share an ordered queue. At an empty destination an
+// oversized fragment must make progress even when the separator alone fills it.
+fn insert_note(flow: Flow, note: Note, line_need: f64, from_queue: bool) {
+    if flow.measure_note { return; }
+    if !flow.root_columns { reserve_note(flow, note); return; }
+    if !flow.queued_notes.is_empty() { flow.queued_notes.push(note); return; }
+    let overhead = note_space(note, flow.notes.is_empty()) - note.page.height;
+    let available = flow.room() - line_need - overhead;
+    if note.page.height <= available + 0.000001 { reserve_note(flow, note); return; }
+    if note.body.is_none() {
+        if from_queue && flow.notes.is_empty() { reserve_note(flow, note); }
+        else { flow.queued_notes.push(note); }
+        return;
+    }
+    let frames = note_fragments(flow, note, available);
+    let mut admitted = false;
+    for frame in frames {
+        if frame.height <= 0.0 && frames.len() > 1 { continue; }
+        let part = Note { page: frame, body: None, ..note };
+        if !admitted && flow.queued_notes.is_empty() && (frame.height <= available + 0.000001
+            || from_queue && flow.notes.is_empty()) {
+            reserve_note(flow, part);
+            admitted = true;
+        } else {
+            flow.queued_notes.push(part);
+        }
+    }
+}
+
+fn resume_notes(flow: Flow) {
+    if flow.queued_notes.is_empty() { return; }
+    defer_float_for_notes(flow);
+    let pending = flow.queued_notes.copy();
+    flow.queued_notes.clear();
+    for note in pending { insert_note(flow, note, 0.0, true); }
+    if !flow.notes.is_empty() { flow.placed.set(true); }
+}
+
+fn flush_insertions(flow: Flow) {
+    while true {
+        flush_floats(flow);
+        if flow.queued_notes.is_empty() { return; }
+        flow.next_region();
+    }
 }
 
 fn finish_notes(flow: Flow) {

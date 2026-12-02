@@ -4,6 +4,7 @@ use module::document;
 use std::num::{ToFloat};
 
 struct FloatEntry {
+    queued: bool,
     page: isize,
     column: isize,
     parent: bool,
@@ -125,7 +126,7 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
     } else { align.contains("top") };
     let realign_body = g.fit_width && flow.used.get() && frame.width > max_length(flow.extent_x.get(), float_width(flow));
     plan.entries.push(FloatEntry {
-        page, column: col, parent, top, frame, clearance,
+        queued: page != flow.pages.len() || col != flow.column.get(), page, column: col, parent, top, frame, clearance,
         align: horizontal,
         rtl: s.rtl, dx: property(node, "dx", "0pt"), dy: property(node, "dy", "0pt"),
         em: s.size, label: attr(node, "label", ""),
@@ -146,6 +147,50 @@ fn schedule_float(flow: Flow, plan: FloatPlan, node: document::Content, s: Style
         flow.cursor.set(flow.cursor.get() + delta);
         flow.extent_y.set(max_length(flow.extent_y.get(), flow.cursor.get()));
     }
+}
+
+// Footnote spill from a previous region precedes floats waiting to enter this
+// region. Reassign queued floats in source order before admitting the entries.
+fn defer_float_for_notes(flow: Flow) {
+    let Some(plan) = flow.floats else { return };
+    let mut needed = 0.0;
+    let mut first = true;
+    for note in flow.queued_notes {
+        needed += note_space(note, first);
+        first = false;
+    }
+    let here = flow.pages.len();
+    let current = flow.column.get();
+    let mut room = flow.region_height - needed;
+    for entry in plan.entries {
+        if entry.page == here && (entry.parent || entry.column == current) && !entry.queued {
+            room -= entry.frame.height + entry.clearance;
+        }
+    }
+    let mut page = here;
+    let mut column = current;
+    let mut moved = false;
+    for i in 0..plan.entries.len() {
+        let entry = plan.entries[i];
+        if !entry.queued { continue; }
+        let here_now = entry.page == here && (entry.parent || entry.column == current);
+        if !moved && !here_now { continue; }
+        // A previously queued float may already have a later destination.
+        if moved && (entry.page > page || entry.page == page && entry.column > column) {
+            page = entry.page;
+            column = entry.column;
+            room = flow.region_height;
+        }
+        if entry.frame.height > room + 0.000001 && (page == here || room < flow.region_height) {
+            column += 1;
+            if entry.parent || column >= flow.geometry.columns { page += 1; column = 0; }
+            moved = true;
+            room = flow.region_height;
+        }
+        if moved { plan.entries[i] = FloatEntry { page, column, ..entry }; }
+        room -= entry.frame.height + entry.clearance;
+    }
+    flow.cursor.set(flow.geometry.top + float_height(flow, true));
 }
 
 fn finish_floats(page: Page, plan: FloatPlan, index: isize, g: Geometry, root_columns: bool) -> Page {

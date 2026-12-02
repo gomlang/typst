@@ -64,6 +64,9 @@ struct Flow {
     gap_kind: Ref[GapKind],
     consecutive: Ref[bool],
     flexes: Vec[VSpace],
+    measure_note: bool,
+    breakable_origin: bool,
+    queued_notes: Vec[Note],
     notes: Vec[Note],
     note_height: Ref[f64],
 }
@@ -130,6 +133,7 @@ impl Flow {
         self.placed.set(false);
         self.gap.set(0.0);
         self.gap_kind.set(GapKind::Paragraph);
+        resume_notes(self);
     }
 
     fn next_region(self: Flow) {
@@ -277,12 +281,7 @@ impl Flow {
                 decorate(page, item.style, x, baseline, painted_width);
             }
             match item.kind {
-                InlineKind::Note(n) => {
-                    self.note_height.set(
-                        self.note_height.get() + note_space(n, self.notes.is_empty()),
-                    );
-                    self.notes.push(n);
-                },
+                InlineKind::Note(n) => insert_note(self, n, line.ascent + line.descent, false),
                 InlineKind::EmptyLink(_) => empty_links.push(page.runs.len()),
                 InlineKind::Anchor(label) => {
                     page.anchors.push(Anchor { label, x, y: baseline });
@@ -748,7 +747,7 @@ fn paragraph(
             max_length(above, flow.gap.get())
         };
         let mut required = gap + line.ascent + line.descent
-            + added_note_height(line, flow.notes.is_empty());
+            + added_note_height(flow, line, flow.notes.is_empty(), gap + line.ascent + line.descent);
         let orphan = i == 0 && attr(node, "text.costs.orphan", "100%") != "0%";
         let widow = i + 2 == lines.len() && attr(node, "text.costs.widow", "100%") != "0%";
         if node.kind == "par" && i + 1 < lines.len() && (orphan || widow) {
@@ -761,7 +760,7 @@ fn paragraph(
             let mut keep = required;
             for j in i + 1..i + count {
                 keep += p.leading + lines[j].ascent + lines[j].descent
-                    + added_note_height(lines[j], false);
+                    + added_note_height(flow, lines[j], false, keep + p.leading + lines[j].ascent + lines[j].descent);
             }
             if keep - gap <= flow.region_height - float_height(flow, true) - float_height(flow, false) {
                 required = keep;
@@ -940,7 +939,7 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         },
         "place.flush" => flush_floats(flow),
         "pagebreak" => {
-            flush_floats(flow);
+            flush_insertions(flow);
             if attr(node, "weak", "false") != "true" || flow.has_content() || flow.column.get() != 0 {
                 flow.add_page();
             }
@@ -1239,7 +1238,8 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
         },
         "document" | "sequence" | "align" | "block" | "stack" | "page" => {
             let children = document::paragraphs(node.children);
-            let region = Flow { expand_y: flow.expand_y && children.len() == 1 && node.kind != "block", ..flow };
+            let region = Flow { breakable_origin: flow.breakable_origin || node.kind == "block",
+                expand_y: flow.expand_y && children.len() == 1 && node.kind != "block", ..flow };
             for child in children {
                 block(region, child, style, p, indent);
             }
@@ -1300,6 +1300,9 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         gap_kind: Ref::new(GapKind::Paragraph),
         consecutive: Ref::new(false),
         flexes: Vec::new(),
+        measure_note: false,
+        breakable_origin: false,
+        queued_notes: Vec::new(),
         notes: Vec::new(),
         note_height: Ref::new(0.0),
         first_baseline: Ref::new(None),
@@ -1438,7 +1441,7 @@ fn paginate_with_floats(
         let source = page_configuration(doc.body, child);
         let closed = explicit;
         if closed {
-            flush_floats(flow);
+            flush_insertions(flow);
             flow.add_page();
             settings.push(config);
         }
@@ -1448,7 +1451,7 @@ fn paginate_with_floats(
         let next = geometry(source);
         if next != flow.geometry || key != config_key || explicit {
             if flow.has_content() || flow.column.get() != 0 {
-                flush_floats(flow);
+                flush_insertions(flow);
                 flow.add_page();
             }
             while settings.len() < flow.pages.len() {
@@ -1495,7 +1498,7 @@ fn paginate_with_floats(
             settings.push(config);
         }
     }
-    flush_floats(flow);
+    flush_insertions(flow);
     while settings.len() < flow.pages.len() { settings.push(config); }
     if !trailing_weak || flow.has_content() || flow.pages.is_empty() {
         flow.add_page();
