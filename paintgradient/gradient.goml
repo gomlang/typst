@@ -68,12 +68,15 @@ impl Ramp {
     pub fn position(self:Ramp,px:f64,py:f64)->f64 {
         let g=self.gradient;
         let a=self.area;
-        let x=(px-a.x)/a.width;
-        let y=(py-a.y)/a.height;
+        let u=(px-a.x).to_f32()/a.width.to_f32();
+        let v=(py-a.y).to_f32()/a.height.to_f32();
         if g.kind=="linear" {
-            return ((if self.cos<0.0 {1.0-x} else {x})*abs(self.cos)
-                +(if self.sin<0.0 {1.0-y} else {y})*abs(self.sin))/(abs(self.cos)+abs(self.sin))
+            let x=if self.cos<0.0 {1.0-u} else {u};
+            let y=if self.sin<0.0 {1.0-v} else {v};
+            return (x.to_f64()*abs(self.cos)+y.to_f64()*abs(self.sin))/(abs(self.cos)+abs(self.sin))
         }
+        let x=u.to_f64();
+        let y=v.to_f64();
         if g.kind=="conic" {
             let theta=complex::atan2((y-g.center.1)*a.height,(x-g.center.0)*a.width);
             let t=(math::PI+theta-g.angle)/math::TAU;

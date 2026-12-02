@@ -1,6 +1,7 @@
 package svg;
 
 use module::layout;
+use module::paintgradient;
 use std::math;
 use std::num::{ToFloat, TryToInt};
 
@@ -62,6 +63,32 @@ fn boundary(edges: Vec[Edge], x: f64, y: f64, w: f64, h: f64, ellipse: bool, rev
     contour(edges, points, reverse);
 }
 
+fn stroke_gradient_area(shape:layout::Shape)->paintgradient::Area {
+    let half=shape.thickness*0.5;
+    if shape.kind=="rect" || shape.kind=="ellipse" {
+        return area(shape.x-half,shape.y-half,shape.width+shape.thickness,shape.height+shape.thickness)
+    }
+    let path=if shape.kind=="line" {primitive_path(shape)} else {shape};
+    let edges=Vec::new();
+    let pen=shape.pen.unwrap_or(default_pen());
+    for line in polylines(path,1.0,false) {
+        stroke_contour(edges,line,half,pen);
+    }
+    if edges.is_empty() {return area(shape.x,shape.y,shape.width,shape.height)}
+    let mut left=edges[0].a.x;
+    let mut right=left;
+    let mut top=edges[0].a.y;
+    let mut bottom=top;
+    for edge in edges {
+        let p=edge.a;
+        if p.x<left {left=p.x;}
+        if p.x>right {right=p.x;}
+        if p.y<top {top=p.y;}
+        if p.y>bottom {bottom=p.y;}
+    }
+    area(left,top,right-left,bottom-top)
+}
+
 impl Canvas {
     fn shape(self: Canvas, page:layout::Page, shape: layout::Shape, scale: f64) -> Result[(),string] {
         let x = shape.x * scale;
@@ -70,7 +97,11 @@ impl Canvas {
         let h = shape.height * scale;
         let half = shape.thickness * scale * 0.5;
         let bounds=area(shape.x,shape.y,shape.width,shape.height);
-        let stroke=brush(self,page,shape.stroke,bounds,false,scale)?;
+        let stroke_area=match page.paints[shape.stroke] {
+            Some(g) if g.relative!="parent"=>stroke_gradient_area(shape),
+            _=>bounds,
+        };
+        let stroke=brush(self,page,shape.stroke,stroke_area,false,scale)?;
         if shape.kind=="path" || (shape.kind=="ellipse" && (shape.stroke=="none" || shape.thickness*scale<=1.0)) || shape.pen.is_some() || ((shape.kind=="line" || shape.kind=="rect") && shape.stroke!="none" && shape.thickness*scale<=1.0) {
             let path=if shape.kind=="path" {shape} else {primitive_path(shape)};
             self.path(path,scale,brush(self,page,shape.fill,bounds,false,scale)?,stroke);
