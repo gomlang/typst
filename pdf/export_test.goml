@@ -91,6 +91,7 @@ fn structure_and_bookmarks_follow_blocks() -> () {
         link: "",
     };
     let heading = layout::BlockSpan {
+        empty_links: Vec::new(),
         caption_group: None,
         paragraph: None, heading_title: Some("Heading body"),
         list: None,
@@ -303,6 +304,7 @@ fn table_spans_include_empty_cells_and_header_associations() {
     for cell in[tag, layout::CellTag { row: 1, col: 1, cols: 1, header: false, ..tag }] {
         page.blocks.push(
             layout::BlockSpan {
+                empty_links: Vec::new(),
                 caption_group: None,
                 paragraph: None, heading_title: None,
                 list: None,

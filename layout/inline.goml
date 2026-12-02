@@ -11,6 +11,7 @@ use std::unicode;
 use ecosystem::unicode_text;
 
 enum InlineKind {
+    EmptyLink(bool),
     Text(string),
     Anchor(string),
     Space,
@@ -198,6 +199,27 @@ fn collect_inline(book: fonts::FontBook, node: document::Content, inherited: Sty
                 }
             }
             style = Style { link: attr(node, "dest", node.text), link_position: position, link_alt: alt, ..style };
+            let first = output.len();
+            if node.text != "" { words(book, node.text, style, output, false); }
+            for child in node.children { collect_inline(book, child, style, output); }
+            let mut empty = true;
+            for i in first..output.len() {
+                match output[i].kind {
+                    InlineKind::Space | InlineKind::Break(_) | InlineKind::EmptyLink(_) | InlineKind::Anchor(_) | InlineKind::Opportunity(_) => {},
+                    _ => { empty = false; break },
+                }
+            }
+            if empty && !style.hidden && style.artifact == "" {
+                let mut marker = control(InlineKind::EmptyLink(false), style, 0.0);
+                for i in first..output.len() {
+                    if let InlineKind::Break(_) = output[i].kind {
+                        marker = Inline { kind: InlineKind::EmptyLink(true), ascent: output[i].ascent, descent: output[i].descent, ..marker };
+                        break
+                    }
+                }
+                output.insert(first, marker);
+            }
+            return
         },
         "raw" => {
             let raw=Style{mono:true,size:style.size*0.8,hyphens:"false",language:"en",..style};
@@ -319,7 +341,7 @@ fn item_source(item:Inline) -> string {
         InlineKind::Text(v) => if v!="" {v} else {"\ufffc"},
         InlineKind::Space | InlineKind::MathSpace => " ",
         InlineKind::Break(force) => if force {"\u2028"} else {"\n"},
-        InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Note(_) => "",
+        InlineKind::EmptyLink(_) | InlineKind::Anchor(_) | InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Note(_) => "",
         _ => "\ufffc",
     }
 }
@@ -396,7 +418,7 @@ fn boundary_spacing(book: fonts::FontBook, items: Vec[Inline]) -> Vec[f64] {
         match item.kind {
             InlineKind::Space => {},
             InlineKind::Text(s) if s != "" => {},
-            InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Anchor(_) => continue,
+            InlineKind::Opportunity(_) | InlineKind::Hyphen(_, _, _) | InlineKind::Anchor(_) | InlineKind::EmptyLink(_) => continue,
             _ => { previous = -1; continue; },
         }
         if previous >= 0 {
@@ -441,7 +463,7 @@ fn punctuation_overhang(book: fonts::FontBook, line: Line, left: bool) -> f64 {
         let i = if left { n } else { line.items.len() - 1 - n };
         let item = line.items[i];
         let value = match item.kind {
-            InlineKind::Anchor(_) | InlineKind::Note(_) => continue,
+            InlineKind::EmptyLink(_) | InlineKind::Anchor(_) | InlineKind::Note(_) => continue,
             InlineKind::Text(value) => value,
             _ => return 0.0,
         };

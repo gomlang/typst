@@ -151,6 +151,7 @@ impl Tags {
 }
 
 struct PageContent {
+    empty_links: HashMap[isize, isize],
     block_owner: Option[(isize, text::StringBuilder)],
     stream: isize,
     bookmarks: Vec[Bookmark],
@@ -303,6 +304,18 @@ impl PageContent {
         }
     }
 
+    fn empty_links_at(self: PageContent, index: isize, parent: isize, kids: text::StringBuilder, block: bool) {
+        if !self.tags.enabled || parent == 0 { return }
+        let count = self.empty_links.get(index).unwrap_or(0);
+        if count == 0 { return }
+        self.empty_links.remove(index);
+        let attrs = if block { "/A [<< /O /Layout /Placement /Block >>]" } else { "" };
+        for _ in 0..count {
+            let id = self.writer.object(f"<< /Type /StructElem /S /Link /P {parent} 0 R {attrs} /K [] >>");
+            kids.write_string(f" {id} 0 R");
+        }
+    }
+
     fn runs(
         self: PageContent,
         start: isize,
@@ -314,11 +327,12 @@ impl PageContent {
         let kids = text::StringBuilder::new();
         let mut i = start;
         while i < end {
+            self.empty_links_at(i, parent, kids, false);
             self.draw_before(i, parent, kids);
             let first = self.page.runs[i];
             let dest = first.link;
             let mut j = i + 1;
-            while j < end && self.page.runs[j].link == dest
+            while j < end && !self.empty_links.contains(j) && self.page.runs[j].link == dest
                 && self.page.runs[j].link_position == first.link_position
                 && self.page.runs[j].link_alt == first.link_alt
                 && self.page.runs[j].attrs == first.attrs
@@ -518,6 +532,7 @@ impl PageContent {
             }
             i = j;
         }
+        if role != "Lbl" { self.empty_links_at(end, parent, kids, false); }
         kids.finish()
     }
 
@@ -531,10 +546,10 @@ impl PageContent {
         parent: isize,
         siblings: text::StringBuilder,
     ) -> () {
-        if start == end {
+        if start == end && self.empty_links.len() == 0 {
             return
         }
-        let mut decorative = true;
+        let mut decorative = self.empty_links.len() == 0;
         for i in start..end {
             if self.page.runs[i].artifact == "" {
                 decorative = false;
@@ -590,7 +605,7 @@ impl PageContent {
         } else {
             role
         };
-        let mut block_lang = self.page.runs[start].language_tag;
+        let mut block_lang = if start < end { self.page.runs[start].language_tag } else { self.tags.language };
         for i in start + 1..end {
             if self.page.runs[i].language_tag != block_lang {
                 block_lang = self.tags.language;
@@ -665,7 +680,7 @@ impl PageContent {
         for span in self.page.blocks {
             if span.start < cursor || span.end > self.page.runs.len()
                 || (span.end < span.start
-                    || (span.end == span.start && span.cell.is_none() && span.role != "Table")) {
+                    || (span.end == span.start && span.cell.is_none() && span.role != "Table" && span.empty_links.is_empty())) {
                 continue
             }
             if list != 0 && (span.role != "LI" || span.start > cursor) {
@@ -677,11 +692,23 @@ impl PageContent {
                 list = 0;
             }
             self.block(cursor, span.start, "P", "", None, parent, siblings);
+            let content = if span.empty_links.is_empty() {
+                self
+            } else {
+                let marks = HashMap::new();
+                for index in span.empty_links { marks.set(index, marks.get(index).unwrap_or(0) + 1); }
+                PageContent { empty_links: marks, ..self }
+            };
+            if span.role == "Link" && span.start == span.end {
+                content.empty_links_at(span.start, parent, siblings, true);
+                cursor = span.end;
+                continue
+            }
             if self.tags.enabled {
                 if let Some(key) = span.caption_group {
                     let group = self.captioned_image(key, parent, siblings);
                     let id = self.writer.reserve();
-                    let content = PageContent { block_owner: Some((parent, siblings)), ..self };
+                    let content = PageContent { block_owner: Some((parent, siblings)), ..content };
                     let children = content.runs(span.start, span.end, id, "Span", self.tags.language);
                     self.writer.define(
                         id,
@@ -705,18 +732,18 @@ impl PageContent {
                     continue
                 }
                 if let Some(item) = span.list {
-                    self.list_item(item, span, parent, siblings);
+                    content.list_item(item, span, parent, siblings);
                     cursor = span.end;
                     continue
                 }
                 if let Some(cell) = span.cell {
-                    self.table_cell(cell, span, parent, siblings);
+                    content.table_cell(cell, span, parent, siblings);
                     cursor = span.end;
                     continue
                 }
             }
             let role = if span.role == "H" {
-                if span.title != "" {
+                if span.title != "" && span.start < span.end {
                     let run = self.page.runs[span.start];
                     let (x, y) = self.coordinates.point(run.x, run.y - run.size);
                     outlines.push(
@@ -743,9 +770,9 @@ impl PageContent {
                     list = self.writer.reserve();
                     siblings.write_string(f" {list} 0 R");
                 }
-                self.block(span.start, span.end, role, "", None, list, items);
+                content.block(span.start, span.end, role, "", None, list, items);
             } else {
-                self.block(
+                content.block(
                     span.start,
                     span.end,
                     role,

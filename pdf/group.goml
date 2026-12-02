@@ -119,6 +119,7 @@ impl PageContent {
             self.tags
         };
         let content = PageContent {
+            empty_links: HashMap::new(),
             block_owner: None,
             page: child,
             commands,
@@ -150,6 +151,7 @@ fn frame_stream(writer: Writer, inner: Resources, frame: layout::Page) -> Result
 ] {
     let commands = text::StringBuilder::new();
     let content = PageContent {
+        empty_links: HashMap::new(),
         block_owner: None,
         stream: 0,
         bookmarks: Vec::new(),

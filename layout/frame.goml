@@ -94,6 +94,7 @@ pub struct ListTag {
 }
 
 pub struct BlockSpan {
+    pub empty_links: Vec[isize],
     pub caption_group: Option[Ref[bool]],
     pub paragraph: Option[Ref[bool]],
     pub heading_title: Option[string],
@@ -114,7 +115,9 @@ fn offset_block(span: BlockSpan, dx:f64, dy:f64, runs:isize) -> BlockSpan {
         },
         None => None,
     };
-    BlockSpan{start:runs+span.start,end:runs+span.end,cell,..span}
+    let links: Vec[isize] = Vec::new();
+    for index in span.empty_links { links.push(index + runs); }
+    BlockSpan{empty_links: links, start:runs+span.start,end:runs+span.end,cell,..span}
 }
 
 pub enum Segment {

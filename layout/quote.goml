@@ -68,6 +68,7 @@ fn place_quote(flow: Flow, node: document::Content, style: Style, p: Paragraph, 
         frame.blocks.clear();
         frame.blocks.push(
             BlockSpan {
+                empty_links: Vec::new(),
                 caption_group: None,
                 paragraph: None, heading_title: None,
                 role: "BlockQuote",
