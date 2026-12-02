@@ -67,7 +67,7 @@ pub fn block_node(node: Content) -> bool {
         };
     }
     match node.kind {
-        "divider" => true,
+        "divider" | "document" | "asset" => true,
         "line" | "rect" | "circle" | "square" | "ellipse" | "polygon" | "curve" | "rotate" | "move" | "scale" | "skew" | "repeat" | "configuration" | "layout" | "outline" | "title" | "bibliography" | "html.frame" | "heading" | "par" | "pagebreak" | "colbreak" | "block" | "list" | "enum" | "terms" | "table" | "grid" | "figure" | "image" | "pad" | "place" | "place.flush" | "page" | "v" | "align" | "stack" | "columns" => true,
         "raw" | "equation" | "quote" => node_property(node, "block", "false") == "true",
         _ => false,
