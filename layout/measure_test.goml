@@ -132,3 +132,17 @@ fn balanced_page_columns_keep_the_physical_sheet_height() {
     testing::assert_eq(page.shapes[3].x, 55.0);
     testing::assert_eq(page.shapes[3].y, 0.0);
 }
+
+#[test]
+fn auto_layouter_only_expands_into_a_finite_page_when_alone() {
+    let bounds = document::content("block", "", Vec::from_array([leaf("text", "x")]), 0, 1);
+    bounds.attrs.set("__frame_bounds", "true");
+    let single = paginate(body(Vec::from_array([bounds]), "100pt", "50pt"));
+    testing::assert_eq(single[0].shapes[0].height, 44.0);
+    let shared = paginate(body(Vec::from_array([bounds, leaf("text", "y")]), "100pt", "50pt"));
+    testing::assert(shared[0].shapes[0].height < 44.0);
+
+    let separated = paginate(body(Vec::from_array([bounds, leaf("pagebreak", ""), bounds]), "100pt", "50pt"));
+    testing::assert_eq(separated.len(), 2);
+    testing::assert_eq(separated[1].shapes[0].height, 44.0);
+}

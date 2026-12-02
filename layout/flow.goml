@@ -46,6 +46,7 @@ struct Flow {
     shrink_width:bool,
     geometry: Geometry,
     region_height: f64,
+    expand_y: bool,
     book: fonts::FontBook,
     pages: Vec[Page],
     page: Ref[Page],
@@ -1218,8 +1219,10 @@ fn block(flow: Flow, node: document::Content, inherited: Style, base: Paragraph,
             }
         },
         "document" | "sequence" | "align" | "block" | "stack" | "page" => {
-            for child in document::paragraphs(node.children) {
-                block(flow, child, style, p, indent);
+            let children = document::paragraphs(node.children);
+            let region = Flow { expand_y: flow.expand_y && children.len() == 1 && node.kind != "block", ..flow };
+            for child in children {
+                block(region, child, style, p, indent);
             }
         },
         "par" => {
@@ -1255,6 +1258,7 @@ fn flow_in(g: Geometry, book: fonts::FontBook) -> Flow {
         mark_lines: true,
         root_columns: false,
         size_fragments: false,
+        expand_y: false,
         balance_target: None,
         total_column_height: Ref::new(0.0),
         shrink_width:g.fit_width,
@@ -1314,6 +1318,22 @@ fn page_configuration(root: document::Content, child: document::Content) -> docu
         }
     }
     document::Content { attrs, ..child }
+}
+
+// An automatic block layouter receives vertical expansion only when it is
+// the sole child in this page run. Page breaks and changed page settings
+// separate runs even when they use the same physical paper size.
+fn sole_page_child(root: document::Content, index: isize, g: Geometry, key: string) -> bool {
+    if g.fit_height { return false }
+    if root.children[index].kind == "page" { return true }
+    for neighbor in [index - 1, index + 1] {
+        if neighbor < 0 || neighbor >= root.children.len() { continue; }
+        let child = root.children[neighbor];
+        if child.kind == "page" || child.kind == "pagebreak" { continue; }
+        let source = page_configuration(root, child);
+        if geometry(source) == g && marginal_key(source) == key { return false }
+    }
+    true
 }
 
 fn page_balance_target(root: document::Content, start: isize, source: document::Content, g: Geometry, book: fonts::FontBook, s: Style, p: Paragraph) -> Option[f64] {
@@ -1448,7 +1468,8 @@ fn paginate_with_floats(
                 flow.add_page();
             }
         } else {
-            block(flow, child, s, p, 0.0);
+            let child_flow = Flow { expand_y: sole_page_child(doc.body, child_index, next, key), ..flow };
+            block(child_flow, child, s, p, 0.0);
             if plan.changed.get() { return Vec::new(); }
         }
         while settings.len() < flow.pages.len() {

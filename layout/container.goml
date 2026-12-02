@@ -352,7 +352,10 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
         ..canvas(max_length(0.0, offered - inset.left - inset.right), full),
     };
     let baselines: Option[Vec[Option[f64]]] = if attr(node, "__frame_bounds", "") == "true" { Some(Vec::new()) } else { None };
-    let local = Flow { fragment_baselines: baselines, size_fragments: true, ..flow_in(pod, flow.book) };
+    let expand = baselines.is_some() && flow.expand_y && !pod.fit_height;
+    let children = document::paragraphs(node.children);
+    let local = Flow { fragment_baselines: baselines, size_fragments: true,
+        expand_y: expand && children.len() == 1, ..flow_in(pod, flow.book) };
     // Lay the first fragment into the remainder of the current region. Later
     // regions start at zero with their full height.
     let (above, _) = frame_spacing(flow, node, s, p);
@@ -362,7 +365,7 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
     };
     local.cursor.set(start);
     local.extent_y.set(start);
-    for child in document::paragraphs(node.children) {
+    for child in children {
         block(local, child, s, p, 0.0);
     }
     local.add_page();
@@ -383,7 +386,8 @@ fn fragmented_container(flow: Flow, node: document::Content, s: Style, p: Paragr
             continue;
         }
         if i > 0 { flow.next_region(); }
-        let h = grow_axis(child.height - skip, padding.top, padding.bottom, s.size, 0.0);
+        let height = if expand { max_length(full, child.height) } else { child.height };
+        let h = grow_axis(height - skip, padding.top, padding.bottom, s.size, 0.0);
         let frame = decorate_container(child, node, s, w, h, padding, skip);
         if let Some(lines) = baselines { mark_bounds(frame, lines[i].unwrap_or(child.height) - skip); }
         place_frame(flow, node, s, p, indent, frame);
