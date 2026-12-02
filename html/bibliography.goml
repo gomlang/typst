@@ -232,3 +232,10 @@ fn cite_nodes(c: document::Content, out: Vec[Node], ctx: Context) -> Result[(), 
     }
     Ok(())
 }
+
+
+pub fn assigned_anchors(body: document::Content) -> HashMap[string, string] {
+    let locations = document_locations(body);
+    let _ = collect_notes(body, locations);
+    locations.ids
+}

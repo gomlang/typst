@@ -25,7 +25,7 @@ fn array_count(v:Value)->isize {
     match v {Value::Array(items)=>items.len(),_=>0}
 }
 
-fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[QueryRead],history:Vec[Document],doc:Document,introspections:Vec[Reading],old:Vec[Timeline],timeline:Timeline) {
+fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[QueryRead],history:Vec[Document],doc:Document,introspections:Vec[Reading],old:Vec[Timeline],timeline:Timeline,anchor_reads:Vec[AnchorRead],anchors:Option[HtmlAnchors]) {
     let changed=Vec::new();
     let seen=HashMap::new();
     for r in reads {
@@ -58,11 +58,14 @@ fn convergence_warnings(vm:eval::Vm,shell:Content,reads:Vec[QueryRead],refs:Vec[
         let key=values::repr(caller.source_span(site).value)+values::repr(r.receiver);
         if !seen.contains(key){to_report.push(r);seen.set(key,true);}
     }
-    let count=changed.len()+to_report.len()+refs.len();
+    let count=changed.len()+to_report.len()+refs.len()+anchor_reads.len();
     if count==0{return;}
     let plural=if count==1 {""}else{"s"};
     vm.warn(parser::Node { start: -1, end: -1, ..span_for(shell) },"document did not converge within five attempts",Vec::from_array([
         f"see {count} additional warning{plural} for more details","see https://typst.app/help/convergence for help"]));
+    if let Some(resolve) = anchors {
+        if !anchor_reads.is_empty() { warn_anchors(vm, anchor_reads, history, doc, timeline, resolve); }
+    }
     for r in changed {
         let current=array_count(query(doc,r.selector).unwrap_or(Value::None));
         let desc=query_description(r.selector);
@@ -197,4 +200,27 @@ fn warn_place(caller: eval::Vm, site: parser::Node, r: Reading, path: string, ol
     hints.push(parser::Hint { start: site.start, end: site.end, message: lines.join("\n") });
     let message = if position { name + " position did not stabilize" } else { "page number of " + name + " did not stabilize" };
     caller.warn_with_sites(site, message, hints);
+}
+
+struct AnchorRead { link: Content, key: string, dest: string }
+
+fn location_links(node: Content, links: Vec[Content]) {
+    if node.kind == "link" {
+        if let Some(Value::Location(_)) = values::lookup(node.fields, "dest") { links.push(node); }
+    }
+    for child in node.children { location_links(child, links); }
+}
+
+fn warn_anchors(vm: eval::Vm, reads: Vec[AnchorRead], history: Vec[Document], doc: Document, timeline: Timeline, resolve: HtmlAnchors) {
+    let prior = Vec::new();
+    for document in history { prior.push(resolve(document.body)); }
+    let final_ids = resolve(doc.body);
+    for r in reads {
+        let mut kind = "element";
+        for point in timeline.points { if point.path == r.dest { kind = point.node.kind; break } }
+        let lines = Vec::from_array(["the following anchors were observed:"]);
+        for i in 0..prior.len() { lines.push(f"- run {i+1}: " + prior[i].get(r.key).unwrap_or("(no anchor)")); }
+        lines.push("- final: " + final_ids.get(r.key).unwrap_or("(no anchor)"));
+        vm.warn(context_site(r.link), "link anchor assigned to the destination " + kind + " did not stabilize", Vec::from_array([lines.join("\n")]));
+    }
 }

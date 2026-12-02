@@ -381,6 +381,12 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
     Document,
     eval::Error,
 ] {
+    compile_with_anchors(source, vm, target, measure, None)
+}
+
+pub type HtmlAnchors = (Content) -> HashMap[string, string];
+
+pub fn compile_with_anchors(source: string, vm: eval::Vm, target: string, measure: Option[Measure], anchors: Option[HtmlAnchors]) -> Result[Document, eval::Error] {
     let tree = parser::parse(source);
     vm.validate_root(source, tree)?;
     let initial = HashMap::new();
@@ -410,7 +416,7 @@ pub fn compile_measured(source: string, vm: eval::Vm, target: string, measure: O
         start: tree.start,
         end: tree.end,
     };
-    contextual_document(vm, nodes, body, target, measure)
+    contextual_member(vm, nodes, body, target, measure, None, anchors)
 }
 
 pub fn compile_detailed(source: string) -> Result[Document, eval::Error] {

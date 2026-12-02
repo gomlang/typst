@@ -290,6 +290,10 @@ fn document_tree_spanned(doc: document::Document, site: Ref[(isize, isize)], hin
             if key.starts_with("point.")
                 && (!locations.ids.contains(key)
                     || !doc.body.attrs.contains("__prior-link." + key.byte_slice(6, key.len()))) {
+                if let Some(start) = doc.body.attrs.get("__anchor-error-start") {
+                    let end = property(doc.body, "__anchor-error-end", start);
+                    site.set((num::parse_int_structured(start).unwrap_or(-1), num::parse_int_structured(end).unwrap_or(-1)));
+                }
                 return Err("failed to determine link anchor")
             }
         }

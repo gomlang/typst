@@ -36,7 +36,7 @@ fn compile_world(project:world::World,inputs:Vec[values::Entry],target:string,sn
     let measure:Option[document::Measure]=if target!="html" {Some(layout::locate)} else {Some(html::locate_frames)};
     let errors: Vec[string] = Vec::new();
     let vm = reporting_vm(project, inputs, target, snapshot, errors);
-    document::compile_measured(source, vm, target, measure).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
+    document::compile_with_anchors(source, vm, target, measure, Some(html::assigned_anchors)).map_err(|e| syntax_or_eval_error(errors, project.main, source, e))
 }
 
 fn export_files(opts:cli::CompileOptions,project:world::World,outputs:Vec[string],server:Option[preview::Server],timings:cli::Timings) -> Result[(),string] {

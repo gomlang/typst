@@ -157,18 +157,8 @@ fn expand(
     Ok(result)
 }
 
-fn contextual_document(
-    vm: eval::Vm,
-    nodes: Vec[Content],
-    shell: Content,
-    target: string,
-    measure: Option[Measure],
-) -> Result[Document, eval::Error] {
-    contextual_member(vm, nodes, shell, target, measure, None)
-}
-
 fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: string,
-                     measure: Option[Measure], bundle: Option[Document]) -> Result[Document, eval::Error] {
+                     measure: Option[Measure], bundle: Option[Document], anchors: Option[HtmlAnchors]) -> Result[Document, eval::Error] {
     let prefix=match values::lookup(shell.fields,"__location") {Some(values::Value::Location(p))=>p,_=>""};
     let mut previous = unformatted(Content { children: Vec::new(), ..shell });
     let points = Vec::new();
@@ -204,7 +194,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
         }
         let outline_locations=prepare_navigation(blocks,shell,timeline)?;
         let doc = unformatted(Content { children: blocks, ..shell });
-        let doc=if target=="bundle"{realized_bundle(contextual,doc,measure,before,errors)}else{doc};
+        let doc=if target=="bundle"{realized_bundle(contextual,doc,measure,before,errors,anchors)}else{doc};
         capture_points(doc.body.children,prefix,points);
         let mut placements = unmeasured();
         let page_refs = Vec::new();
@@ -283,6 +273,24 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                 }
             }
         }
+        let anchor_reads: Vec[AnchorRead] = Vec::new();
+        if target == "html" && anchors.is_some() {
+            let links: Vec[Content] = Vec::new();
+            location_links(doc.body, links);
+            if !links.is_empty() {
+                let resolve = anchors.unwrap();
+                let prior = resolve(before.body);
+                let current_ids = resolve(doc.body);
+                for link in links {
+                    let Some(values::Value::Location(dest)) = values::lookup(link.fields, "dest") else { continue };
+                    let key = "point." + dest;
+                    if prior.get(key) != current_ids.get(key) {
+                        stable = false;
+                        if pass == 4 { anchor_reads.push(AnchorRead { link, key, dest }); }
+                    }
+                }
+            }
+        }
         if stable && target=="html" {
             let old=HashMap::new();
             let current=HashMap::new();
@@ -301,7 +309,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
                 }
             }
         }
-        if pass==4 && !stable {convergence_warnings(vm,shell,observed,ref_reads,history,doc,readings,timeline_history,current); }
+        if pass==4 && !stable {convergence_warnings(vm,shell,observed,ref_reads,history,doc,readings,timeline_history,current,anchor_reads,anchors); }
         if errors.len() > 0 {
             if pass == 4 {
                 return Err(combined_errors(errors));
@@ -319,6 +327,11 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
             if !stable && target=="html" {
                 shell.attrs.set("__unstable","true");
                 prior_link_requests(before.body,shell.attrs);
+                if !anchor_reads.is_empty() {
+                    let (start, end) = source_range(anchor_reads[0].link);
+                    shell.attrs.set("__anchor-error-start", start.to_string());
+                    shell.attrs.set("__anchor-error-end", end.to_string());
+                }
             }
             if target=="bundle"{return Ok(doc);}
             let refs=if stable {index}else{prior_refs.unwrap_or(index)};
