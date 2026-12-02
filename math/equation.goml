@@ -208,7 +208,7 @@ fn render(src: string, n: parser::Node, s: Style) -> Formula {
         "MathCall" if n.children.len() == 2 && lexeme(src, n.children[0]) == "attach" => layout_attachments(src, n, s),
         "MathCall" if n.children.len() == 2 => call(
             src,
-            lexeme(src, n.children[0]),
+            n.children[0],
             n.children[1],
             s,
         ),

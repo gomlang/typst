@@ -74,9 +74,12 @@ fn layout_fenced(src: string, inner: Vec[parser::Node], open: string, close: str
                  requested: string, s: Style) -> Formula {
     let mut mid = false;
     let mut trailing_break = false;
+    let mut punctuation = false;
     for n in inner {
         if ignored(n.kind) { continue; }
         trailing_break = n.kind == "Linebreak";
+        let atom = symbol(lexeme(src, n));
+        punctuation = atom.char_count() == 1 && default_class(atom.get(0)) == "p";
         if n.kind == "MathCall" && lexeme(src, n.children[0]) == "mid" { mid = true; }
     }
     let size = points(s);
@@ -97,6 +100,9 @@ fn layout_fenced(src: string, inner: Vec[parser::Node], open: string, close: str
     let last = rows[rows.len() - 1];
     first[0] = sized_fence(first[0], open, "", target, s);
     let i = last.len() - 1;
-    last[i] = sized_fence(last[i], "", close, target, s);
+    let tail = if close != "" && punctuation {
+        append_space(last[i], spacing("p", "c", s).0)
+    } else { last[i] };
+    last[i] = sized_fence(tail, "", close, target, s);
     align_rows(rows, s)
 }
