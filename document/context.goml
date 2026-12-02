@@ -234,7 +234,7 @@ fn contextual_member(vm: eval::Vm, nodes: Vec[Content], shell: Content, target: 
             }
         }
         let current_view = member_view(bundle, doc);
-        let bundle_points = if bundle.is_some() {
+        let bundle_points: Option[Vec[Point]] = if bundle.is_some() {
             let points = Vec::new();
             capture_points(current_view.body.children, "", points);
             Some(points)
